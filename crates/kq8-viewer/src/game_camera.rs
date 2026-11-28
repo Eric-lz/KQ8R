@@ -409,6 +409,36 @@ impl GameCam {
         line
     }
 
+    /// `KQCamera::setHeight2 <height>` (`script-commands.md` rule 12j, Batch 7).
+    pub fn set_height2(&mut self, height: f32) -> String {
+        self.cam.set_height2(height);
+        let line = format!("camHeight2 = {height:.1} (script-commands.md rule 12j)");
+        self.log.detail(format!("camera update {}: {line}", self.updates));
+        line
+    }
+
+    /// `KQCamera::setHeight <0|1>` (`script-commands.md` rule 12j, Batch 7):
+    /// switches follow height and immediately recomputes follow camera Z.
+    pub fn set_height(&mut self, use_alt: bool, lookup: Option<&GroundLookup>) -> String {
+        let (old, new) = self.cam.set_height(use_alt);
+        if self.following && !self.cam.hold {
+            if let Some((base, _)) = self.last_connor {
+                let floor = lookup.and_then(|l| kq8_core::connor_mover::GroundLookup::ground(&l.0, self.cam.position[0], self.cam.position[1]).map(|g| g.0));
+                let target_z = floor.map_or(base[2], |g| g.max(base[2])) + new;
+                self.cam.position[2] = target_z;
+                self.current.0[2] = target_z;
+                self.previous.0[2] = target_z;
+            } else {
+                self.cam.position[2] += new - old;
+                self.current.0[2] = self.cam.position[2];
+                self.previous.0[2] = self.cam.position[2];
+            }
+        }
+        let line = format!("follow height {old:.1} -> {new:.1} (use_alt={use_alt}; script-commands.md rule 12j)");
+        self.log.detail(format!("camera update {}: {line}", self.updates));
+        line
+    }
+
     /// A script's `move Connor` this tick (for the log: the camera update
     /// it causes comes after the script, in `camera_step`).
     pub fn connor_moved_by_script(&mut self, at: &str) {

@@ -268,6 +268,9 @@ impl WorldState {
                 self.wake(i, now);
             }
             self.rise(i, now);
+            if self.anims[i].character.as_deref().is_some_and(|c| c.lucreto.is_some()) && self.lucreto_step(i, now) {
+                continue;
+            }
             if self.anims[i].character.as_deref().is_some_and(|c| c.tower.is_some()) {
                 let probe = |back: bool, a: &crate::active::AnimObject| {
                     let p = a.player.base.position;

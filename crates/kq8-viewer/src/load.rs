@@ -1721,6 +1721,10 @@ pub struct AnimatedAssets {
     pub boulder: bool,
     /// `classType=KQLavaTile` (`tile-puzzle.md` rule 42): rising/sinking lava tiles.
     pub lava_tile: bool,
+    /// `classType=KQPushTile` (`pushing.md` 13a–13e, Batch 7): initial `tilepos`.
+    pub push_tile: Option<i32>,
+    /// File `hidden=` flag (`KQLucreto` initial visibility guard).
+    pub initially_hidden: bool,
     /// A character's own values (M4 4d-2), `None` for other objects.
     pub character: Option<CharacterAssets>,
     /// A character's mouth textures `lip0`…`lip7` (M4 4d-5, rule 25),
@@ -3058,6 +3062,8 @@ impl Placer<'_> {
                 once: true,
                 boulder: false,
                 lava_tile: false,
+                push_tile: None,
+                initially_hidden: false,
                 lip_looks: Vec::new(),
                 character: None,
             });
@@ -4183,6 +4189,7 @@ impl Placer<'_> {
         let class = p.class.clone().unwrap_or("?".into());
         let boulder = class.eq_ignore_ascii_case("KQBoulder");
         let lava_tile = class.eq_ignore_ascii_case("KQLavaTile");
+        let push_tile = class.eq_ignore_ascii_case(kq8_core::push_tile::PUSH_TILE_CLASS).then(|| s.number("tilepos").and_then(Result::ok).unwrap_or(0.0) as i32);
         if lava_tile {
             self.has_lava_tiles = true;
         }
@@ -4259,7 +4266,7 @@ impl Placer<'_> {
         // 3r-2).
         let movement_count = kq8_data::objects::movement_loops(&file, s).ok().flatten().map_or(0, |m| m.len());
         if let Some(c) = animation.as_ref().filter(|c| c.speed != 0.0 || movement_count > 1) {
-            self.place_animated(&label, &file, c, flags.as_deref(), character.clone(), boulder, lava_tile);
+            self.place_animated(&label, &file, c, flags.as_deref(), character.clone(), boulder, lava_tile, push_tile);
         }
         if let (false, Some(l)) = (unused, self.located.get_mut(&key)) {
             l.drawn = Drawn::Model(self.placed.len() - 1);
@@ -4386,6 +4393,12 @@ impl Placer<'_> {
         if self.world.load("river.anm").is_some() {
             for m in ["dipLock", "dipShield"] {
                 wanted.insert((Some("river.anm".to_string()), m.to_string()));
+            }
+        }
+        // pushing.md rule 13c (Batch 7): `KQPushTile` uses `tempush.anm` from code.
+        if self.world.load("tempush.anm").is_some() {
+            for m in ["tempush", "tempushf", "trypush", "trypushf"] {
+                wanted.insert((Some("tempush.anm".to_string()), m.to_string()));
             }
         }
         // ranged-weapons.md 9 (U-11): any `KQWeepBolt::hurtAnim` not already
@@ -5041,6 +5054,7 @@ impl Placer<'_> {
         character: Option<CharacterAssets>,
         boulder: bool,
         lava_tile: bool,
+        push_tile: Option<i32>,
     ) {
         // A character's skin swap (characters.md rule 4) gives its own
         // copies of the animations that use the texture.
@@ -5118,6 +5132,8 @@ impl Placer<'_> {
             once: s.get("classType").is_some_and(|c| c.trim().eq_ignore_ascii_case("KQAnimOnce")),
             boulder,
             lava_tile,
+            push_tile,
+            initially_hidden: s.number("hidden").and_then(Result::ok).is_some_and(|v| v != 0.0),
             lip_looks,
             character,
         });

@@ -186,7 +186,7 @@ impl AnimSim {
         let index = active.world.anims.len();
         let Source::Own(player) = std::mem::replace(&mut p.source, Source::Core(index)) else { unreachable!() };
         let player = p.at_load.take().unwrap_or(player);
-        active.add_anims([AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.take(), translucency: None, boulder: None, lava_tile: None }]);
+        active.add_anims([AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.take(), translucency: None, boulder: None, lava_tile: None, push_tile: None }]);
         true
     }
 
@@ -198,7 +198,7 @@ impl AnimSim {
         let Source::Own(player) = &p.source else { return None };
         let mut player = p.at_load.clone().unwrap_or_else(|| player.clone());
         player.name = name.to_string();
-        Some(AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.clone(), translucency: None, boulder: None, lava_tile: None })
+        Some(AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.clone(), translucency: None, boulder: None, lava_tile: None, push_tile: None })
     }
 
     /// K-3: a new character copied from a `KQMonster::add` prototype (core
@@ -507,6 +507,9 @@ pub fn spawn_animated(
             if k.class == kq8_data::characters::Class::DragonBody {
                 ch.dragon_body = true;
             }
+            if k.class == kq8_data::characters::Class::Lucreto {
+                ch.lucreto = Some(kq8_core::lucreto::Lucreto::new(k.change_dist, k.move_time, a.initially_hidden));
+            }
             ch.hits_buildings = k.collider_mask & 0x8 != 0;
             // M4 4d-12-3: what Connor's scene needs to make it solid.
             (ch.collision_type, ch.collision_mask) = (k.collider_type, k.collider_mask);
@@ -734,7 +737,8 @@ pub fn spawn_animated(
                 frozen: false,
             });
             let lava_tile = a.lava_tile.then(kq8_core::lava_tile::LavaTileState::default);
-            core.push(AnimObject { player, script: a.script.clone(), gone: false, character: character.take(), translucency: None, boulder, lava_tile });
+            let push_tile = a.push_tile.map(kq8_core::push_tile::PushTile::new);
+            core.push(AnimObject { player, script: a.script.clone(), gone: false, character: character.take(), translucency: None, boulder, lava_tile, push_tile });
             Source::Core(core.len() - 1)
         };
         playing.push(Playing {
@@ -749,7 +753,7 @@ pub fn spawn_animated(
             body,
             shown: None,
             tracked,
-            sync_base_collider: a.boulder || a.lava_tile,
+            sync_base_collider: a.boulder || a.lava_tile || a.push_tile.is_some(),
             collider: None,
             character,
             test: prepared_test,

@@ -62,6 +62,9 @@ pub struct Journey {
     pub in_temple4: bool,
     /// Barren's `Tile3` solved flag (`KQConner.solvedTile3`, `tile-puzzle.md` rule 46).
     pub solved_tile3: bool,
+    /// `checkSave` (`script-commands.md` rule 12l, Batch 7): true once the player
+    /// has saved in this session.
+    pub saved_this_session: bool,
     pub immunities: u16,
     pub map_marks: crate::magic_map::ConnorMapMarks,
     pub map_view: crate::magic_map::View,
@@ -116,6 +119,7 @@ impl Journey {
             flags: w.connor_flags.clone(),
             in_temple4: w.connor_in_temple4,
             solved_tile3: w.solved_tile3,
+            saved_this_session: w.saved_this_session,
             immunities: w.connor_immunities,
             map_marks: w.map_marks.clone(),
             map_view: w.map_view,
@@ -183,6 +187,7 @@ impl Journey {
         w.connor_flags = self.flags.clone();
         w.connor_in_temple4 = self.in_temple4;
         w.solved_tile3 = self.solved_tile3;
+        w.saved_this_session = self.saved_this_session;
         w.connor_immunities = self.immunities;
         w.map_marks = self.map_marks.clone();
         w.map_view = self.map_view;

@@ -581,6 +581,7 @@ impl SavedWorldSnapshot {
             flags: BTreeMap::new(),
             in_temple4: false,
             solved_tile3: false,
+            saved_this_session: false,
             immunities: 0,
             raw_world_flags: None,
             map_marks: ConnorMapMarks::default(),
@@ -1130,6 +1131,7 @@ mod tests {
                 flags,
                 in_temple4: false,
                 solved_tile3: false,
+                saved_this_session: false,
                 immunities: 0x04,
                 raw_world_flags: Some(0x8),
                 map_marks: ConnorMapMarks {

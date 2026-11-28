@@ -1036,6 +1036,25 @@ Verified across `865` workspace unit tests and headless `IceWorld` / `Snowexit`
   surface sequence), `KQObject::setGroupsActive3D[Far]` (live active-group masks),
   and `playAvi` full-screen non-skippable movies.
 
+## Script coverage batch 7 — Temples & stragglers (2026-11-28)
+
+Verified across `869` workspace unit tests and headless `Daventry`, `temple1`,
+`temple3`, and `temple4` `--sound off` runs (**not yet checked live by eye**):
+
+- **Temple 3 sliding tiles (`KQPushTile`):** `order01`–`order09` push chain
+  checks on a 5 × 5 grid, Connor snap + `tempush.anm` (`tempush`/`trypush`),
+  `780`-unit slide step, and `11..33` solve cueing `door03a` (`Cue 1`) and
+  locking all 9 tiles.
+- **Temple 4 Lucreto & ending (`KQLucreto`):** `LucEnd` / `LucEndFar` 0-damage
+  taunt (`7000 0 0 51 1`), `moveTime` idle guard, `changeDist` (`2000`) melee ↔
+  ranged swaps, `KQConner::reduceHealth`, `KQMonster::setState Connor Die [Now]`,
+  `killGame`, and `doCredits` (opening Credits when `playAvi` ends).
+- **Temples 1/3/4 & Daventry stragglers:** `KQObject::setFootStepSound` (`temple1`),
+  `KQCamera::setHeight2` / `setHeight` follow-camera height switch, `checkSave`
+  session flag (`Daventry/savegmh.cs`), and `KQMonster::clearstateChangeNotify`
+  (`SCRIPT-COVERAGE.md`: `10/10` Connor states, `7/7` event kinds, and `133/136`
+  commands built — only unregistered `beep` remains missing).
+
 ## The main menu (milestone M4, step 4f, 2026-11-23; done)
 
 From `docs/behaviour/main-menu.md` (A, 2026-10-21). **Checked live by eye and

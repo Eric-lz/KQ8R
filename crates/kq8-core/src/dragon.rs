@@ -187,6 +187,7 @@ impl WorldState {
             translucency: None,
             boulder: None,
             lava_tile: None,
+            push_tile: None,
         });
         self.requests.push(Request::Spawn {
             file: key.to_string(),

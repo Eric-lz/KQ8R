@@ -187,8 +187,8 @@ pub struct ConnorSim {
     /// name and movement; applied by [`push_apply`] (M3 3j-2).
     pub pushed: Vec<(String, [f32; 3])>,
     /// Scripted pushables he pushed this update, whose scripts get `Push`
-    /// (`door_view::trap_step`, M3 3j-3).
-    pub push_calls: Vec<String>,
+    /// (`door_view::trap_step`, M3 3j-3) plus surface normal (`pushing.md` 13b).
+    pub push_calls: Vec<(String, [f32; 3])>,
     /// Every object contact of his last move (name, surface direction), for
     /// `ConnorCollision` (D-10a).
     pub con_touches: Vec<(String, [f32; 3])>,
@@ -1947,6 +1947,18 @@ impl ConnorSim {
         line
     }
 
+    /// `KQMonster::setState Connor Die Now` (`script-commands.md` rule 12m, Batch 7):
+    /// skips the death movement and finishes death immediately.
+    pub fn die_now(&mut self) -> String {
+        self.walker.stop_at_once();
+        self.walker.auto = None;
+        self.walker.mode = Mode::Dead;
+        self.hands_off = true;
+        let line = "dies immediately (Die Now, script-commands.md rule 12m): skips death animation -> Mode::Dead".to_string();
+        self.log.detail(format!("connor update {}: {line}", self.updates));
+        line
+    }
+
     /// `KQMonster::setState Connor special <items>` (`anim-scripts.md`
     /// rule 16): the items worked out against the movements loaded (his
     /// own and the Special lists'), then the Special state. Returns a
@@ -2502,8 +2514,8 @@ pub fn connor_step(
     sim.con_touches.extend(scene.touched.take());
     // M3 3j-3: scripted pushables pushed: their scripts get Push.
     for t in report.pushes.iter().filter(|t| t.scripted && t.result == kq8_core::connor_mover::PushResult::Push) {
-        if !sim.push_calls.contains(&t.object) {
-            sim.push_calls.push(t.object.clone());
+        if !sim.push_calls.iter().any(|(n, _)| n == &t.object) {
+            sim.push_calls.push((t.object.clone(), t.normal));
         }
     }
     // M3 3i-7: a play-once movement ended: for getEndLoop listeners.

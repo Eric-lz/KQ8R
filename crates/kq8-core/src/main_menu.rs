@@ -516,6 +516,15 @@ impl MainMenuState {
         self.input_block_remaining > 0.0
     }
 
+    /// Ends the active game on `killGame` (`script-commands.md` rule 12l):
+    /// `Save` and `Back to Game` become disabled while `Load`, `New`,
+    /// `Options`, `Replay Intro`, and `Quit` remain available.
+    pub fn kill_game(&mut self) {
+        self.has_started_or_loaded = false;
+        self.connor_died = false;
+        self.selected = MenuItem::New;
+    }
+
     /// Rule 3: a game is running if a New game started or a saved game loaded
     /// since startup, and Connor has not died since.
     pub fn game_running(&self) -> bool {

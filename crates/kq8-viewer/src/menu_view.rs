@@ -353,6 +353,8 @@ pub struct MenuView {
     pub death_handled: bool,
     /// Countdown (ms) after `Replay Intro` ends before restarting `theme.aud` (`submenus.md` rule 27).
     pub theme_restart_timer_ms: Option<f64>,
+    /// Open Credits screen once the active `playAvi` film ends (`temple4/vortrap.cs` `doCredits`).
+    pub pending_credits: bool,
     last_drawn_key: Option<MenuDrawKey>,
     pub log: Option<Log>,
 }
@@ -544,6 +546,7 @@ impl MenuView {
             death_timer: None,
             death_handled: false,
             theme_restart_timer_ms: None,
+            pending_credits: false,
             last_drawn_key: None,
             log,
         }
@@ -692,6 +695,42 @@ impl MenuView {
             format!("opened after Connor's death in {world_name} (rule 25): Save & Back to Game off, New chosen"),
         );
         self.pending_actions.extend(actions);
+    }
+
+    /// `killGame` (`script-commands.md` rule 12l, Batch 7): clears active game flag.
+    pub fn kill_game(&mut self, shared: &Shared) {
+        self.state.kill_game();
+        self.last_drawn_key = None;
+        self.summary(shared, "killGame: active game ended; Save & Back to Game disabled on Main Menu");
+    }
+
+    /// `doCredits` (`script-commands.md` rule 12l, Batch 7): switches straight to Credits (`screen 8`).
+    pub fn open_credits(
+        &mut self,
+        stats: Option<kq8_core::stats::ConnorStats>,
+        sound: Option<&mut SoundSim>,
+        shared: &Shared,
+    ) {
+        let (level, xp, score) = stats
+            .map(|c| (c.level, c.stats.0[4], credits_total_score(c.level, c.stats.0[4])))
+            .unwrap_or((0, 0, 0));
+        if let Some(snd) = sound {
+            snd.set_game_paused(true);
+        }
+        let cs = CreditsState::from_msg(self.msg400.as_ref(), score);
+        let count = cs.pages.len();
+        self.credits_state = Some(cs);
+        self.saveload_state = None;
+        self.sl_preview_rgba = None;
+        self.slider_drag = None;
+        self.state.open = true;
+        self.screen = MenuScreen::Credits;
+        self.last_drawn_key = None;
+        self.pending_actions.push(MenuAction::StartTheme);
+        self.summary(
+            shared,
+            format!("doCredits: opened Credits screen ({count} pages from 400.MSG, level={level}, xp={xp}, score={score}; script-commands.md rule 12l)"),
+        );
     }
 
     fn cursor_frame_count(&self) -> usize {
@@ -2504,6 +2543,7 @@ pub fn menu_step(
                         flags: Default::default(),
                         in_temple4: false,
                         solved_tile3: false,
+                        saved_this_session: false,
                         immunities: 0,
                         raw_world_flags: None,
                         map_marks: ConnorMapMarks::default(),
@@ -2616,13 +2656,18 @@ pub fn menu_step(
                 let dest = save_dir.join(format!("save{slot}.vol"));
                 let write_res = std::fs::create_dir_all(&save_dir).and_then(|()| std::fs::write(&dest, archive));
                 match write_res {
-                    Ok(()) => menu.summary(
-                        &shared,
-                        format!(
-                            "saved slot {slot} \"{name}\" to {} ({world_kq}, connor_at={connor_at:?}); returned to Main Menu (submenus.md rule 10)",
-                            dest.display()
-                        ),
-                    ),
+                    Ok(()) => {
+                        if let Some(s) = sim.as_deref_mut() {
+                            s.active.world.saved_this_session = true;
+                        }
+                        menu.summary(
+                            &shared,
+                            format!(
+                                "saved slot {slot} \"{name}\" to {} ({world_kq}, connor_at={connor_at:?}); returned to Main Menu (submenus.md rule 10)",
+                                dest.display()
+                            ),
+                        );
+                    }
                     Err(e) => menu.summary(&shared, format!("failed to write {}: {e}", dest.display())),
                 }
                 menu.state.has_saves = true;

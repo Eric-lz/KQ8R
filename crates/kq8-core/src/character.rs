@@ -200,6 +200,8 @@ pub struct Character {
     pub dragon_head: Option<crate::dragon::DragonHead>,
     /// `KQDragonBody` (`fighting.md` 7c, Batch 6): Ice Dragon body flag.
     pub dragon_body: bool,
+    /// `KQLucreto` (`fighting.md` 7d, Batch 7): Temple 4 boss state.
+    pub lucreto: Option<crate::lucreto::Lucreto>,
     /// Its part in the fight (M5 5c, `fighting.md`), set by the loader for
     /// a monster-list line; `None` = it never fights.
     pub fight: Option<crate::fight::Fight>,
@@ -287,6 +289,7 @@ impl Character {
             mandragore_root: None,
             dragon_head: None,
             dragon_body: false,
+            lucreto: None,
             pre_birth: false,
             random_stop: flags & kq8_data::characters::RANDOM_STOP != 0,
             birth_delay,

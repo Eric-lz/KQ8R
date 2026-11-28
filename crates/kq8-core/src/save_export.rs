@@ -1684,6 +1684,7 @@ mod tests {
                 flags,
                 in_temple4: false,
                 solved_tile3: false,
+                saved_this_session: false,
                 immunities: 0x04,
                 raw_world_flags: None,
                 map_marks: marks,

@@ -196,6 +196,8 @@ pub struct PushTouch {
     pub movement_ok: bool,
     /// Rule 3: his state takes Push.
     pub accepts: bool,
+    /// Surface contact normal from collider (`pushing.md` 13b, `KQPushTile`).
+    pub normal: [f32; 3],
     /// What came of it.
     pub result: PushResult,
     /// A physical push: the step asked for, how far the object moved,
@@ -1433,6 +1435,7 @@ impl Mover {
             cos,
             movement_ok: p.movement_ok,
             accepts: p.accepts,
+            normal: h.normal,
             result: PushResult::Wall,
             moved: None,
         };

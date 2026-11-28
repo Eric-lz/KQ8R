@@ -1154,7 +1154,20 @@ pub fn trap_step(
     lookup: Option<Res<crate::terrain_view::GroundLookup>>,
     buildings: Option<Res<Buildings>>,
     order: Option<Res<crate::terrain_view::ColliderOrder>>,
-    (buttons, right_at, mut set_haze, mut ground_asks, mut emitter_asks, mut shadow_world, mut wall_lights, mut images): (
+    (
+        buttons,
+        right_at,
+        mut set_haze,
+        mut ground_asks,
+        mut emitter_asks,
+        mut shadow_world,
+        mut wall_lights,
+        mut images,
+        mut menu,
+        mut sound,
+        mut footsounds,
+        movie,
+    ): (
         Res<ButtonInput<MouseButton>>,
         Res<RightAt>,
         ResMut<crate::object_light::SetHaze>,
@@ -1163,6 +1176,10 @@ pub fn trap_step(
         Option<ResMut<crate::shadow_view::ShadowWorld>>,
         Query<&mut crate::wall_lights::WallLights>,
         ResMut<Assets<Image>>,
+        Option<ResMut<crate::menu_view::MenuView>>,
+        Option<ResMut<crate::sound_view::SoundSim>>,
+        Option<ResMut<crate::connor_view::FootSounds>>,
+        Option<Res<crate::movie_view::MoviePlayer>>,
     ),
     shared: Res<Shared>,
 ) {
@@ -1251,8 +1268,8 @@ pub fn trap_step(
     // What those calls ask counts as asked inside his update (3l-1): a
     // `move Connor` among it is followed by the rest of his update.
     let pushed = std::mem::take(&mut connor.push_calls);
-    for name in &pushed {
-        if !sim.active.push_call(name) && !connor.not_pushable.contains(name) {
+    for (name, normal) in &pushed {
+        if !sim.active.push_call_with_normal(name, *normal) && !connor.not_pushable.contains(name) {
             connor.not_pushable.push(name.clone());
         }
     }
@@ -1472,8 +1489,19 @@ pub fn trap_step(
                 sim.active.world.fight_note("Connor", format!("{at}: {line}"));
                 format!("{at}: applied: Connor {line}")
             }
-            Request::ConnorDies { kind, at } => {
-                let line = connor.die_from_hit(kind);
+            Request::ConnorDies { kind, now, at } => {
+                let line = if now {
+                    let l = connor.die_now();
+                    if let Some(m) = menu.as_deref_mut() {
+                        if !m.state.open {
+                            m.death_handled = true;
+                            m.open_on_death(&sim.active.world.world_name, sound.as_deref_mut(), &shared);
+                        }
+                    }
+                    l
+                } else {
+                    connor.die_from_hit(kind)
+                };
                 sim.active.world.fight_note("Connor", format!("{at}: {line}"));
                 format!("{at}: applied: Connor {line}")
             }
@@ -1663,7 +1691,7 @@ pub fn trap_step(
                     Some(lookup) => {
                         let mut scene = kq8_core::connor_mover::Scene::new(&lookup.0, buildings.as_ref().map_or(&[][..], |b| &b.0[..]), objects);
                         scene.order = order.as_ref().map(|o| &o.0[..]);
-                        scene.passed.borrow_mut().extend(pushed.iter().cloned());
+                        scene.passed.borrow_mut().extend(pushed.iter().map(|(n, _)| n.clone()));
                         connor.move_to(flags, position, turn, &at, &scene, inside.contains(&i))
                     }
                     None => connor.move_to(flags, position, turn, &at, &NoGround, inside.contains(&i)),
@@ -1923,6 +1951,53 @@ pub fn trap_step(
             Request::SpawnEmitter { file, follow, at } => {
                 emitter_asks.0.push((file.clone(), follow.clone(), at.clone()));
                 format!("{at}: applied: runtime emitter [{file}] following [{follow}] queued")
+            }
+            Request::CollisionType { name, collision_type, at } => {
+                let mut count = 0usize;
+                for list in [colliders.as_mut().map(|c| &mut c.0), view.as_mut().map(|v| &mut v.boxes)].into_iter().flatten() {
+                    for b in list.iter_mut().filter(|b| b.name.eq_ignore_ascii_case(&name)) {
+                        b.kind.collision_type = collision_type;
+                        count += 1;
+                    }
+                }
+                format!("{at}: applied: colliderType [{name}] -> {collision_type:#x} on {count} box(es)")
+            }
+            Request::SetFootStepSound { name, sound, at } => {
+                if let Some(fs) = footsounds.as_mut() {
+                    fs.0.insert(name.to_ascii_lowercase(), Some(sound));
+                    format!("{at}: applied: footStepSound [{name}] -> {sound}")
+                } else {
+                    format!("{at}: setFootStepSound [{name}] -> {sound}: no FootSounds resource")
+                }
+            }
+            Request::SetCameraHeight2 { height, at } => match camera.as_mut() {
+                Some(c) => format!("{at}: applied: {}", c.set_height2(height)),
+                None => format!("{at}: KQCamera::setHeight2 {height}: no game camera"),
+            },
+            Request::SetCameraHeight { use_alt, at } => match camera.as_mut() {
+                Some(c) => format!("{at}: applied: {}", c.set_height(use_alt, lookup.as_deref())),
+                None => format!("{at}: KQCamera::setHeight {}: no game camera", u8::from(use_alt)),
+            },
+            Request::KillGame { at } => {
+                if let Some(m) = menu.as_deref_mut() {
+                    m.kill_game(&shared);
+                }
+                format!("{at}: applied: killGame")
+            }
+            Request::DoCredits { at } => {
+                let stats = sim.active.world.connor_stats;
+                let waiting_for_movie = movie.as_ref().is_some_and(|mp| mp.is_playing()) || !sim.active.world.movie_requests.is_empty();
+                if let Some(m) = menu.as_deref_mut() {
+                    if waiting_for_movie {
+                        m.pending_credits = true;
+                        format!("{at}: queued doCredits until active playAvi ends")
+                    } else {
+                        m.open_credits(stats, sound.as_deref_mut(), &shared);
+                        format!("{at}: applied: doCredits")
+                    }
+                } else {
+                    format!("{at}: doCredits: no MenuView resource")
+                }
             }
         };
         let line = format!("update {}: {line}", sim.active.world.updates);

@@ -116,11 +116,13 @@ impl HeightStep {
 ///    height at the start of the update + `share` × (wanted − the height
 ///    after 1–2); if not, kept (snapped only if `mouse_swing` and
 ///    `lifted_before`).
+/// - `use_alt` switches [`Camera::follow_height`] via `KQCamera::setHeight` (`script-commands.md` 12j).
 #[allow(clippy::too_many_arguments)]
-pub fn height_rule(
+pub fn height_rule_with_height(
     start: [f32; 3],
     now: [f32; 3],
     base_z: f32,
+    follow_height: f32,
     max: f32,
     sum: f32,
     share: f32,
@@ -132,9 +134,9 @@ pub fn height_rule(
     let mut p = now;
     let mut lift = Lift::No;
     if let Some(g) = floor(p[0], p[1]) {
-        let gap = g + MIN_HEIGHT - p[2];
+        let gap = g + follow_height - p[2];
         if gap > 0.0 && gap <= max {
-            p[2] = g + MIN_HEIGHT;
+            p[2] = g + follow_height;
             lift = Lift::ToGround;
         } else if gap > max {
             match surface_line(start, now) {
@@ -146,7 +148,7 @@ pub fn height_rule(
             }
         }
     }
-    let wanted = floor(p[0], p[1]).map_or(base_z, |g| g.max(base_z)) + MIN_HEIGHT;
+    let wanted = floor(p[0], p[1]).map_or(base_z, |g| g.max(base_z)) + follow_height;
     let before = now[2];
     let then = if (wanted - p[2]).abs() <= HEIGHT_SNAP {
         p[2] = wanted;
@@ -161,6 +163,22 @@ pub fn height_rule(
         HeightThen::Kept
     };
     (p, HeightStep { lift, then, sum, wanted, start: start[2], before })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn height_rule(
+    start: [f32; 3],
+    now: [f32; 3],
+    base_z: f32,
+    max: f32,
+    sum: f32,
+    share: f32,
+    mouse_swing: bool,
+    lifted_before: bool,
+    floor: &dyn Fn(f32, f32) -> Option<f32>,
+    surface_line: &dyn Fn([f32; 3], [f32; 3]) -> Option<[f32; 3]>,
+) -> ([f32; 3], HeightStep) {
+    height_rule_with_height(start, now, base_z, MIN_HEIGHT, max, sum, share, mouse_swing, lifted_before, floor, surface_line)
 }
 /// Swing per mouse unit (radians).
 pub const SWING_PER_UNIT: f32 = 3.0 * std::f32::consts::FRAC_PI_4;
@@ -464,6 +482,11 @@ pub struct Camera {
     pub mode: Mode,
     /// (min, max) distance, set by `KQCamera::setRange`.
     pub range: (f32, f32),
+    /// Active, default (`camHeight`), and alternate (`camHeight2`) follow-camera
+    /// heights (`script-commands.md` rule 12j, Batch 7).
+    pub follow_height: f32,
+    pub default_height: f32,
+    pub alt_height: f32,
     /// Connor's base at the previous camera update (the tilt reset).
     last_base: Option<[f32; 3]>,
     mouse_was_held: bool,
@@ -635,6 +658,9 @@ impl Camera {
             tilt: DEFAULT_TILT,
             mode: Mode::Normal,
             range: DEFAULT_RANGE,
+            follow_height: MIN_HEIGHT,
+            default_height: MIN_HEIGHT,
+            alt_height: MIN_HEIGHT,
             last_base: None,
             mouse_was_held: false,
             avoid: true,
@@ -677,6 +703,20 @@ impl Camera {
         } else {
             false
         }
+    }
+
+    /// `KQCamera::setHeight2 <height>` (`script-commands.md` rule 12j, Batch 7).
+    pub fn set_height2(&mut self, height: f32) {
+        self.alt_height = height;
+    }
+
+    /// `KQCamera::setHeight <0|1>` (`script-commands.md` rule 12j, Batch 7):
+    /// switches active follow height between `default_height` and `alt_height`
+    /// and returns `(old_height, new_height)`.
+    pub fn set_height(&mut self, use_alt: bool) -> (f32, f32) {
+        let old = self.follow_height;
+        self.follow_height = if use_alt { self.alt_height } else { self.default_height };
+        (old, self.follow_height)
     }
 
     /// One game update (tick) and one camera update following an object
@@ -833,7 +873,7 @@ impl Camera {
             self.position[2] = start[2];
             report.events.push("hold: height kept (tile-puzzle.md rule 7a)".into());
         } else {
-            let (p, h) = height_rule(start, self.position, base[2], max, sum, height_share(UPDATE_SECONDS), mx != 0.0, self.lifted, &floor, &surface);
+            let (p, h) = height_rule_with_height(start, self.position, base[2], self.follow_height, max, sum, height_share(UPDATE_SECONDS), mx != 0.0, self.lifted, &floor, &surface);
             self.position = p;
             if h.lift != Lift::No {
                 self.lifted = true;

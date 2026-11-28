@@ -4343,3 +4343,21 @@ Implemented Session A's Batch 6 notes for IceWorld & Snowexit (`docs/behaviour/f
 3. **Viewer (`kq8-viewer`) — Done:**
    - `draw_distance.rs`, `ground_anim_view.rs`, `effects_view.rs`, `anim_view.rs`, `door_view.rs`, `terrain_view.rs`, `main.rs`, `load.rs`: wired `ActiveRules::{groups_near, groups_far}`, `GroundAsks::puzzles`, `EmitterAsks` runtime `draglfir.kq`/`dragrfir.kq` `KQEmitter` spawning & `dying` cleanup, `Class::{DragonHead, DragonBody}` (`chains.bmp` `0x1000` cutout transparency), preloaded `dragdbox.kq` and `dl_cut.kqs`/`dr_cut.kqs`, and `playAvi` playback.
    - Verified: `cargo test --workspace` (`865` passed), `cargo build --release -p kq8-viewer -p kq8-cli`, `script-coverage --out docs/SCRIPT-COVERAGE.md` (`125/136` distinct commands; `IceWorld` `75/75` = `100.0%`, `Snowexit` `31/31` = `100.0%`, `Event kinds` `7/7` = `100.0%`), and `300`-frame headless IceWorld (`[pond]` animator + `dragbody`/`draglhed`/`dragrhed` loaded) & Snowexit (`RESULT: PASS`) runs. Live visual check in `cargo play` pending.
+
+---
+
+### Batch 7 — Temples & remaining stragglers (Done 2026-11-28)
+
+Implemented Session A's final Batch 7 notes across `temple1`, `temple3`, `temple4`, and stragglers (`docs/behaviour/script-commands.md` rules 12i–12n, `pushing.md` rules 13a–13e, `fighting.md` section 7d):
+
+1. **Data (`kq8-data/src/characters.rs`) — Done:**
+   - Added `Class::Lucreto` (`"KQLucreto"`), plus `changeDist` (`f32`, default `2000.0`) and `moveTime` (`f64`, default `0.0`) on `CharacterKeys` (`lucreto_keys` unit test against `[LucEnd]`).
+2. **Core (`kq8-core`) — Done:**
+   - `camera.rs`: added `follow_height`, `default_height`, `alt_height` (initialized to `MIN_HEIGHT` = `1400.0`), `height_rule_with_height`, and `set_height2` / `set_height` (`KQCamera::setHeight2` & `setHeight 0|1`).
+   - `journey.rs`, `active.rs`, `main_menu.rs`, `save_{export,game,import}.rs`: added `saved_this_session` (`checkSave` returns `1` once saved in session, carried across `Journey`), plus `KQObject::setFootStepSound`, `KQCamera::setHeight2`, `KQCamera::setHeight`, `KQConner::reduceHealth`, `killGame` (`MainMenuState::kill_game`), `doCredits`, `KQMonster::setState Connor Die [Now]`, and lowercase-`s` alias `KQMonster::clearstateChangeNotify` (`beep` left intentionally unregistered per rule 12n).
+   - `connor_mover.rs` & `push_tile.rs` (new): exposed `PushTouch::normal` and implemented `KQPushTile` (`order01`–`order09`, `tilepos`, `initiator`, 5 × 5 grid chain check, Connor `860` / `+25` z snap + `tempush.anm`, `+780` slide step, solved check `11..33` -> `Cue 1` to `door03a` + `colliderType = 1` lock).
+   - `lucreto.rs` (new, wired into `character.rs`, `fight.rs`, `character_ai.rs`): implemented `KQLucreto` (`7000 0 0 51 1` 0-damage taunt, `now < moveTime` idle wait, and `LucEnd` <-> `LucEndFar` swap across `changeDist` `2000.0`).
+3. **Viewer (`kq8-viewer`) — Done:**
+   - `load.rs` & `anim_view.rs`: routed `KQPushTile` (`order01`–`order09`, preloaded `tempush.anm`) and `Class::Lucreto` (`initially_hidden`), and kept `KQPushTile` colliders synced (`sync_base_collider`).
+   - `connor_view.rs`, `game_camera.rs`, `menu_view.rs`, `movie_view.rs`, `door_view.rs`: wired `(name, normal)` `push_calls`, `die_now()`, `GameCam::set_height[2]`, `saved_this_session` on save, `killGame`, `doCredits` (`pending_credits` after `playAvi` or immediate Credits screen), `CollisionType` collider sync, and `SetFootStepSound`.
+   - Verified: `cargo test --workspace` (`869` passed), `cargo build --release -p kq8-viewer -p kq8-cli`, `script-coverage --out docs/SCRIPT-COVERAGE.md` (`133/136` distinct commands, only unregistered `beep` missing; `100.0%` uses; `10/10` Connor states; `7/7` event kinds; `KQPushTile` & `KQLucreto` named), and `300`-frame headless `Daventry`, `temple1`, `temple3`, and `temple4` runs (`RESULT: PASS`). Live visual check in `cargo play` pending.

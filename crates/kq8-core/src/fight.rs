@@ -740,7 +740,7 @@ impl crate::active::WorldState {
         if after < 0 {
             self.connor_dying = true;
             self.fight_note("Connor", format!("health {after} is below 0: his dying state, kind {} (rules 18, 29); game over is another study", kind.name()));
-            self.requests.push(crate::active::Request::ConnorDies { kind, at });
+            self.requests.push(crate::active::Request::ConnorDies { kind, now: false, at });
         } else {
             // Rules 23, 29 (batch 2 D-7): his own percent, and a special
             // react a script set (Dead City's tower) tried first.
@@ -919,6 +919,13 @@ impl crate::active::WorldState {
         }
         if self.anims[j].character.as_deref().is_some_and(|c| c.dragon_head.is_some() && c.fight.as_ref().is_some_and(|f| f.dying.is_some())) {
             self.fight_note(&name, format!("hit from {from} ({}) ignored: dragon head is severed/cauterized (fighting.md 7c)", kind.name()));
+            return;
+        }
+        let is_zero_lucreto = self.anims[j]
+            .character
+            .as_deref()
+            .is_some_and(|c| c.lucreto.is_some() && (d <= 0 || c.fight.as_ref().is_some_and(|f| f.stats.0[3] >= 100)));
+        if is_zero_lucreto && self.lucreto_zero_hit_taunt(j, from, kind) {
             return;
         }
         if d <= 0 && self.mandragore_zero_hit_laugh(j, from, kind, now) {
@@ -2181,7 +2188,7 @@ impl crate::active::WorldState {
                             if after < 0 {
                                 died_now = true;
                                 self.connor_dying = true;
-                                self.requests.push(crate::active::Request::ConnorDies { kind: HitKind::Normal, at: format!("weep drain ({})", d.shooter) });
+                                self.requests.push(crate::active::Request::ConnorDies { kind: HitKind::Normal, now: false, at: format!("weep drain ({})", d.shooter) });
                             }
                         }
                     }

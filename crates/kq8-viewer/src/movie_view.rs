@@ -598,6 +598,7 @@ pub fn movie_step(
     }
 
     // 1. Drain queued `playMovie <filename>` script requests (`allowSkip = false`).
+    let connor_stats = sim.as_ref().and_then(|s| s.active.world.connor_stats);
     if let Some(s) = sim.as_deref_mut() {
         let requests = std::mem::take(&mut s.active.world.movie_requests);
         if !requests.is_empty() && !movie.is_playing() {
@@ -619,12 +620,22 @@ pub fn movie_step(
                             if let Some(snd) = sound.as_deref_mut() {
                                 snd.set_game_paused(false);
                             }
+                            if let Some(m) = menu.as_deref_mut() {
+                                if std::mem::take(&mut m.pending_credits) {
+                                    m.open_credits(connor_stats, sound.as_deref_mut(), &shared);
+                                }
+                            }
                         }
                     }
                 } else {
                     shared.log.lock().unwrap().summary(format!(
                         "movie: playMovie {name}: not found in game folder; continuing without error (submenus.md rule 28)"
                     ));
+                    if let Some(m) = menu.as_deref_mut() {
+                        if std::mem::take(&mut m.pending_credits) {
+                            m.open_credits(connor_stats, sound.as_deref_mut(), &shared);
+                        }
+                    }
                 }
             }
         }
@@ -715,6 +726,12 @@ pub fn movie_step(
                 );
             }
         } else {
+            if let Some(m) = menu.as_deref_mut() {
+                if std::mem::take(&mut m.pending_credits) {
+                    m.open_credits(connor_stats, sound.as_deref_mut(), &shared);
+                    return;
+                }
+            }
             if let Some(snd) = sound.as_deref_mut() {
                 snd.set_game_paused(false);
             }

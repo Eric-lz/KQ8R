@@ -92,6 +92,8 @@ pub enum Class {
     DragonHead,
     /// `KQDragonBody` (`fighting.md` section 7c): IceWorld's Ice Dragon body.
     DragonBody,
+    /// `KQLucreto` (`fighting.md` 7d): Temple 4 final boss (`LucEnd`, `LucEndFar`).
+    Lucreto,
 }
 
 impl Class {
@@ -115,6 +117,8 @@ impl Class {
             Some(Class::DragonHead)
         } else if c.eq_ignore_ascii_case("KQDragonBody") {
             Some(Class::DragonBody)
+        } else if c.eq_ignore_ascii_case("KQLucreto") {
+            Some(Class::Lucreto)
         } else {
             None
         }
@@ -130,6 +134,7 @@ impl Class {
             Class::MandragorRoot => "KQMandragorRoot",
             Class::DragonHead => "KQDragonHead",
             Class::DragonBody => "KQDragonBody",
+            Class::Lucreto => "KQLucreto",
         }
     }
 }
@@ -662,6 +667,9 @@ pub struct CharacterKeys {
     pub dead_pause: f32,
     pub bite_rad: f32,
     pub fire_file: Option<String>,
+    /// `KQLucreto` (`fighting.md` 7d): melee <-> ranged swap distance (`2000.0`), initial idle deadline (`0.0`).
+    pub change_dist: f32,
+    pub move_time: f64,
 }
 
 /// A character's own collision type and mask when its file sets none
@@ -749,6 +757,8 @@ impl CharacterKeys {
             dead_pause: if class == Class::DragonHead { number("deadPause").map_or(3.0, |v| v as f32) } else { 3.0 },
             bite_rad: if class == Class::DragonHead { number("biteRad").map_or(3000.0, |v| v as f32) } else { 3000.0 },
             fire_file: if class == Class::DragonHead { text("fireFile") } else { None },
+            change_dist: if class == Class::Lucreto { number("changeDist").map_or(2000.0, |v| v as f32) } else { 2000.0 },
+            move_time: if class == Class::Lucreto { number("moveTime").unwrap_or(0.0) } else { 0.0 },
         })
     }
 
@@ -1651,5 +1661,21 @@ useDynamicLighting 1
         assert!(!bk.gravity);
         assert_eq!((bk.collider_type, bk.collider_mask), (1, 0));
         assert_eq!(bk.dead_dts.as_deref(), Some("db_dead.KQS"));
+    }
+
+    #[test]
+    fn lucreto_keys() {
+        let sec = kq_text::parse(
+            b"[LucEnd]\nclassType=KQLucreto\nreactPause=2\nchangeDist=2000\ncanAlwaysSeeConner=1\nhidden=1\n",
+        );
+        let k = CharacterKeys::from_section(&sec[0]).unwrap();
+        assert_eq!(k.class, Class::Lucreto);
+        assert_eq!(k.react_pause, Some(2.0));
+        assert_eq!((k.change_dist, k.move_time), (2000.0, 0.0));
+        assert!(k.can_always_see);
+
+        let sec2 = kq_text::parse(b"[LucTest]\nclassType=KQLucreto\nmoveTime=12.5\nchangeDist=1800\n");
+        let k2 = CharacterKeys::from_section(&sec2[0]).unwrap();
+        assert_eq!((k2.change_dist, k2.move_time), (1800.0, 12.5));
     }
 }
