@@ -23,6 +23,7 @@ pub mod connor_start;
 pub mod connor_update;
 pub mod conversation;
 pub mod door;
+pub mod dragon;
 pub mod emitter;
 pub mod events;
 pub mod fight;

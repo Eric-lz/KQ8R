@@ -500,6 +500,13 @@ pub fn spawn_animated(
                 ch.gravity = false;
                 ch.mandragore_root = Some(kq8_core::mandragore::MandragorRoot::new(k.root_offset, k.rebirth_delay, k.too_close, k.repel_dist));
             }
+            if k.class == kq8_data::characters::Class::DragonHead {
+                let orig_hp = c.fight.as_ref().map_or(600, |f| f.stats[0]);
+                ch.dragon_head = Some(kq8_core::dragon::DragonHead::new(k.dead_pause, k.bite_rad, k.fire_file.clone(), orig_hp));
+            }
+            if k.class == kq8_data::characters::Class::DragonBody {
+                ch.dragon_body = true;
+            }
             ch.hits_buildings = k.collider_mask & 0x8 != 0;
             // M4 4d-12-3: what Connor's scene needs to make it solid.
             (ch.collision_type, ch.collision_mask) = (k.collider_type, k.collider_mask);
@@ -616,12 +623,25 @@ pub fn spawn_animated(
         // Steps 4b, 4d, 4e: every animated object is drawn the new way
         // too (the unused ones, copy templates, only with H; their copies
         // from the recipe).
-        let own: SlotMaterials = a
-            .movements
-            .iter()
-            .flat_map(|(_, _, i)| built[*i].materials.iter().map(move |(m, h)| ((*i, *m), h.clone())))
-            .map(|(k, h)| (k, crate::object_light::for_object(materials, &h, opacity, p.haze_solid, p.haze_multiplier)))
-            .collect();
+        let is_dragon_body = a.character.as_ref().is_some_and(|c| c.keys.class == kq8_data::characters::Class::DragonBody);
+        let mut own = SlotMaterials::new();
+        for (_, _, i) in &a.movements {
+            for (m, h) in &built[*i].materials {
+                let is_chains = is_dragon_body
+                    && built[*i]
+                        .textures
+                        .iter()
+                        .any(|(tm, name)| *tm == *m && name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("chains.bmp")));
+                let mut handle = crate::object_light::for_object(materials, h, opacity, p.haze_solid, p.haze_multiplier);
+                if is_chains {
+                    if let Some(mut mat) = materials.get(&handle).cloned() {
+                        mat.settings.cutout = 1;
+                        handle = materials.add(mat);
+                    }
+                }
+                own.push(((*i, *m), handle));
+            }
+        }
         let slot_movements: Vec<SlotMovement> = a.movements.iter().map(|(_, _, i)| (*i, built[*i].source.clone(), built[*i].ball)).collect();
         let new_draw = crate::anim_gpu::Slots::spawn(commands, body, gpu, crate::anim_gpu::List::Objects, slot_movements.clone(), own.clone(), materials, &mut Default::default());
         characters_new += usize::from(a.character.is_some() && new_draw.is_some());

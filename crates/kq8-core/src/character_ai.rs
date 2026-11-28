@@ -179,6 +179,8 @@ impl WorldState {
         let now = self.now();
         // fighting.md 7b (B3-4): Mandragore roots wake after `rebirthDelay`.
         self.mandragore_underground_step(now);
+        // fighting.md 7c (Batch 6): severed non-cauterized dragon heads regrow after `deadPause`.
+        self.dragon_regrow_step(now);
         // Rule 21: off (not updated now) → off the list.
         for i in 0..self.anims.len() {
             let a = &self.anims[i];
@@ -709,7 +711,11 @@ impl WorldState {
                 // fighting.md rule 7 (M5 5c-3): standing, it attacks when it
                 // can see him, he is closer than its reach (ranged 1.25 ×),
                 // the attack is due and its movement can be cut short.
-                fight_lines.extend(attack_now(&mut a.player, c, sees, d, connor, back_key, now, false));
+                if c.dragon_head.is_some() {
+                    fight_lines.extend(dragon_head_attack_now(&mut a.player, c, sees, d, now, &mut self.requests));
+                } else {
+                    fight_lines.extend(attack_now(&mut a.player, c, sees, d, connor, back_key, now, false));
+                }
                 // Rule 25: ranged (doMode 1) start beyond 1.25 ×. During a
                 // zombie's `birth` its walk waits for `birth` to end (rule
                 // 30), and its stuck check for the walk (rule 7).
@@ -1139,6 +1145,57 @@ fn attack_now(player: &mut crate::named_anim::NamedAnimPlayer, c: &mut crate::ch
         if moving { "moving" } else { "standing" },
         off.to_degrees(),
         if back_key { "held" } else { "not held" }
+    ))
+}
+
+/// `fighting.md` 7c (Batch 6): `KQDragonHead` attacks in state 2 (`Wait`) when Connor
+/// is in sight within `attackDist` (`6,000`), choosing 50/50 between `Attack` (bite)
+/// and `Attack2` (fire breath + spawning `fireFile`), then setting next attack to `now + 5.0 s`.
+fn dragon_head_attack_now(
+    player: &mut crate::named_anim::NamedAnimPlayer,
+    c: &mut crate::character::Character,
+    sees: bool,
+    d: f32,
+    now: f64,
+    requests: &mut Vec<crate::active::Request>,
+) -> Option<String> {
+    let reach = c.ai.as_ref()?.settings.attack_dist;
+    let f = c.fight.as_ref()?;
+    if !sees || d > reach || !f.due(now) || !(player.cut_short || player.has_ended()) {
+        return None;
+    }
+    let bite = c.random() < 0.5;
+    let anim = if bite { crate::fight::ATTACK } else { "Attack2" };
+    let was = player.movement_name().to_string();
+    let how = match player.request(anim) {
+        crate::named_anim::Request::AtOnce(st) => {
+            format!("'{anim}' starts at once{}", if st.unknown { " (not in its list: movement 0)" } else { "" })
+        }
+        _ => format!("'{anim}' waits for '{was}'"),
+    };
+    let name = player.name.clone();
+    let fire_file = {
+        let dh = c.dragon_head.as_mut()?;
+        dh.last_attack_fire = !bite;
+        if !bite { dh.fire_file.clone() } else { None }
+    };
+    if let Some(file) = fire_file {
+        requests.push(crate::active::Request::SpawnEmitter {
+            file: file.clone(),
+            follow: name.clone(),
+            at: format!("KQDragonHead {name} Attack2"),
+        });
+    }
+    if let Some(f) = c.fight.as_mut() {
+        f.attack_time = now + crate::dragon::DRAGON_ATTACK_COOLDOWN;
+    }
+    if let Some(ai) = c.ai.as_mut() {
+        ai.chase_until = now;
+    }
+    Some(format!(
+        "dragon head {} (fighting.md 7c): Connor {d:.0} away (<= {reach:.0}); '{was}' replaced: {how}; next attack at {:.2} (now + 5 s)",
+        if bite { "bite" } else { "fire breath" },
+        now + crate::dragon::DRAGON_ATTACK_COOLDOWN
     ))
 }
 

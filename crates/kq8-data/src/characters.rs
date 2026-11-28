@@ -88,6 +88,10 @@ pub enum Class {
     MandragorTree,
     /// `KQMandragorRoot` (`fighting.md` section 7b): Swamp's Mandragore root.
     MandragorRoot,
+    /// `KQDragonHead` (`fighting.md` section 7c): IceWorld's two-headed Ice Dragon heads.
+    DragonHead,
+    /// `KQDragonBody` (`fighting.md` section 7c): IceWorld's Ice Dragon body.
+    DragonBody,
 }
 
 impl Class {
@@ -107,6 +111,10 @@ impl Class {
             Some(Class::MandragorTree)
         } else if c.eq_ignore_ascii_case("KQMandragorRoot") {
             Some(Class::MandragorRoot)
+        } else if c.eq_ignore_ascii_case("KQDragonHead") {
+            Some(Class::DragonHead)
+        } else if c.eq_ignore_ascii_case("KQDragonBody") {
+            Some(Class::DragonBody)
         } else {
             None
         }
@@ -120,6 +128,8 @@ impl Class {
             Class::TowerSkeleton => "KQTowerSkeleton",
             Class::MandragorTree => "KQMandragorTree",
             Class::MandragorRoot => "KQMandragorRoot",
+            Class::DragonHead => "KQDragonHead",
+            Class::DragonBody => "KQDragonBody",
         }
     }
 }
@@ -648,6 +658,10 @@ pub struct CharacterKeys {
     pub rebirth_delay: f32,
     pub too_close: f32,
     pub repel_dist: f32,
+    /// `KQDragonHead` (`fighting.md` 7c): regrowth pause, bite reach, fire emitter `.kq`.
+    pub dead_pause: f32,
+    pub bite_rad: f32,
+    pub fire_file: Option<String>,
 }
 
 /// A character's own collision type and mask when its file sets none
@@ -732,6 +746,9 @@ impl CharacterKeys {
             rebirth_delay: if is_root { number("rebirthDelay").map_or(10.0, |v| v as f32) } else { 10.0 },
             too_close: if is_root { number("tooClose").map_or(1000.0, |v| v as f32) } else { 1000.0 },
             repel_dist: if is_root { number("repelDist").map_or(1500.0, |v| v as f32) } else { 1500.0 },
+            dead_pause: if class == Class::DragonHead { number("deadPause").map_or(3.0, |v| v as f32) } else { 3.0 },
+            bite_rad: if class == Class::DragonHead { number("biteRad").map_or(3000.0, |v| v as f32) } else { 3000.0 },
+            fire_file: if class == Class::DragonHead { text("fireFile") } else { None },
         })
     }
 
@@ -1612,5 +1629,27 @@ useDynamicLighting 1
         assert!(problems.is_empty(), "{problems:?}");
         let (ml, _) = MonsterList::from_section(&kq_text::parse(LIST.as_bytes())[0]);
         assert_eq!(AiSettings::from_line(&rk, &ml.lines[3], &mt.types[0]).alarm_radius, 15_000.0);
+    }
+
+    #[test]
+    fn dragon_head_and_body_keys() {
+        let head = kq_text::parse(
+            b"[draglhed]\nclassType=KQDragonHead\nnoTurn=1\ndeadPause=3\nbiteRad=3000\nfireFile=draglfir.kq\ncolliderMask=0\nanimFile=draglhed.anm\n",
+        );
+        let hk = CharacterKeys::from_section(&head[0]).unwrap();
+        assert_eq!(hk.class, Class::DragonHead);
+        assert!(hk.no_turn);
+        assert_eq!((hk.dead_pause, hk.bite_rad), (3.0, 3000.0));
+        assert_eq!(hk.fire_file.as_deref(), Some("draglfir.kq"));
+        assert_eq!((hk.collider_type, hk.collider_mask), (CHARACTER_TYPE, 0));
+
+        let body = kq_text::parse(
+            b"[dragbody]\nclassType=KQDragonBody\ndeadDts=db_dead.KQS\nnoTurn=1\ncolliderType=1\ncolliderMask=0\nmonUseGravity=0\n",
+        );
+        let bk = CharacterKeys::from_section(&body[0]).unwrap();
+        assert_eq!(bk.class, Class::DragonBody);
+        assert!(!bk.gravity);
+        assert_eq!((bk.collider_type, bk.collider_mask), (1, 0));
+        assert_eq!(bk.dead_dts.as_deref(), Some("db_dead.KQS"));
     }
 }

@@ -1689,6 +1689,8 @@ pub struct Objects {
     pub restored_kept_names: Vec<String>,
     /// `(file, object_name)` pairs re-loaded from `arrival.came_in`.
     pub restored_came_in: Vec<(String, String)>,
+    /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6).
+    pub runtime_emitters: Vec<(String, EmitterAssets)>,
     /// World stem (`Daventry`, `DeadCity`, ...).
     pub world_name: String,
 }
@@ -1746,6 +1748,7 @@ pub struct TemplateAssets {
 }
 
 /// An emitter (`classType=KQEmitter`) as loaded (docs/behaviour/emitters.md).
+#[derive(Clone)]
 pub struct EmitterAssets {
     pub name: String,
     /// The position as the file or the `loadKQ` line gives it, and after
@@ -2066,7 +2069,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         .filter_map(|(n, _, b)| b.ok().map(|b| (n, b.iter().map(|&c| (c as char).to_ascii_lowercase()).collect())))
         .collect();
     // Files a script loads while playing with `loadKQ <file>` (M3 3k-4).
-    let load_targets: std::collections::BTreeSet<String> = all_scripts
+    let mut load_targets: std::collections::BTreeSet<String> = all_scripts
         .iter()
         .flat_map(|(_, t)| t.lines())
         .filter_map(|l| {
@@ -2074,6 +2077,8 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
             (w.next() == Some("loadkq")).then(|| w.next()).flatten().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string())
         })
         .collect();
+    // Engine-loaded KQDragonHead corpse box (fighting.md 7c, Batch 6).
+    load_targets.insert(kq8_core::dragon::DRAGON_CORPSE_BOX.to_string());
     let mut items = item_types(game, log);
     // M6 6e-7: the movements of portals' own lists: this world's portals'
     // enterAnmFile / enterAnim (leaving), the arriving portal's exitAnmFile
@@ -2150,6 +2155,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         door_animations: Vec::new(),
         door_animation_index: BTreeMap::new(),
         emitters: Vec::new(),
+        runtime_emitters: Vec::new(),
         catchers: Vec::new(),
         traps: Vec::new(),
         river_controls: Vec::new(),
@@ -2523,6 +2529,7 @@ struct Placer<'a> {
     door_animations: Vec<Animation>,
     door_animation_index: BTreeMap<String, usize>,
     emitters: Vec<EmitterAssets>,
+    runtime_emitters: Vec<(String, EmitterAssets)>,
     catchers: Vec<(String, kq8_data::effects::CatcherSettings)>,
     traps: Vec<kq8_core::trap::TrapSettings>,
     river_controls: Vec<kq8_core::active::RiverControl>,
@@ -2966,6 +2973,10 @@ impl Placer<'_> {
         }
         if !self.swamp_tiles.is_empty() {
             targets.insert(kq8_core::swamp_tile::GAS_FILE.into());
+        }
+        if self.animated.iter().any(|a| a.character.as_ref().is_some_and(|c| c.keys.class == kq8_data::characters::Class::DragonHead)) {
+            targets.insert(kq8_core::dragon::DRAGON_CUT_LEFT.into());
+            targets.insert(kq8_core::dragon::DRAGON_CUT_RIGHT.into());
         }
         let mut loaded = Vec::new();
         for key in targets {
@@ -3964,6 +3975,9 @@ impl Placer<'_> {
             // world's mask from Options.cs (else the built-in 1);
             // `allowShadows` taken as on (its default; Daventry's world.cs
             // says 1).
+            if let Some(ff) = character.as_ref().and_then(|c| c.keys.fire_file.clone()) {
+                self.load_runtime_emitter(&ff);
+            }
             if let Some(c) = character.as_mut() {
                 let world_mask = *self.shadow_world_mask.get_or_insert_with(|| {
                     crate::menu_view::read_user_or_game(&self.game, "Options.cs")
@@ -4890,6 +4904,53 @@ impl Placer<'_> {
         });
     }
 
+    /// Preloads a `KQEmitter` `.kq` file referenced by a character (`KQDragonHead::fireFile`)
+    /// so runtime attacks can spawn particles dynamically (`fighting.md` 7c, Batch 6).
+    fn load_runtime_emitter(&mut self, file: &str) {
+        let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+        if self.runtime_emitters.iter().any(|(k, _)| *k == key) {
+            return;
+        }
+        let Some(Ok((_, bytes))) = self.world.load(&key) else {
+            self.log.summary(format!("emitter template {file}: not found in world archives"));
+            return;
+        };
+        let sections = kq8_data::kq_text::parse(&bytes);
+        let Some(s) = sections.iter().find(|sec| sec.get("classType").is_some_and(|c| c.eq_ignore_ascii_case("KQEmitter"))) else {
+            return;
+        };
+        let settings = kq8_data::effects::EmitterSettings::from_section(s);
+        let p = kq8_data::objects::Placement::from_section(s);
+        let shape = settings.shape.clone().and_then(|shape| {
+            let skey = shape.to_ascii_lowercase();
+            match self.index_of.get(&skey) {
+                Some(slot) => *slot,
+                None => {
+                    let slot = self.load_shape(&shape, None, None, None, false);
+                    self.index_of.insert(skey, slot);
+                    slot
+                }
+            }
+        });
+        let name = s.name.clone();
+        self.log.summary(format!("emitter template {key}: preloaded [{name}] shape {:?} follow {:?}", settings.shape, settings.follow));
+        self.runtime_emitters.push((
+            key,
+            EmitterAssets {
+                name,
+                written: p.position,
+                position: p.position,
+                settings,
+                translucency: p.translucency,
+                haze: (p.haze_solid, p.haze_multiplier),
+                too_far: p.too_far,
+                groups: [p.groups_always, p.groups_near, p.groups_far],
+                shape,
+                ground: [None, None],
+            },
+        ));
+    }
+
     /// A movement's frames, loaded once per (model, loop, skin): its index
     /// in `object_animations`, `None` if it can't be loaded.
     fn movement_animation(&mut self, label: &str, name: &str, l: &kq8_data::objects::CurrentLoop, skin: Option<&(String, String)>) -> Option<usize> {
@@ -5649,6 +5710,7 @@ impl Placer<'_> {
         }
         let mut known: Vec<String> = self.located.keys().cloned().collect();
         known.extend(self.markers.iter().map(|m| m.name.to_ascii_lowercase()));
+        known.extend(self.animators.iter().map(|(n, _)| n.to_ascii_lowercase()));
         let shadow_world_mask = self.shadow_world_mask.unwrap_or_else(|| {
             crate::menu_view::read_user_or_game(&self.game, "Options.cs")
                 .and_then(|b| kq8_data::characters::shadow_mask_setting(&b))
@@ -5690,6 +5752,7 @@ impl Placer<'_> {
                 _ => None,
             },
             emitters,
+            runtime_emitters: self.runtime_emitters,
             catchers: self.catchers,
             traps,
             conv_infos: self.conv_infos,

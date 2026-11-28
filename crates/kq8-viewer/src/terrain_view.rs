@@ -522,8 +522,9 @@ pub fn setup_objects(
     // Emitters (M3 step 3b-1): their particles use the object models.
     // Particle catchers (3b-2) look up their emitter and building.
     let emitters = std::mem::take(&mut objects.emitters);
+    let runtime_emitters = std::mem::take(&mut objects.runtime_emitters);
     let catchers = std::mem::take(&mut objects.catchers);
-    crate::effects_view::spawn_emitters(&mut commands, emitters, catchers, &buildings, &targets, &built, &mut object_materials, &mut log);
+    crate::effects_view::spawn_emitters(&mut commands, emitters, runtime_emitters, catchers, &buildings, &targets, &built, &mut object_materials, &mut log);
     // Which collider is which building copy (M1 7d: the line test uses its
     // own BSP).
     let collider_keys: Vec<(String, [f32; 3])> = buildings.iter().map(|b| (b.name.clone(), b.placement.position)).collect();

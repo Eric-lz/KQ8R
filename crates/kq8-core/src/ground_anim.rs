@@ -73,6 +73,8 @@ pub struct GroundAnimator {
     pub due: f64,
     /// The cycle entry the next change shows.
     pub next_entry: usize,
+    /// Step counter for `KQPuzzleCommand` (`emitters.md` `"KQPuzzleCommand"`).
+    pub frame_count: usize,
 }
 
 /// One change: an animator set all its squares to `material` (cycle entry
@@ -129,6 +131,7 @@ impl GroundAnimator {
             running: why_not.is_none(),
             due: now + settings.delay,
             next_entry: 0,
+            frame_count: settings.frame_count.max(0) as usize,
         };
         (a, notes)
     }
@@ -139,6 +142,14 @@ impl GroundAnimator {
     pub fn update(&mut self, now: f64, materials: &mut Grid) -> Option<Change> {
         if !(self.running && now + TIME_EPSILON >= self.due) {
             return None;
+        }
+        if self.next_entry >= self.cycle.len() {
+            if self.repeat && !self.cycle.is_empty() {
+                self.next_entry = 0;
+            } else {
+                self.running = false;
+                return None;
+            }
         }
         let material = self.cycle[self.next_entry];
         for &(i, j) in &self.squares {
@@ -156,6 +167,54 @@ impl GroundAnimator {
             }
         }
         Some(change)
+    }
+
+    /// `KQPuzzleCommand <cmd>` (`emitters.md` `"KQPuzzleCommand"`, Batch 6):
+    /// `0` starts the timer, `1` stops it, `2` advances `frame_count += 1`
+    /// and applies `cycle[frame_count]` immediately without waiting for `delay`.
+    pub fn puzzle_command(&mut self, cmd: i32, now: f64, materials: &mut Grid) -> (Option<Change>, String) {
+        match cmd {
+            0 => {
+                if self.cycle.is_empty() || self.next_entry >= self.cycle.len() {
+                    if self.repeat && !self.cycle.is_empty() {
+                        self.next_entry = 0;
+                    } else {
+                        self.running = false;
+                        return (None, format!("{}: KQPuzzleCommand 0: cycle already at end; stays stopped", self.name));
+                    }
+                }
+                self.running = true;
+                self.due = now + self.delay;
+                (None, format!("{}: KQPuzzleCommand 0: timer started (next entry {}, due at {:.3} s)", self.name, self.next_entry, self.due))
+            }
+            1 => {
+                self.running = false;
+                (None, format!("{}: KQPuzzleCommand 1: timer stopped", self.name))
+            }
+            2 => {
+                self.frame_count += 1;
+                if let Some(&material) = self.cycle.get(self.frame_count) {
+                    for &(i, j) in &self.squares {
+                        materials.set(i, j, material);
+                    }
+                    self.next_entry = self.frame_count + 1;
+                    if self.next_entry >= self.cycle.len() && self.repeat && !self.cycle.is_empty() {
+                        self.next_entry = 0;
+                    }
+                    let change = Change { entry: self.frame_count, material, time: now };
+                    (
+                        Some(change),
+                        format!("{}: KQPuzzleCommand 2: frameCount -> {}, applied material {material} (next entry {})", self.name, self.frame_count, self.next_entry),
+                    )
+                } else {
+                    (
+                        None,
+                        format!("{}: KQPuzzleCommand 2: frameCount -> {} past cycle len {}; nothing applied", self.name, self.frame_count, self.cycle.len()),
+                    )
+                }
+            }
+            other => (None, format!("{}: KQPuzzleCommand {other}: unknown command; ignored", self.name)),
+        }
     }
 
     /// `terAnimSwitch <name> [flag]` (`emitters.md` "`terAnimSwitch`"):
@@ -315,5 +374,44 @@ mod tests {
         b.cycle2.clear();
         assert!(b.switch(Some(false)).starts_with("not switched"));
         assert_eq!((b.cycle.len(), b.repeat), (4, true));
+    }
+
+    #[test]
+    fn pond_puzzle_command_steps_then_runs_remainder_and_stops() {
+        let s = AnimatorSettings {
+            orig_textures: vec![194],
+            exclude: vec![],
+            grid_blocks: None,
+            cycle: vec![194, 198, 199, 200, 201, 202, 203, 204, 205, 206],
+            cycle2: vec![],
+            delay: 0.25,
+            repeat: false,
+            start_now: false,
+            frame_count: 0,
+            problems: Vec::new(),
+        };
+        let mut g = Grid::from_rows(2, 1, vec![194, 10]).unwrap();
+        let (sq, _) = choose_squares(&s, &g);
+        let (mut pond, _) = GroundAnimator::new("Pond", &s, sq, 0.0);
+        assert!(!pond.running);
+        // Three KQPuzzleCommand 2 calls step immediately: 1 -> 198, 2 -> 199, 3 -> 200.
+        assert_eq!(pond.puzzle_command(2, 1.0, &mut g).0.map(|c| (c.entry, c.material)), Some((1, 198)));
+        assert_eq!(pond.puzzle_command(2, 2.0, &mut g).0.map(|c| (c.entry, c.material)), Some((2, 199)));
+        assert_eq!(pond.puzzle_command(2, 3.0, &mut g).0.map(|c| (c.entry, c.material)), Some((3, 200)));
+        assert_eq!(g.get(0, 0), Some(200));
+        // KQPuzzleCommand 0 starts timer advancing 201..=206 then stops cleanly.
+        assert!(pond.puzzle_command(0, 4.0, &mut g).0.is_none());
+        assert!(pond.running);
+        let mut mats = Vec::new();
+        for step in 1..=30 {
+            let t = 4.0 + step as f64 * 0.25;
+            if let Some(c) = pond.update(t, &mut g) {
+                mats.push(c.material);
+            }
+        }
+        assert_eq!(mats, vec![201, 202, 203, 204, 205, 206]);
+        assert!(!pond.running);
+        assert_eq!(g.get(0, 0), Some(206));
+        assert_eq!(g.get(1, 0), Some(10));
     }
 }

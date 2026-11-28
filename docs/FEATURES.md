@@ -1020,6 +1020,22 @@ viewer logs (**not yet checked live by eye in Barren**):
   `Barren::Tile::Complete` + `ba_Order.bmp`, `Die` exit while locked, and
   `solved_tile3` save persistence.
 
+## Script coverage batch 6 — IceWorld & Snowexit (2026-11-28)
+
+Verified across `865` workspace unit tests and headless `IceWorld` / `Snowexit`
+`--sound off` runs (**not yet checked live by eye in IceWorld or Snowexit**):
+
+- **Ice Dragon (`KQDragonHead`, `KQDragonBody`):** home snapping on `Wait`/loop
+  end, 50/50 bite (`3000` Normal) vs fire breath (`6000` Fire + `draglfir.kq`/
+  `dragrfir.kq` particle emitters + `5.0 s` cooldown), Flame Sword (`ID 1110`)
+  melee cauterizing (`synge` + `6000/35/14/106/1`) vs regrowing (`lopt`,
+  `dl_cut.kqs`/`dr_cut.kqs` `KQAnimOnce` `Cue 300`, `3.0 s` `deadPause` ->
+  `rebirth`), and full dragon defeat (`ic_cave.bmp` map icon, `dragbody` Die
+  `+50,000` XP, `dragdbox.kq` crystal box, and cleanup of heads/`dragwall`).
+- **Ice pond & scripts:** `KQPuzzleCommand` (`pond.kq` 4-square step/remainder
+  surface sequence), `KQObject::setGroupsActive3D[Far]` (live active-group masks),
+  and `playAvi` full-screen non-skippable movies.
+
 ## The main menu (milestone M4, step 4f, 2026-11-23; done)
 
 From `docs/behaviour/main-menu.md` (A, 2026-10-21). **Checked live by eye and

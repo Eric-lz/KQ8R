@@ -102,7 +102,15 @@ pub const MUSIC_DELAY: f64 = 0.2;
 /// The event queue's target for them (our name; no object is called this).
 const MUSIC_TARGET: &str = "<KQMusic>";
 
-pub const EVENT_TYPES: [&str; 6] = ["KQDoorEvent", "KQAnimPlayEvent", "KQCueEvent", "KQStatsChangeRequestEvent", "KQMoveEvent", "KQAttackEvent"];
+pub const EVENT_TYPES: [&str; 7] = [
+    "KQDoorEvent",
+    "KQAnimPlayEvent",
+    "KQCueEvent",
+    "KQStatsChangeRequestEvent",
+    "KQMoveEvent",
+    "KQAttackEvent",
+    "KQPuzzleCommand",
+];
 
 /// `Die`'s `$3` (`anim-scripts.md` rule 20, Q86 e): the kind of the last
 /// weapon hit the object took, `Normal` if it was never hit. Nothing is
@@ -258,6 +266,12 @@ pub enum Request {
     CamShake { seconds: f32, x_max: f32, x_period: f32, z_max: f32, z_period: f32, at: String },
     /// `useAlternateLightmap <interiorName> <0|1>` (`object-lighting.md` rule 12).
     UseAlternateLightmap { name: String, alt: bool, at: String },
+    /// `KQObject::setGroupsActive3D[Far] <object> <flags>` (`script-commands.md` rule 12f).
+    SetGroupsActive3D { name: String, far: bool, flags: u32, at: String },
+    /// `KQPuzzleCommand <cmd>` to a `KQTerrainAnimator` (`emitters.md` `"KQPuzzleCommand"`).
+    GroundAnimPuzzle { name: String, cmd: i32, at: String },
+    /// `KQDragonHead` fire breath (`fighting.md` 7c): spawn a following `fireFile` emitter.
+    SpawnEmitter { file: String, follow: String, at: String },
 }
 
 /// A panel command of a script (`interface.md` rule 15, M4 4c-2).
@@ -809,10 +823,10 @@ pub struct WorldState {
     accepts: BTreeMap<String, Accepts>,
     /// `getEndLoop <from> <to> 1`: lower-case `<from>` → `<to>` (one
     /// listener per object, `clicking.md` rule 21).
-    end_loop_listeners: BTreeMap<String, String>,
+    pub(crate) end_loop_listeners: BTreeMap<String, String>,
     /// Every deleted object, lower case (`deleteObject`, 3g-5): events to
     /// it are dropped.
-    deleted: BTreeSet<String>,
+    pub(crate) deleted: BTreeSet<String>,
     /// Lower-case names already gone when this world loaded from a kept world
     /// or saved game, so re-saving continues skipping them (`world-change.md` rule 12).
     pub prior_gone: BTreeSet<String>,
@@ -847,7 +861,7 @@ pub struct WorldState {
     held_for_load: Vec<Pending>,
     /// The files scripts may load while playing, by lower-case base name
     /// (M5 5d-2).
-    templates: BTreeMap<String, Template>,
+    pub(crate) templates: BTreeMap<String, Template>,
     /// Scripts a world command asked to run at once (`ScriptHost::take_calls`).
     calls_out: Vec<(String, Vec<String>)>,
     /// `setThirdPerson` (`camera.md` "First person" rule 7): the
@@ -1178,6 +1192,11 @@ pub struct WorldState {
     loop_sound_id: u64,
     pub weep_drains: Vec<crate::fight::WeeperDrain>,
     weep_piece_seq: u64,
+    /// IceWorld Ice Dragon encounter (`fighting.md` 7c, Batch 6): how many
+    /// heads have been cauterized with Flame Sword and one-time speech flags.
+    pub dragon_cauterized_count: u32,
+    pub dragon_cauterize_spoken: bool,
+    pub dragon_regrow_spoken: bool,
 }
 
 /// A placed `KQMonster` (M4 4a-2): monsters don't move or fight yet (M5);
@@ -2786,7 +2805,7 @@ impl WorldState {
     /// the original stops with a fatal error; we log an error and refuse
     /// the load. With a name or a position on the line, or a file not
     /// prepared: not done (logged).
-    fn load_kq(&mut self, words: &[String], at: &str) -> String {
+    pub(crate) fn load_kq(&mut self, words: &[String], at: &str) -> String {
         let Some(file) = words.get(1) else {
             self.note(format!("{at}: usage: loadKQ <file> [name [x y z [rx ry rz]]]"));
             return "1".into();
@@ -3431,6 +3450,40 @@ impl WorldState {
         self.movie_requests.push((file.to_string(), false));
         self.note(format!("{at}: playMovie {file} (allowSkip=false; submenus.md rule 27)"));
         "1".into()
+    }
+
+    /// `playAvi <filename>` (`script-commands.md` rule 12g, Batch 6): plays
+    /// `<game>/<filename>` through the same movie player with `allowSkip = false`.
+    fn play_avi_cmd(&mut self, words: &[String], at: &str) -> String {
+        if words.len() != 2 || words[1].trim().is_empty() {
+            self.note(format!("{at}: usage:  playAvi filename"));
+            return "0".into();
+        }
+        let file = words[1].trim();
+        self.movie_requests.push((file.to_string(), false));
+        self.note(format!("{at}: playAvi {file} (allowSkip=false; script-commands.md rule 12g)"));
+        "1".into()
+    }
+
+    /// `KQObject::setGroupsActive3D <object> <flags>` / `setGroupsActive3DFar`
+    /// (`script-commands.md` rule 12f, Batch 6).
+    fn set_groups_active_cmd(&mut self, words: &[String], far: bool, at: &str) -> String {
+        let [_, name, raw_flags] = words else {
+            self.note(format!("{at}: usage: {} <object> <flags>; nothing", words[0]));
+            return "0".into();
+        };
+        let flags = number_value(raw_flags) as i64 as u32;
+        self.note(format!(
+            "{at}: {} {name} {flags} (0x{flags:x}): live active groups updated (script-commands.md rule 12f)",
+            words[0]
+        ));
+        self.requests.push(Request::SetGroupsActive3D {
+            name: name.clone(),
+            far,
+            flags,
+            at: at.to_string(),
+        });
+        "0".into()
     }
 
     /// `allowShadows <0|1>` (`characters.md` rule 36): world-wide shadow toggle.
@@ -4598,7 +4651,7 @@ impl WorldState {
 
     /// `KQMonster::speak <issuer> <to> <file> <noun> <verb> <case> <first>
     /// <last> [nofade]` (`talking.md` rules 6-9).
-    fn speak(&mut self, words: &[String], at: &str) -> String {
+    pub(crate) fn speak(&mut self, words: &[String], at: &str) -> String {
         let usage = "usage: KQMonster::speak <issuer> <to> <file> <noun> <verb> <case> <first> <last> [nofade]";
         if !(9..=10).contains(&words.len()) {
             self.note(format!("{at}: {usage} (got {} words); nothing", words.len()));
@@ -5063,6 +5116,9 @@ impl ScriptHost for WorldState {
             "KQGame::selectScreen" => Some(self.select_screen(words, at)),
             "allowShadows" => Some(self.allow_shadows_cmd(words, at)),
             "playMovie" | "playmovie" => Some(self.play_movie_cmd(words, at)),
+            "playAvi" | "playavi" => Some(self.play_avi_cmd(words, at)),
+            "KQObject::setGroupsActive3D" => Some(self.set_groups_active_cmd(words, false, at)),
+            "KQObject::setGroupsActive3DFar" => Some(self.set_groups_active_cmd(words, true, at)),
             "useAlternateLightmap" => Some(self.use_alternate_lightmap(words, at)),
             "doPopup" => Some(self.do_popup(words, at)),
             "notStartingHelp" => Some(self.not_starting_help_cmd(words, at)),
@@ -5351,6 +5407,9 @@ impl Active {
                 loop_sound_id: 0,
                 weep_drains: Vec::new(),
                 weep_piece_seq: 0,
+                dragon_cauterized_count: 0,
+                dragon_cauterize_spoken: false,
+                dragon_regrow_spoken: false,
             },
         }
     }
@@ -7649,6 +7708,9 @@ impl Active {
                 if m.eq_ignore_ascii_case("Birth") && self.world.mandragore_root_resurfaced(i, now) {
                     continue;
                 }
+                if m.eq_ignore_ascii_case("rebirth") && self.world.dragon_head_rebirth_ended(i, now) {
+                    continue;
+                }
                 // fighting.md rule 32 (M5 5c-7): its die movement ended.
                 let dying = self.world.anims[i].character.as_deref().and_then(|c| c.fight.as_ref()).and_then(|f| f.dying.clone());
                 if dying.flatten().is_some_and(|d| d.eq_ignore_ascii_case(&m)) {
@@ -7972,6 +8034,29 @@ impl Active {
         if e.kind == "KQAttackEvent" {
             self.attack_event(&e, &from);
             return;
+        }
+        // emitters.md "KQPuzzleCommand" (Batch 6): controls a KQTerrainAnimator step-by-step.
+        if e.kind == "KQPuzzleCommand" {
+            let cmd = e.data.first().map(|s| number_value(s) as i32).unwrap_or(0);
+            let at = format!("KQPuzzleCommand {cmd} to {}{from}", e.target);
+            self.world.note(format!("{at}: handed to ground animators (emitters.md \"KQPuzzleCommand\")"));
+            self.world.requests.push(Request::GroundAnimPuzzle {
+                name: e.target,
+                cmd,
+                at,
+            });
+            return;
+        }
+        // fighting.md 7c (Batch 6): Cue 300 from dl_cut/dr_cut.kqs on KQDragonHead.
+        if e.kind == "KQCueEvent" && e.data.first().map(String::as_str) == Some(CUE_HEARD_END) {
+            if let Some(j) = self.world.character_index(&e.target).filter(|&j| {
+                self.world.anims[j].character.as_deref().is_some_and(|c| c.dragon_head.is_some())
+            }) {
+                let now = self.world.now();
+                self.world.dragon_head_cut_ended(j, now);
+                self.flush_calls();
+                return;
+            }
         }
         // fighting.md 7a (Q195, U-2): the end of a camera flight sends
         // Cue 201 to Connor; unless he is in a Tile state he passes it on
@@ -13338,5 +13423,245 @@ mod talk_tests {
             a.world.bmp_swaps.get("tile00"),
             Some(&vec![("lvtile01.bmp".into(), "lvtile03.bmp".into())])
         );
+    }
+
+    #[test]
+    fn batch6_play_avi_set_groups_and_puzzle_command() {
+        let mut doors = active("", &[]);
+        doors.world.known.insert("snowmane".into());
+        doors.world.known.insert("pond".into());
+
+        // script-commands.md 12g: playAvi pushes (filename, allow_skip=false) or logs usage.
+        assert_eq!(doors.test_command("playAvi", "t").as_deref(), Some("0"));
+        assert!(doors.world.log.iter().any(|l| l.contains("usage:  playAvi filename")));
+        assert_eq!(doors.test_command("playAvi w32mdl_1.dll", "t").as_deref(), Some("1"));
+        assert_eq!(doors.world.movie_requests, vec![("w32mdl_1.dll".to_string(), false)]);
+
+        // script-commands.md 12f: setGroupsActive3D / setGroupsActive3DFar.
+        assert_eq!(doors.test_command("KQObject::setGroupsActive3D snowmane 1097", "t").as_deref(), Some("0"));
+        assert_eq!(doors.test_command("KQObject::setGroupsActive3DFar snowmane 1088", "t").as_deref(), Some("0"));
+        assert!(doors.world.requests.iter().any(|r| matches!(r, Request::SetGroupsActive3D { name, far: false, flags: 1097, .. } if name == "snowmane")));
+        assert!(doors.world.requests.iter().any(|r| matches!(r, Request::SetGroupsActive3D { name, far: true, flags: 1088, .. } if name == "snowmane")));
+
+        // emitters.md KQPuzzleCommand: 7th known event type -> GroundAnimPuzzle request.
+        assert_eq!(doors.test_command("sendEvent 0 pond KQPuzzleCommand 2", "t").as_deref(), Some("0"));
+        doors.update();
+        assert!(doors.world.requests.iter().any(|r| matches!(r, Request::GroundAnimPuzzle { name, cmd: 2, .. } if name == "pond")));
+    }
+
+    #[test]
+    fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
+        use crate::character::Character;
+        use crate::dragon::{DragonHead, DRAGON_RESURFACE_MASK, DRAGON_RESURFACE_TYPE};
+        use crate::magic_map::MapState;
+        use kq8_data::characters::{AiSettings, CharacterKeys, FightSettings};
+
+        let mv = |n: &str, rep: bool, cut: bool, cues: Vec<crate::door::Cue>| crate::named_anim::tests::movement(n, 0.0, 1.0, rep, cut, cues);
+        let head_player = |name: &str, pos: [f32; 3]| {
+            NamedAnimPlayer::new(
+                name,
+                vec![
+                    mv("stop", true, true, vec![]),
+                    mv("attack", false, false, vec![crate::door::Cue { phase: 0.5, action: "Do".into() }]),
+                    mv("attack2", false, false, vec![crate::door::Cue { phase: 0.5, action: "Do".into() }]),
+                    mv("lopt", true, false, vec![]),
+                    mv("synge", true, false, vec![]),
+                    mv("rebirth", false, false, vec![]),
+                ],
+                0,
+                Placement::at(pos),
+            )
+            .with_stop_names(Some("stop"), None)
+        };
+        let make_head = |name: &str, pos: [f32; 3], fire: &str| {
+            let k = CharacterKeys::from_section(&kq8_data::kq_text::parse(
+                format!("[{name}]\nclassType=KQDragonHead\nnoTurn=1\ndeadPause=3\nbiteRad=3000\nfireFile={fire}\ncolliderMask=0\n").as_bytes(),
+            )[0]).unwrap();
+            let mut ai = AiSettings::from_keys(&k);
+            ai.alarm_radius = 6000.0;
+            ai.attack_dist = 6000.0;
+            ai.team = Some("dragteam".into());
+            let fs = FightSettings {
+                type_name: name.into(),
+                stats: [600, 200, 0, 25, 0],
+                attack_delay: 1.0,
+                ranged_weapon: None,
+                projectile: None,
+                fire: false,
+                drops: vec![],
+                attack_more: None,
+                dead_dts: None,
+                ided_kqs: None,
+                projd_kqs: None,
+                ouch_sound: Some("dr_ouch.aud".into()),
+                normal_react_percent: None,
+                special_react_anim: None,
+                special_react_percent: None,
+                likely_to_flee: None,
+                must_flee: false,
+                shoot_offsets: vec![],
+                from: "test".into(),
+            };
+            let mut c = Character::new(false, k.flags, 0.0, false, true, false, 11);
+            c.ai = Some(crate::character_ai::Ai::new(ai, pos, 1000.0, false));
+            c.fight = Some(crate::fight::Fight::new(fs));
+            c.dragon_head = Some(DragonHead::new(3.0, 3000.0, Some(fire.into()), 600));
+            let mut p = head_player(name, pos);
+            p.base.position = [pos[0] + 100.0, pos[1], pos[2]];
+            AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }
+        };
+        let body_player = NamedAnimPlayer::new(
+            "dragbody",
+            vec![mv("stop", true, true, vec![]), mv("die", false, false, vec![])],
+            0,
+            Placement::at([182_334.0, 490_176.0, 30_902.0]),
+        );
+        let mut body_c = Character::new(false, 0x20, 0.0, false, true, false, 1);
+        let body_fs = FightSettings {
+            type_name: "dragonbody".into(),
+            stats: [300, 25, 0, 100, 50_000],
+            attack_delay: 1.0,
+            ranged_weapon: None,
+            projectile: None,
+            fire: false,
+            drops: vec![],
+            attack_more: None,
+            dead_dts: Some("db_dead.KQS".into()),
+            ided_kqs: None,
+            projd_kqs: None,
+            ouch_sound: Some("sword.aud".into()),
+            normal_react_percent: None,
+            special_react_anim: None,
+            special_react_percent: None,
+            likely_to_flee: None,
+            must_flee: false,
+            shoot_offsets: vec![],
+            from: "test".into(),
+        };
+        body_c.fight = Some(crate::fight::Fight::new(body_fs));
+        body_c.dragon_body = true;
+
+        let mut a = Active::new(
+            Default::default(),
+            vec![],
+            vec![Clickable::plain("dragwall", "KQObject", [-10.0; 3], [10.0; 3], Placement::at([0.0; 3]), 1)],
+            ["Connor".into(), "draglhed".into(), "dragrhed".into(), "dragbody".into(), "dragwall".into()],
+            vec![],
+        );
+        let mut items = Items::default();
+        items.types.types.push(kq8_data::items::ItemType {
+            key: "item0".into(),
+            class: "KQInventoryItemType".into(),
+            name: "INVITEM_FlameSword".into(),
+            id: Some(1110),
+            category: "ShortWeapon".into(),
+            land_sound: None,
+            pickup_sound: None,
+            shape: "fswd.kqs".into(),
+            radius: None,
+            translucency: None,
+            stats: [0, 10, 0, 0, 0],
+            combine: false,
+            picture: String::new(),
+            message: "0 0 0 0".into(),
+            mode: "SwordMode".into(),
+            duration: 0.0,
+            use_sound: None,
+            cursor: None,
+            extra: None,
+        });
+        let _ = items.make("INVITEM_FlameSword", 1, crate::item::Place::Carried(CONNOR.into()));
+        a.world.items = items;
+        a.world.templates.insert("dragdbox.kq".into(), Template {
+            name: "dragdbox".into(),
+            class: "KQObject".into(),
+            placement: Placement::at([182_974.0, 490_884.0, 30_902.0]),
+            script: Some("dragwall.cs".into()),
+            dithered: 0,
+            kind: TemplateKind::Still { bounds: Some(([-100.0; 3], [100.0; 3])), collision_type: 33 },
+        });
+        a.world.connor_stats = Some(crate::stats::ConnorStats { stats: crate::stats::Stats([10, 10, 0, 0, 100]), level: 1 });
+        let map_keys = kq8_data::magic_map::MapKeys {
+            name: "iceMap".into(),
+            north: 100.0,
+            south: 0.0,
+            east: 100.0,
+            west: 0.0,
+            use_fog: true,
+            fog_radius: None,
+            hold_map_loc: false,
+            is_active: false,
+            blank_map: "ic_blnk.bmp".into(),
+            full_map: "ic_map.bmp".into(),
+            arrow_pba: String::new(),
+            map_name: None,
+            earned_teleport: false,
+            teleport_script: None,
+            teleport_portal: None,
+            icons: vec![],
+            runs: vec![],
+        };
+        a.world.map = Some(MapState::new("iceMap.kq", map_keys, None, None, None, None));
+        a.world.connor_at = Some([182_500.0, 488_000.0, 32_000.0]);
+        a.world.weapon_mode = crate::weapons::WeaponMode::None;
+        a.add_anims([
+            AnimObject { player: body_player, script: None, gone: false, character: Some(Box::new(body_c)), translucency: None, boulder: None, lava_tile: None },
+            make_head("draglhed", [182_734.0, 488_910.0, 32_300.0], "draglfir.kq"),
+            make_head("dragrhed", [182_000.0, 488_910.0, 32_200.0], "dragrfir.kq"),
+        ]);
+        a.world.characters_in_range.extend(["dragbody".into(), "draglhed".into(), "dragrhed".into()]);
+        struct Flat;
+        impl crate::connor_mover::GroundLookup for Flat {
+            fn ground(&self, _x: f32, _y: f32) -> Option<(f32, [f32; 3])> {
+                Some((100.0, [0.0, 0.0, 1.0]))
+            }
+        }
+
+        // Wait -> snaps head back to home.
+        let _ = a.test_command("KQMonster::setState draglhed Wait", "t");
+        assert_eq!(a.world.anims[1].player.base.position, [182_734.0, 488_910.0, 32_300.0]);
+
+        // Kill draglhed WITHOUT Flame Sword melee -> plays lopt, spawns dl_cut.kqs KQAnimOnce, waits 3.0 s on Cue 300, then rebirths.
+        a.world.character_dies(1, crate::fight::HitKind::Normal, false);
+        assert_eq!(a.world.anims[1].player.movement_name(), "lopt");
+        assert!(!a.world.anims[1].character.as_ref().unwrap().dragon_head.as_ref().unwrap().cauterized);
+        // Step through dl_cut.kqs (~1 s = 15 frames) + Cue 300 + 3.0 s deadPause + 1 s rebirth.
+        for _ in 0..95 {
+            a.update();
+            a.world.characters_ai(&Flat, &[], &[]);
+        }
+        let dh = a.world.anims[1].character.as_ref().unwrap().dragon_head.as_ref().unwrap();
+        assert!(!dh.cut_pending && !dh.rebirthing && dh.regrow_at.is_none());
+        let c = a.world.anims[1].character.as_ref().unwrap();
+        assert_eq!(c.state, crate::character::State::Wait);
+        assert_eq!((c.collision_type, c.collision_mask), (DRAGON_RESURFACE_TYPE, DRAGON_RESURFACE_MASK));
+        assert_eq!(c.fight.as_ref().unwrap().stats.0[0], 600);
+        assert!(matches!(a.world.anims[1].player.movement_name(), "stop" | "attack" | "Attack2"));
+        assert!(a.world.requests.iter().any(|r| matches!(r, Request::SpawnEmitter { file, follow, .. } if file == "draglfir.kq" && follow == "draglhed")));
+
+        // Now draw Flame Sword in melee mode (WeaponMode::Hand) and kill both heads!
+        a.world.weapon_mode = crate::weapons::WeaponMode::Hand;
+        a.world.character_dies(1, crate::fight::HitKind::Fire, false);
+        assert_eq!(a.world.anims[1].player.movement_name(), "synge");
+        assert!(a.world.anims[1].character.as_ref().unwrap().dragon_head.as_ref().unwrap().cauterized);
+        for _ in 0..25 {
+            a.update();
+            a.world.characters_ai(&Flat, &[], &[]);
+        }
+        assert_eq!(a.world.dragon_cauterized_count, 1);
+
+        a.world.character_dies(2, crate::fight::HitKind::Fire, false);
+        for _ in 0..45 {
+            a.update();
+            a.world.characters_ai(&Flat, &[], &[]);
+        }
+        assert_eq!(a.world.dragon_cauterized_count, 2);
+        // Added ic_cave.bmp (48, 42), killed dragbody (+50,000 XP, db_dead.KQS corpse), loaded dragdbox, deleted heads + dragwall.
+        assert!(a.world.map.as_ref().unwrap().icons.iter().any(|i| i.file == "ic_cave.bmp" && (i.x, i.y) == (48, 42)));
+        assert_eq!(a.world.connor_stats.unwrap().level, 2);
+        assert_eq!(a.world.connor_stats.unwrap().stats.0[4], 50_090);
+        assert!(a.world.corpses.iter().any(|c| c.shape == "db_dead.KQS"));
+        assert!(a.world.is_gone("draglhed") && a.world.is_gone("dragrhed") && a.world.is_gone("dragwall"));
+        assert!(a.world.known.contains("dragdbox") && !a.world.is_gone("dragdbox"));
     }
 }

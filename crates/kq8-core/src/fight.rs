@@ -604,6 +604,24 @@ impl crate::active::WorldState {
             self.fight_note(&name, format!("Do ({movement}): no target (not alarmed): nothing (rule 13)"));
             return;
         };
+        // fighting.md 7c: KQDragonHead bite uses biteRad (3,000, Normal) and fire breath uses attackDist (6,000, Fire), 3D distance.
+        if let Some(dh) = c.dragon_head.as_ref() {
+            let reach = if dh.last_attack_fire {
+                c.ai.as_ref().map_or(6000.0, |ai| ai.settings.attack_dist)
+            } else {
+                dh.bite_rad
+            };
+            let kind = if dh.last_attack_fire { HitKind::Fire } else { HitKind::Normal };
+            let dist = ((0..3).map(|k| (a.player.base.position[k] - target[k]).powi(2)).sum::<f32>()).sqrt();
+            if dist > reach {
+                self.fight_note(&name, format!("Do ({movement}): {name} {} misses Connor: 3D distance {dist:.0} > reach {reach:.0} (fighting.md 7c)", kind.name()));
+                return;
+            }
+            let d = f.stats.0[1];
+            self.fight_note(&name, format!("Do ({movement}): hits Connor: 3D distance {dist:.0} <= reach {reach:.0}; damage {d}, {} (fighting.md 7c)", kind.name()));
+            self.hit_connor(&name, d, kind);
+            return;
+        }
         let reach = c.ai.as_ref().map_or(0.0, |ai| ai.settings.attack_dist);
         let t = HitTest::new(a.player.base.position, facing(&a.player.base.rotation), target, reach, self.connor_back_key);
         let back = if self.connor_back_key { " (his back key held: 1.25 x)" } else { "" };
@@ -899,6 +917,10 @@ impl crate::active::WorldState {
                 return;
             }
         }
+        if self.anims[j].character.as_deref().is_some_and(|c| c.dragon_head.is_some() && c.fight.as_ref().is_some_and(|f| f.dying.is_some())) {
+            self.fight_note(&name, format!("hit from {from} ({}) ignored: dragon head is severed/cauterized (fighting.md 7c)", kind.name()));
+            return;
+        }
         if d <= 0 && self.mandragore_zero_hit_laugh(j, from, kind, now) {
             return;
         }
@@ -1088,6 +1110,10 @@ impl crate::active::WorldState {
     pub(crate) fn character_dies(&mut self, j: usize, kind: HitKind, now_flag: bool) {
         let now = self.now();
         if !now_flag && self.mandragore_root_sink(j, kind) {
+            return;
+        }
+        if !now_flag && self.anims[j].character.as_deref().is_some_and(|c| c.dragon_head.is_some()) {
+            self.dragon_head_dies(j, kind, now);
             return;
         }
         let is_tree = self.anims[j].character.as_deref().is_some_and(|c| c.mandragore_tree.is_some());

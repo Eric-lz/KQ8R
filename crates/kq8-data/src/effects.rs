@@ -38,6 +38,8 @@ pub struct EmitterSettings {
     pub follow: Option<String>,
     /// `followMesh` set (any value but 0).
     pub follow_mesh: bool,
+    /// Part name in `followMesh=<part>` (`emitters.md` rule 11a, Q52), `None` if omitted or `"0"`.
+    pub follow_mesh_part: Option<String>,
     pub follow_offset: [f32; 3],
     /// Values that could not be read (the default was used instead).
     pub problems: Vec<String>,
@@ -73,7 +75,8 @@ impl EmitterSettings {
         let max_life = count(num("maxLife"), DEFAULT_MAX_LIFE);
         let max_particles = count(num("maxParticles"), DEFAULT_MAX_PARTICLES);
         let delay_start = num("delayStart").is_some_and(|v| v != 0.0);
-        let follow_mesh = s.get("followMesh").is_some_and(|v| v.trim() != "0");
+        let follow_mesh_raw = s.get("followMesh").map(str::trim).filter(|v| !v.is_empty() && *v != "0").map(str::to_string);
+        let follow_mesh = follow_mesh_raw.is_some();
         let text = |k: &str| s.get(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         EmitterSettings {
             shape: text("shape"),
@@ -89,6 +92,7 @@ impl EmitterSettings {
             delay_start,
             follow: text("follow"),
             follow_mesh,
+            follow_mesh_part: follow_mesh_raw,
             follow_offset,
             problems,
         }

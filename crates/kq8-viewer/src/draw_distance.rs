@@ -101,6 +101,10 @@ pub struct ActiveRules {
     pub camera: bool,
     /// `makeActive <name> 1`: always near (lower case).
     pub always_near: HashSet<String>,
+    /// `KQObject::setGroupsActive3D <name> <flags>` overrides (lower case).
+    pub groups_near: HashMap<String, u32>,
+    /// `KQObject::setGroupsActive3DFar <name> <flags>` overrides (lower case).
+    pub groups_far: HashMap<String, u32>,
 }
 
 /// Collider switches seen by the test, for the next game update: name,
@@ -393,7 +397,14 @@ pub fn update_activity(
         let risen = test.born_groups.filter(|_| {
             sim.as_ref().is_some_and(|s| s.active.world.character_index(&test.name).and_then(|i| s.active.world.anims[i].character.as_deref()).is_some_and(|c| !c.unborn))
         });
-        let [always, near, far] = risen.unwrap_or(test.groups);
+        let [always, mut near, mut far] = risen.unwrap_or(test.groups);
+        let lower_name = test.name.to_ascii_lowercase();
+        if let Some(&n) = rules.groups_near.get(&lower_name) {
+            near = n;
+        }
+        if let Some(&f) = rules.groups_far.get(&lower_name) {
+            far = f;
+        }
         let drawn = !light.haze_on || activity.groups(always, near, far) & DRAW_BITS != 0;
         // U-3 (rule 37): animated objects and characters tick only with
         // bit 0x1 (their class adds it to the near set).

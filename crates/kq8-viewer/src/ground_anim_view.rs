@@ -42,6 +42,7 @@ pub struct LoadedGroundAnim(pub Option<GroundAnimAssets>);
 #[derive(Resource, Default)]
 pub struct GroundAsks {
     pub switches: Vec<(String, Option<bool>, String)>,
+    pub puzzles: Vec<(String, i32, String)>,
     pub drains: Vec<([i64; 5], String)>,
 }
 
@@ -202,6 +203,9 @@ pub fn ground_anim_step(sim: Option<ResMut<GroundAnimSim>>, mut asks: ResMut<Gro
         for (name, _, at) in asks.switches.drain(..) {
             shared.log.lock().unwrap().summary(format!("{at}: terAnimSwitch {name}: no ground animators in this world; nothing"));
         }
+        for (name, cmd, at) in asks.puzzles.drain(..) {
+            shared.log.lock().unwrap().summary(format!("{at}: KQPuzzleCommand {cmd} to {name}: no ground animators in this world; nothing"));
+        }
         return;
     };
     let sim = &mut *sim;
@@ -215,6 +219,33 @@ pub fn ground_anim_step(sim: Option<ResMut<GroundAnimSim>>, mut asks: ResMut<Gro
             }
             None => format!("game time {now:.4} s: {at}: terAnimSwitch {name}: no such ground animator; nothing"),
         };
+        shared.log.lock().unwrap().summary(&line);
+        sim.log.detail(line);
+    }
+    // KQPuzzleCommand (emitters.md, Batch 6): step/start/stop named animator.
+    for (name, cmd, at) in asks.puzzles.drain(..) {
+        let mut applied_line = None;
+        if let Some((k, a)) = sim.animators.iter_mut().enumerate().find(|(_, a)| a.name.eq_ignore_ascii_case(&name)) {
+            let (change, msg) = a.puzzle_command(cmd, now, &mut sim.materials);
+            let mut flags_info = String::new();
+            if let Some(c) = change {
+                sim.last_change[k] = Some(c.time);
+                let mut flags_changed: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+                if let Some(t) = lookup.as_mut() {
+                    for &(i, j) in &a.squares {
+                        if let Some((old, new)) = t.0.set_square_material(i, j, c.material).filter(|(o, n)| o != n) {
+                            *flags_changed.entry((old, new)).or_default() += 1;
+                        }
+                    }
+                }
+                flags_info = flags_changed
+                    .iter()
+                    .map(|((o, n), cnt)| format!("; ground flags {o:#x} -> {n:#x} on {cnt} squares"))
+                    .collect();
+            }
+            applied_line = Some(format!("game time {now:.4} s: {at}: {msg}{flags_info}"));
+        }
+        let line = applied_line.unwrap_or_else(|| format!("game time {now:.4} s: {at}: KQPuzzleCommand {cmd} to {name}: no such ground animator; nothing"));
         shared.log.lock().unwrap().summary(&line);
         sim.log.detail(line);
     }

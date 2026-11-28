@@ -719,6 +719,7 @@ fn main() -> ExitCode {
                 .insert_resource(door_view::RightAt(args.right))
                 .init_resource::<object_light::SetHaze>()
                 .init_resource::<ground_anim_view::GroundAsks>()
+                .init_resource::<effects_view::EmitterAsks>()
                 .init_resource::<ground_drain_view::DrainSim>()
                 .insert_resource(door_view::AimAt(args.aim))
                 .insert_resource(door_view::SwingAt(args.swing))

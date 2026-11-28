@@ -59,6 +59,10 @@ struct Tracker {
     hidden_ticks: u32,
 }
 
+/// Runtime emitter spawns requested by `KQDragonHead` fire breath (`fighting.md` 7c, Batch 6).
+#[derive(Resource, Default)]
+pub struct EmitterAsks(pub Vec<(String, String, String)>);
+
 /// What a following emitter follows (emitters.md rule 11).
 #[derive(Debug, Clone)]
 pub enum Target {
@@ -69,6 +73,8 @@ pub enum Target {
     Camera,
     /// A placed object that doesn't move: (position, angles).
     Fixed([f32; 3], [f32; 3]),
+    /// An animated object/character (`KQDragonHead`) and optional `followMesh` part (`emitters.md` rule 11a).
+    AnimMesh { name: String, part: Option<String> },
 }
 
 /// Finds a following emitter's target by name: what it is, its position
@@ -105,6 +111,9 @@ pub struct EffectsSim {
     emitters: Vec<DrawnEmitter>,
     catchers: Vec<ActiveCatcher>,
     trackers: Vec<Tracker>,
+    templates: std::collections::BTreeMap<String, EmitterAssets>,
+    built: Vec<Vec<(Handle<Mesh>, Handle<ObjectMaterial>)>>,
+    rng: Rng,
     updates: u64,
     log: Log,
 }
@@ -115,6 +124,7 @@ pub struct EffectsSim {
 pub fn spawn_emitters(
     commands: &mut Commands,
     emitters: Vec<EmitterAssets>,
+    runtime_emitters: Vec<(String, EmitterAssets)>,
     catchers: Vec<(String, CatcherSettings)>,
     buildings: &[BuildingCollider],
     targets: TargetLookup,
@@ -288,13 +298,108 @@ pub fn spawn_emitters(
         trackers.iter().map(|t| drawn[t.emitter].emitter.name.clone()).collect::<Vec<_>>(),
         log.path().display()
     ));
-    commands.insert_resource(EffectsSim { emitters: drawn, catchers: active_catchers, trackers, updates: 0, log });
+    let templates: std::collections::BTreeMap<String, EmitterAssets> = runtime_emitters.into_iter().collect();
+    commands.insert_resource(EffectsSim {
+        emitters: drawn,
+        catchers: active_catchers,
+        trackers,
+        templates,
+        built: built.to_vec(),
+        rng,
+        updates: 0,
+        log,
+    });
+}
+
+fn anim_target_pose(door_sim: Option<&crate::door_view::DoorSim>, name: &str, part: Option<&str>) -> Option<([f32; 3], [f32; 3])> {
+    let sim = door_sim?;
+    let i = sim.active.world.anim_index(name)?;
+    let a = &sim.active.world.anims[i];
+    if a.gone {
+        return None;
+    }
+    let p = &a.player;
+    let base = kq8_data::shape::Transform { flags: 0, m: p.base.rotation, p: p.base.position };
+    if let Some(part_name) = part {
+        let parts = p.movement().and_then(|m| m.frame_parts.get(p.frame()))?;
+        let (_, pt) = parts.iter().find(|(n, _)| n.eq_ignore_ascii_case(part_name))?;
+        let combined = kq8_core::door::chain(&base, pt);
+        Some((combined.p, kq8_data::objects::angles_of(combined.m)))
+    } else {
+        Some((p.base.position, kq8_data::objects::angles_of(p.base.rotation)))
+    }
 }
 
 /// One update of every emitter (15 per second), particles in list order.
-pub fn effects_step(sim: Option<ResMut<EffectsSim>>, shared: Res<Shared>, connor: Option<Res<ConnorSim>>, camera: Option<Res<GameCam>>) {
-    let Some(mut sim) = sim else { return };
+#[allow(clippy::too_many_arguments)]
+pub fn effects_step(
+    mut commands: Commands,
+    sim: Option<ResMut<EffectsSim>>,
+    mut asks: ResMut<EmitterAsks>,
+    mut materials: ResMut<Assets<ObjectMaterial>>,
+    shared: Res<Shared>,
+    connor: Option<Res<ConnorSim>>,
+    camera: Option<Res<GameCam>>,
+    door_sim: Option<Res<crate::door_view::DoorSim>>,
+) {
+    let Some(mut sim) = sim else {
+        asks.0.clear();
+        return;
+    };
     let sim = &mut *sim;
+    for (file, follow, at) in asks.0.drain(..) {
+        let key = file.rsplit(['/', '\\']).next().unwrap_or(&file).to_ascii_lowercase();
+        let Some(a) = sim.templates.get(&key).cloned() else {
+            let line = format!("{at}: emitter {key}: no preloaded template; skipped");
+            shared.log.lock().unwrap().summary(&line);
+            sim.log.detail(line);
+            continue;
+        };
+        let Some(shape) = a.shape else { continue };
+        let s = &a.settings;
+        let part = s.follow_mesh_part.clone();
+        let follow_name = s.follow.clone().unwrap_or(follow);
+        let (init_pos, init_angles) = anim_target_pose(door_sim.as_deref(), &follow_name, part.as_deref()).unwrap_or((a.position, [0.0; 3]));
+        let emitter = Emitter::new_following(&a.name, init_pos, init_angles, s.clone(), &mut sim.rng);
+        let opacity = if a.translucency >= 256.0 { 1.0 } else { (a.translucency / 255.0).clamp(0.0, 1.0) };
+        let parts: Vec<(Handle<Mesh>, Handle<ObjectMaterial>)> = sim.built[shape]
+            .iter()
+            .map(|(mesh, material)| {
+                let mat = match materials.get(material).cloned() {
+                    Some(m) => materials.add(m),
+                    None => material.clone(),
+                };
+                (mesh.clone(), for_object(&mut materials, &mat, opacity, a.haze.0, a.haze.1))
+            })
+            .collect();
+        let mut entities = Vec::with_capacity(emitter.particles.len());
+        for p in &emitter.particles {
+            let transform = bevy_transform_from(kq8_data::objects::rotation(p.angles), p.position);
+            let visibility = if p.drawn() { Visibility::Inherited } else { Visibility::Hidden };
+            let parent = commands.spawn((transform, visibility)).id();
+            for (mesh, material) in &parts {
+                let child = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()))).id();
+                commands.entity(parent).add_child(child);
+            }
+            entities.push(parent);
+        }
+        let previous = emitter.particles.iter().map(|p| p.position).collect();
+        let mats = parts.iter().map(|(_, m)| m.clone()).collect();
+        let line = format!("{at}: spawned runtime emitter [{file}] following [{follow_name}] part {part:?} ({} particles)", entities.len());
+        shared.log.lock().unwrap().detail(&line);
+        sim.log.detail(line);
+        sim.emitters.push(DrawnEmitter {
+            emitter,
+            target: Some(Target::AnimMesh { name: follow_name, part }),
+            entities,
+            previous,
+            materials: mats,
+            haze_from: None,
+            too_far: a.too_far,
+            groups: a.groups,
+            activity: None,
+        });
+    }
     sim.updates += 1;
     let n = sim.updates;
     for d in &mut sim.emitters {
@@ -304,6 +409,15 @@ pub fn effects_step(sim: Option<ResMut<EffectsSim>>, shared: Res<Shared>, connor
             Some(Target::Connor) => connor.as_ref().map(|c| (c.mover.position, [0.0, 0.0, c.walker.heading])),
             Some(Target::Camera) => camera.as_ref().map(|c| (c.position(), [0.0; 3])),
             Some(Target::Fixed(p, a)) => Some((*p, *a)),
+            Some(Target::AnimMesh { name, part }) => match anim_target_pose(door_sim.as_deref(), name, part.as_deref()) {
+                Some(pose) => Some(pose),
+                None => {
+                    // emitters.md rule 11a / rule 10: part/target gone -> emitter dies and finishes remaining particles.
+                    d.emitter.dying = true;
+                    d.target = None;
+                    None
+                }
+            },
         };
         if let Some((position, angles)) = at {
             d.emitter.follow_to(position, angles);
@@ -386,6 +500,30 @@ pub fn effects_step(sim: Option<ResMut<EffectsSim>>, shared: Res<Shared>, connor
             t.this_life.clear();
         } else if t.lives > 0 {
             t.this_life.push(p.position);
+        }
+    }
+    let mut i = 0;
+    while i < sim.emitters.len() {
+        if sim.emitters[i].emitter.is_finished()
+            && !sim.catchers.iter().any(|c| c.emitter == i)
+            && !sim.trackers.iter().any(|t| t.emitter == i)
+        {
+            let removed = sim.emitters.remove(i);
+            for e in removed.entities {
+                commands.entity(e).despawn();
+            }
+            for c in &mut sim.catchers {
+                if c.emitter > i {
+                    c.emitter -= 1;
+                }
+            }
+            for t in &mut sim.trackers {
+                if t.emitter > i {
+                    t.emitter -= 1;
+                }
+            }
+        } else {
+            i += 1;
         }
     }
 }

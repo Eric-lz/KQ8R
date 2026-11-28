@@ -1154,11 +1154,12 @@ pub fn trap_step(
     lookup: Option<Res<crate::terrain_view::GroundLookup>>,
     buildings: Option<Res<Buildings>>,
     order: Option<Res<crate::terrain_view::ColliderOrder>>,
-    (buttons, right_at, mut set_haze, mut ground_asks, mut shadow_world, mut wall_lights, mut images): (
+    (buttons, right_at, mut set_haze, mut ground_asks, mut emitter_asks, mut shadow_world, mut wall_lights, mut images): (
         Res<ButtonInput<MouseButton>>,
         Res<RightAt>,
         ResMut<crate::object_light::SetHaze>,
         ResMut<crate::ground_anim_view::GroundAsks>,
+        ResMut<crate::effects_view::EmitterAsks>,
         Option<ResMut<crate::shadow_view::ShadowWorld>>,
         Query<&mut crate::wall_lights::WallLights>,
         ResMut<Assets<Image>>,
@@ -1902,6 +1903,26 @@ pub fn trap_step(
                 } else {
                     format!("{at}: applied: useAlternateLightmap {name} {} ({})", u8::from(alt), switched.join(", "))
                 }
+            }
+            Request::SetGroupsActive3D { name, far, flags, at } => {
+                let key = name.to_ascii_lowercase();
+                if far {
+                    rules.groups_far.insert(key, flags);
+                } else {
+                    rules.groups_near.insert(key, flags);
+                }
+                format!(
+                    "{at}: applied: setGroupsActive3D{} [{name}] -> {flags} (0x{flags:x})",
+                    if far { "Far" } else { "" }
+                )
+            }
+            Request::GroundAnimPuzzle { name, cmd, at } => {
+                ground_asks.puzzles.push((name.clone(), cmd, at.clone()));
+                format!("{at}: applied: KQPuzzleCommand {cmd} -> [{name}] queued for ground animators")
+            }
+            Request::SpawnEmitter { file, follow, at } => {
+                emitter_asks.0.push((file.clone(), follow.clone(), at.clone()));
+                format!("{at}: applied: runtime emitter [{file}] following [{follow}] queued")
             }
         };
         let line = format!("update {}: {line}", sim.active.world.updates);

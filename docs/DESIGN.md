@@ -4327,3 +4327,19 @@ Implementing Session A's Batch 5 notes for Barren (`docs/behaviour/tile-puzzle.m
    - `connor_tile3.rs` (new, wired into `connor_view.rs`, `connor_tile.rs`, `door_view.rs`): `Tile3` state (`Tile3Run`, `mlava.aud` push/pop at `0.2 s`, `tilejump1`/`2`/`tilebackjump`/`2`, lit target tile, `tiletps2.cs`/`tiletpn2.cs StartExit`, prime sounds `T3`–`T19.aud`, `Cue 2400`/`2401`/`2403` dispatch, `+50,000` XP, `Barren::Tile::Complete`, `ba_Order.bmp` map icon, and `Die` allowed while locked).
    - Note: `Barren/Altarboy.cs` line 16 (`test $2 == INVITEM_StoneOrder`) is a confirmed script typo for `$4` (rule 47) and is intentionally left untouched.
    - Verified: `cargo test --workspace` (`860` passed), `cargo build --release -p kq8-viewer -p kq8-cli`, `script-coverage --out docs/SCRIPT-COVERAGE.md` (Barren `77/77` = `100.0%` commands, `Tile3` built, `KQLavaTile` named), and `600`-frame headless Barren run (`tiletps.cs` -> `Tile3` + `mlava.aud` + `Cue 2403`, `RESULT: PASS`). Live visual check in `cargo play` pending.
+
+---
+
+### Batch 6 — IceWorld & Snowexit (Done 2026-11-28)
+
+Implemented Session A's Batch 6 notes for IceWorld & Snowexit (`docs/behaviour/fighting.md` section 7c, `emitters.md` `"KQPuzzleCommand"` & rules 10–11a, `script-commands.md` rules 12f–12h, `submenus.md` rule 27):
+
+1. **Data (`kq8-data/src/{characters,effects}.rs`) — Done:**
+   - Added `Class::DragonHead` (`"KQDragonHead"`), `Class::DragonBody` (`"KQDragonBody"`), `deadPause` (`f32`, default `3.0`), `biteRad` (`f32`, default `3000.0`), `fireFile` (`Option<String>`), and `followMesh` (`follow_mesh_part`).
+2. **Core (`kq8-core`) — Done:**
+   - `ground_anim.rs`: implemented `KQPuzzleCommand` (`0` start timer, `1` stop timer, `2` advance `frame_count += 1` & apply immediately) and bounds guards, verified on `pond.kq`'s `194 -> 198 -> 199 -> 200 -> 201..206` sequence.
+   - `emitter.rs` & `active.rs`: implemented runtime emitter dying (`dying` / `is_finished()`), `playAvi <filename>` (`movie_requests`, `allow_skip = false`), `KQObject::setGroupsActive3D` / `setGroupsActive3DFar <object> <flags>`, and `KQPuzzleCommand` event routing to `Request::GroundAnimPuzzle` (`EVENT_TYPES` `7/7` named). (`icelord.cs` `Preload` is a self-called script subroutine, rule 12h.)
+   - `dragon.rs` (new, wired into `character.rs`, `character_ai.rs`, `fight.rs`, `active.rs`): implemented `KQDragonHead` & `KQDragonBody` (home snap on `Wait`/loop end, 50/50 bite `3000` Normal vs fire breath `6000` Fire + `fireFile` emitter + `5.0 s` cooldown, Flame Sword `ID 1110` melee cauterize `synge` + `6000/35/14/106/1` vs `lopt` + `dl_cut`/`dr_cut.kqs` `Cue 300`, `3.0 s` regrowth `rebirth` + `6000/35/12/105/1`, both cauterized -> `ic_cave.bmp (48, 42)` + `dragbody` Die `+50,000` XP + `loadKQ dragdbox.kq` + deletes `draglhed`/`dragrhed`/`dragwall`).
+3. **Viewer (`kq8-viewer`) — Done:**
+   - `draw_distance.rs`, `ground_anim_view.rs`, `effects_view.rs`, `anim_view.rs`, `door_view.rs`, `terrain_view.rs`, `main.rs`, `load.rs`: wired `ActiveRules::{groups_near, groups_far}`, `GroundAsks::puzzles`, `EmitterAsks` runtime `draglfir.kq`/`dragrfir.kq` `KQEmitter` spawning & `dying` cleanup, `Class::{DragonHead, DragonBody}` (`chains.bmp` `0x1000` cutout transparency), preloaded `dragdbox.kq` and `dl_cut.kqs`/`dr_cut.kqs`, and `playAvi` playback.
+   - Verified: `cargo test --workspace` (`865` passed), `cargo build --release -p kq8-viewer -p kq8-cli`, `script-coverage --out docs/SCRIPT-COVERAGE.md` (`125/136` distinct commands; `IceWorld` `75/75` = `100.0%`, `Snowexit` `31/31` = `100.0%`, `Event kinds` `7/7` = `100.0%`), and `300`-frame headless IceWorld (`[pond]` animator + `dragbody`/`draglhed`/`dragrhed` loaded) & Snowexit (`RESULT: PASS`) runs. Live visual check in `cargo play` pending.

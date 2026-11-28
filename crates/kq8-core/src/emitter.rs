@@ -108,6 +108,9 @@ pub struct Emitter {
     /// Following an object (rule 11): its turn now (angles like
     /// `dirX/Y/Z`), and the generator for `followMesh` restarts.
     pub following: Option<Following>,
+    /// Rule 10 (`emitters.md`): dying emitters stop restarting finished particles
+    /// and are removed once all particles become invisible.
+    pub dying: bool,
 }
 
 /// What a following emitter knows about its target.
@@ -192,12 +195,20 @@ impl Emitter {
                 }
             })
             .collect();
-        Emitter { name: name.to_string(), loc, settings, particles, ticks: 0, following }
+        Emitter { name: name.to_string(), loc, settings, particles, ticks: 0, following, dying: false }
+    }
+
+    /// `true` once `dying` is set and every particle has finished its life (`emitters.md` rule 10).
+    pub fn is_finished(&self) -> bool {
+        self.dying && self.particles.iter().all(|p| !p.visible)
     }
 
     /// A following emitter moves with its target (call before `tick`):
     /// new `loc` and turn. Particles already flying stay where they are.
     pub fn follow_to(&mut self, target: [f32; 3], angles: [f32; 3]) {
+        if self.dying {
+            return;
+        }
         self.loc = follow_loc(target, angles, self.settings.follow_offset);
         if let Some(f) = &mut self.following {
             f.angles = angles;
@@ -214,6 +225,9 @@ impl Emitter {
         let mut mesh = self.following.as_mut().filter(|_| s.follow_mesh);
         for p in &mut self.particles {
             p.restarted = false;
+            if self.dying && !p.visible {
+                continue;
+            }
             // 1. age + 1
             p.age += 1;
             // 2. sway angles + sway speeds
@@ -240,6 +254,10 @@ impl Emitter {
             // 6. past its life: restart at loc + its own offset, visible again.
             // Turn and sway angle are not reset.
             if p.age > s.max_life {
+                if self.dying {
+                    p.visible = false;
+                    continue;
+                }
                 p.age = 0;
                 p.position = std::array::from_fn(|k| self.loc[k] + p.offset[k]);
                 p.visible = true;
@@ -314,6 +332,7 @@ mod tests {
             delay_start: false,
             follow: None,
             follow_mesh: false,
+            follow_mesh_part: None,
             follow_offset: [0.0; 3],
             problems: Vec::new(),
         }
@@ -587,5 +606,23 @@ mod tests {
         let mut e = Emitter::new("e", [0.0; 3], s, &mut Rng::new(1));
         e.tick();
         assert!(e.particles.is_empty());
+    }
+
+    #[test]
+    fn dying_emitter_stops_restarting_and_finishes() {
+        let mut s = settings();
+        s.max_life = 4;
+        s.max_particles = 2;
+        s.delay_start = false;
+        let mut e = Emitter::new("e", [0.0; 3], s, &mut Rng::new(1));
+        e.dying = true;
+        for _ in 0..8 {
+            e.tick();
+            if e.is_finished() {
+                break;
+            }
+        }
+        assert!(e.is_finished());
+        assert!(e.particles.iter().all(|p| !p.visible));
     }
 }

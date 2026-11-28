@@ -196,6 +196,10 @@ pub struct Character {
     pub mandragore_tree: Option<crate::mandragore::MandragorTree>,
     /// `KQMandragorRoot` (`fighting.md` 7b, B3-4): shoulder root state.
     pub mandragore_root: Option<crate::mandragore::MandragorRoot>,
+    /// `KQDragonHead` (`fighting.md` 7c, Batch 6): two-headed Ice Dragon head state.
+    pub dragon_head: Option<crate::dragon::DragonHead>,
+    /// `KQDragonBody` (`fighting.md` 7c, Batch 6): Ice Dragon body flag.
+    pub dragon_body: bool,
     /// Its part in the fight (M5 5c, `fighting.md`), set by the loader for
     /// a monster-list line; `None` = it never fights.
     pub fight: Option<crate::fight::Fight>,
@@ -281,6 +285,8 @@ impl Character {
             tower: None,
             mandragore_tree: None,
             mandragore_root: None,
+            dragon_head: None,
+            dragon_body: false,
             pre_birth: false,
             random_stop: flags & kq8_data::characters::RANDOM_STOP != 0,
             birth_delay,
@@ -565,6 +571,7 @@ impl Character {
         self.walk.next_check = f64::MAX;
         self.walk.check_from = player.base.position;
         self.walk.second_from = None;
+        self.snap_home_if_dragon(player);
         let first = first.iter().map(|l| format!("{l}; ")).collect::<String>();
         format!("{cut}{first}state Move (from {from:?}; {why}): Stop {stop}; then {moving} (rule 4)")
     }
@@ -767,6 +774,7 @@ impl Character {
             _ => format!("Stop waits for '{}'", player.movement_name()),
         };
         let turn = if self.no_turn { "; noTurn: it will not turn toward Connor (characters.md rule 24)" } else { "" };
+        self.snap_home_if_dragon(player);
         let first = first.iter().map(|l| format!("{l}; ")).collect::<String>();
         format!("{first}state Talk (from {from:?}): '{}' marked can be cut short; {stop}{turn}", player.movement_name())
     }
@@ -894,6 +902,7 @@ impl Character {
         self.special.clear();
         self.special_playing = None;
         self.special_hold = false;
+        self.snap_home_if_dragon(player);
         let random = self.random_stop;
         let why = if random { "flags 0x10: random" } else { "no flags 0x10: from its loop= line" };
         notes.push(format!("state Wait: asks for Stop ({why}): {}", self.ask_stop(player, random)));
@@ -955,6 +964,7 @@ impl Character {
             State::None => notes.push(format!("'{ended}' ended in no state: holds its last frame (rule 15)")),
             s => notes.push(format!("'{ended}' ended in {s:?}: nothing more")),
         }
+        self.snap_home_if_dragon(player);
     }
 
     /// `KQMonster::setState <name> <state> [words…]` (rule 22). Returns
@@ -1006,7 +1016,18 @@ impl Character {
         } else {
             notes.push(format!("cannot find state '{state}'; nothing"));
         }
+        self.snap_home_if_dragon(player);
         notes.join("; ")
+    }
+
+    /// `fighting.md` 7c: `KQDragonHead` snaps back to its home position whenever it
+    /// changes state or finishes an animation loop so animations never drift off `dragbody`.
+    pub fn snap_home_if_dragon(&self, player: &mut NamedAnimPlayer) {
+        if self.dragon_head.is_some() {
+            if let Some(ai) = self.ai.as_ref() {
+                player.base.position = ai.home;
+            }
+        }
     }
 
     /// The next items of a Special list (`anim-scripts.md` rule 16): a
@@ -1102,6 +1123,10 @@ impl Character {
             return Some(format!("fight: its flinch '{ended}' ended: no flinch for 2 s, chase timer 5 s (fighting.md rule 23)"));
         }
         if !crate::fight::is_attack(ended) {
+            return None;
+        }
+        if self.dragon_head.is_some() {
+            // fighting.md 7c: KQDragonHead sets next attack timer = now + 5.0 s at attack start.
             return None;
         }
         let f = self.fight.as_mut()?;
