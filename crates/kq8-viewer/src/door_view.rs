@@ -1357,6 +1357,25 @@ pub fn trap_step(
                 let n = connor.updates;
                 connor.log.detail(format!("connor update {n}: {msg}"));
             }
+            crate::connor_view::TileCall::RunScript { file, args } => {
+                let alive = sim.active.world.connor_stats.is_none_or(|s| s.stats.0[0] > 0);
+                let n = connor.updates;
+                if alive {
+                    let ran = sim.active.run_script(file, &args);
+                    connor.log.detail(format!(
+                        "connor update {n}: Tile3 exit script {file} {:?} (rule 45): {}",
+                        args,
+                        if ran { "ran" } else { "not found" }
+                    ));
+                } else {
+                    connor.log.detail(format!("connor update {n}: Tile3 exit script {file} skipped (Connor dead)"));
+                }
+            }
+            crate::connor_view::TileCall::MarkTile3Solved => {
+                sim.active.world.solved_tile3 = true;
+                let n = connor.updates;
+                connor.log.detail(format!("connor update {n}: Tile3 solved_tile3 = true (rule 46)"));
+            }
         }
     }
     let requests: std::collections::VecDeque<(usize, Request)> =
@@ -1401,6 +1420,11 @@ pub fn trap_step(
                 let left = connor.leave_tile2();
                 let n = connor.updates;
                 connor.log.detail(format!("connor update {n}: {what}: allowed in Tile2 (tile-puzzle.md rule 31); {left}"));
+            }
+            if connor.tile3.is_some() && matches!(&r, Request::ConnorDies { .. }) {
+                let left = connor.leave_tile3();
+                let n = connor.updates;
+                connor.log.detail(format!("connor update {n}: {what}: allowed in Tile3 (tile-puzzle.md rule 44); {left}"));
             }
             // tile-puzzle.md rule 20 (D-4): refused and dropped while the
             // exit switch is off.
@@ -1576,6 +1600,21 @@ pub fn trap_step(
                     Some(_) => {
                         let said = sim.active.test_command("KQMonster::speak Connor Connor 0 0 37 23 1 1", "Tile2 state");
                         format!("; the weapon was out: says 0/0/37/23 ({said:?}) (tile-puzzle.md rule 31)")
+                    }
+                    None => String::new(),
+                };
+                format!("{at}: applied: Connor {line}{said}")
+            }
+            Request::ConnorTile3 { at } => {
+                // tile-puzzle.md rule 44 (Batch 5): drawn weapon put away + 0/0/37/23.
+                let away = sim.active.world.put_weapon_away(&at);
+                let solved = sim.active.world.solved_tile3;
+                let world = &sim.active.world;
+                let line = connor.enter_tile3(&|name| world.place_of(name).map(|p| p.position), solved, &at);
+                let said = match away {
+                    Some(_) => {
+                        let said = sim.active.test_command("KQMonster::speak Connor Connor 0 0 37 23 1 1", "Tile3 state");
+                        format!("; the weapon was out: says 0/0/37/23 ({said:?}) (tile-puzzle.md rule 44)")
                     }
                     None => String::new(),
                 };
@@ -2268,7 +2307,7 @@ pub fn door_step(
         // every weapon change is refused with his common line: keys,
         // bottom-bar slots and scripts' alike. Alt only acts with a weapon
         // drawn, so with empty hands it does nothing, silently.
-        if c.tile.is_some() || c.tile2.is_some() || c.scales.is_some() {
+        if c.tile.is_some() || c.tile2.is_some() || c.tile3.is_some() || c.scales.is_some() {
             let empty = w.weapon_mode == kq8_core::weapons::WeaponMode::None;
             for r in std::mem::take(&mut w.weapon_requests) {
                 let said = if r.ask == kq8_core::weapons::Ask::Away && empty {

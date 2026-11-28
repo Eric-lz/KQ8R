@@ -1717,6 +1717,8 @@ pub struct AnimatedAssets {
     pub once: bool,
     /// `classType=KQBoulder` (`pushing.md` rules 12a–12d): pauses after 0.5 s and rolls on push.
     pub boulder: bool,
+    /// `classType=KQLavaTile` (`tile-puzzle.md` rule 42): rising/sinking lava tiles.
+    pub lava_tile: bool,
     /// A character's own values (M4 4d-2), `None` for other objects.
     pub character: Option<CharacterAssets>,
     /// A character's mouth textures `lip0`…`lip7` (M4 4d-5, rule 25),
@@ -2153,6 +2155,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         river_controls: Vec::new(),
         hazers: Vec::new(),
         swamp_tiles: Vec::new(),
+        has_lava_tiles: false,
         object_launchers: Vec::new(),
         object_ouch_sounds: BTreeMap::new(),
         conv_infos: Vec::new(),
@@ -2525,6 +2528,7 @@ struct Placer<'a> {
     river_controls: Vec<kq8_core::active::RiverControl>,
     hazers: Vec<kq8_core::hazer::Hazer>,
     swamp_tiles: Vec<kq8_core::swamp_tile::SwampTile>,
+    has_lava_tiles: bool,
     object_launchers: Vec<kq8_core::fight::ObjectLauncher>,
     object_ouch_sounds: BTreeMap<String, String>,
     rusted_rivers: Vec<String>,
@@ -3042,6 +3046,7 @@ impl Placer<'_> {
                 script: None,
                 once: true,
                 boulder: false,
+                lava_tile: false,
                 lip_looks: Vec::new(),
                 character: None,
             });
@@ -4163,6 +4168,10 @@ impl Placer<'_> {
         };
         let class = p.class.clone().unwrap_or("?".into());
         let boulder = class.eq_ignore_ascii_case("KQBoulder");
+        let lava_tile = class.eq_ignore_ascii_case("KQLavaTile");
+        if lava_tile {
+            self.has_lava_tiles = true;
+        }
         if let Some(c) = &animation {
             self.log.detail(format!(
                 "animated {label}[{}]: movement {}{} loop={} {} start={} speed={} repeat={} fourth={} -> {}{}",
@@ -4236,7 +4245,7 @@ impl Placer<'_> {
         // 3r-2).
         let movement_count = kq8_data::objects::movement_loops(&file, s).ok().flatten().map_or(0, |m| m.len());
         if let Some(c) = animation.as_ref().filter(|c| c.speed != 0.0 || movement_count > 1) {
-            self.place_animated(&label, &file, c, flags.as_deref(), character.clone(), boulder);
+            self.place_animated(&label, &file, c, flags.as_deref(), character.clone(), boulder, lava_tile);
         }
         if let (false, Some(l)) = (unused, self.located.get_mut(&key)) {
             l.drawn = Drawn::Model(self.placed.len() - 1);
@@ -4930,6 +4939,11 @@ impl Placer<'_> {
                 names.insert(t.to_string());
             }
         }
+        if self.has_lava_tiles {
+            for t in ["lvtile01.bmp", "lvtile03.bmp", "lvtile05.bmp", "lvtile07.bmp", "lvtile11.bmp", "lvtile13.bmp", "lvtile17.bmp", "lvtile19.bmp"] {
+                names.insert(t.to_string());
+            }
+        }
         let Ok(palette) = self.object_palette() else { return Vec::new() };
         self.log.quiet = true;
         let looks: Vec<(String, Look)> = names.iter().map(|n| (n.clone(), load_texture(self.world, self.game, n, &palette, self.log))).collect();
@@ -4965,6 +4979,7 @@ impl Placer<'_> {
         flags: Option<&str>,
         character: Option<CharacterAssets>,
         boulder: bool,
+        lava_tile: bool,
     ) {
         // A character's skin swap (characters.md rule 4) gives its own
         // copies of the animations that use the texture.
@@ -5041,6 +5056,7 @@ impl Placer<'_> {
             script: text("script"),
             once: s.get("classType").is_some_and(|c| c.trim().eq_ignore_ascii_case("KQAnimOnce")),
             boulder,
+            lava_tile,
             lip_looks,
             character,
         });

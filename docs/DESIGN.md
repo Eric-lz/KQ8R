@@ -4311,3 +4311,19 @@ Implementing Session A's Batch 4 notes for Gnome (`docs/behaviour/{script-comman
 2. **`Q206` — Credits layout/score formula and slider drawing** (`submenus.md` rules 14, 23–25) — **Done (2026-11-26; confirmed live 2026-11-28)**:
    - Added `credits_total_score(level, xp)` and dynamic `CreditsPage::line_rects` vertical centering (`min(36, (480 - 50) / lines)`, slot height `30`).
    - Stretched `slider.pba` frame 0 across the full slider rect and drew frame 1 at native size (`push_slider`).
+
+---
+
+### Batch 5 — Barren (planned 2026-11-28) — **Done (2026-11-28, unit/log-verified only)**
+
+Implementing Session A's Batch 5 notes for Barren (`docs/behaviour/tile-puzzle.md` rules 42–47), one step in order:
+
+1. **Core (`kq8-core`) — Done:**
+   - `named_anim.rs`: added `speed_override: Option<f32>` so `NamedAnimPlayer::speed()` and `has_ended()` respect overridden/negated playback speeds, plus `start_at_phase_with_speed` and `negate_speed` (for `KQLavaTile` reversing).
+   - `tile3.rs` (new): 5 × 7 grid (`tile00`–`tile46`), `south_bridge` / `north_bridge` / exit spots, blocked cells before/after solving, `jump_target`, prime-number table (`3 → 5 → 7 → 11 → 13 → 17 → 19`), and `PrimeTracker` landing state machine.
+   - `lava_tile.rs` + `active.rs` + `journey.rs` + `save_import.rs`/`save_export.rs`/`save_game.rs`: added `LavaTileState` on `AnimObject` (`Cue 2400`–`2403`, `0.1 s` / `7.0 s` internal play cycle, reversing, `(0, 0, ±50)` base Z shift, `changeBmp`), `Request::ConnorTile3`, `KQMonster::setState Connor Tile3`, `lava_tile_end_loop`, `deliver_lava_tile`, and `solved_tile3` persistence.
+2. **Viewer (`kq8-viewer`) — Done:**
+   - `load.rs` & `anim_view.rs`: recognized `classType=KQLavaTile`, preloaded `lvtile01/03/05/07/11/13/17/19.bmp` for `changeBmp`, synced `KQLavaTile` base collider positions in `anim_step`, and kept `hidden=1` tiles off until `Cue 2403` unhides them.
+   - `connor_tile3.rs` (new, wired into `connor_view.rs`, `connor_tile.rs`, `door_view.rs`): `Tile3` state (`Tile3Run`, `mlava.aud` push/pop at `0.2 s`, `tilejump1`/`2`/`tilebackjump`/`2`, lit target tile, `tiletps2.cs`/`tiletpn2.cs StartExit`, prime sounds `T3`–`T19.aud`, `Cue 2400`/`2401`/`2403` dispatch, `+50,000` XP, `Barren::Tile::Complete`, `ba_Order.bmp` map icon, and `Die` allowed while locked).
+   - Note: `Barren/Altarboy.cs` line 16 (`test $2 == INVITEM_StoneOrder`) is a confirmed script typo for `$4` (rule 47) and is intentionally left untouched.
+   - Verified: `cargo test --workspace` (`860` passed), `cargo build --release -p kq8-viewer -p kq8-cli`, `script-coverage --out docs/SCRIPT-COVERAGE.md` (Barren `77/77` = `100.0%` commands, `Tile3` built, `KQLavaTile` named), and `600`-frame headless Barren run (`tiletps.cs` -> `Tile3` + `mlava.aud` + `Cue 2403`, `RESULT: PASS`). Live visual check in `cargo play` pending.

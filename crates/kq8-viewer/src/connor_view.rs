@@ -39,6 +39,8 @@ use crate::Shared;
 mod tile;
 #[path = "connor_tile2.rs"]
 mod tile2;
+#[path = "connor_tile3.rs"]
+mod tile3;
 #[path = "connor_scales.rs"]
 mod scales;
 #[path = "connor_rock.rs"]
@@ -216,6 +218,8 @@ pub struct ConnorSim {
     pub tile: Option<tile::TileRun>,
     /// Swamp's `Tile2` state (`tile-puzzle.md` rules 29–35; Batch 3 B3-3).
     pub tile2: Option<tile2::Tile2Run>,
+    /// Barren's `Tile3` state (`tile-puzzle.md` rules 43–46; Batch 5).
+    pub tile3: Option<tile3::Tile3Run>,
     /// The `Scales` state (`tile-puzzle.md` rules 23-26a, U-8b).
     pub scales: Option<scales::ScalesRun>,
     /// The `ThrowRock` state (`ranged-weapons.md` 8b, U-9c); the rocks its
@@ -900,6 +904,7 @@ pub fn spawn_connor(
         choice_calls: Vec::new(),
         tile: None,
         tile2: None,
+        tile3: None,
         scales: None,
         rock: None,
         rock_launches: Vec::new(),
@@ -1250,6 +1255,9 @@ impl ConnorSim {
         }
         if self.tile2.is_some() {
             return TILE2;
+        }
+        if self.tile3.is_some() {
+            return TILE3;
         }
         // tile-puzzle.md "The scales", characters.md rule 16 (Q198):
         // Scales is 131,072 and falling / landing is 262,144.
@@ -2445,6 +2453,11 @@ pub fn connor_step(
     if sim.tile2.is_some() && jump {
         jump = false;
     }
+    // tile-puzzle.md rules 43-46 (Batch 5): Barren's lava prime puzzle tiles.
+    let tile3_lines = sim.tile3_step(&mut intent, jump);
+    if sim.tile3.is_some() && jump {
+        jump = false;
+    }
     // tile-puzzle.md rules 24-26a (U-8b): the scales; no jumping (ours).
     let scales_lines = sim.scales_step(&mut intent);
     if sim.scales.is_some() {
@@ -2455,7 +2468,7 @@ pub fn connor_step(
     if sim.rock.is_some() {
         jump = false;
     }
-    for l in choice_lines.into_iter().chain(tile_lines).chain(tile2_lines).chain(scales_lines).chain(rock_lines) {
+    for l in choice_lines.into_iter().chain(tile_lines).chain(tile2_lines).chain(tile3_lines).chain(scales_lines).chain(rock_lines) {
         let l = format!("connor update {}: {l}", sim.updates);
         shared.log.lock().unwrap().detail(&l);
         sim.log.detail(l);
@@ -2507,7 +2520,7 @@ pub fn connor_step(
     }
     // tile-puzzle.md rules 12-14 / 33-34: a tile jump or `teleportdown` that ended
     // in this update is followed now, before he is drawn.
-    for l in sim.tile_follow_on().into_iter().chain(sim.tile2_follow_on()) {
+    for l in sim.tile_follow_on().into_iter().chain(sim.tile2_follow_on()).chain(sim.tile3_follow_on()) {
         let l = format!("connor update {}: {l} (in the same update)", sim.updates);
         shared.log.lock().unwrap().detail(&l);
         sim.log.detail(l);

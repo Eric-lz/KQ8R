@@ -302,6 +302,9 @@ impl SavedWorldSnapshot {
         if j.first_kill_remark {
             out.push_str("first_kill_remark\t1\n");
         }
+        if j.solved_tile3 {
+            out.push_str("solved_tile3\t1\n");
+        }
         for sq in &self.active_talk {
             for line in &sq.lines {
                 out.push_str(&format!(
@@ -577,6 +580,7 @@ impl SavedWorldSnapshot {
             pickup_experience: Vec::new(),
             flags: BTreeMap::new(),
             in_temple4: false,
+            solved_tile3: false,
             immunities: 0,
             raw_world_flags: None,
             map_marks: ConnorMapMarks::default(),
@@ -667,6 +671,9 @@ impl SavedWorldSnapshot {
                 }
                 "first_kill_remark" if f.len() >= 2 => {
                     journey.first_kill_remark = parse_bool(f[1]);
+                }
+                "solved_tile3" if f.len() >= 2 => {
+                    journey.solved_tile3 = parse_bool(f[1]);
                 }
                 "talk_line" if f.len() >= 10 => {
                     let issuer = unesc(f[1]);
@@ -1122,6 +1129,7 @@ mod tests {
                 pickup_experience: vec![(0.3, 25, "INVITEM_Ashes".into())],
                 flags,
                 in_temple4: false,
+                solved_tile3: false,
                 immunities: 0x04,
                 raw_world_flags: Some(0x8),
                 map_marks: ConnorMapMarks {

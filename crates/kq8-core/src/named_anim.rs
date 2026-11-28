@@ -156,6 +156,9 @@ pub struct NamedAnimPlayer {
     /// `None` for a movement started later (rule 5: "its own `loop=`
     /// line").
     pub random_speed: Option<f32>,
+    /// Explicit playback speed override (e.g. `KQLavaTile` reversing at `-1.0`),
+    /// cleared when a new movement starts normally.
+    pub speed_override: Option<f32>,
     /// A chosen transition waiting for its from point (`connor-movement.md`
     /// rule 3).
     pub chosen: Option<kq8_data::objects::TransitionLine>,
@@ -190,6 +193,7 @@ impl NamedAnimPlayer {
             delete_when_done: false,
             paused: false,
             random_speed: None,
+            speed_override: None,
             chosen: None,
             in_transition: None,
             loops_move_base: false,
@@ -277,7 +281,9 @@ impl NamedAnimPlayer {
 
     /// The running animation's speed now.
     pub fn speed(&self) -> f32 {
-        self.random_speed.unwrap_or_else(|| self.movement().map_or(0.0, |m| m.speed))
+        self.speed_override
+            .or(self.random_speed)
+            .unwrap_or_else(|| self.movement().map_or(0.0, |m| m.speed))
     }
 
     pub fn movement(&self) -> Option<&DoorMovement> {
@@ -300,7 +306,8 @@ impl NamedAnimPlayer {
         if m.repeat {
             return false;
         }
-        (m.speed > 0.0 && self.phase >= ENDED_FORWARD) || (m.speed < 0.0 && self.phase <= 0.0)
+        let s = self.speed();
+        (s > 0.0 && self.phase >= ENDED_FORWARD) || (s < 0.0 && self.phase <= 0.0)
     }
 
     /// Rule 5: starts movement `name` at once with its own `loop=` line,
@@ -316,8 +323,28 @@ impl NamedAnimPlayer {
         self.playing = speed != 0.0;
         self.cut_short = cut_short;
         self.random_speed = None;
+        self.speed_override = None;
         self.started_this_update = true;
         Started { name: name.to_string(), index: self.current, unknown: found.is_none(), start, speed }
+    }
+
+    /// Starts `name` at a specific `phase` and explicit playback `speed` (used by `KQLavaTile`
+    /// transitions/reversing, `tile-puzzle.md` rule 42).
+    pub fn start_at_phase_with_speed(&mut self, name: &str, phase: f32, speed: f32) -> Started {
+        let mut st = self.start(name);
+        self.phase = phase.clamp(0.0, 1.0);
+        self.speed_override = Some(speed);
+        self.playing = speed != 0.0;
+        st.start = self.phase;
+        st.speed = speed;
+        st
+    }
+
+    /// Reverses the current movement's playback direction in place (`KQLavaTile`, `tile-puzzle.md` rule 42).
+    pub fn negate_speed(&mut self) {
+        let s = -self.speed();
+        self.speed_override = Some(s);
+        self.playing = s != 0.0;
     }
 
     /// Starts movement `name` at once if it is in the list; `Err` if not
@@ -432,7 +459,7 @@ impl NamedAnimPlayer {
             return out;
         }
         let Some(m) = self.movements.get(self.current) else { return out };
-        let speed = self.random_speed.unwrap_or(m.speed);
+        let speed = self.speed_override.or(self.random_speed).unwrap_or(m.speed);
         // connor-movement.md rule 3: a chosen transition's from point
         // reached in this update cuts it there (−1: the whole update
         // plays); the transition is set up at the end and first moves in
@@ -536,7 +563,7 @@ impl NamedAnimPlayer {
     pub fn drawn_frame(&self, ahead: f32) -> (usize, f32) {
         let Some(m) = self.movement() else { return (0, 0.0) };
         let moving = self.playing && !self.paused && !self.started_this_update;
-        let speed = if moving { self.random_speed.unwrap_or(m.speed) } else { 0.0 };
+        let speed = if moving { self.speed_override.or(self.random_speed).unwrap_or(m.speed) } else { 0.0 };
         mixed_frame(self.phase + speed * m.rate() * ahead, m.frames(), m.repeat)
     }
 
@@ -1017,5 +1044,40 @@ pub(crate) mod tests {
             assert_eq!(chest1.movement_name(), "open");
             assert!((chest1.phase - 1.0).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn reversing_from_mid_phase_ends_at_zero() {
+        let mut p = still_then_open("tile");
+        p.start_at_phase_with_speed("open", 0.5, -1.0);
+        assert!(p.playing);
+        assert!((p.phase - 0.5).abs() < 1e-6);
+        let mut ended = false;
+        for _ in 0..20 {
+            let step = p.advance(DT);
+            if step.finished.is_some() {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "reverse playback from phase 0.5 did not finish");
+        assert!(!p.playing);
+        assert_eq!(p.phase, 0.0);
+
+        // negate_speed flips a forward playback into reverse mid-flight.
+        let mut q = still_then_open("tile2");
+        q.start_at_phase_with_speed("open", 0.4, 1.0);
+        let _ = q.advance(DT);
+        let _ = q.advance(DT * 3.0);
+        assert!(q.phase > 0.4);
+        q.negate_speed();
+        let mut q_ended = false;
+        for _ in 0..20 {
+            if q.advance(DT).finished.is_some() {
+                q_ended = true;
+                break;
+            }
+        }
+        assert!(q_ended && q.phase == 0.0 && !q.playing);
     }
 }

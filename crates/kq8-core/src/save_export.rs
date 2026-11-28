@@ -333,6 +333,7 @@ fn build_connor_pers(snap: &SavedWorldSnapshot, item_types: Option<&ItemTypes>) 
         strength_spell: spell_secs("INVITEM_Strength"),
         invulnerability_spell: spell_secs("INVITEM_Invulnerable"),
         invisibility_spell: spell_secs("INVITEM_Invisible"),
+        solved_tile3: i32::from(j.solved_tile3),
         ..Default::default()
     }))
 }
@@ -546,6 +547,9 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
     }
     if j.first_kill_remark {
         out.push_str("first_kill_remark\t1\n");
+    }
+    if j.solved_tile3 {
+        out.push_str("solved_tile3\t1\n");
     }
     for sq in &snap.active_talk {
         for line in &sq.lines {
@@ -810,6 +814,9 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
             }
             "first_kill_remark" if f.len() >= 2 => {
                 snap.journey.first_kill_remark = parse_bool(f[1]);
+            }
+            "solved_tile3" if f.len() >= 2 => {
+                snap.journey.solved_tile3 = parse_bool(f[1]);
             }
             "talk_line" if f.len() >= 10 => {
                 if !replaced_talk {
@@ -1676,6 +1683,7 @@ mod tests {
                 pickup_experience: vec![(15.0, 25, "INVITEM_Crystal".into())],
                 flags,
                 in_temple4: false,
+                solved_tile3: false,
                 immunities: 0x04,
                 raw_world_flags: None,
                 map_marks: marks,

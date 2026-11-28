@@ -4508,7 +4508,14 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 
 | Behaviour implemented | Source | Verification |
 |---|---|---|
-| `menu_pointer_draw` scales `Cursgui.pba` / `slcurgui.pba` by `(frame.0[3] / screen_h).round().max(1)` with `screen_h = 600` when `mode_800` else `480`, matching `gui_view::pointer_draw` | `interface.md` rule 47 / `Q108`; `gui_view::pointer_draw`; user live eye check (2026-11-26) | `cargo test --workspace` (`855` passed); headless `--menu --frames 60` (`menu.log`: `pointer: Cursgui.pba (20x20 drawn x1, frame_h=720, screen_h=600)`, `RESULT: PASS`); live eye check **not tested** |
+| `menu_pointer_draw` scales `Cursgui.pba` / `slcurgui.pba` by `(frame.0[3] / screen_h).round().max(1)` with `screen_h = 600` when `mode_800` else `480`, matching `gui_view::pointer_draw` | `interface.md` rule 47 / `Q108`; `gui_view::pointer_draw`; user live eye check (2026-11-26) | `cargo test --workspace` (`855` passed); headless `--menu --frames 60` (`menu.log`: `pointer: Cursgui.pba (20x20 drawn x1, frame_h=720, screen_h=600)`, `RESULT: PASS`); live eye check confirmed 2026-11-28 |
+
+## Script Coverage Batch 5 (Barren) 2026-11-28: `KQLavaTile` & `Tile3` — core `{named_anim,tile3,lava_tile,active,journey,save_import,save_export,save_game}.rs`; viewer `{load,anim_view,connor_tile,connor_tile3,connor_view,door_view,menu_view}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| `NamedAnimPlayer::speed_override`, `start_at_phase_with_speed`, and `negate_speed` so reversing animations return cleanly to phase `0.0`; `LavaTileState` (`KQLavaTile` `Cue 2400`–`2403`, `0.1 s`/`7.0 s` `KQLavaPlay` bobbing cycle, `*1` permanent-up animations, `(0, 0, ±50)` Z shift, `lvtile01`–`19.bmp` swaps, base collider sync) | `tile-puzzle.md` rule 42; `MASK/barren/kq/{lavatile.kq,newworld.cs}` | unit tests `named_anim::tests::reversing_from_mid_phase_ends_at_zero`, `active::talk_tests::kq_lava_tile_cycle_cues_and_reversing` (`860` passed); headless Barren `tiletps.cs` `Cue 2403` logs in `doors.log`; live eye check **not tested** |
+| Connor's `Tile3` state (`Tile3Grid` 5 × 7 grid, north/south bridges, `mlava.aud` push/pop, weapon sheath + `0/0/37/23`, blocked cells, `PrimeTracker` `3 → 5 → 7 → 11 → 13 → 17 → 19`, `T3`–`T19.aud`, column-3 lock + `+50,000` XP + `Barren::Tile::Complete` + `ba_Order.bmp`, `tiletps2.cs`/`tiletpn2.cs StartExit`, `Die` exit while locked, and `solved_tile3` persistence) | `tile-puzzle.md` rules 43–46; `MASK/barren/{kq,patch}/tiletp*.cs` (`$1 == StartExit` verified in `tiletps2.cs`/`tiletpn2.cs`) | unit tests `tile3::tests::*` (`grid_bounds_and_blocked_cells_match_rule_43_and_45`, `jumps_respect_blocked_cells_and_bridge_exits`, `prime_sequence_tracks_order_restarts_and_drops_tile24`); `script-coverage` (Barren `77/77` `100%`, `Tile3` built, `KQLavaTile` named); `600`-frame headless Barren `tiletps` run (`connor.log` + `sound.log`, `RESULT: PASS`); live eye check **not tested** |
 
 
 

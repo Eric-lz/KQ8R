@@ -35,6 +35,10 @@ pub enum TileCall {
     FollowAfterFlight(bool),
     /// Toggle Connor's `handsOff` (`Tile2` built-in rock throw, rule 35).
     HandsOff(bool),
+    /// Run a world script with arguments (`Tile3` exit scripts `tiletps2.cs` / `tiletpn2.cs StartExit`, rule 45).
+    RunScript { file: &'static str, args: Vec<String> },
+    /// Mark `WorldState::solved_tile3 = true` (`Tile3` solve, rule 46).
+    MarkTile3Solved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -109,6 +113,17 @@ impl ConnorSim {
             self.log.detail(format!("connor update {}: {line} ({at})", self.updates));
             return line;
         }
+        if let Some(t3) = self.tile3.as_mut() {
+            t3.can_exit = can_exit;
+            let line = if can_exit {
+                let wait = self.leave_tile3();
+                format!("tileExit 1: the exit switch on; {wait} (rule 44)")
+            } else {
+                "tileExit 0: the exit switch off (rule 44)".to_string()
+            };
+            self.log.detail(format!("connor update {}: {line} ({at})", self.updates));
+            return line;
+        }
         let line = match self.tile.as_mut() {
             None => format!("tileExit {}: not in a tile state; nothing (rule 21)", u8::from(can_exit)),
             Some(t) => {
@@ -147,6 +162,7 @@ impl ConnorSim {
         // U-9c: nor can ThrowRock be left before its end (8b).
         self.tile.as_ref().is_some_and(|t| !t.can_exit)
             || self.tile2.as_ref().is_some_and(|t| !t.can_exit)
+            || self.tile3.as_ref().is_some_and(|t| !t.can_exit)
             || self.scales.is_some()
             || self.rock.is_some()
     }
@@ -424,6 +440,7 @@ pub fn unlit_step(
             .and_then(|t| t.lit)
             .map(|c| c.name())
             .or_else(|| c.tile2.as_ref().and_then(|t| t.lit_name()))
+            .or_else(|| c.tile3.as_ref().and_then(|t| t.lit_name()))
     });
     if wanted.is_none() && state.parts.is_empty() {
         return;

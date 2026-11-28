@@ -75,7 +75,7 @@ struct Playing {
     /// (movement, frame) shown.
     shown: Option<(usize, usize)>,
     tracked: bool,
-    boulder: bool,
+    sync_base_collider: bool,
     /// Its entry in `ObjectColliders` (only for objects with steps):
     /// `None` = not looked up yet, `Some(None)` = it has none.
     collider: Option<Option<usize>>,
@@ -186,7 +186,7 @@ impl AnimSim {
         let index = active.world.anims.len();
         let Source::Own(player) = std::mem::replace(&mut p.source, Source::Core(index)) else { unreachable!() };
         let player = p.at_load.take().unwrap_or(player);
-        active.add_anims([AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.take(), translucency: None, boulder: None }]);
+        active.add_anims([AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.take(), translucency: None, boulder: None, lava_tile: None }]);
         true
     }
 
@@ -198,7 +198,7 @@ impl AnimSim {
         let Source::Own(player) = &p.source else { return None };
         let mut player = p.at_load.clone().unwrap_or_else(|| player.clone());
         player.name = name.to_string();
-        Some(AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.clone(), translucency: None, boulder: None })
+        Some(AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.clone(), translucency: None, boulder: None, lava_tile: None })
     }
 
     /// K-3: a new character copied from a `KQMonster::add` prototype (core
@@ -267,6 +267,7 @@ impl AnimSim {
             body,
             shown: None,
             tracked: false,
+            sync_base_collider: false,
             // Its collider (`copies_view::add_collider`) is found by name
             // and moves with its steps (G-3; the death-hall stones).
             collider: None,
@@ -288,7 +289,6 @@ impl AnimSim {
             bmp_shown: None,
             bmp_saved: Vec::new(),
             at_load: None,
-            boulder: false,
         });
         line
     }
@@ -713,7 +713,8 @@ pub fn spawn_animated(
                 forced_active: false,
                 frozen: false,
             });
-            core.push(AnimObject { player, script: a.script.clone(), gone: false, character: character.take(), translucency: None, boulder });
+            let lava_tile = a.lava_tile.then(kq8_core::lava_tile::LavaTileState::default);
+            core.push(AnimObject { player, script: a.script.clone(), gone: false, character: character.take(), translucency: None, boulder, lava_tile });
             Source::Core(core.len() - 1)
         };
         playing.push(Playing {
@@ -728,7 +729,7 @@ pub fn spawn_animated(
             body,
             shown: None,
             tracked,
-            boulder: a.boulder,
+            sync_base_collider: a.boulder || a.lava_tile,
             collider: None,
             character,
             test: prepared_test,
@@ -859,7 +860,7 @@ pub fn anim_step(
             sim.log.detail(format!("update {n} [{}] phase {:.4} frame {}{}", p.name, player.phase, frame, if player.has_ended() { " finished" } else { "" }));
         }
         let Some(drawn) = p.movements.get(movement) else { continue };
-        if !p.boulder && drawn.steps.is_empty() {
+        if !p.sync_base_collider && drawn.steps.is_empty() {
             continue;
         }
         let Some(colliders) = colliders.as_mut() else { continue };

@@ -2503,6 +2503,7 @@ pub fn menu_step(
                         pickup_experience: Vec::new(),
                         flags: Default::default(),
                         in_temple4: false,
+                        solved_tile3: false,
                         immunities: 0,
                         raw_world_flags: None,
                         map_marks: ConnorMapMarks::default(),

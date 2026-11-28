@@ -321,6 +321,7 @@ fn apply_connor_pers(
         pickup_experience: Vec::new(),
         flags: BTreeMap::new(),
         in_temple4: false,
+        solved_tile3: c.solved_tile3 != 0,
         immunities: c.monster.anim_object.object.immunities as u16,
         raw_world_flags: Some(c.world_flags),
         map_marks: ConnorMapMarks {
@@ -973,6 +974,7 @@ pub fn import_original_save(
         pickup_experience: Vec::new(),
         flags: BTreeMap::new(),
         in_temple4: false,
+        solved_tile3: false,
         immunities: 0,
         raw_world_flags: None,
         map_marks: ConnorMapMarks::default(),

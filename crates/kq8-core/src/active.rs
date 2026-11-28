@@ -169,6 +169,8 @@ pub enum Request {
     ConnorTile { at: String },
     /// `KQMonster::setState Connor Tile2` (`tile-puzzle.md` rules 29–35).
     ConnorTile2 { at: String },
+    /// `KQMonster::setState Connor Tile3` (`tile-puzzle.md` rules 43–46).
+    ConnorTile3 { at: String },
     /// `KQMonster::setState Connor Scales` (`tile-puzzle.md` rule 23, U-8b).
     ConnorScales { at: String },
     /// `ThrowRock` (`ranged-weapons.md` 8a-8b, U-9c): toward `aim` (`None`:
@@ -427,6 +429,8 @@ pub struct AnimObject {
     pub translucency: Option<f32>,
     /// `KQBoulder` rolling state (`pushing.md` rules 12a–12d); `None` for non-boulders.
     pub boulder: Option<BoulderState>,
+    /// `KQLavaTile` cycling/locking state (`tile-puzzle.md` rule 42, Batch 5).
+    pub lava_tile: Option<crate::lava_tile::LavaTileState>,
 }
 
 /// Push-roll state for `classType=KQBoulder` (`pushing.md` rules 12a–12d).
@@ -814,7 +818,7 @@ pub struct WorldState {
     pub prior_gone: BTreeSet<String>,
     /// `KQObject::setHidden` on other placed objects (3k-2), by
     /// lower-case name: overrides their file's `hidden=`.
-    plain_hidden: BTreeMap<String, bool>,
+    pub(crate) plain_hidden: BTreeMap<String, bool>,
     /// Objects prepared for a script's `loadKQ` (3k-4): lower-case file
     /// name → the object's name and script.
     dormant: BTreeMap<String, (String, Option<String>)>,
@@ -916,6 +920,8 @@ pub struct WorldState {
     connor_hidden_logged: Option<&'static str>,
     /// `setConnorFlag InTemple4 1` (M5 5g-4, `potions.md` rule 19).
     pub connor_in_temple4: bool,
+    /// Barren's `Tile3` puzzle solved flag (`tile-puzzle.md` rule 46, Batch 5).
+    pub solved_tile3: bool,
     /// Every `setConnorFlag` flag (M6 6e-3, `world-change.md` rule 17:
     /// they go with Connor from world to world).
     pub connor_flags: BTreeMap<String, bool>,
@@ -3140,7 +3146,7 @@ impl WorldState {
         player.started_this_update = true;
         self.deleted.remove(&lower);
         self.known.insert(lower);
-        self.anims.push(AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None });
+        self.anims.push(AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None });
         self.vars_out.push(("ObjectName".into(), name.clone()));
         self.note(format!(
             "{at}: loadAnim {name} {file}: KQAnimOnce at ({:.0}, {:.0}, {:.0}) turned ({:.3}, {:.3}, {:.3}) (script-commands.md rule 11)",
@@ -3198,7 +3204,7 @@ impl WorldState {
         player.started_this_update = true;
         self.deleted.remove(&lower);
         self.known.insert(lower);
-        self.anims.push(AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None });
+        self.anims.push(AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None });
         self.requests.push(Request::Spawn { file: key.into(), name: name.clone(), placement, at: at.to_string() });
         name
     }
@@ -3229,7 +3235,7 @@ impl WorldState {
                 let mut player = (**p).clone();
                 player.name = name.to_string();
                 player.base = placement;
-                self.anims.push(AnimObject { player, script: t.script.clone(), gone: false, character: None, translucency: None, boulder: None });
+                self.anims.push(AnimObject { player, script: t.script.clone(), gone: false, character: None, translucency: None, boulder: None, lava_tile: None });
                 "animated"
             }
             TemplateKind::Still { bounds: Some((min, max)), collision_type } => {
@@ -4025,6 +4031,11 @@ impl WorldState {
                 // tile-puzzle.md rule 31 (Batch 3 B3-3).
                 self.note(format!("{at}: KQMonster::setState Connor Tile2: handed to Connor (tile-puzzle.md rule 31)"));
                 self.requests.push(Request::ConnorTile2 { at: at.to_string() });
+            }
+            [_, who, state, ..] if who.eq_ignore_ascii_case("Connor") && state.eq_ignore_ascii_case("Tile3") => {
+                // tile-puzzle.md rule 44 (Batch 5).
+                self.note(format!("{at}: KQMonster::setState Connor Tile3: handed to Connor (tile-puzzle.md rule 44)"));
+                self.requests.push(Request::ConnorTile3 { at: at.to_string() });
             }
             [_, who, state, ..] if who.eq_ignore_ascii_case("Connor") && state.eq_ignore_ascii_case("ThrowRock") => {
                 // ranged-weapons.md 8a-8b (U-9c): toward the aim the rock
@@ -5228,6 +5239,7 @@ impl Active {
                 connor_portal: None,
                 portal_files: BTreeMap::new(),
                 connor_in_temple4: false,
+                solved_tile3: false,
                 connor_flags: BTreeMap::new(),
                 connor_hands_off: false,
                 connor_translucency: None,
@@ -7618,6 +7630,10 @@ impl Active {
                 let w = &self.world;
                 let has_script = w.anims[i].script.is_some() || w.clickables.iter().any(|c| c.script.is_some() && c.name.eq_ignore_ascii_case(&name));
                 self.world.movement_ended(&name, &m, has_script);
+                if self.world.anims[i].lava_tile.is_some() {
+                    self.world.lava_tile_end_loop(i, &m, now);
+                    continue;
+                }
                 // T-3 (fighting.md 7a "Dying"): a stage of the tower
                 // skeleton's fall ended: the next one.
                 let stage = self.world.anims[i].character.as_deref().and_then(|c| c.tower.as_ref()).and_then(|t| t.fall);
@@ -8011,6 +8027,9 @@ impl Active {
                 ));
                 return;
             }
+        }
+        if self.deliver_lava_tile(&e, &from) {
+            return;
         }
         // objects.md "Loops that move the whole object" rule 3 (batch 2,
         // D-1): on an object it is a `move` with the same flag bits; only
@@ -9486,7 +9505,7 @@ endif
         let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], [("o.cs".to_string(), script.as_bytes().to_vec())]);
         let mut player = crate::named_anim::tests::still_then_open("burst");
         player.once = true;
-        a.add_anims([AnimObject { player, script: Some("o.cs".into()), gone: false, character: None, translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player, script: Some("o.cs".into()), gone: false, character: None, translucency: None, boulder: None, lava_tile: None }]);
         a.call_named("burst", &["Init"]);
         let mut log = String::new();
         for _ in 0..25 {
@@ -9569,7 +9588,7 @@ endif
         let mut a = with_object(script, "x");
         let mut player = crate::named_anim::tests::still_then_open("water");
         player.movements[1].name = "blocked".into();
-        a.add_anims([AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None }]);
         a.click("basket1", [0.0, -1000.0, 0.0], 2350.0, None);
         a.update();
         let log = a.take_log().join("\n");
@@ -9583,7 +9602,7 @@ endif
         }
         assert!(log.contains("cue 'playsound chstopen' fires") && log.contains("object water: movement 'blocked' finished"), "{log}");
         let mut d = with_object("deleteObject water\n", "x");
-        d.add_anims([AnimObject { player: crate::named_anim::tests::still_then_open("water"), script: None, gone: false, character: None, translucency: None, boulder: None }]);
+        d.add_anims([AnimObject { player: crate::named_anim::tests::still_then_open("water"), script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None }]);
         d.click("basket1", [0.0, -1000.0, 0.0], 2350.0, None);
         assert!(d.world.anims[0].gone && d.world.is_deleted("water"));
     }
@@ -9594,7 +9613,7 @@ endif
         let mut player = crate::named_anim::tests::still_then_open("wiz");
         player.movements[0].name = "stop".into();
         let character = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 1);
-        a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(character)), translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(character)), translucency: None, boulder: None, lava_tile: None }]);
         let at = Placement { rotation: crate::door::identity().m, position: [0.0; 3] };
         a.world.clickables.push(Clickable::plain("wiz", "KQMonster", [-100.0; 3], [100.0; 3], at, 33));
         a.world.characters_in_range.insert("wiz".into());
@@ -9636,7 +9655,7 @@ endif
         p.name = "gob".into();
         c.collision_type = 0x42;
         c.bounds = Some(([-350.0, -800.0, 0.0], [350.0, 800.0, 1300.0]));
-        a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
         a.world.characters_in_range.insert("gob".into());
         a.world.characters_solid.insert("gob".into());
         let mut objects = Vec::new();
@@ -9683,7 +9702,7 @@ endif
             player.base.position = [0.0, -2800.0, 100.0];
             let mut c = crate::character::Character::new(false, 0x20, 0.0, false, false, false, 2);
             c.bounds = Some(([-350.0, -800.0, 0.0], [350.0, 800.0, 1300.0]));
-            a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+            a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
             a.world.characters_solid.insert("gob2".into());
         });
         assert!(at[1] > -1200.0 && at[1] < -1150.0, "{at:?} {log}");
@@ -9710,7 +9729,7 @@ endif
             s.team = team.map(str::to_string);
             s.alarm_radius = *alarm;
             c.ai = Some(crate::character_ai::Ai::new(s, player.base.position, 1300.0, false));
-            a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+            a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
             a.world.characters_in_range.insert(name.to_ascii_lowercase());
         }
         a.world.connor_at = Some([0.0, -5000.0, 100.0]);
@@ -9785,7 +9804,7 @@ endif
         s.wander = wander;
         s.alarm_radius = 1000.0;
         c.ai = Some(crate::character_ai::Ai::new(s, p.base.position, 1300.0, false));
-        a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
         a.world.characters_in_range.insert("gob".into());
         a.world.connor_at = Some([20_000.0, 0.0, 100.0]);
         a
@@ -9897,7 +9916,7 @@ endif
         let mut ai = crate::character_ai::Ai::new(s, p.base.position, 1750.0, true);
         ai.has_birth = true;
         c.ai = Some(ai);
-        a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
         a.world.characters_in_range.insert("zom".into());
         a.world.connor_at = Some([0.0, -3000.0, 100.0]);
         watch(&mut a, &[], 16);
@@ -10618,7 +10637,7 @@ endif
             let mut c = crate::character::Character::new(false, 0x20, 0.0, false, false, false, 1);
             c.collision_type = kind;
             c.bounds = bounds.then_some(([-350.0, -800.0, 0.0], [350.0, 800.0, 1300.0]));
-            a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+            a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
         };
         add("gob", 0x42, true);
         add("wiz", 0xC021, true);
@@ -10651,7 +10670,7 @@ endif
     #[test]
     fn make_translucent_sets_the_value_on_an_animated_object() {
         let mut a = with_object("makeTranslucent water 150\nmakeTranslucent nobody 150\nmakeTranslucent Connor 180\n", "x");
-        a.add_anims([AnimObject { player: crate::named_anim::tests::still_then_open("water"), script: None, gone: false, character: None, translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player: crate::named_anim::tests::still_then_open("water"), script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None }]);
         a.click("basket1", [0.0, -1000.0, 0.0], 2350.0, None);
         assert_eq!(a.world.anims[0].translucency, Some(150.0));
         let log = a.take_log().join("\n");
@@ -10873,6 +10892,7 @@ getGuiStatus
             character: Some(Box::new(crate::character::Character::new(false, 0, 0.0, false, false, false, 1))),
             translucency: None,
             boulder: None,
+            lava_tile: None,
         });
         a.world.anims[0].player.cut_short = false;
         assert_eq!(a.test_command("KQMonster::preSpecial hench", "t").as_deref(), Some("0"));
@@ -11102,10 +11122,10 @@ endif
             rai.team = Some("mand3".into());
             rai.alarm_radius = 15_000.0;
             rc.ai = Some(crate::character_ai::Ai::new(rai, tpos, 2140.0, false));
-            AnimObject { player: rp, script: None, gone: false, character: Some(Box::new(rc)), translucency: None, boulder: None }
+            AnimObject { player: rp, script: None, gone: false, character: Some(Box::new(rc)), translucency: None, boulder: None, lava_tile: None }
         };
         a.add_anims([
-            AnimObject { player: tp, script: None, gone: false, character: Some(Box::new(tc)), translucency: None, boulder: None },
+            AnimObject { player: tp, script: None, gone: false, character: Some(Box::new(tc)), translucency: None, boulder: None, lava_tile: None },
             mk_root("mand3l", [-600.0, -1000.0, 0.0], 2),
             mk_root("mand3r", [600.0, -1000.0, 0.0], 3),
         ]);
@@ -11296,7 +11316,7 @@ deleteObject waterfall2
         a.update();
         let log = a.take_log().join("\n");
         assert!(log.contains("KQAnimPlayEvent open to magicmap") && log.contains("held until then"), "{log}");
-        a.add_anims([AnimObject { player: crate::named_anim::tests::still_then_open("magicmap"), script: None, gone: false, character: None, translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player: crate::named_anim::tests::still_then_open("magicmap"), script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None }]);
         a.loaded("magicmap");
         let log = a.take_log().join("\n");
         assert!(log.contains("handed over now") && log.contains("KQAnimPlayEvent open to object magicmap"), "{log}");
@@ -12870,6 +12890,7 @@ mod talk_tests {
             character: None,
             translucency: None,
             boulder: Some(BoulderState { prev_pos: [0.0; 3], forced_active: false, frozen: false }),
+            lava_tile: None,
         }
     }
 
@@ -13032,7 +13053,7 @@ mod talk_tests {
         c.collision_type = 0x4002;
         c.bounds = Some(([-835.0, -835.0, 0.0], [835.0, 835.0, 1670.0]));
         let player = crate::named_anim::tests::still_then_open("Dragon");
-        a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None }]);
+        a.add_anims([AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None }]);
         a.start();
         a.world.anims[0].player.base.position = [100_117.0, 138_250.0, 14_915.0];
 
@@ -13216,5 +13237,106 @@ mod talk_tests {
         // If a loaded object is later deleted, came_in_files omits it while gone_names keeps both.
         a.world.prior_gone.insert("waterfall2".into());
         assert!(a.world.came_in_files().is_empty());
+    }
+
+    fn lava_tile_anim(name: &str) -> AnimObject {
+        let mut names = vec!["stop", "up", "stopup", "down", "stop1", "up1", "stopup1", "down1"];
+        let movements = names
+            .drain(..)
+            .enumerate()
+            .map(|(idx, n)| crate::door::DoorMovement {
+                name: n.to_string(),
+                start: 0.0,
+                speed: 1.0,
+                repeat: false,
+                cut_short: false,
+                play_time: 1.0,
+                frame_steps: vec![crate::door::identity(); 15],
+                first_in_file: idx == 0,
+                frame_parts: Vec::new(),
+                cues: Vec::new(),
+                transitions: Vec::new(),
+            })
+            .collect();
+        AnimObject {
+            player: NamedAnimPlayer::new(name, movements, 0, Placement::at([0.0, 0.0, 100.0])),
+            script: None,
+            gone: false,
+            character: None,
+            translucency: None,
+            boulder: None,
+            lava_tile: Some(crate::lava_tile::LavaTileState::default()),
+        }
+    }
+
+    #[test]
+    fn kq_lava_tile_cycle_cues_and_reversing() {
+        let mut a = active("", &[]);
+        a.add_anims([lava_tile_anim("tile00"), lava_tile_anim("tile43")]);
+
+        // Test setState Connor Tile3 dispatches Request::ConnorTile3.
+        assert_eq!(a.test_command("KQMonster::setState Connor Tile3", "t").as_deref(), Some("0"));
+        assert!(matches!(a.world.requests.pop(), Some(Request::ConnorTile3 { .. })));
+
+        // Cue 2403 raises tile43 (activeCount = 1, unhidden, starts "up").
+        assert_eq!(a.test_command("sendEvent 0 tile43 KQCueEvent 2403", "t").as_deref(), Some("0"));
+        a.update();
+        assert_eq!(a.world.anims[1].player.movement_name(), "up");
+        assert_eq!(a.world.anims[1].lava_tile.unwrap().active_count, 1);
+        assert!(!a.world.plain_hidden.get("tile43").copied().unwrap_or(false));
+
+        // Let "up" run to completion -> transitions to "stopup" and queues 7.0 s down.
+        for _ in 0..20 {
+            a.update();
+        }
+        assert_eq!(a.world.anims[1].player.movement_name(), "stopup");
+
+        // Advance ~7.0 s until delayed "down" starts, then let it finish -> "stop", then 0.1 s -> "up".
+        for _ in 0..115 {
+            if a.world.anims[1].player.movement_name() == "down" {
+                break;
+            }
+            a.update();
+        }
+        assert_eq!(a.world.anims[1].player.movement_name(), "down");
+        for _ in 0..20 {
+            if a.world.anims[1].player.movement_name() == "stop" {
+                break;
+            }
+            a.update();
+        }
+        assert_eq!(a.world.anims[1].player.movement_name(), "stop");
+        for _ in 0..5 {
+            if a.world.anims[1].player.movement_name() == "up" {
+                break;
+            }
+            a.update();
+        }
+        assert_eq!(a.world.anims[1].player.movement_name(), "up");
+        // Advance a few updates into "up" so phase > 0 before reversing.
+        a.update();
+        a.update();
+        a.update();
+
+        // Mid-rise Cue 2401 sinks permanently by reversing "up" -> ends at phase 0 -> Z -50, "stop", hidden.
+        let _ = a.test_command("sendEvent 0 tile43 KQCueEvent 2401", "t");
+        a.update();
+        assert!(a.world.anims[1].lava_tile.unwrap().reversing);
+        for _ in 0..20 {
+            a.update();
+        }
+        assert_eq!(a.world.anims[1].player.movement_name(), "stop");
+        assert!((a.world.anims[1].player.base.position[2] - 50.0).abs() < 1e-3);
+        assert_eq!(a.world.plain_hidden.get("tile43").copied(), Some(true));
+
+        // Cue 2400 with bitmap locks tile00 up and swaps lvtile01.bmp.
+        let _ = a.test_command("sendEvent 0 tile00 KQCueEvent 2400 lvtile03.bmp", "t");
+        a.update();
+        assert_eq!(a.world.anims[0].lava_tile.unwrap().mode, 1);
+        assert_eq!(a.world.anims[0].player.movement_name(), "up1");
+        assert_eq!(
+            a.world.bmp_swaps.get("tile00"),
+            Some(&vec![("lvtile01.bmp".into(), "lvtile03.bmp".into())])
+        );
     }
 }

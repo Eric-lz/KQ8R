@@ -60,6 +60,8 @@ pub struct Journey {
     pub pickup_experience: Vec<(f64, i64, String)>,
     pub flags: BTreeMap<String, bool>,
     pub in_temple4: bool,
+    /// Barren's `Tile3` solved flag (`KQConner.solvedTile3`, `tile-puzzle.md` rule 46).
+    pub solved_tile3: bool,
     pub immunities: u16,
     pub map_marks: crate::magic_map::ConnorMapMarks,
     pub map_view: crate::magic_map::View,
@@ -113,6 +115,7 @@ impl Journey {
             pickup_experience: w.pickup_experience.iter().map(|(t, n, k)| (t - w.now(), *n, k.clone())).collect(),
             flags: w.connor_flags.clone(),
             in_temple4: w.connor_in_temple4,
+            solved_tile3: w.solved_tile3,
             immunities: w.connor_immunities,
             map_marks: w.map_marks.clone(),
             map_view: w.map_view,
@@ -179,6 +182,7 @@ impl Journey {
         w.pickup_experience = self.pickup_experience.iter().map(|(t, n, k)| (now + t, *n, k.clone())).collect();
         w.connor_flags = self.flags.clone();
         w.connor_in_temple4 = self.in_temple4;
+        w.solved_tile3 = self.solved_tile3;
         w.connor_immunities = self.immunities;
         w.map_marks = self.map_marks.clone();
         w.map_view = self.map_view;
@@ -221,7 +225,7 @@ impl Journey {
         for (r, until) in &self.potions {
             out.push(format!("  potion {} ({}) {} of {} s left, next second in {until} updates, icon place {:?}", r.item, r.kind, r.left, r.duration, r.place));
         }
-        out.push(format!("  flags {:?}; InTemple4 {}; immunities {:#x}; map marks {:?}; other maps {:?}", self.flags, self.in_temple4, self.immunities, self.map_marks, self.other_maps.keys().collect::<Vec<_>>()));
+        out.push(format!("  flags {:?}; InTemple4 {}; solved_tile3 {}; immunities {:#x}; map marks {:?}; other maps {:?}", self.flags, self.in_temple4, self.solved_tile3, self.immunities, self.map_marks, self.other_maps.keys().collect::<Vec<_>>()));
         out.push(format!("  combat level x{}; next NoName {}; god {}, AI off {}; notStartingHelp {}, tipBits {:#x}; {} game-wide variables", self.combat_level, self.next_no_name, self.god_mode, self.ai_off, self.not_starting_help, self.tip_bits, self.vars.len()));
         out
     }

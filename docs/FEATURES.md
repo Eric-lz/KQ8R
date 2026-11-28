@@ -1004,6 +1004,22 @@ viewer logs (**not yet checked live by eye in Gnome**):
   step in `Push` state while staying frozen at rest, turns toward its push
   direction `+ 0.1 s` later (`KQMoveEvent`), and keeps its collider synced.
 
+## Script coverage batch 5 — Barren (2026-11-28)
+
+Verified across `860` workspace unit tests and headless Barren `--sound off`
+viewer logs (**not yet checked live by eye in Barren**):
+
+- **Lava bridge tiles (`KQLavaTile`):** Barren's 35 lava tiles (`tile00`–`tile46`)
+  unhide and bob on `Cue 2403` / `Cue 2402` (`0.1 s` / `7.0 s` rise/sink cycle),
+  reverse smoothly mid-rise/sink on `Cue 2400` / `2401` / `2402`, lock onto
+  permanent `*1` poses with `lvtile01`–`19.bmp` swaps, and keep colliders synced.
+- **Lava prime puzzle (`Tile3`):** 5 × 7 grid state (`65,536`) with south/north
+  bridges (`tiletps.cs`/`tiletpn.cs` -> `tiletps2.cs`/`tiletpn2.cs StartExit`),
+  `mlava.aud` music push/pop, weapon sheathing, prime order `3 → 5 → 7 → 11 → 13 → 17 → 19`
+  (`T3`–`T19.aud` + `lvtile03`–`19.bmp`), column-3 lock + `+50,000` XP +
+  `Barren::Tile::Complete` + `ba_Order.bmp`, `Die` exit while locked, and
+  `solved_tile3` save persistence.
+
 ## The main menu (milestone M4, step 4f, 2026-11-23; done)
 
 From `docs/behaviour/main-menu.md` (A, 2026-10-21). **Checked live by eye and
