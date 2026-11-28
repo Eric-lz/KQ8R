@@ -3,6 +3,14 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Live visual checks (2026-11-28): User confirmed `4f/4g-F4`, `4g-F3`, `Q206`, and `Q202`
+- **Changed:** `MODLOG.md`, `STATUS.md`, `docs/FEATURES.md`, `docs/DESIGN.md`.
+- **Why:** Record the user's live interactive in-game confirmation (2026-11-28) of the four 2026-11-26 updates: Main Menu pointer size matching gameplay (`4f/4g-F4`), button/popup hold-down and trigger-on-release behavior (`4g-F3`), Options/Graphics sliders and Credits pages/score layout (`Q206`), and throwing a rock onto a pressure plate and picking it back up raising the plate (`Q202`).
+- **Tested how:** Live interactive `cargo play` checks by the user (2026-11-28).
+- **Result:** All four behaviors confirmed working as expected in-game.
+- **Still broken / not tested:** None for these four items.
+- **Next:** Implement Script Coverage Batches 5 (Barren), 6 (IceWorld & Snowexit), and 7 (Temples & stragglers).
+
 ## M4 4f/4g-F4 (2026-11-26): Match Main Menu pointer scale to gameplay screen height
 - **Changed:** `crates/kq8-viewer/src/menu_view.rs` (`menu_pointer_draw` now computes `step` against `screen_h = if menu.options.mode_800 { 600.0 } else { 480.0 }` instead of hardcoding `480.0`, and logs the chosen pointer size to `menu.log`), `docs/provenance/README.md`, `MODLOG.md`.
 - **Why:** In the 1280×720 default window (`frame_h = 720`), `menu_pointer_draw` divided `720 / 480.0 = 1.5` (rounding to `2x`, drawing `20×20` `Cursgui.pba` at `40×40`), whereas gameplay `pointer_draw` divided `720 / 600.0 = 1.2` (rounding to `1x`, drawing `20×20` `curs04.pba` at `20×20`). Matching `gui_view::pointer_draw`'s `screen_h` rule makes the menu cursor the same size as the in-game cursor.

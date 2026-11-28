@@ -1,24 +1,24 @@
 # STATUS
 
-Hand-over in case the chat is lost. Brought up to date 2026-11-26 after
-**Implementation Session (B)** finished quick fixes **`Q202`** (pressure plates & trap visitor
-lifecycle: `On` -> `Cue 301` -> `Cue 302` -> pickup `Off`) and **`Q206`** (Credits layout/score
-formula & `slider.pba` drawing; `855` workspace unit tests, release build, and headless
-Dead City / Options+Credits checks pass) following **M4 step `4h`** (`4h-1`..`4h-5` + fixes
-**`4h-F1`**–**`4h-F4`**) for saved games and binary `PERS` support (`Q207`; one-way save
-compatibility — original `Mask.exe` saves load in KQ8R, while KQ8R saves stay in KQ8R's
-compact delta format by user decision 2026-11-26).
+Hand-over in case the chat is lost. Brought up to date 2026-11-28 after the user
+confirmed **`4f/4g-F4`** (Main Menu pointer size), **`4g-F3`** (Main Menu & Save/Load
+button hold-down/release), **`Q206`** (Options/Graphics sliders and Credits page layout/score),
+and **`Q202`** (throwing a rock onto a pressure plate and picking it back up raises the plate)
+live in-game (following **M4 step `4h`** `4h-1`..`4h-5` + fixes **`4h-F1`**–**`4h-F4`** for
+saved games and binary `PERS` support, `Q207`; one-way save compatibility by user decision
+2026-11-26).
 **Open questions in `docs/behaviour/QUESTIONS.md` for Study Session A:** **`Q208`** (`worldFlags` bit layout, `KQDoor::state` `0`/`3`, `KQConner::doMode` enum mapping) and **`Q209`** (`STATS.AUD` silent on save reload; bottom-bar item blink on save reload).
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md`
 (newest entries at the top). The short public summary is `README.md`; the
 detailed "what works" list is `docs/FEATURES.md`.
 
-## Where we are (2026-11-26)
+## Where we are (2026-11-28)
 
-- **2026-11-26 (B): `Q202` & `Q206` — Pressure plates and Credits/slider polish:**
-  - **`Q202` (`traps.md` 8a–8b, `ranged-weapons.md` 8d):** Added `Trap::remove_visitor`, `WorldState::{trap_visitor_deleted,item_placed_in_traps}`, `Active::flush_calls`, immediate overlap checks on `make_world_item` / `drop_item_command` / equipment swap-out, trap leave notifications on `delete_one` / inventory pickup (both stack-merge and non-merge), and `Prrock.kq` removal in `Active::rocks_after_flight` after `rockHit.cs` drops `INVITEM_Rock`. Verified (`855` tests + headless Dead City `triptrp2` `On rock1` -> `Cue 301 NoName30` -> `Cue 302 rock1` -> `Off NoName30`, `trip2` `down` -> `up`).
-  - **`Q206` (`submenus.md` 14, 23–25):** Added `credits_total_score(level, xp)`, dynamic `CreditsPage::line_rects` centering (`min(36, (480 - 50) / n)`, slot height `30`), and `MenuView::push_slider` stretched frame-0 track + native frame-1 knob (`kx = rect[0] + (span * val) / 100`). Verified (`855` tests + headless Options/Credits run; live visual checks pending).
+- **2026-11-26 / 2026-11-28 (B): `Q202`, `Q206`, `4g-F3`, & `4f/4g-F4` — Pressure plates, Credits/sliders, button hold/release, & menu pointer scale (all confirmed live by eye 2026-11-28):**
+  - **`Q202` (`traps.md` 8a–8b, `ranged-weapons.md` 8d):** Added `Trap::remove_visitor`, `WorldState::{trap_visitor_deleted,item_placed_in_traps}`, `Active::flush_calls`, immediate overlap checks on `make_world_item` / `drop_item_command` / equipment swap-out, trap leave notifications on `delete_one` / inventory pickup (both stack-merge and non-merge), and `Prrock.kq` removal in `Active::rocks_after_flight` after `rockHit.cs` drops `INVITEM_Rock`. Verified (`855` tests, headless Dead City `triptrp2`, and live play 2026-11-28).
+  - **`Q206` (`submenus.md` 14, 23–25):** Added `credits_total_score(level, xp)`, dynamic `CreditsPage::line_rects` centering (`min(36, (480 - 50) / n)`, slot height `30`), and `MenuView::push_slider` stretched frame-0 track + native frame-1 knob (`kx = rect[0] + (span * val) / 100`). Verified (`855` tests, headless Options/Credits run, and live play 2026-11-28).
+  - **`4g-F3` & `4f/4g-F4`:** Press-on-down / trigger-on-release on Main Menu & Save/Load buttons/popups, and Main Menu `Cursgui.pba` scale matched to gameplay `screen_h`. Both verified live in-game (2026-11-28).
 - **2026-11-25 (B): M4 step 4h — Saved games & binary `PERS` support (`4h-1`..`4h-5`, `Q207`) implemented:**
   - **`4h-1` (binary `PERS` & `kq8 save-verify`):** `crates/kq8-data/src/save_pers.rs` + `kq8-cli` `save_verify.rs` / `map_verify.rs` — `9,686` binary `PERS` chunks across `28` classes, `30` ASCII `.kq` chunks, and `30` kept `.vol` archives in `MASK/save/` parsed with `0` failures (`54` saved maps read with `0` failures).
   - **`4h-2` (mid-world save/restore):** `DoorState`/`ChestState::from_pers`/`to_pers`, `EventQueue` save/restore, `SavedCameraState`, `apply_exact_pose`, loose world-item/music-stack/`current_time` restoration, and `BeginNow` on restore guarded by `WorldVar.cs`.

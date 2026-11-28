@@ -908,8 +908,8 @@ Checked in the logs and unit tests only, **not played by hand**.
 - **The Scales of Justice:** the scales are in the world; Connor steps
   onto and off the dishes (the puzzle's scripts run).
 - **Throwing rocks:** a click with the rock in hand throws it in an
-  arc; it presses Dead City's plates, which stay down, and lies where it
-  lands.
+  arc; it presses Dead City's plates, lies where it lands, and picking
+  the rock back up raises the plate again (checked live by eye 2026-11-28).
 - **Dead City's river-dipping boxes (`RiverControl`):** clicking a
   river box with `BrokenShield` or `IronLock` dips it with a camera
   cut, sheathing any weapon first, swaps it to `RustedBrokenShield` or
@@ -1018,8 +1018,11 @@ ear by the user (`2026-11-23`):**
   `Enter` or clicking picks an enabled item (`intrface.aud`), and popups
   (`NewConfirm`, `CorruptSave`, `QuitConfirm`, `Difficulty`) split lines over 38
   characters, move the button highlight with `Left`/`Right` (`click.aud`), press
-  and pick with `Enter` without moving the mouse pointer, and close or return to
-  gameplay on `Escape`.
+  and hold buttons on down / trigger on release (`4g-F3`, checked live 2026-11-28)
+  without moving the mouse pointer (`Cursgui.pba` matched to gameplay scale,
+  `4f/4g-F4`, checked live 2026-11-28), and close or return to gameplay on `Escape`.
+  Options/Graphics sliders and Credits pages/score layout (`Q206`) are also
+  checked live by eye (2026-11-28).
 - **In-game pause, New game, and death:** pressing `Escape` or clicking the top
   bar's mask button pauses the world clock and gameplay sounds (`0, 2, 3, 5`),
   hides the bars, saves the 160 × 120 thumbnail in memory, starts `theme.aud`,
