@@ -23,6 +23,10 @@ use crate::log::Log;
 use crate::object_light::ObjectLight;
 use crate::UNITS_PER_METRE;
 
+/// Reserved mixer voice ID used for AVI/movie audio playback so it never
+/// collides with `SoundSystem`'s sequential IDs.
+const MOVIE_VOICE_ID: u64 = u64::MAX - 1;
+
 /// A file found and decoded, or why not, by lower-case sound name.
 type Cached = Result<(Arc<Sound>, String), String>;
 
@@ -66,6 +70,34 @@ impl SoundSim {
     /// `main-menu.md` rules 7.2, 8, 9).
     pub fn set_game_paused(&mut self, paused: bool) {
         self.system.set_game_paused(paused);
+    }
+
+    /// Plays a decoded movie soundtrack directly through `kq8-audio`.
+    pub fn start_movie_audio(&mut self, sound: Arc<Sound>, label: &str) {
+        let frames = self.frames;
+        let secs = sound.seconds();
+        let (rate, channels) = (sound.rate, sound.channels);
+        self.log.detail(format!(
+            "frame {frames} movie audio start: {label} ({rate} Hz, {channels} ch, {secs:.2} s)"
+        ));
+        if let Some(out) = &self.output {
+            out.send([
+                Command::Stop { id: MOVIE_VOICE_ID },
+                Command::Start {
+                    id: MOVIE_VOICE_ID,
+                    sound,
+                    looping: false,
+                    gains: [1.0, 1.0],
+                },
+            ]);
+        }
+    }
+
+    /// Stops any active movie soundtrack playing through `kq8-audio`.
+    pub fn stop_movie_audio(&mut self) {
+        if let Some(out) = &self.output {
+            out.send([Command::Stop { id: MOVIE_VOICE_ID }]);
+        }
     }
 
     /// Queues a menu sound effect (`click.aud`, `intrface.aud`) in group 1.

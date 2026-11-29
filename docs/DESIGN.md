@@ -4361,3 +4361,17 @@ Implemented Session A's final Batch 7 notes across `temple1`, `temple3`, `temple
    - `load.rs` & `anim_view.rs`: routed `KQPushTile` (`order01`–`order09`, preloaded `tempush.anm`) and `Class::Lucreto` (`initially_hidden`), and kept `KQPushTile` colliders synced (`sync_base_collider`).
    - `connor_view.rs`, `game_camera.rs`, `menu_view.rs`, `movie_view.rs`, `door_view.rs`: wired `(name, normal)` `push_calls`, `die_now()`, `GameCam::set_height[2]`, `saved_this_session` on save, `killGame`, `doCredits` (`pending_credits` after `playAvi` or immediate Credits screen), `CollisionType` collider sync, and `SetFootStepSound`.
    - Verified: `cargo test --workspace` (`869` passed), `cargo build --release -p kq8-viewer -p kq8-cli`, `script-coverage --out docs/SCRIPT-COVERAGE.md` (`133/136` distinct commands, only unregistered `beep` missing; `100.0%` uses; `10/10` Connor states; `7/7` event kinds; `KQPushTile` & `KQLucreto` named), and `300`-frame headless `Daventry`, `temple1`, `temple3`, and `temple4` runs (`RESULT: PASS`). Live visual check in `cargo play` pending.
+
+---
+
+### Cross-platform AVI Movie Playback (Option B)
+
+Goal: make all cutscene movies (`w32opn_1`, `W32mdl_1`, `W32ndg_1`) play cleanly across Windows, Linux, and macOS for **both** the original CD release (`.dll` Indeo 5 `IV50` + PCM audio) and the GOG release (`.avi` Cinepak `cvid` + MS ADPCM, and `w32opn_1.avi` H.264 + PCM) with zero Windows MCI code, packaged self-contained alongside an `ffmpeg` sidecar binary in release archives:
+
+1. **Step 1 — General RIFF/AVI demuxer & pure-Rust movie audio (`kq8-data/src/avi.rs`, `cinepak.rs`, `sound_view.rs`, `movie_view.rs`):**
+   - Split AVI RIFF parsing into `avi.rs` (`AviFile`), decoding PCM (`0x0001`, 8/16-bit) and MS ADPCM (`0x0002`, 4-bit mono/stereo) into `kq8_data::aud::Sound`.
+   - Play Cinepak movie audio through our cross-platform `kq8-audio` mixer (`SoundSim::start_movie_audio` / `stop_movie_audio`) instead of Windows MCI.
+2. **Step 2 — Cross-platform `ffmpeg` sidecar video + remove Windows MCI (`movie_view.rs`, `menu_view.rs`, `main.rs`):**
+   - Spawn `ffmpeg` (`ffmpeg.exe` on Windows, `ffmpeg` on Unix) next to the executable, in `MASK/`, or on `PATH` to decode non-Cinepak streams (`IV50` Indeo 5 and `H264`) to raw RGBA frames over a pipe into the same `Persistent` Bevy 4:3 UI overlay, while `kq8-audio` plays the decoded audio track.
+   - Delete all `winmm` / MCI / `MciThreadAnchor` Win32 code, and update `resolve_movie_path` to support both CD-only `.dll` and GOG `.avi` installs cleanly.
+3. **Step 3 (later) — Self-contained GitHub Actions release packaging:** bundle `kq8-viewer` and `ffmpeg` into Windows and Linux `.zip` release artifacts.

@@ -3,6 +3,16 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Cross-platform movie playback Step 1 — General RIFF/AVI demuxer + pure-Rust PCM/MS-ADPCM audio via `kq8-audio`, plus live confirmations (2026-11-29)
+- **Changed:** `crates/kq8-data/src/{avi.rs,cinepak.rs,lib.rs}`, `crates/kq8-viewer/src/{sound_view,movie_view}.rs`, `docs/DESIGN.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** First step of the cross-platform Option B movie plan (recorded in `docs/DESIGN.md`), plus recording user live confirmations from 2026-11-29:
+  1. **Live confirmations (`41bbc0d`):** User verified live in-game that Barren mid-puzzle save/load, IceWorld dragon chains cutout across all states, Snowexit second `CrystalPyramid` placement, and Snowexit `portal4` -> `W32mdl_1.avi` -> `temple1` pause/transition all work as expected.
+  2. **Pure-Rust AVI reader + PCM/MS-ADPCM audio (`avi.rs`, `cinepak.rs`, `sound_view.rs`, `movie_view.rs`):** Split RIFF/AVI container parsing into `AviFile` (handling both `.avi` `00dc`/`00db` and original CD `.dll` Indeo `00iv` video chunks inside `LIST 'movi'`/`'rec '`), added pure-Rust 8/16-bit PCM (`0x0001`) and 4-bit mono/stereo MS ADPCM (`0x0002`) decoding into `kq8_data::aud::Sound`, added `SoundSim::start_movie_audio` / `stop_movie_audio`, and switched Cinepak movie audio from Windows MCI to `SoundSim`/`kq8-audio` so `W32mdl_1.avi` and `W32ndg_1.avi` play both video and audio cross-platform with zero Windows APIs.
+- **Tested how:** `cargo test --workspace`.
+- **Result:** All `881` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 681, `kq8-data` 162 incl. synthetic PCM/MS-ADPCM and real-file probe + full audio decode across all 6 `MASK/` `.avi` and `.dll` files, `kq8-viewer` 32). Release build and live audio check deferred to Step 2.
+- **Still broken / not tested:** Release build and live in-game check of the new `kq8-audio` Cinepak audio path are **not tested** yet; H.264 (`w32opn_1.avi`) and original CD Indeo 5 (`.dll`) video still await Step 2 (`ffmpeg` sidecar).
+- **Next:** Implement Step 2 (`ffmpeg` sidecar video decoder for `IV50`/`H264`, remove all Win32 MCI code, and support CD-only `.dll` + GOG `.avi` movie resolution).
+
 ## Post-Batch-5–7 live visual check fixes #2 — Barren tile save speed, IceWorld dragon head & corpse chains cutout, Snowexit `pyramid.kq` reload, & Cinepak AVI movie playback/pause (2026-11-29)
 - **Changed:** `crates/kq8-data/src/{cinepak.rs,lib.rs}`, `crates/kq8-core/src/{active.rs,save_import.rs}`, `crates/kq8-viewer/src/{anim_view,menu_view,movie_view,object_light,terrain_view,world_build}.rs`, `docs/provenance/README.md`, `STATUS.md`, `MODLOG.md`.
 - **Why:** Fix the four issues reported in the user's 2026-11-29 follow-up live visual check:

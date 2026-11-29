@@ -1,257 +1,76 @@
-//! Pure-Rust RIFF/AVI parser and Cinepak (`cvid`) video decoder.
+//! Pure-Rust Cinepak (`cvid`) video decoder built on [`crate::avi::AviFile`].
 //!
 //! Used by `kq8-viewer` to play legacy Cinepak `.avi` cutscenes (`W32mdl_1.avi`
 //! and `W32ndg_1.avi`, `submenus.md` rule 27) directly inside the game window
 //! without needing a 64-bit `iccvid.dll` VFW codec on Windows 11.
 
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
-/// Decoded container metadata + raw compressed video chunks for a Cinepak AVI.
+use crate::aud::Sound;
+use crate::avi::AviFile;
+
+/// Decoded container metadata + raw compressed Cinepak video chunks and audio track.
 #[derive(Debug, Clone)]
 pub struct CinepakAvi {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
-    frames: Vec<Vec<u8>>,
+    avi: AviFile,
 }
 
 impl CinepakAvi {
     /// Returns `true` if `path` looks like a RIFF AVI whose video stream uses Cinepak (`cvid`).
     pub fn is_cinepak_avi(path: &Path) -> bool {
-        let Ok(mut file) = File::open(path) else {
-            return false;
-        };
-        let mut head = [0u8; 65_536];
-        let Ok(n) = file.read(&mut head) else {
-            return false;
-        };
-        parse_avi_header(&head[..n]).is_some()
+        AviFile::probe(path).is_ok_and(|info| info.video.is_cinepak())
     }
 
     /// Reads an entire Cinepak AVI from `path` into memory (`W32mdl_1.avi` / `W32ndg_1.avi`).
     pub fn open(path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        Self::from_bytes(&bytes)
+        let avi = AviFile::open(path)?;
+        Self::from_avi(avi)
     }
 
     /// Parses a Cinepak AVI from an in-memory RIFF byte buffer.
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        let hdr = parse_avi_header(data).ok_or_else(|| "not a Cinepak (cvid) AVI file".to_string())?;
-        let mut frames = Vec::new();
-        collect_movi_frames(data, hdr.video_stream_idx, &mut frames)?;
-        if frames.is_empty() {
-            return Err("Cinepak AVI contains no video frames".into());
+        let avi = AviFile::from_bytes(data)?;
+        Self::from_avi(avi)
+    }
+
+    /// Wraps an already-parsed [`AviFile`] if its video stream uses Cinepak (`cvid`).
+    pub fn from_avi(avi: AviFile) -> Result<Self, String> {
+        if !avi.info.video.is_cinepak() {
+            return Err(format!("not a Cinepak (cvid) AVI (fourcc {})", avi.info.video.fourcc_str()));
         }
         Ok(Self {
-            width: hdr.width,
-            height: hdr.height,
-            fps: hdr.fps,
-            frames,
+            width: avi.info.video.width,
+            height: avi.info.video.height,
+            fps: avi.info.video.fps,
+            avi,
         })
     }
 
     pub fn frame_count(&self) -> usize {
-        self.frames.len()
+        self.avi.video_frames.len()
     }
 
     pub fn frame_bytes(&self, idx: usize) -> Option<&[u8]> {
-        self.frames.get(idx).map(|v| v.as_slice())
+        self.avi.video_frames.get(idx).map(|v| v.as_slice())
     }
 
     pub fn duration_ms(&self) -> f64 {
-        (self.frames.len() as f64 / self.fps.max(1.0)) * 1000.0
+        (self.avi.video_frames.len() as f64 / self.fps.max(1.0)) * 1000.0
+    }
+
+    /// Decodes the AVI's audio stream (MS ADPCM or PCM) into a 16-bit [`Sound`].
+    pub fn decode_audio(&self) -> Option<Sound> {
+        self.avi.decode_audio()
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct AviHeaderInfo {
-    width: u32,
-    height: u32,
-    fps: f64,
-    video_stream_idx: u8,
-}
-
-fn le_u32(b: &[u8], off: usize) -> Option<u32> {
-    let s = b.get(off..off + 4)?;
-    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
-fn le_i32(b: &[u8], off: usize) -> Option<i32> {
-    let s = b.get(off..off + 4)?;
-    Some(i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
+#[inline]
 fn be_u16(b: &[u8], off: usize) -> Option<u16> {
     let s = b.get(off..off + 2)?;
     Some(u16::from_be_bytes([s[0], s[1]]))
-}
-
-fn parse_avi_header(data: &[u8]) -> Option<AviHeaderInfo> {
-    if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"AVI " {
-        return None;
-    }
-    let riff_end = (8usize + le_u32(data, 4)? as usize).min(data.len());
-    let mut pos = 12usize;
-    while pos + 8 <= riff_end {
-        let tag = &data[pos..pos + 4];
-        let sz = le_u32(data, pos + 4)? as usize;
-        let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(sz).min(data.len());
-        if tag == b"LIST" && payload_start + 4 <= payload_end && &data[payload_start..payload_start + 4] == b"hdrl" {
-            return parse_hdrl(&data[payload_start + 4..payload_end]);
-        }
-        let step = 8usize.saturating_add(sz).saturating_add(sz & 1);
-        if step == 0 {
-            break;
-        }
-        pos = pos.saturating_add(step);
-    }
-    None
-}
-
-fn parse_hdrl(hdrl: &[u8]) -> Option<AviHeaderInfo> {
-    let mut pos = 0usize;
-    let mut avih_w = 0u32;
-    let mut avih_h = 0u32;
-    let mut avih_us_per_frame = 0u32;
-    let mut stream_idx: u8 = 0;
-
-    while pos + 8 <= hdrl.len() {
-        let tag = &hdrl[pos..pos + 4];
-        let sz = le_u32(hdrl, pos + 4)? as usize;
-        let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(sz).min(hdrl.len());
-        let payload = &hdrl[payload_start..payload_end];
-
-        if tag == b"avih" && payload.len() >= 40 {
-            avih_us_per_frame = le_u32(payload, 0).unwrap_or(0);
-            avih_w = le_u32(payload, 32).unwrap_or(0);
-            avih_h = le_u32(payload, 36).unwrap_or(0);
-        } else if tag == b"LIST" && payload.len() >= 4 && &payload[0..4] == b"strl" {
-            if let Some(info) = parse_strl(&payload[4..], stream_idx, avih_w, avih_h, avih_us_per_frame) {
-                return Some(info);
-            }
-            stream_idx = stream_idx.saturating_add(1);
-        }
-
-        let step = 8usize.saturating_add(sz).saturating_add(sz & 1);
-        if step == 0 {
-            break;
-        }
-        pos = pos.saturating_add(step);
-    }
-    None
-}
-
-fn parse_strl(strl: &[u8], stream_idx: u8, avih_w: u32, avih_h: u32, avih_us: u32) -> Option<AviHeaderInfo> {
-    let mut pos = 0usize;
-    let mut is_vids = false;
-    let mut handler_cvid = false;
-    let mut fmt_cvid = false;
-    let mut scale = 0u32;
-    let mut rate = 0u32;
-    let mut w = avih_w;
-    let mut h = avih_h;
-
-    while pos + 8 <= strl.len() {
-        let tag = &strl[pos..pos + 4];
-        let sz = le_u32(strl, pos + 4)? as usize;
-        let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(sz).min(strl.len());
-        let payload = &strl[payload_start..payload_end];
-
-        if tag == b"strh" && payload.len() >= 28 {
-            is_vids = payload[0..4].eq_ignore_ascii_case(b"vids");
-            handler_cvid = payload[4..8].eq_ignore_ascii_case(b"cvid");
-            scale = le_u32(payload, 20).unwrap_or(0);
-            rate = le_u32(payload, 24).unwrap_or(0);
-        } else if tag == b"strf" && payload.len() >= 20 {
-            let bw = le_i32(payload, 4).unwrap_or(0);
-            let bh = le_i32(payload, 8).unwrap_or(0).unsigned_abs();
-            if bw > 0 {
-                w = bw as u32;
-            }
-            if bh > 0 {
-                h = bh;
-            }
-            fmt_cvid = payload[16..20].eq_ignore_ascii_case(b"cvid");
-        }
-
-        let step = 8usize.saturating_add(sz).saturating_add(sz & 1);
-        if step == 0 {
-            break;
-        }
-        pos = pos.saturating_add(step);
-    }
-
-    if is_vids && (handler_cvid || fmt_cvid) && w > 0 && h > 0 {
-        let fps = if scale > 0 && rate > 0 {
-            rate as f64 / scale as f64
-        } else if avih_us > 0 {
-            1_000_000.0 / avih_us as f64
-        } else {
-            15.0
-        };
-        Some(AviHeaderInfo {
-            width: w,
-            height: h,
-            fps,
-            video_stream_idx: stream_idx,
-        })
-    } else {
-        None
-    }
-}
-
-fn collect_movi_frames(data: &[u8], video_stream_idx: u8, out: &mut Vec<Vec<u8>>) -> Result<(), String> {
-    let riff_end = le_u32(data, 4)
-        .map(|sz| (8usize + sz as usize).min(data.len()))
-        .unwrap_or(data.len());
-    let mut pos = 12usize;
-    let dc_tag = format!("{video_stream_idx:02}dc");
-    let db_tag = format!("{video_stream_idx:02}db");
-
-    while pos + 8 <= riff_end {
-        let tag = &data[pos..pos + 4];
-        let sz = le_u32(data, pos + 4).ok_or_else(|| "truncated AVI chunk size".to_string())? as usize;
-        let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(sz).min(data.len());
-        if tag == b"LIST" && payload_start + 4 <= payload_end && &data[payload_start..payload_start + 4] == b"movi" {
-            collect_movi_list(&data[payload_start + 4..payload_end], dc_tag.as_bytes(), db_tag.as_bytes(), out);
-            return Ok(());
-        }
-        let step = 8usize.saturating_add(sz).saturating_add(sz & 1);
-        if step == 0 {
-            break;
-        }
-        pos = pos.saturating_add(step);
-    }
-    Err("AVI missing LIST 'movi' chunk".into())
-}
-
-fn collect_movi_list(list: &[u8], dc_tag: &[u8], db_tag: &[u8], out: &mut Vec<Vec<u8>>) {
-    let mut pos = 0usize;
-    while pos + 8 <= list.len() {
-        let tag = &list[pos..pos + 4];
-        let Some(sz_u32) = le_u32(list, pos + 4) else {
-            break;
-        };
-        let sz = sz_u32 as usize;
-        let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(sz).min(list.len());
-        if tag == b"LIST" && payload_start + 4 <= payload_end {
-            collect_movi_list(&list[payload_start + 4..payload_end], dc_tag, db_tag, out);
-        } else if tag.eq_ignore_ascii_case(dc_tag) || tag.eq_ignore_ascii_case(db_tag) {
-            out.push(list[payload_start..payload_end].to_vec());
-        }
-        let step = 8usize.saturating_add(sz).saturating_add(sz & 1);
-        if step == 0 {
-            break;
-        }
-        pos = pos.saturating_add(step);
-    }
 }
 
 /// 2x2 RGBA block stored in a V1 or V4 codebook entry: `[tl, tr, bl, br]`.

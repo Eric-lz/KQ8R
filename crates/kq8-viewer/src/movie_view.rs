@@ -411,7 +411,7 @@ enum MovieBackend {
         current_frame: usize,
         image: Handle<Image>,
         overlay_entity: Entity,
-        mci_audio_open: bool,
+        uses_mixer_audio: bool,
     },
 }
 
@@ -433,7 +433,7 @@ pub struct MoviePlayer {
 
 impl Drop for MoviePlayer {
     fn drop(&mut self) {
-        self.stop_with(None);
+        self.stop_with(None, None);
     }
 }
 
@@ -459,9 +459,10 @@ impl MoviePlayer {
     }
 
     /// Opens and begins playback of `path`. Cinepak (`cvid`) `.avi` files decode
-    /// directly in Rust onto a persistent Bevy 4:3 UI overlay (fixing 64-bit
-    /// Windows lacking `iccvid.dll`, with MCI supplying audio); other codecs
-    /// (`w32opn_1.avi` H.264) use a borderless Windows MCI popup overlay.
+    /// both video and PCM/MS-ADPCM audio in pure Rust onto a persistent Bevy 4:3
+    /// UI overlay + `kq8-audio` mixer (no Windows MCI); other codecs (`w32opn_1.avi`
+    /// H.264) still use a borderless Windows MCI popup overlay until Step 2.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         &mut self,
         path: PathBuf,
@@ -471,8 +472,9 @@ impl MoviePlayer {
         _client_dest: Option<[i32; 4]>,
         commands: &mut Commands,
         images: &mut Assets<Image>,
+        mut sound: Option<&mut SoundSim>,
     ) -> Result<u32, String> {
-        self.stop_with(Some(commands));
+        self.stop_with(Some(commands), sound.as_deref_mut());
         let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let mut abs_str = abs.to_string_lossy().to_string();
         if let Some(stripped) = abs_str.strip_prefix(r"\\?\") {
@@ -530,17 +532,12 @@ impl MoviePlayer {
                 ))
                 .id();
 
-            let mut mci_audio_open = false;
+            let mut uses_mixer_audio = false;
             if !sound_off {
-                let _ = mci_send("close kq8movie");
-                let cmd = format!("open \"{abs_str}\" type mpegvideo alias kq8movie");
-                if mci_send(&cmd).is_ok() {
-                    let _ = mci_send("window kq8movie state hide");
-                    if mci_send("play kq8movie").is_ok() {
-                        mci_audio_open = true;
-                    } else {
-                        let _ = mci_send("close kq8movie");
-                    }
+                if let (Some(snd_sim), Some(audio)) = (sound, avi.decode_audio()) {
+                    let label = path.file_name().and_then(|n| n.to_str()).unwrap_or("movie");
+                    snd_sim.start_movie_audio(std::sync::Arc::new(audio), label);
+                    uses_mixer_audio = true;
                 }
             }
 
@@ -558,7 +555,7 @@ impl MoviePlayer {
                     current_frame: 0,
                     image,
                     overlay_entity,
-                    mci_audio_open,
+                    uses_mixer_audio,
                 },
             });
             return Ok(length_frames);
@@ -628,7 +625,7 @@ impl MoviePlayer {
         Ok(length_frames)
     }
 
-    fn stop_with(&mut self, commands: Option<&mut Commands>) {
+    fn stop_with(&mut self, commands: Option<&mut Commands>, sound: Option<&mut SoundSim>) {
         self.pending = None;
         if let Some(active) = self.active.take() {
             match active.backend {
@@ -639,15 +636,16 @@ impl MoviePlayer {
                 }
                 MovieBackend::Cinepak {
                     overlay_entity,
-                    mci_audio_open,
+                    uses_mixer_audio,
                     ..
                 } => {
                     if let Some(cmds) = commands {
                         cmds.entity(overlay_entity).despawn();
                     }
-                    if mci_audio_open {
-                        let _ = mci_send("stop kq8movie");
-                        let _ = mci_send("close kq8movie");
+                    if uses_mixer_audio {
+                        if let Some(snd) = sound {
+                            snd.stop_movie_audio();
+                        }
                     }
                 }
             }
@@ -690,6 +688,7 @@ pub fn movie_step(
             dest,
             &mut commands,
             &mut images,
+            sound.as_deref_mut(),
         ) {
             Ok(len) => {
                 let msg = format!(
@@ -750,6 +749,7 @@ pub fn movie_step(
                         dest,
                         &mut commands,
                         &mut images,
+                        sound.as_deref_mut(),
                     ) {
                         Ok(len) => shared.log.lock().unwrap().summary(format!(
                             "movie: playMovie {name} -> {} ({len} frames, allowSkip={allow_skip}; submenus.md rule 27)",
@@ -891,7 +891,7 @@ pub fn movie_step(
         let path = active.path.clone();
         let len = active.length_frames;
         let from_replay = active.from_replay_intro;
-        movie.stop_with(Some(&mut commands));
+        movie.stop_with(Some(&mut commands), sound.as_deref_mut());
 
         if from_replay {
             if let Some(m) = menu.as_deref_mut() {

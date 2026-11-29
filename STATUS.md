@@ -15,6 +15,11 @@ detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-11-29)
 
+- **2026-11-29 (B): Cross-platform movie playback Step 1 + `41bbc0d` confirmed live (`881` unit tests pass):**
+  - User confirmed all four `41bbc0d` fixes live in-game (Barren mid-puzzle save/load, IceWorld dragon chains transparency, Snowexit second `CrystalPyramid` placement, and Snowexit `portal4` -> `W32mdl_1.avi` -> `temple1`).
+  - Documented the Option B cross-platform + CD/GOG movie plan in `docs/DESIGN.md`; added `crates/kq8-data/src/avi.rs` (general RIFF/AVI demuxer supporting `00dc`/`00db`/`00iv` + pure-Rust PCM & MS ADPCM decoding) and `SoundSim::start_movie_audio` / `stop_movie_audio`, moving Cinepak movie audio off Windows MCI onto `kq8-audio`.
+  - **Next:** Step 2 — replace remaining Win32 MCI code with cross-platform `ffmpeg` sidecar video decoding for `IV50` (CD `.dll`) and `H264` (`w32opn_1.avi`), plus CD/GOG file selection.
+
 - **2026-11-29 (B): Post-Batch-5–7 visual check fixes #2 (`879` unit tests + headless `IceWorld`/`Snowexit` pass; live re-check pending):**
   - **Barren mid-puzzle `KQLavaTile` save/load (`active.rs`, `save_import.rs`):** Saved `a.player.speed()` instead of `speed_override.unwrap_or(1.0)` and kept `0.0`-default stationary poses (`stop`/`stopup`/`stop1`/`stopup1`) at speed `0.0` (`playing = false`) on restore so stopped/metal tiles do not climb `+750` Z per loop after reload.
   - **IceWorld `chains.bmp` cutout (`object_light.rs`, `anim_view.rs`, `terrain_view.rs`):** Extracted `apply_black_cutout()` and applied it to `Class::DragonHead` (`draglhed`/`dragrhed` live chains) and static corpse `db_dead.KQS` (`Chain03`/`Chain04`) in addition to `Class::DragonBody`.
