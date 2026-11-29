@@ -13,7 +13,13 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md`
 (newest entries at the top). The short public summary is `README.md`; the
 detailed "what works" list is `docs/FEATURES.md`.
 
-## Where we are (2026-11-28)
+## Where we are (2026-11-29)
+
+- **2026-11-29 (B): Post-Batch-5–7 follow-up fixes (`875` unit tests + headless `Barren`/`IceWorld`/`Snowexit` pass; live re-check pending):**
+  - **Barren `tiletps` re-entry & `Tile3`/`KQLavaTile` save/load (`world_script.rs`, `active.rs`, `save_game.rs`, `save_export.rs`, `save_import.rs`, `connor_tile3.rs`, `menu_view.rs`, `world_build.rs`):** Accepted float-style `0.` flags in `parse_move` and routed `KQMoveEvent` for `Connor`/`KQCamera` so `tiletps.cs` teleports Connor cleanly onto the solved bridge (`(92640, 149940, 600)` in `Tile3`); added `SavedLavaTile` and `SavedTile3` persistence across saves and world changes so mid-puzzle and solved-bridge states survive save/load.
+  - **IceWorld `chains.bmp` cutout & `KQDragonHead` save/load (`anim_view.rs`, `active.rs`, `save_game.rs`, `save_export.rs`, `menu_view.rs`, `world_build.rs`):** Zeroed alpha on black `(0, 0, 0)` pixels in `dragbody`'s `chains.bmp` (`Nearest` sampler, `cutout = 1`, `lighting = 0`); kept severed/cauterized `KQDragonHead`s out of `gone_names()` and saved/restored `SavedDragonHead` (`cauterized` counter, `regrow_at` regrowth timer, spoken flags).
+  - **Live confirmations & Snowexit:** User confirmed Barren initial tile completion, Temple 3 `order01`–`order09` solve/door unlock, and Daventry house-doorway `checkSave` popup; verified headlessly that `give piece3` + `give piece4` advances `Snowexit` `Archon` (`6000 18 0 37 1`) into `portal4`.
+  - **Next:** User live re-check of Barren (`tiletps` + save/load), IceWorld (`chains.bmp` + save/load), and Snowexit (`Piece3`/`Piece4`), plus Study Session A for `Q208`–`Q212`.
 
 - **2026-11-28 (B): Post-Batch-5–7 live visual check fixes & `Q210`–`Q212` (`871` unit tests + headless `Barren`/`IceWorld`/`Snowexit`/`temple3` pass; live re-check pending):**
   - **Four fixes implemented:** Barren `KQLavaTile` keeps animated root `travel` (`loops_move_base`) so tiles vibrate at full rise height (`z = +50`) before sinking; IceWorld `KQDragonHead` disables gravity (`Q210` open) so both heads stay suspended and attack; Snowexit wires Connor `"sendevent"` animation cues (`conpyr.anm` -> `shpyrmid` `Cue 1`) so `Archon` rises and finishes the cutscene without soft-locking; Temple 3 falls back to `originalBmp`/`alternateBmp` for non-character animated tiles (`order02`–`order09`).

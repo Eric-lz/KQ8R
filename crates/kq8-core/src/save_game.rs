@@ -38,6 +38,48 @@ pub struct SavedCameraState {
     pub offset: [f32; 3],
 }
 
+/// Runtime state of a Barren `KQLavaTile` (`tile-puzzle.md` rule 42).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedLavaTile {
+    pub name: String,
+    pub mode: i32,
+    pub active_count: i32,
+    pub force_down: bool,
+    pub use_alt_anim: bool,
+    pub reversing: bool,
+    pub hidden: bool,
+    pub speed: f32,
+    pub bmp: Option<String>,
+    pub movement: String,
+    pub phase: f32,
+    pub placement: Placement,
+}
+
+/// Runtime state of an IceWorld `KQDragonHead` (`fighting.md` 7c).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedDragonHead {
+    pub name: String,
+    pub health: i64,
+    pub dying: bool,
+    pub cauterized: bool,
+    pub cut_pending: bool,
+    pub regrow_at: Option<f64>,
+    pub rebirthing: bool,
+    pub movement: String,
+    pub phase: f32,
+}
+
+/// Runtime state of Connor's `Tile3` lava prime puzzle (`tile-puzzle.md` rules 43–46).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedTile3 {
+    pub can_exit: bool,
+    pub solved: bool,
+    pub last_prime: u8,
+    pub in_order: bool,
+    pub locked: [bool; 7],
+    pub pending_drop_24: bool,
+}
+
 /// Serializable snapshot of a visited world (`world_build::KeptWorld`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct KeptWorldSnapshot {
@@ -55,6 +97,10 @@ pub struct KeptWorldSnapshot {
     pub rusted_rivers: Vec<String>,
     pub alt_lightmaps: BTreeMap<String, bool>,
     pub corpses: Vec<crate::fight::Corpse>,
+    pub lava_tiles: Vec<SavedLavaTile>,
+    pub dragon_heads: Vec<SavedDragonHead>,
+    pub dragon_cauterize_spoken: bool,
+    pub dragon_regrow_spoken: bool,
 }
 
 /// Complete saved-game snapshot stored in `kq8r_state.txt` inside `save<N>.vol`.
@@ -68,6 +114,7 @@ pub struct SavedWorldSnapshot {
     pub rope: Option<crate::rope::Rope>,
     pub rope_climb: Option<crate::rope::Climb>,
     pub active_talk: Vec<crate::talk::SavedTalkQueue>,
+    pub tile3: Option<SavedTile3>,
     pub journey: Journey,
     pub kept_worlds: BTreeMap<String, KeptWorldSnapshot>,
 }
@@ -994,6 +1041,7 @@ impl SavedWorldSnapshot {
             rope: None,
             rope_climb: None,
             active_talk,
+            tile3: None,
             journey,
             kept_worlds,
         })
@@ -1103,6 +1151,7 @@ mod tests {
                     nofade: false,
                 }],
             }],
+            tile3: None,
             journey: Journey {
                 from: "Daventry".into(),
                 stats: Some(ConnorStats {

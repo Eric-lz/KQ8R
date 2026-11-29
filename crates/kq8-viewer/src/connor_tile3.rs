@@ -308,6 +308,54 @@ impl ConnorSim {
         }
     }
 
+    /// Captures Connor's active `Tile3` state for save snapshots (`tile-puzzle.md`).
+    pub fn snapshot_tile3(&self) -> Option<kq8_core::save_game::SavedTile3> {
+        self.tile3.as_ref().map(|t| kq8_core::save_game::SavedTile3 {
+            can_exit: t.can_exit,
+            solved: t.solved,
+            last_prime: t.primes.last_prime,
+            in_order: t.primes.in_order,
+            locked: t.primes.locked,
+            pending_drop_24: t.primes.pending_drop_24,
+        })
+    }
+
+    /// Restores Connor's `Tile3` state on loading a saved game without re-pushing
+    /// `mlava.aud` or altering Connor's restored pose (`tile-puzzle.md`).
+    pub fn restore_tile3(
+        &mut self,
+        place_of: &dyn Fn(&str) -> Option<[f32; 3]>,
+        saved: &kq8_core::save_game::SavedTile3,
+    ) -> String {
+        let (grid, missing) = Tile3Grid::read(place_of);
+        let found = 35 - missing.len();
+        self.tile3 = Some(Tile3Run {
+            grid,
+            can_exit: saved.can_exit,
+            solved: saved.solved,
+            primes: PrimeTracker {
+                last_prime: saved.last_prime,
+                in_order: saved.in_order,
+                locked: saved.locked,
+                pending_drop_24: saved.pending_drop_24,
+            },
+            stage: Stage3::Keys,
+            lit: None,
+            remembered: 0,
+        });
+        let spot = self.tile3_where();
+        let line = format!(
+            "restored Tile3 state: {found} of 35 Barren tiles at {}; solved={}; can_exit={}; last_prime={}; in_order={}",
+            show3(spot),
+            saved.solved,
+            saved.can_exit,
+            saved.last_prime,
+            saved.in_order,
+        );
+        self.log.detail(format!("connor restore: {line}"));
+        line
+    }
+
     fn tile3_light(&mut self, cell: Option<Cell3>, lines: &mut Vec<String>) {
         let Some(t) = self.tile3.as_mut() else { return };
         if t.lit != cell {

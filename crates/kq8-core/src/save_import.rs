@@ -596,6 +596,23 @@ fn apply_pers_world_object(
         PersObject::KqLavaTile(l) => {
             let st = anim_to_kept_state(&l.anim_object);
             if !st.name.is_empty() {
+                let hidden = l.anim_object.object.visible.hidden != 0;
+                let reversed = l.reversed != 0;
+                let metal = l.metal != 0;
+                kw.lava_tiles.push(crate::save_game::SavedLavaTile {
+                    name: st.name.clone(),
+                    mode: if metal { 1 } else { 0 },
+                    active_count: l.activated,
+                    force_down: false,
+                    use_alt_anim: metal,
+                    reversing: reversed,
+                    hidden,
+                    speed: if reversed { -1.0 } else { 1.0 },
+                    bmp: l.top_bmp.filter(|s| !s.is_empty()),
+                    movement: st.movement.clone(),
+                    phase: st.phase,
+                    placement: st.placement,
+                });
                 kw.states.push(st);
             }
         }
@@ -1029,6 +1046,7 @@ pub fn import_original_save(
         rope,
         rope_climb,
         active_talk,
+        tile3: None,
         journey,
         kept_worlds,
     })

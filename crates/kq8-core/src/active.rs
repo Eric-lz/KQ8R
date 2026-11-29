@@ -1240,7 +1240,9 @@ impl WorldState {
             }
         }
         for a in &self.anims {
-            let dead = a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
+            let is_dragon_head = a.character.as_deref().is_some_and(|c| c.dragon_head.is_some());
+            let dead = !is_dragon_head
+                && a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
             if a.gone || dead {
                 out.insert(a.player.name.to_ascii_lowercase());
             }
@@ -1337,6 +1339,189 @@ impl WorldState {
                 collision_type: c.collision_type,
             })
             .collect()
+    }
+
+    /// Barren `KQLavaTile` runtime states that differ from their untouched `stop`/hidden state (`tile-puzzle.md` rule 42).
+    pub fn kept_lava_tiles(&self) -> Vec<crate::save_game::SavedLavaTile> {
+        let mut out = Vec::new();
+        for a in &self.anims {
+            let Some(lt) = a.lava_tile else { continue };
+            if a.gone {
+                continue;
+            }
+            let lower = a.player.name.to_ascii_lowercase();
+            let hidden = self.hidden_now(&a.player.name, true);
+            let bmp = self.bmp_swaps.get(&lower).and_then(|v| v.first()).map(|(_, dst)| dst.clone());
+            let speed = a.player.speed_override.unwrap_or(1.0);
+            let mv = a.player.movement_name().to_string();
+            let untouched = lt.mode == 0
+                && lt.active_count == 0
+                && !lt.force_down
+                && !lt.use_alt_anim
+                && !lt.reversing
+                && hidden
+                && bmp.is_none()
+                && mv.eq_ignore_ascii_case("stop")
+                && (a.player.base.position[2] + 700.0).abs() <= 0.5;
+            if untouched {
+                continue;
+            }
+            out.push(crate::save_game::SavedLavaTile {
+                name: a.player.name.clone(),
+                mode: lt.mode,
+                active_count: lt.active_count,
+                force_down: lt.force_down,
+                use_alt_anim: lt.use_alt_anim,
+                reversing: lt.reversing,
+                hidden,
+                speed,
+                bmp,
+                movement: mv,
+                phase: a.player.phase,
+                placement: a.player.base,
+            });
+        }
+        out
+    }
+
+    /// Restores Barren `KQLavaTile` runtime states, hidden flags, texture swaps, and placements (`tile-puzzle.md` rule 42).
+    pub fn restore_lava_tiles(&mut self, tiles: &[crate::save_game::SavedLavaTile]) {
+        let mut restored = 0usize;
+        for t in tiles {
+            let Some(i) = self.anim_index(&t.name).filter(|&i| !self.anims[i].gone && self.anims[i].lava_tile.is_some()) else {
+                continue;
+            };
+            let canonical = self.anims[i].player.name.clone();
+            let lower = canonical.to_ascii_lowercase();
+            self.anims[i].lava_tile = Some(crate::lava_tile::LavaTileState {
+                mode: t.mode,
+                active_count: t.active_count,
+                force_down: t.force_down,
+                use_alt_anim: t.use_alt_anim,
+                reversing: t.reversing,
+            });
+            self.plain_hidden.insert(lower.clone(), t.hidden);
+            if let Some(bmp) = &t.bmp {
+                self.bmp_swaps.insert(lower.clone(), vec![("lvtile01.bmp".to_string(), bmp.clone())]);
+            }
+            self.anims[i].player.base = t.placement;
+            self.anims[i].player.start_at_phase_with_speed(&t.movement, t.phase, t.speed);
+            self.anims[i].player.started_this_update = false;
+            if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&canonical)) {
+                c.placement = t.placement;
+            }
+            restored += 1;
+        }
+        if restored > 0 {
+            self.note(format!("restore: restored {restored} KQLavaTile state(s) (tile-puzzle.md rule 42)"));
+        }
+    }
+
+    /// IceWorld `KQDragonHead` runtime states for save/kept-world snapshots (`fighting.md` 7c).
+    pub fn kept_dragon_heads(&self) -> Vec<crate::save_game::SavedDragonHead> {
+        let mut out = Vec::new();
+        for a in &self.anims {
+            if a.gone {
+                continue;
+            }
+            let Some(c) = a.character.as_deref() else { continue };
+            let Some(dh) = c.dragon_head.as_ref() else { continue };
+            let health = c.fight.as_ref().map_or(dh.orig_health, |f| f.stats.0[0]);
+            let dying = c.fight.as_ref().is_some_and(|f| f.dying.is_some());
+            out.push(crate::save_game::SavedDragonHead {
+                name: a.player.name.clone(),
+                health,
+                dying,
+                cauterized: dh.cauterized,
+                cut_pending: dh.cut_pending,
+                regrow_at: dh.regrow_at,
+                rebirthing: dh.rebirthing,
+                movement: a.player.movement_name().to_string(),
+                phase: a.player.phase,
+            });
+        }
+        out
+    }
+
+    /// Restores IceWorld `KQDragonHead` states, cauterize counter, and non-cauterized regrowth (`fighting.md` 7c).
+    pub fn restore_dragon_heads(
+        &mut self,
+        heads: &[crate::save_game::SavedDragonHead],
+        cauterize_spoken: bool,
+        regrow_spoken: bool,
+    ) {
+        self.dragon_cauterize_spoken = cauterize_spoken;
+        self.dragon_regrow_spoken = regrow_spoken;
+        self.dragon_cauterized_count = 0;
+        let now = self.now();
+        for s in heads {
+            let Some(i) = self.anim_index(&s.name).filter(|&i| !self.anims[i].gone) else {
+                continue;
+            };
+            let (name, regrow_scheduled) = {
+                let a = &mut self.anims[i];
+                let name = a.player.name.clone();
+                let Some(c) = a.character.as_deref_mut() else { continue };
+                let Some(dh) = c.dragon_head.as_mut() else { continue };
+                dh.cauterized = s.cauterized;
+                dh.cut_pending = false;
+                dh.rebirthing = s.rebirthing;
+                dh.regrow_at = s.regrow_at;
+                if s.dying {
+                    if let Some(f) = c.fight.as_mut() {
+                        f.stats.0[0] = 0;
+                        f.dying = Some(None);
+                        f.flinching = None;
+                    }
+                    c.state = crate::character::State::Die;
+                    c.gravity = false;
+                    c.collision_type = 0;
+                    c.collision_mask = 0;
+                    c.turn_to = None;
+                    c.special_hold = false;
+                    if let Some(ai) = c.ai.as_mut() {
+                        ai.active = false;
+                        ai.alarmed = false;
+                        ai.hunting = false;
+                        ai.on_way_home = false;
+                        a.player.base.position = ai.home;
+                    }
+                    if s.cauterized {
+                        self.dragon_cauterized_count += 1;
+                        a.player.start_at_phase_with_speed("synge", s.phase, 1.0);
+                    } else {
+                        if dh.regrow_at.is_none() {
+                            dh.regrow_at = Some(now + f64::from(dh.dead_pause));
+                        }
+                        let anim = if s.rebirthing { "rebirth" } else { "lopt" };
+                        a.player.start_at_phase_with_speed(anim, s.phase, 1.0);
+                    }
+                    a.player.started_this_update = false;
+                } else {
+                    if let Some(f) = c.fight.as_mut() {
+                        f.stats.0[0] = s.health;
+                        f.dying = None;
+                    }
+                    if s.rebirthing {
+                        c.collision_type = 0;
+                        c.collision_mask = 0;
+                    }
+                    a.player.start_at_phase_with_speed(&s.movement, s.phase, 1.0);
+                    a.player.started_this_update = false;
+                }
+                (name, dh.regrow_at)
+            };
+            if s.dying {
+                self.active_list.retain(|n| !n.eq_ignore_ascii_case(&name));
+            }
+            self.fight_note(
+                &name,
+                format!(
+                    "restored KQDragonHead (fighting.md 7c): dying={} cauterized={} regrow_at={regrow_scheduled:?} rebirthing={} cauterized_count={}",
+                    s.dying, s.cauterized, s.rebirthing, self.dragon_cauterized_count
+                ),
+            );
+        }
     }
 
     /// All loose/dropped items currently in the world (`WorldInventory.kq`, `savefile.md` rule 16).
@@ -8246,18 +8431,23 @@ impl Active {
         }
         // objects.md "Loops that move the whole object" rule 3 (batch 2,
         // D-1): on an object it is a `move` with the same flag bits; only
-        // 7 numbers are read after the flags (the 8th is ignored).
-        if e.kind == "KQMoveEvent" && !e.target.eq_ignore_ascii_case(CONNOR) && !e.target.eq_ignore_ascii_case("KQCamera") {
-            // Q176 (answered; I-2 not built, the user's choice
-            // 2026-10-31): in the original a relative move from the
-            // object's own cue nearly cancels its loop's leftover (the
-            // death-hall stones keep +0.011 a cycle, about 18 units an
-            // hour). We draw a loop's pose from its phase, so there is no
-            // leftover and the stones stay level; the move is not applied.
-            let own_cue = e.from.eq_ignore_ascii_case(&format!("a cue of {}", e.target));
-            if own_cue && e.data.first().is_some_and(|f| number_value(f) as u32 & 1 != 0) {
-                self.world.note(format!("KQMoveEvent {} to {}{from}: a relative move from its own loop's cue: not applied, our loops leave no leftover (stand-in, Q176)", e.data.join(" "), e.target));
-                return;
+        // 7 numbers are read after the flags (the 8th is ignored). Also
+        // handles `KQMoveEvent` targeting `Connor` (`tiletps.cs`/`tiletpn.cs`)
+        // or `KQCamera` by forwarding to `move_command`.
+        if e.kind == "KQMoveEvent" {
+            let is_actor = !e.target.eq_ignore_ascii_case(CONNOR) && !e.target.eq_ignore_ascii_case("KQCamera");
+            if is_actor {
+                // Q176 (answered; I-2 not built, the user's choice
+                // 2026-10-31): in the original a relative move from the
+                // object's own cue nearly cancels its loop's leftover (the
+                // death-hall stones keep +0.011 a cycle, about 18 units an
+                // hour). We draw a loop's pose from its phase, so there is no
+                // leftover and the stones stay level; the move is not applied.
+                let own_cue = e.from.eq_ignore_ascii_case(&format!("a cue of {}", e.target));
+                if own_cue && e.data.first().is_some_and(|f| number_value(f) as u32 & 1 != 0) {
+                    self.world.note(format!("KQMoveEvent {} to {}{from}: a relative move from its own loop's cue: not applied, our loops leave no leftover (stand-in, Q176)", e.data.join(" "), e.target));
+                    return;
+                }
             }
             let mut words = vec!["move".to_string(), e.target.clone()];
             words.extend(e.data.iter().take(7).cloned());
@@ -14187,5 +14377,209 @@ mod talk_tests {
         assert_eq!(a.world.anims[1].player.base.position, [100_000.0, 97_000.0, 9_400.0]);
         assert!(!a.world.anims[0].character.as_ref().unwrap().gravity);
         assert!(a.world.anims[1].character.as_ref().unwrap().gravity);
+    }
+
+    #[test]
+    fn tiletps_move_and_kq_move_event_teleport_connor() {
+        let mut a = active("", &[]);
+        assert_eq!(a.test_command("move Connor 0. 92640 149940 600 0 0 3.14", "tiletps").as_deref(), Some("0"));
+        assert_eq!(
+            a.test_command("sendEvent .06 Connor KQMoveEvent 0 92640 149940 600 0 0 3.14 0", "tiletps").as_deref(),
+            Some("0")
+        );
+        a.update();
+        a.update();
+        let moves: Vec<_> = a
+            .world
+            .requests
+            .iter()
+            .filter_map(|r| match r {
+                Request::Move { who, flags, position, turn, .. } if who.eq_ignore_ascii_case("Connor") => {
+                    Some((*flags, *position, *turn))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            moves,
+            vec![
+                (0, [92_640.0, 149_940.0, 600.0], [0.0, 0.0, 3.14]),
+                (0, [92_640.0, 149_940.0, 600.0], [0.0, 0.0, 3.14]),
+            ],
+            "log={:?}",
+            a.world.log
+        );
+    }
+
+    #[test]
+    fn lava_tile_save_restore_preserves_solved_bridge_and_mid_puzzle() {
+        use crate::door::{identity, DoorMovement};
+        let mv = |name: &str| DoorMovement {
+            name: name.to_string(),
+            start: 0.0,
+            speed: 1.0,
+            repeat: false,
+            cut_short: false,
+            play_time: 1.0,
+            frame_steps: vec![identity(); 2],
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let make_tile = |name: &str, x: f32, y: f32| AnimObject {
+            player: NamedAnimPlayer::new(
+                name,
+                vec![mv("stop"), mv("down"), mv("up"), mv("stopup"), mv("stop1"), mv("down1"), mv("up1"), mv("stopup1")],
+                0,
+                Placement::at([x, y, -700.0]),
+            ),
+            script: None,
+            gone: false,
+            character: None,
+            translucency: None,
+            boulder: None,
+            lava_tile: Some(crate::lava_tile::LavaTileState::default()),
+            push_tile: None,
+        };
+
+        let mut a = active("", &[]);
+        a.add_anims([make_tile("tile03", 92_640.0, 151_943.0), make_tile("tile12", 90_640.0, 153_943.0)]);
+        // tile03 locked on center bridge at z=50 (stopup1, unhidden, lvtile01.bmp);
+        // tile12 reversing mid-down1 with prime 3 bitmap.
+        a.world.queue.send(a.world.now(), 0.0, "tile03", "KQCueEvent", &["2403".into()], "test");
+        a.update();
+        a.world.anims[0].player.base.position[2] = 50.0;
+        a.world.anims[0].player.start("stopup1");
+        a.world.queue.send(a.world.now(), 0.0, "tile03", "KQCueEvent", &["2400".into(), "lvtile01.bmp".into()], "test");
+        a.world.queue.send(a.world.now(), 0.0, "tile12", "KQCueEvent", &["2403".into()], "test");
+        a.update();
+        a.world.anims[1].player.start_at_phase_with_speed("down", 0.4, 1.0);
+        a.world.queue.send(a.world.now(), 0.0, "tile12", "KQCueEvent", &["2400".into(), "lvtile03.bmp".into()], "test");
+        a.update();
+
+        let saved = a.world.kept_lava_tiles();
+        assert_eq!(saved.len(), 2);
+
+        let mut b = active("", &[]);
+        b.add_anims([make_tile("tile03", 92_640.0, 151_943.0), make_tile("tile12", 90_640.0, 153_943.0)]);
+        b.world.restore_lava_tiles(&saved);
+
+        assert!(!b.world.hidden_now("tile03", true));
+        assert_eq!(b.world.anims[0].player.movement_name(), "stopup1");
+        assert!((b.world.anims[0].player.base.position[2] - 50.0).abs() < 1e-3);
+        assert_eq!(b.world.anims[0].lava_tile.unwrap().mode, 1);
+        assert_eq!(b.world.bmp_swaps.get("tile03"), Some(&vec![("lvtile01.bmp".to_string(), "lvtile01.bmp".to_string())]));
+        assert!(b.world.anims[1].lava_tile.unwrap().reversing);
+        assert_eq!(b.world.anims[1].player.speed_override, Some(-1.0));
+        assert_eq!(b.world.bmp_swaps.get("tile12"), Some(&vec![("lvtile01.bmp".to_string(), "lvtile03.bmp".to_string())]));
+    }
+
+    #[test]
+    fn dragon_head_save_restore_preserves_cauterized_and_severed_regrowth() {
+        use crate::character::Character;
+        use crate::door::{identity, DoorMovement};
+        use crate::dragon::DragonHead;
+        use kq8_data::characters::{AiSettings, CharacterKeys, FightSettings};
+
+        let mv = |name: &str, rep: bool| DoorMovement {
+            name: name.to_string(),
+            start: 0.0,
+            speed: 1.0,
+            repeat: rep,
+            cut_short: rep,
+            play_time: 1.0,
+            frame_steps: vec![identity(); 3],
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let make_head = |name: &str, fire: &str| {
+            let k = CharacterKeys::from_section(
+                &kq8_data::kq_text::parse(b"[h]\nclassType=KQDragonHead\nalarmDist=6000\nattackDist=6000\nnoTurn=1\n")[0],
+            )
+            .unwrap();
+            let mut c = Character::new(false, k.flags, 0.0, false, true, false, 1);
+            c.fight = Some(crate::fight::Fight::new(FightSettings {
+                type_name: name.into(),
+                stats: [600, 200, 0, 25, 0],
+                attack_delay: 1.0,
+                ranged_weapon: None,
+                projectile: None,
+                fire: false,
+                drops: vec![],
+                attack_more: None,
+                dead_dts: None,
+                ided_kqs: None,
+                projd_kqs: None,
+                ouch_sound: None,
+                normal_react_percent: None,
+                special_react_anim: None,
+                special_react_percent: None,
+                likely_to_flee: None,
+                must_flee: false,
+                shoot_offsets: vec![],
+                from: "test".into(),
+            }));
+            c.dragon_head = Some(DragonHead::new(3.0, 3000.0, Some(fire.into()), 600));
+            c.ai = Some(crate::character_ai::Ai::new(AiSettings::from_keys(&k), [182_000.0, 488_910.0, 32_200.0], 0.0, false));
+            AnimObject {
+                player: NamedAnimPlayer::new(
+                    name,
+                    vec![mv("Wait", true), mv("lopt", false), mv("synge", false), mv("rebirth", false)],
+                    0,
+                    Placement::at([182_000.0, 488_910.0, 32_200.0]),
+                ),
+                script: None,
+                gone: false,
+                character: Some(Box::new(c)),
+                translucency: None,
+                boulder: None,
+                lava_tile: None,
+                push_tile: None,
+            }
+        };
+
+        let mut a = active("", &[]);
+        a.add_anims([make_head("draglhed", "draglfir.kq"), make_head("dragrhed", "dragrfir.kq")]);
+        // Left head killed with Flame Sword (cauterized), right head severed with ordinary sword.
+        a.world.weapon_mode = crate::weapons::WeaponMode::Hand;
+        a.world.items.objects.push(crate::item::ItemObject {
+            name: "fswd".into(),
+            kind: crate::fight::FLAME_SWORD.into(),
+            quantity: 1,
+            third: 0,
+            place: crate::item::Place::Carried(CONNOR.into()),
+            hidden: false,
+            script: None,
+            do_not_point_at: false,
+            added: 1,
+        });
+        a.world.dragon_head_dies(0, crate::fight::HitKind::Normal, 1.0);
+        a.world.anims[0].character.as_deref_mut().unwrap().dragon_head.as_mut().unwrap().cut_pending = false;
+
+        a.world.weapon_mode = crate::weapons::WeaponMode::None;
+        a.world.dragon_head_dies(1, crate::fight::HitKind::Normal, 1.0);
+        // Simulate save during cut_pending (before Cue 300) AND check gone_names omits both heads.
+        let gone = a.world.gone_names();
+        assert!(!gone.contains(&"draglhed".to_string()) && !gone.contains(&"dragrhed".to_string()), "{gone:?}");
+        let saved = a.world.kept_dragon_heads();
+        assert_eq!(saved.len(), 2);
+
+        let mut b = active("", &[]);
+        b.add_anims([make_head("draglhed", "draglfir.kq"), make_head("dragrhed", "dragrfir.kq")]);
+        b.world.set_current_time(1.6);
+        b.world.restore_dragon_heads(&saved, true, false);
+        assert_eq!(b.world.dragon_cauterized_count, 1);
+        assert!(b.world.dragon_cauterize_spoken);
+        // Right head had cut_pending without regrow_at -> restore schedules regrowth at now + deadPause (4.6).
+        let regrow = b.world.anims[1].character.as_deref().unwrap().dragon_head.as_ref().unwrap().regrow_at.unwrap();
+        assert!((regrow - (b.world.now() + 3.0)).abs() < 1e-6, "regrow={regrow}");
+        assert_eq!(b.world.anims[0].player.movement_name(), "synge");
+        assert_eq!(b.world.anims[1].player.movement_name(), "lopt");
+        // Advance past 4.6s: right head regrows!
+        b.world.dragon_regrow_step(4.7);
+        assert!(b.world.anims[1].character.as_deref().unwrap().dragon_head.as_ref().unwrap().rebirthing);
     }
 }

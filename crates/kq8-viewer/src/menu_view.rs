@@ -2585,6 +2585,10 @@ pub fn menu_step(
                                 rusted_rivers: kw.rusted_rivers.clone(),
                                 alt_lightmaps: kw.alt_lightmaps.clone(),
                                 corpses: kw.corpses.clone(),
+                                lava_tiles: kw.lava_tiles.clone(),
+                                dragon_heads: kw.dragon_heads.clone(),
+                                dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
+                                dragon_regrow_spoken: kw.dragon_regrow_spoken,
                             },
                         )
                     })
@@ -2609,6 +2613,10 @@ pub fn menu_step(
                                 rusted_rivers: s.active.world.rusted_rivers(),
                                 alt_lightmaps: s.active.world.alt_lightmaps.clone(),
                                 corpses: s.active.world.corpses.clone(),
+                                lava_tiles: s.active.world.kept_lava_tiles(),
+                                dragon_heads: s.active.world.kept_dragon_heads(),
+                                dragon_cauterize_spoken: s.active.world.dragon_cauterize_spoken,
+                                dragon_regrow_spoken: s.active.world.dragon_regrow_spoken,
                             },
                         );
                     }
@@ -2639,6 +2647,7 @@ pub fn menu_step(
                     rope,
                     rope_climb,
                     active_talk,
+                    tile3: connor.as_ref().and_then(|c| c.snapshot_tile3()),
                     journey,
                     kept_worlds,
                 };
@@ -2756,6 +2765,10 @@ pub fn menu_step(
                                         rusted_rivers: kw.rusted_rivers,
                                         alt_lightmaps: kw.alt_lightmaps,
                                         corpses: kw.corpses,
+                                        lava_tiles: kw.lava_tiles,
+                                        dragon_heads: kw.dragon_heads,
+                                        dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
+                                        dragon_regrow_spoken: kw.dragon_regrow_spoken,
                                     },
                                 )
                             })
@@ -2780,6 +2793,7 @@ pub fn menu_step(
                                 rope: snap.rope,
                                 rope_climb: snap.rope_climb,
                                 active_talk: snap.active_talk,
+                                tile3: snap.tile3,
                             },
                             format!("Load Game {kind_label} slot {slot} '{name}'"),
                         );

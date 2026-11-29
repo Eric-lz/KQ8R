@@ -551,6 +551,22 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
     if j.solved_tile3 {
         out.push_str("solved_tile3\t1\n");
     }
+    if let Some(t3) = &snap.tile3 {
+        let mask: u8 = t3
+            .locked
+            .iter()
+            .enumerate()
+            .fold(0u8, |acc, (idx, &b)| acc | ((u8::from(b)) << idx));
+        out.push_str(&format!(
+            "tile3\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            u8::from(t3.can_exit),
+            u8::from(t3.solved),
+            t3.last_prime,
+            u8::from(t3.in_order),
+            mask,
+            u8::from(t3.pending_drop_24),
+        ));
+    }
     for sq in &snap.active_talk {
         for line in &sq.lines {
             out.push_str(&format!(
@@ -749,6 +765,52 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
                 u8::from(c.solid),
             ));
         }
+        for lt in &kw.lava_tiles {
+            let rot_flat: Vec<f32> = lt.placement.rotation.iter().flatten().copied().collect();
+            out.push_str(&format!(
+                "lava_tile\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                esc(wname),
+                esc(&lt.name),
+                lt.mode,
+                lt.active_count,
+                u8::from(lt.force_down),
+                u8::from(lt.use_alt_anim),
+                u8::from(lt.reversing),
+                u8::from(lt.hidden),
+                lt.speed.to_bits(),
+                fmt_opt_str(&lt.bmp),
+                esc(&lt.movement),
+                lt.phase.to_bits(),
+                fmt_f32_slice(&lt.placement.position),
+                fmt_f32_slice(&rot_flat),
+            ));
+        }
+        for dh in &kw.dragon_heads {
+            let regrow_s = dh
+                .regrow_at
+                .map_or_else(|| "-".into(), |t| t.to_bits().to_string());
+            out.push_str(&format!(
+                "dragon_head\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                esc(wname),
+                esc(&dh.name),
+                dh.health,
+                u8::from(dh.dying),
+                u8::from(dh.cauterized),
+                u8::from(dh.cut_pending),
+                regrow_s,
+                u8::from(dh.rebirthing),
+                esc(&dh.movement),
+                dh.phase.to_bits(),
+            ));
+        }
+        if kw.dragon_cauterize_spoken || kw.dragon_regrow_spoken {
+            out.push_str(&format!(
+                "dragon_flags\t{}\t{}\t{}\n",
+                esc(wname),
+                u8::from(kw.dragon_cauterize_spoken),
+                u8::from(kw.dragon_regrow_spoken),
+            ));
+        }
     }
 
     let _ = (fmt_f32_slice, parse_f32_hex_or_dec::<3>);
@@ -784,6 +846,8 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
     let mut cleared_pickup = false;
     let mut replaced_talk = false;
     let mut replaced_corpses = BTreeSet::new();
+    let mut replaced_lava_tiles = BTreeSet::new();
+    let mut replaced_dragon_heads = BTreeSet::new();
 
     for raw in lines {
         if raw.trim().is_empty() {
@@ -817,6 +881,21 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
             }
             "solved_tile3" if f.len() >= 2 => {
                 snap.journey.solved_tile3 = parse_bool(f[1]);
+            }
+            "tile3" if f.len() >= 7 => {
+                let mask: u8 = f[5].parse().map_err(|_| "bad tile3 locked mask")?;
+                let mut locked = [false; 7];
+                for (idx, slot) in locked.iter_mut().enumerate() {
+                    *slot = (mask & (1u8 << idx)) != 0;
+                }
+                snap.tile3 = Some(crate::save_game::SavedTile3 {
+                    can_exit: parse_bool(f[1]),
+                    solved: parse_bool(f[2]),
+                    last_prime: f[3].parse().map_err(|_| "bad tile3 last_prime")?,
+                    in_order: parse_bool(f[4]),
+                    locked,
+                    pending_drop_24: parse_bool(f[6]),
+                });
             }
             "talk_line" if f.len() >= 10 => {
                 if !replaced_talk {
@@ -1092,6 +1171,63 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                     loaded: parse_bool(f[6]),
                     solid: parse_bool(f[7]),
                 });
+            }
+            "lava_tile" if f.len() >= 15 => {
+                let wname = unesc(f[1]);
+                let kw = snap.kept_worlds.entry(wname.clone()).or_default();
+                if replaced_lava_tiles.insert(wname.to_ascii_lowercase()) {
+                    kw.lava_tiles.clear();
+                }
+                let pos = parse_f32_hex_or_dec::<3>(f[13])?;
+                let rot_flat = parse_f32_hex_or_dec::<9>(f[14])?;
+                let rotation = [
+                    [rot_flat[0], rot_flat[1], rot_flat[2]],
+                    [rot_flat[3], rot_flat[4], rot_flat[5]],
+                    [rot_flat[6], rot_flat[7], rot_flat[8]],
+                ];
+                kw.lava_tiles.push(crate::save_game::SavedLavaTile {
+                    name: unesc(f[2]),
+                    mode: f[3].parse().map_err(|_| "bad lava_tile mode")?,
+                    active_count: f[4].parse().map_err(|_| "bad lava_tile active_count")?,
+                    force_down: parse_bool(f[5]),
+                    use_alt_anim: parse_bool(f[6]),
+                    reversing: parse_bool(f[7]),
+                    hidden: parse_bool(f[8]),
+                    speed: parse_f32_bits(f[9])?,
+                    bmp: parse_opt_str(f[10]),
+                    movement: unesc(f[11]),
+                    phase: parse_f32_bits(f[12])?,
+                    placement: crate::collide::Placement { rotation, position: pos },
+                });
+            }
+            "dragon_head" if f.len() >= 11 => {
+                let wname = unesc(f[1]);
+                let kw = snap.kept_worlds.entry(wname.clone()).or_default();
+                if replaced_dragon_heads.insert(wname.to_ascii_lowercase()) {
+                    kw.dragon_heads.clear();
+                }
+                let regrow_at = if f[7] == "-" {
+                    None
+                } else {
+                    Some(parse_f64_bits(f[7])?)
+                };
+                kw.dragon_heads.push(crate::save_game::SavedDragonHead {
+                    name: unesc(f[2]),
+                    health: f[3].parse().map_err(|_| "bad dragon_head health")?,
+                    dying: parse_bool(f[4]),
+                    cauterized: parse_bool(f[5]),
+                    cut_pending: parse_bool(f[6]),
+                    regrow_at,
+                    rebirthing: parse_bool(f[8]),
+                    movement: unesc(f[9]),
+                    phase: parse_f32_bits(f[10])?,
+                });
+            }
+            "dragon_flags" if f.len() >= 4 => {
+                let wname = unesc(f[1]);
+                let kw = snap.kept_worlds.entry(wname).or_default();
+                kw.dragon_cauterize_spoken = parse_bool(f[2]);
+                kw.dragon_regrow_spoken = parse_bool(f[3]);
             }
             _ => {}
         }
@@ -1488,6 +1624,46 @@ mod tests {
                 loaded: false,
                 solid: false,
             }],
+            lava_tiles: vec![crate::save_game::SavedLavaTile {
+                name: "tile03".into(),
+                mode: 1,
+                active_count: 1,
+                force_down: false,
+                use_alt_anim: true,
+                reversing: false,
+                hidden: false,
+                speed: 1.0,
+                bmp: Some("lvtile01.bmp".into()),
+                movement: "stopup1".into(),
+                phase: 0.5,
+                placement: Placement::at([92_640.0, 151_943.0, 50.0]),
+            }],
+            dragon_heads: vec![
+                crate::save_game::SavedDragonHead {
+                    name: "draglhed".into(),
+                    health: 0,
+                    dying: true,
+                    cauterized: true,
+                    cut_pending: false,
+                    regrow_at: None,
+                    rebirthing: false,
+                    movement: "synge".into(),
+                    phase: 0.75,
+                },
+                crate::save_game::SavedDragonHead {
+                    name: "dragrhed".into(),
+                    health: 0,
+                    dying: true,
+                    cauterized: false,
+                    cut_pending: false,
+                    regrow_at: Some(45.5),
+                    rebirthing: false,
+                    movement: "lopt".into(),
+                    phase: 0.25,
+                },
+            ],
+            dragon_cauterize_spoken: true,
+            dragon_regrow_spoken: false,
         };
         let mut sw_kept = KeptWorldSnapshot {
             vars: vec![("Swamp::Gate::Open".into(), "1".into())],
@@ -1703,6 +1879,14 @@ mod tests {
                 allow_shadows: true,
                 vars: vec![("Global::Quest".into(), "2".into())],
             },
+            tile3: Some(crate::save_game::SavedTile3 {
+                can_exit: false,
+                solved: true,
+                last_prime: 19,
+                in_order: true,
+                locked: [true, true, false, false, false, false, true],
+                pending_drop_24: true,
+            }),
             kept_worlds,
         };
 
@@ -1773,6 +1957,7 @@ mod tests {
         assert_eq!(imported.rope, snap.rope);
         assert_eq!(imported.rope_climb, snap.rope_climb);
         assert_eq!(imported.active_talk, snap.active_talk);
+        assert_eq!(imported.tile3, snap.tile3);
         assert!(imported.journey.first_kill_remark);
         assert_eq!(imported.journey.next_no_name, 23);
         assert!((imported.journey.combat_level - 1.5).abs() < 1e-6);
@@ -1798,6 +1983,10 @@ mod tests {
         assert_eq!(dv.rusted_rivers, dv_kept.rusted_rivers);
         assert_eq!(dv.alt_lightmaps, dv_kept.alt_lightmaps);
         assert_eq!(dv.corpses, dv_kept.corpses);
+        assert_eq!(dv.lava_tiles, dv_kept.lava_tiles);
+        assert_eq!(dv.dragon_heads, dv_kept.dragon_heads);
+        assert_eq!(dv.dragon_cauterize_spoken, dv_kept.dragon_cauterize_spoken);
+        assert_eq!(dv.dragon_regrow_spoken, dv_kept.dragon_regrow_spoken);
 
         let sw = imported.kept_worlds.get("swamp").expect("swamp kept");
         assert_eq!(sw.doors, sw_kept.doors);

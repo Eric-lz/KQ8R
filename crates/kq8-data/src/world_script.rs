@@ -445,7 +445,17 @@ fn parse_load(args: &[String]) -> Result<Parsed, String> {
 pub fn parse_move(args: &[String]) -> Result<(String, u32, [f32; 3], [f32; 3]), String> {
     let who = args.first().ok_or("move without a name")?.to_string();
     let flags = args.get(1).ok_or("move without flags")?;
-    let flags = flags.parse::<u32>().map_err(|_| format!("flags '{flags}' is not a whole number"))?;
+    let flags = flags
+        .parse::<u32>()
+        .or_else(|_| {
+            flags
+                .parse::<f32>()
+                .ok()
+                .filter(|f| f.is_finite() && *f >= 0.0 && f.fract() == 0.0)
+                .map(|f| f as u32)
+                .ok_or(())
+        })
+        .map_err(|_| format!("flags '{flags}' is not a whole number"))?;
     let nums = args.get(2..).unwrap_or(&[]);
     if nums.len() > 6 {
         return Err(format!("{} numbers; expected at most 6", nums.len()));
@@ -626,5 +636,18 @@ mod tests {
         assert_eq!((r.vars.get("A"), r.vars.get("B")), (Some("1"), Some("2")));
         assert_eq!(r.aliases, vec![("w".to_string(), "move Connor 0 1 2 3 ; give X".to_string())]);
         assert!(!r.other_commands.contains_key("alias"));
+    }
+
+    #[test]
+    fn parse_move_accepts_trailing_dot_on_flags() {
+        let words: Vec<String> = ["Connor", "0.", "92640", "149940", "600", "0", "0", "3.14"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let (who, flags, pos, turn) = parse_move(&words).unwrap();
+        assert_eq!(who, "Connor");
+        assert_eq!(flags, 0);
+        assert_eq!(pos, [92640.0, 149940.0, 600.0]);
+        assert_eq!(turn, [0.0, 0.0, 3.14]);
     }
 }

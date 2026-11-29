@@ -162,6 +162,7 @@ pub struct RestoreSave {
     pub rope: Option<kq8_core::rope::Rope>,
     pub rope_climb: Option<kq8_core::rope::Climb>,
     pub active_talk: Vec<kq8_core::talk::SavedTalkQueue>,
+    pub tile3: Option<kq8_core::save_game::SavedTile3>,
 }
 
 /// Target-world state applied immediately after `build_pending` on save restore (`M4 4h-2`).
@@ -172,6 +173,7 @@ pub struct RestoreApply {
     pub rope: Option<kq8_core::rope::Rope>,
     pub rope_climb: Option<kq8_core::rope::Climb>,
     pub active_talk: Vec<kq8_core::talk::SavedTalkQueue>,
+    pub tile3: Option<kq8_core::save_game::SavedTile3>,
     pub current_time: Option<f64>,
     pub pending_events: Vec<String>,
 }
@@ -209,6 +211,12 @@ pub struct KeptWorld {
     pub alt_lightmaps: std::collections::BTreeMap<String, bool>,
     /// Corpses left in this world (`fighting.md` rule 32).
     pub corpses: Vec<kq8_core::fight::Corpse>,
+    /// Barren `KQLavaTile` runtime states (`tile-puzzle.md` rule 42).
+    pub lava_tiles: Vec<kq8_core::save_game::SavedLavaTile>,
+    /// IceWorld `KQDragonHead` runtime states (`fighting.md` 7c).
+    pub dragon_heads: Vec<kq8_core::save_game::SavedDragonHead>,
+    pub dragon_cauterize_spoken: bool,
+    pub dragon_regrow_spoken: bool,
 }
 
 impl WorldChange {
@@ -263,6 +271,7 @@ impl WorldChange {
             rope: restore.rope.clone(),
             rope_climb: restore.rope_climb.clone(),
             active_talk: restore.active_talk.clone(),
+            tile3: restore.tile3.clone(),
             current_time: target_kept.and_then(|k| k.current_time),
             pending_events: target_kept
                 .map(|k| k.pending_events.clone())
@@ -821,6 +830,10 @@ pub fn world_change_step(world: &mut World) {
                     rusted_rivers: sim.active.world.rusted_rivers(),
                     alt_lightmaps: sim.active.world.alt_lightmaps.clone(),
                     corpses: sim.active.world.corpses.clone(),
+                    lava_tiles: sim.active.world.kept_lava_tiles(),
+                    dragon_heads: sim.active.world.kept_dragon_heads(),
+                    dragon_cauterize_spoken: sim.active.world.dragon_cauterize_spoken,
+                    dragon_regrow_spoken: sim.active.world.dragon_regrow_spoken,
                 })
             }).flatten();
             if let Some(k) = kept {
@@ -1065,7 +1078,9 @@ pub fn world_change_step(world: &mut World) {
             world.resource_mut::<PendingWorld>().0 = Some((read, opts));
             build_pending(world);
             give_journey(world, journey.as_deref(), &request.world, &log);
-            if let Some(apply) = restore_apply {
+            // Restore saved simulation clock/events before re-applying Barren lava tiles
+            // and IceWorld dragon heads so regrow timers match saved `now()`.
+            if let Some(apply) = restore_apply.as_ref() {
                 if apply.current_time.is_some()
                     || !apply.pending_events.is_empty()
                     || !apply.active_talk.is_empty()
@@ -1085,6 +1100,36 @@ pub fn world_change_step(world: &mut World) {
                         }
                     }
                 }
+            }
+            let kept_world = world
+                .resource::<WorldChange>()
+                .kept
+                .get(&request.world.to_ascii_lowercase())
+                .cloned();
+            if let Some(kw) = kept_world {
+                if !kw.lava_tiles.is_empty()
+                    || !kw.dragon_heads.is_empty()
+                    || kw.dragon_cauterize_spoken
+                    || kw.dragon_regrow_spoken
+                {
+                    if let Some(mut sim) = world.get_resource_mut::<crate::door_view::DoorSim>() {
+                        if !kw.lava_tiles.is_empty() {
+                            sim.active.world.restore_lava_tiles(&kw.lava_tiles);
+                        }
+                        if !kw.dragon_heads.is_empty()
+                            || kw.dragon_cauterize_spoken
+                            || kw.dragon_regrow_spoken
+                        {
+                            sim.active.world.restore_dragon_heads(
+                                &kw.dragon_heads,
+                                kw.dragon_cauterize_spoken,
+                                kw.dragon_regrow_spoken,
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(apply) = restore_apply {
                 if let Some((pos, heading)) = apply.connor_pos {
                     if let Some(mut c) = world.get_resource_mut::<connor_view::ConnorSim>() {
                         let anim = apply
@@ -1092,6 +1137,23 @@ pub fn world_change_step(world: &mut World) {
                             .as_ref()
                             .map(|(n, p)| (n.as_str(), *p));
                         c.apply_exact_pose(pos, heading, anim);
+                    }
+                }
+                if let Some(saved_t3) = &apply.tile3 {
+                    let mut places = std::collections::BTreeMap::new();
+                    if let Some(sim) = world.get_resource::<crate::door_view::DoorSim>() {
+                        for r in 0..kq8_core::tile3::ROWS {
+                            for c in 0..kq8_core::tile3::COLS {
+                                let name = kq8_core::tile3::Cell3::new(r, c).tile_name();
+                                if let Some(p) = sim.active.world.place_of(&name) {
+                                    places.insert(name, p.position);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(mut c) = world.get_resource_mut::<connor_view::ConnorSim>() {
+                        let line = c.restore_tile3(&|name| places.get(name).copied(), saved_t3);
+                        log.lock().unwrap().summary(format!("restore: {line}"));
                     }
                 }
                 let connor_base = world
