@@ -824,9 +824,14 @@ mod tests {
             started.elapsed()
         );
 
-        // Also exercise a real ffmpeg child if both ffmpeg and MASK/w32opn_1.avi exist locally.
-        if let (Some(ff), true) = (find_ffmpeg(None), Path::new("MASK/w32opn_1.avi").is_file()) {
-            let mut real = FfmpegVideoStream::spawn(&ff, Path::new("MASK/w32opn_1.avi"), 640, 480).unwrap();
+        // Also exercise a real ffmpeg child if both ffmpeg and a movie file exist locally.
+        if let (Some(ff), Some(movie)) = (
+            find_ffmpeg(None),
+            [Path::new("MASK/w32opn_1.avi"), Path::new("MASK/W32opn_1.dll")]
+                .into_iter()
+                .find(|p| p.is_file()),
+        ) {
+            let mut real = FfmpegVideoStream::spawn(&ff, movie, 640, 480).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(120));
             let t0 = std::time::Instant::now();
             real.stop();

@@ -22,13 +22,9 @@ use std::path::PathBuf;
 
 use crate::GameDir;
 
-/// A world's loose folders in search order (`models-and-textures.md`
-/// "Where texture names are looked up": the folder loaded last wins).
-pub const WORLD_FOLDERS: [&str; 7] = ["patch", "8gui", "resource", "English", "8bit", "kq", "sound"];
-
 /// A world's loose folders under `data/<World>/` in search order (`English`
-/// before `KQ` before `Sound`, matching `WORLD_FOLDERS`), so lookups work on
-/// fresh GOG and CD installs without unpacked `<World>/` directories.
+/// before `KQ` before `Sound`), so lookups work on fresh GOG and CD installs
+/// without unpacked `<World>/` directories.
 pub const DATA_WORLD_FOLDERS: [&str; 3] = ["English", "KQ", "Sound"];
 
 /// `GAME`'s folders after the world's: `patch` first (the note's likely

@@ -740,7 +740,7 @@ mod tests {
             Path::new("../../MASK"),
         ]
         .into_iter()
-        .find(|p| p.join("W32mdl_1.avi").is_file())
+        .find(|p| p.join("W32mdl_1.dll").is_file() || p.join("W32mdl_1.avi").is_file())
         else {
             return;
         };
@@ -753,11 +753,13 @@ mod tests {
             ("W32mdl_1.dll", b"IV50", Some(255usize)),
             ("W32ndg_1.dll", b"IV50", Some(774usize)),
         ];
+        let mut checked = 0usize;
         for (file, expected_cc, expected_frames) in cases {
             let path = root.join(file);
             if !path.is_file() {
                 continue;
             }
+            checked += 1;
             let info = AviFile::probe(&path).unwrap();
             assert_eq!((info.video.width, info.video.height), (640, 480), "{file}");
             assert!(
@@ -784,5 +786,6 @@ mod tests {
                 video_secs
             );
         }
+        assert!(checked > 0, "expected at least one movie file in MASK/");
     }
 }

@@ -12502,7 +12502,7 @@ mod talk_tests {
     fn with_book(a: &mut Active) {
         let line = |noun, seq, raw: &str| Line { tuple: Tuple::new(1000, noun, 0, 0, seq), talker: 4, raw: raw.into() };
         let file = MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![line(63, 1, "Rip."), line(55, 1, "([#]) A."), line(55, 2, "B.")] };
-        a.world.talk.book.add("daventry/English", file, 1000);
+        a.world.talk.book.add("data/Daventry/English", file, 1000);
         a.world.talk.book.talkers = Talkers::parse(b"(define CONNOR 4)\n");
         a.world.talk.voices = Some(Box::new(|folder, t| Some(Voice { path: format!("{folder}/{}", t.voice_name()), seconds: 0.4, mouths: vec![] })));
         a.scripts.vars.set("Options::Captions", "true".into());
@@ -12618,7 +12618,7 @@ mod talk_tests {
         );
         a.world.items = crate::item::Items::new(kq8_data::items::ItemTypes::parse(itl.as_bytes()).0, []);
         a.world.talk.book.add(
-            "deadcity/English",
+            "data/DeadCity/English",
             MessageFile {
                 kind: 0x0F,
                 version: 5010,

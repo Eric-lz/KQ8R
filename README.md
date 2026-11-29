@@ -91,7 +91,7 @@ So far everything is built and tested (mostly) in the first world, **Daventry**.
 - [Rust](https://www.rust-lang.org/tools/install), stable, with the MSVC
   toolchain (the default on Windows).
 - *King's Quest: Mask of Eternity*, installed in a `MASK` folder inside this repository. The game is
-  only read, never changed. If it is somewhere else, add
+  only read, never changed. A fresh, unlaunched GOG 1.03 (or CD) install works directly with no need to run the original game or unpack its archives. If it is somewhere else, add
   `--game <folder>` to the commands below, or set the `KQ8_GAME_DIR`
   environment variable. *Tested only with GOG.com copy (version 1.3, also called
   1.03).*

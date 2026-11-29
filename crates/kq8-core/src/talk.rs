@@ -93,7 +93,7 @@ pub struct SavedTalkQueue {
 /// A line's voice file, found by the caller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Voice {
-    /// Where it is, from the game folder (`daventry/English/A0RS1J00.001`):
+    /// Where it is, from the game folder (`data/Daventry/English/A0RS1J00.001`):
     /// the name the sound system is asked to play.
     pub path: String,
     pub seconds: f64,
@@ -885,7 +885,7 @@ mod tests {
             last_id: 0,
             lines: vec![line(55, 1, 4, "([#]) One."), line(55, 2, 4, "Two."), line(7, 1, 9, "Wizard."), line(8, 1, 40, "Gnome.")],
         };
-        book.add("daventry/English", file, 1000);
+        book.add("data/Daventry/English", file, 1000);
         book.talkers = Talkers::parse(b"(define CONNOR 4)\n(define WIZARD 9)\n(define GEN_GNOME1 40)\n");
         let mut t = Talk { book, ..Default::default() };
         t.voices = Some(Box::new(|folder, tuple| {

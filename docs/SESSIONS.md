@@ -68,6 +68,9 @@ Rules for this session:
 - Implement only from docs/behaviour/*.md, the game's data files in MASK/,
   public community format notes listed in docs/RESEARCH.md,
   and the existing code and docs.
+- Read only fresh-install asset paths (`data/<World>/*.vol`,
+  `data/<World>/{English,KQ,Sound}`, `GAME/`, root files, `<world>/patch/`)
+  — never unpacked `<World>/` folders or third-party patches.
 - If a behaviour note is unclear, incomplete or seems wrong, do not guess
   and do not look at the executable. Write the question in
   docs/behaviour/QUESTIONS.md and tell me, so a study session can answer it.
@@ -130,6 +133,9 @@ Rules for this session:
 - Implement only from docs/behaviour/*.md, the game's data files in MASK/,
   public community format notes listed in docs/RESEARCH.md,
   and the existing code and docs.
+- Read only fresh-install asset paths (`data/<World>/*.vol`,
+  `data/<World>/{English,KQ,Sound}`, `GAME/`, root files, `<world>/patch/`)
+  — never unpacked `<World>/` folders or third-party patches.
 - If a behaviour note is unclear, incomplete or seems wrong, do not guess
   and do not look at the executable. Write the question in
   docs/behaviour/QUESTIONS.md and tell me, so a study session can answer it.

@@ -15,6 +15,11 @@ detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-11-29)
 
+- **2026-11-29 (B): Clean-install full-codebase audit, CLI tools & rules complete (`885` unit tests + release build + all `16` `kq8` CLI verify commands + headless `Daventry`/`--menu` pass on fresh `MASK/`):**
+  - Added fresh-install rule #7 to `AGENTS.md` (and updated `docs/DESIGN.md`, `docs/SESSIONS.md`, `README.md`) so all asset loading must work on an unlaunched GOG 1.03 or CD install without unpacked `<World>/` folders or third-party patches.
+  - Cleaned up `kq8-data` (`aud.rs` unused `WORLD_FOLDERS` removed; `avi.rs` test checks `.dll` movies too), `kq8-core`/`kq8-viewer` test strings (`active.rs`, `talk.rs`, `movie_view.rs`), and fixed `kq8-cli` (`font_verify.rs`, `aud_verify.rs`, `vol_verify.rs`, `save_verify.rs`) so all 16 `kq8` CLI verification commands pass on a fresh `MASK/` install.
+  - **Next:** Follow-up if official 1.03 `<world>/patch/` script overrides are needed without unpacked folders, Step 3 release packaging workflow, or Study Session A for `Q208`–`Q212`.
+
 - **2026-11-29 (B): Clean-install asset reading fixed & confirmed live (`885` unit tests + release build + headless `Daventry`/`--menu`/`CastleD` + `msg-verify`/`conv-verify` pass; confirmed live in `cargo play`):**
   - Removed remaining assumptions that `MASK/` has unpacked `<World>/` folders or `kqmoefix`-patched `save4x6.pbm`: `gui_view.rs`, `load.rs` (`load_screen_palette`), and `talk_view.rs` (`load_caption`) now unpack HUD art, palettes, fonts, and caption strips from `data/<World>/{8gui,resource}.vol`; `talk_view.rs` (`load_talk`), `aud.rs` (`aud::find`), and `kq8-cli` (`conv_verify`, `msg_verify`, `aud_verify`) read from `data/<World>/{English,KQ,Sound}` (plus `<World>/patch`); and `menu_view.rs` (`load_saveload_bg`) falls back from `save4x6.pbm` to stock `GAME/8Gui/saveload.pbm` (`640×480`).
   - **Next:** Follow-up if official 1.03 `<world>/patch/` script overrides are needed without unpacked folders, Step 3 release packaging workflow, or Study Session A for `Q208`–`Q212`.

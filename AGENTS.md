@@ -22,6 +22,15 @@ of the game, like controls, graphics, gameplay elements and more.
    game's own option is fine. Bypassing anti-cheat is never fine.
 6. **Never put credentials in the repo or in any file you can read:** no API keys,
    no tokens, no passwords.
+7. **Support a fresh, unlaunched game install.** Never require unpacked
+   top-level world folders (`MASK/<World>/{kq,resource,8bit,8gui,English,sound}/`)
+   or third-party patches (such as `save4x6.pbm` or converted `.avi` movies).
+   Read all world assets from the stock fresh-install layout:
+   `MASK/data/<World>/*.vol` archives, `MASK/data/<World>/{English,KQ,Sound}/`,
+   `MASK/GAME/`, root files (`Options.cs`, `movekeys.kq`, `*.sae`, `W32*.dll`),
+   and official 1.03 `<world>/patch/` folders. Optional compatibility with
+   patched files (`.avi`, `save4x6.pbm`) or existing `MASK/save/` files is fine
+   only as an optional preference/fallback, never required.
 
 ## How to work
 

@@ -15,6 +15,12 @@ contains only our own source code; no game files, no decompiled code.
   default) is opened read-only. The original game unpacks the current world
   from `data/<World>/*.vol` onto the hard disk; we do not do that. We read
   the `.vol` archives directly into memory instead.
+- **Runs directly on a fresh, unlaunched install.** Everything must work on a
+  stock GOG 1.03 or original CD install in `MASK/` without ever launching the
+  original game, unpacking world folders (`<World>/{kq,resource,8bit,8gui,English,sound}/`),
+  or applying third-party patches. Optional support for patched files (such as
+  `.avi` movies, `save4x6.pbm`, or `MASK/save/`) is a preference or fallback
+  only, never a requirement.
 - **Everything we produce goes to `kq8-artifacts/`** (logs, debug dumps).
   That folder is not in the `.gitignore` whitelist, so it is never committed.
   (Same idea as IW4L's `iw4l-artifacts/`.)
@@ -87,14 +93,17 @@ viewer follows that rule: `kq8-data` turns a model into a plain list of
 triangles (positions, texture coordinates, material), and only the
 viewer's `main.rs` knows about Bevy.
 
-## Game data layout (as found in the GOG 1.03 install)
+## Game data layout (as found in a fresh GOG 1.03 install)
 
 | Where | What |
 | --- | --- |
 | `data/<World>/{kq,resource,8bit,8gui}.vol` | Packed world data, 12 worlds, 48 archives, 133 MB |
-| `data/<World>/{English,KQ,Sound}/` | Loose files next to the archives (speech, messages, ...) |
-| `GAME/` | Shared data used by all worlds |
-| `<world>/{kq,resource,8bit,8gui}/` | Copies unpacked by the GOG/kqmoevol install script. Used by us **only** as a reference to check our VOL reader |
+| `data/<World>/{English,KQ,Sound}/` | Loose files next to the archives (speech, messages, terrain/lighting, world audio) |
+| `GAME/` | Shared data used by all worlds (`8Gui`, `Common`, `ENGLISH`, `Kq`, `patch`, `Resource`, `SOUND`) |
+| `<world>/patch/` | Official 1.03 patch overrides (`barren`, `deadcity`, `iceworld`, `temple4`) |
+| Root (`Options.cs`, `movekeys.kq`, `*.sae`, `W32*.dll`) | Default settings, key bindings, and movie files (`.avi` also present on GOG) |
+
+Unpacked top-level `<world>/{kq,resource,8bit,8gui}/` folders do **not** exist on a fresh, unlaunched install and must never be required.
 
 ## VOL archive format
 
@@ -4390,3 +4399,15 @@ Goal: make `cargo play` and CLI verify tools work out of the box on a fresh, unl
 6. **`crates/kq8-cli/src/{conv_verify,msg_verify,aud_verify}.rs` — Done:** align CLI verification lookups with `data/<World>/English` and `data/<World>/Sound`.
 
 Verified on a fresh unlaunched GOG 1.03 `MASK/` install: `885` workspace unit tests pass, clean release build (`0` warnings), headless `Daventry`/`--menu`/`CastleD` load all HUD pictures (`0` missing, true red `4red.pbm`), stone/gold captions, `data/Daventry/English/` speech, `data/Daventry/Sound/` audio, and `GAME/8Gui/saveload.pbm` (`640×480`, `26` menu pictures); `kq8 msg-verify` (`RESULT: PASS`) and `kq8 conv-verify` pass; confirmed working live in `cargo play` by the user (2026-11-29).
+
+---
+
+### Clean-install full-codebase audit & CLI/test cleanup (2026-11-29 — Done)
+
+Goal: finish cleaning up all remaining references to unpacked `<World>/` folders across every crate (`kq8-data`, `kq8-core`, `kq8-viewer`, `kq8-cli`) and codify the fresh-install rule in project docs:
+
+1. **Docs (`AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `README.md`) — Done:** added hard rule `#7` and doc reminders so all future work supports a fresh, unlaunched install without unpacked `<World>/` folders or third-party patches.
+2. **`kq8-data` (`aud.rs`, `avi.rs`) — Done:** removed unused `WORLD_FOLDERS` constant in `aud.rs`; updated `avi::tests::probes_and_decodes_audio_across_all_mask_avi_and_dll_files_if_present` to detect `.dll` movie files too and assert `checked > 0`.
+3. **Test strings (`kq8-core/src/{active,talk}.rs`, `kq8-viewer/src/movie_view.rs`) — Done:** updated `"daventry/English"` / `"deadcity/English"` labels to `"data/.../English"` and allowed `W32opn_1.dll` in `movie_view`'s FFmpeg stop test.
+4. **CLI tools (`kq8-cli/src/{font_verify,aud_verify,vol_verify,save_verify}.rs`) — Done:** read `.pft` fonts from `GAME/` + `data/<World>/*.vol` (`font-verify`, `75/75`), count single-copy `GAME/` + `data/` + `<world>/patch` audio (`aud-verify`, `1007` `.aud` + `1492` speech SOL = `2498` SOL), verify all `48` `.vol` archives directly without unpacked reference directories (`vol-verify`, `14444` entries), and allow `save-verify` to scan `kq8-artifacts/user/save` + optional `MASK/save` and succeed cleanly on a fresh install.
+5. **Verification — Done:** `cargo test --workspace` (`885` passed), clean release build (`0` warnings), all `16` `kq8` CLI verify commands (`exit=0`), and `60`-frame headless `Daventry` / `--menu` viewer smoke checks (`RESULT: PASS`) all passed on the fresh `MASK/` install. (Note: wiring `<world>/patch/` script overrides for `barren`/`deadcity`/`iceworld`/`temple4` remains a separate follow-up.)

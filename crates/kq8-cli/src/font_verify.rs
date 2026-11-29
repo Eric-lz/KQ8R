@@ -1,5 +1,5 @@
-//! `kq8 font-verify` (M4 step 4b-1): reads every font (`.pft`) in the
-//! install (not the copies under `MASK/data/`) and logs, per font, its
+//! `kq8 font-verify` (M4 step 4b-1): reads every font (`.pft`) in `GAME/`
+//! and in all `data/<World>/*.vol` archives, and logs, per font, its
 //! settings, the characters it covers, the extra chunks of its bitmap
 //! array, the pixel values its glyphs use, and any glyph whose rectangle
 //! doesn't fit its picture. Each font also gets a sheet of its glyphs,
@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use kq8_data::font::Font;
-use kq8_data::GameDir;
+use kq8_data::game_dir::{VOLUMES, WORLDS};
+use kq8_data::{GameDir, VolArchive};
 
 use crate::log::{Log, ARTIFACTS_DIR};
 
@@ -35,17 +36,15 @@ pub fn run(game: &GameDir) -> ExitCode {
     }
 }
 
-/// Every `.pft` under `dir`, skipping `data` and `save` folders.
-fn fonts(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every `.pft` under `dir`.
+fn walk_fonts(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
         if p.is_dir() {
-            if name != "data" && name != "save" {
-                fonts(&p, out);
-            }
+            walk_fonts(&p, out);
         } else if name.ends_with(".pft") {
             out.push(p);
         }
@@ -53,24 +52,57 @@ fn fonts(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn verify(game: &GameDir, log: &mut Log) -> bool {
-    let mut files = Vec::new();
-    fonts(game.root(), &mut files);
     let sheets = Path::new(ARTIFACTS_DIR).join("png").join("fonts");
     let _ = fs::create_dir_all(&sheets);
-    let (mut read, mut failed) = (0, 0);
+    let (mut read, mut failed, mut total_files) = (0, 0, 0);
     // Identical files (the worlds' copies) are summarised once.
     let mut by_content: BTreeMap<Vec<u8>, Vec<String>> = BTreeMap::new();
-    for path in &files {
-        let rel = path.strip_prefix(game.root()).unwrap_or(path).to_string_lossy().replace('\\', "/");
-        match fs::read(path) {
-            Ok(bytes) => by_content.entry(bytes).or_default().push(rel),
-            Err(e) => {
-                log.summary(format!("{rel}: ERROR cannot read: {e}"));
-                failed += 1;
+
+    if let Some(game_dir) = game.find("GAME") {
+        let mut files = Vec::new();
+        walk_fonts(&game_dir, &mut files);
+        for path in &files {
+            total_files += 1;
+            let rel = path.strip_prefix(game.root()).unwrap_or(path).to_string_lossy().replace('\\', "/");
+            match fs::read(path) {
+                Ok(bytes) => by_content.entry(bytes).or_default().push(rel),
+                Err(e) => {
+                    log.summary(format!("{rel}: ERROR cannot read: {e}"));
+                    failed += 1;
+                }
             }
         }
     }
-    log.summary(format!("{} font files, {} different contents", files.len(), by_content.len()));
+
+    for world in WORLDS {
+        for volume in VOLUMES {
+            let Some(path) = game.volume_path(world, volume) else { continue };
+            let vol = match VolArchive::open(&path) {
+                Ok(v) => v,
+                Err(e) => {
+                    log.summary(format!("vol:{world}/{volume}: ERROR cannot open: {e}"));
+                    failed += 1;
+                    continue;
+                }
+            };
+            for entry in vol.entries() {
+                if !entry.name.to_ascii_lowercase().ends_with(".pft") {
+                    continue;
+                }
+                total_files += 1;
+                let label = format!("vol:{world}/{volume}/{}", entry.name);
+                match vol.unpack(entry) {
+                    Ok(u) => by_content.entry(u.data).or_default().push(label),
+                    Err(e) => {
+                        log.summary(format!("{label}: ERROR cannot unpack: {e}"));
+                        failed += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    log.summary(format!("{total_files} font files, {} different contents", by_content.len()));
     for (bytes, names) in &by_content {
         let first = &names[0];
         let same = if names.len() > 1 { format!(" (same bytes: {} files)", names.len()) } else { String::new() };
@@ -133,7 +165,7 @@ fn verify(game: &GameDir, log: &mut Log) -> bool {
                 for n in &names[1..] {
                     log.detail(format!("  also {n}"));
                 }
-                let png = sheets.join(format!("{}.png", first.replace('/', "_")));
+                let png = sheets.join(format!("{}.png", first.replace(['/', ':'], "_")));
                 match sheet(&f, &png) {
                     Ok(()) => log.detail(format!("  sheet: {}", png.display())),
                     Err(e) => log.summary(format!("  sheet {}: ERROR {e}", png.display())),
@@ -145,8 +177,8 @@ fn verify(game: &GameDir, log: &mut Log) -> bool {
             }
         }
     }
-    log.summary(format!("read {read} of {} font files; {failed} with problems", files.len()));
-    failed == 0
+    log.summary(format!("read {read} of {total_files} font files; {failed} with problems"));
+    failed == 0 && total_files > 0
 }
 
 /// Characters 32-255 in rows of 16, each glyph at the top-left of its

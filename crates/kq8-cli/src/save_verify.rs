@@ -52,24 +52,31 @@ pub fn run(game: &GameDir, single_file: Option<&str>) -> ExitCode {
     log.summary(format!("save-verify: game folder {}", game.root().display()));
     log.summary(format!("log file: {}", log.path().display()));
 
-    let mut files: Vec<PathBuf> = if let Some(path) = single_file {
-        vec![PathBuf::from(path)]
+    let mut files: Vec<(PathBuf, bool)> = if let Some(path) = single_file {
+        vec![(PathBuf::from(path), false)]
     } else {
-        let Some(save_dir) = game.find("save") else {
-            log.summary("FAIL save/ folder not found");
-            return ExitCode::FAILURE;
+        let mut collected = Vec::new();
+        let collect_dir = |dir: &Path, from_game_save: bool, out: &mut Vec<(PathBuf, bool)>| {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+                .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+                .unwrap_or_default();
+            v.retain(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vol")));
+            v.sort_by_key(|p| slot_number(p));
+            out.extend(v.into_iter().map(|p| (p, from_game_save)));
         };
-        let mut v: Vec<PathBuf> = std::fs::read_dir(&save_dir)
-            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect())
-            .unwrap_or_default();
-        v.retain(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vol")));
-        v.sort_by_key(|p| slot_number(p));
-        v
+        let user_save_dir = Path::new("kq8-artifacts/user/save");
+        if user_save_dir.is_dir() {
+            collect_dir(user_save_dir, false, &mut collected);
+        }
+        if let Some(save_dir) = game.find("save") {
+            collect_dir(&save_dir, true, &mut collected);
+        }
+        collected
     };
 
     if files.is_empty() {
-        log.summary("FAIL no save*.vol files found");
-        return ExitCode::FAILURE;
+        log.summary("no save*.vol files found in kq8-artifacts/user/save or MASK/save (fresh install); pass --file <path> to verify a specific save");
+        return ExitCode::SUCCESS;
     }
 
     let mut failures = 0usize;
@@ -82,7 +89,7 @@ pub fn run(game: &GameDir, single_file: Option<&str>) -> ExitCode {
     let mut event_samples: Vec<(String, String)> = Vec::new();
     let mut connor_samples: Vec<String> = Vec::new();
 
-    for path in files.drain(..) {
+    for (path, from_game_save) in files.drain(..) {
         let label = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -276,7 +283,7 @@ pub fn run(game: &GameDir, single_file: Option<&str>) -> ExitCode {
         }
 
         // Spot checks from docs/behaviour/savefile.md ("How to check")
-        if single_file.is_none() && label.eq_ignore_ascii_case("save1.vol") {
+        if from_game_save && label.eq_ignore_ascii_case("save1.vol") {
             let check_pers = |entry_name: &str| -> Option<PersObject> {
                 let entry = pvol.find(entry_name)?;
                 let data = pvol.data(entry).ok()?;
@@ -321,7 +328,7 @@ pub fn run(game: &GameDir, single_file: Option<&str>) -> ExitCode {
             }
         }
 
-        if single_file.is_none() && label.eq_ignore_ascii_case("save18.vol") {
+        if from_game_save && label.eq_ignore_ascii_case("save18.vol") {
             if !world_name.eq_ignore_ascii_case("Swamp.kq") {
                 failures += 1;
                 log.summary(format!("FAIL save18.vol worldName={world_name}"));
