@@ -7,13 +7,18 @@ and **`Q202`** (throwing a rock onto a pressure plate and picking it back up rai
 live in-game (following **M4 step `4h`** `4h-1`..`4h-5` + fixes **`4h-F1`**–**`4h-F4`** for
 saved games and binary `PERS` support, `Q207`; one-way save compatibility by user decision
 2026-11-26).
-**Open questions in `docs/behaviour/QUESTIONS.md` for Study Session A:** **`Q208`** (`worldFlags` bit layout, `KQDoor::state` `0`/`3`, `KQConner::doMode` enum mapping) and **`Q209`** (`STATS.AUD` silent on save reload; bottom-bar item blink on save reload).
+**Open questions in `docs/behaviour/QUESTIONS.md` for Study Session A:** **`Q208`** (`worldFlags` bit layout, `KQDoor::state` `0`/`3`, `KQConner::doMode` enum mapping), **`Q209`** (`STATS.AUD` silent on save reload; bottom-bar item blink on save reload), **`Q210`** (`KQDragonHead` gravity/suspension), **`Q211`** (`Snowexit` `archon1` hidden at spawn), and **`Q212`** (default `KQCamera::camHeight2` for `temple3/traphz1.cs`).
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md`
 (newest entries at the top). The short public summary is `README.md`; the
 detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-11-28)
+
+- **2026-11-28 (B): Post-Batch-5–7 live visual check fixes & `Q210`–`Q212` (`871` unit tests + headless `Barren`/`IceWorld`/`Snowexit`/`temple3` pass; live re-check pending):**
+  - **Four fixes implemented:** Barren `KQLavaTile` keeps animated root `travel` (`loops_move_base`) so tiles vibrate at full rise height (`z = +50`) before sinking; IceWorld `KQDragonHead` disables gravity (`Q210` open) so both heads stay suspended and attack; Snowexit wires Connor `"sendevent"` animation cues (`conpyr.anm` -> `shpyrmid` `Cue 1`) so `Archon` rises and finishes the cutscene without soft-locking; Temple 3 falls back to `originalBmp`/`alternateBmp` for non-character animated tiles (`order02`–`order09`).
+  - **Confirmed & investigated:** User confirmed Temple 1 sloshing footsteps (`sloshtrp.cs`) live in-game; confirmed `Daventry/savegmh.cs` is unused and `checkSave` is triggered by `GAME/kq/walk_la.cs` on Daventry's 6 house doorways; opened `Q210` (dragon head suspension), `Q211` (why `Snowexit` `archon1` is hidden at spawn), and `Q212` (Temple 3 default `camHeight2`).
+  - **Next:** User live re-check of Barren, IceWorld, Snowexit, Temple 3, and Daventry house doorways, plus Study Session A for `Q210`–`Q212` (and `Q208`–`Q209`).
 
 - **2026-11-28 (B): Script Coverage Batch 7 — Temples & remaining stragglers implemented — ALL 7 script-coverage batches complete (`869` unit tests + `SCRIPT-COVERAGE.md` + headless `Daventry`/`temple1`/`temple3`/`temple4` pass; live play checks for Batches 5–7 pending):**
   - **Commands & `Die Now` (`script-commands.md` 12i–12n):** Implemented `KQObject::setFootStepSound`, `KQCamera::setHeight2` / `setHeight`, `KQConner::reduceHealth`, `killGame`, `doCredits` (queuing Credits after active `playAvi`), `checkSave` (`saved_this_session` across `Journey`), `KQMonster::setState Connor Die [Now]`, and `KQMonster::clearstateChangeNotify` (`beep` left unregistered per rule 12n).

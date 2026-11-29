@@ -5056,9 +5056,18 @@ impl Placer<'_> {
         lava_tile: bool,
         push_tile: Option<i32>,
     ) {
-        // A character's skin swap (characters.md rule 4) gives its own
-        // copies of the animations that use the texture.
-        let skin = character.as_ref().and_then(|c| c.skin.clone());
+        let s = &file[0];
+        let text = |k: &str| s.get(k).map(|v| v.split(|c: char| c.is_whitespace() || c == '#').next().unwrap_or("").to_string()).filter(|v| !v.is_empty());
+        // A character's skin swap (characters.md rule 4) or an animated object's
+        // `originalBmp`/`alternateBmp` keys (`temple3/order02..order09.kq`) gives its
+        // own copies of the animations that use the swapped texture.
+        let obj_skin = || Some((text("originalBmp")?, text("alternateBmp")?));
+        let skin = character.as_ref().and_then(|c| c.skin.clone()).or_else(obj_skin);
+        if character.is_none() {
+            if let Some((ref old_bmp, ref new_bmp)) = skin {
+                self.log.detail(format!("animated {label}: skin swap {old_bmp} -> {new_bmp} (originalBmp/alternateBmp)"));
+            }
+        }
         // Its mouth textures (rule 25).
         let mut lip_looks = Vec::new();
         if let Some(lips) = character.as_ref().and_then(|c| c.lips.clone()) {
@@ -5068,7 +5077,6 @@ impl Placer<'_> {
                 self.log.quiet = false;
             }
         }
-        let s = &file[0];
         let listed = match kq8_data::objects::movement_loops(file, s) {
             Ok(Some(m)) => m,
             Ok(None) => return,
@@ -5119,7 +5127,6 @@ impl Placer<'_> {
         // `flags` bit 8 (objects.md rule 4); a value that is not a whole
         // number counts as no flags.
         let flag_bits = flags.and_then(|f| f.trim().parse::<i64>().ok()).unwrap_or(0) as u32;
-        let text = |k: &str| s.get(k).map(|v| v.split(|c: char| c.is_whitespace() || c == '#').next().unwrap_or("").to_string()).filter(|v| !v.is_empty());
         let name_key = |k: &str| s.get(k).map(|v| v.trim().to_string());
         self.animated.push(AnimatedAssets {
             placed: self.placed.len() - 1,

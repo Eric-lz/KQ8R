@@ -1582,7 +1582,7 @@ impl WorldState {
         self.anims.iter().position(|a| !a.gone && a.character.is_some() && a.player.name.eq_ignore_ascii_case(name))
     }
 
-    pub(crate) fn note(&mut self, line: impl AsRef<str>) {
+    pub fn note(&mut self, line: impl AsRef<str>) {
         let line = format!("update {}: {}", self.updates, line.as_ref());
         if self.in_trap {
             self.trap_log.push(line);
@@ -7742,7 +7742,18 @@ impl Active {
                         None => continue,
                     }
                 }
-                None => (obj.player.advance(dt), Vec::new()),
+                None => {
+                    let a = obj.player.advance(dt);
+                    if obj.player.loops_move_base {
+                        if let Some(own) = a.travel.filter(|_| a.started.is_none() || a.finished.is_some()) {
+                            let r = &obj.player.base.rotation;
+                            for j in 0..3 {
+                                obj.player.base.position[j] += (0..3).map(|k| own[k] * r[k][j]).sum::<f32>();
+                            }
+                        }
+                    }
+                    (a, Vec::new())
+                }
             };
             if let Some((old_pos, old_rot)) = was_tree_base {
                 let now_base = self.world.anims[i].player.base;
@@ -7758,9 +7769,8 @@ impl Active {
                     None => self.world.character_note(&who, n),
                 }
             }
-            // A character's click box is where the character is (after a
-            // script's `move` or a turn, M4 4d-4).
-            if self.world.anims[i].character.is_some() {
+            // A character's click box (or loops_move_base object like KQLavaTile) is where it is.
+            if self.world.anims[i].character.is_some() || self.world.anims[i].player.loops_move_base {
                 let now_at = self.world.anims[i].player.placement();
                 if let Some(c) = self.world.clickables.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&who)) {
                     c.placement = now_at;
@@ -13544,6 +13554,134 @@ mod talk_tests {
             a.world.bmp_swaps.get("tile00"),
             Some(&vec![("lvtile01.bmp".into(), "lvtile03.bmp".into())])
         );
+    }
+
+    #[test]
+    fn batch5_lava_tile_stays_high_when_down_starts() {
+        use crate::door::{identity, DoorMovement};
+        let mut up_steps = vec![identity(); 31];
+        for step in &mut up_steps[1..=30] {
+            step.p = [0.0, 0.0, 25.0];
+        }
+        let mut dn_steps = vec![identity(); 51];
+        for step in &mut dn_steps[26..=50] {
+            step.p = [0.0, 0.0, -30.0];
+        }
+        let mov = |name: &str, start: f32, speed: f32, play_time: f32, steps: Vec<_>| DoorMovement {
+            name: name.into(),
+            start,
+            speed,
+            repeat: false,
+            cut_short: speed == 0.0,
+            play_time,
+            frame_steps: steps,
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let movements = vec![
+            mov("stop", 0.999, 0.0, 3.3333, dn_steps.clone()),
+            mov("down", 0.0, 1.0, 3.3333, dn_steps),
+            mov("up", 0.0, 1.0, 2.0, up_steps.clone()),
+            mov("stopup", 0.999, 0.0, 2.0, up_steps),
+        ];
+        let mut player = NamedAnimPlayer::new("tile00", movements, 0, Placement::at([86_640.0, 151_943.0, -700.0]));
+        player.loops_move_base = true;
+        let mut a = active("", &[]);
+        a.add_anims([AnimObject {
+            player,
+            script: None,
+            gone: false,
+            character: None,
+            translucency: None,
+            boulder: None,
+            lava_tile: Some(crate::lava_tile::LavaTileState::default()),
+            push_tile: None,
+        }]);
+        assert_eq!(a.test_command("sendEvent 0 tile00 KQCueEvent 2403", "t").as_deref(), Some("0"));
+        a.update();
+        for _ in 0..35 {
+            if a.world.anims[0].player.movement_name() == "stopup" {
+                break;
+            }
+            a.update();
+        }
+        assert_eq!(a.world.anims[0].player.movement_name(), "stopup");
+        assert!((a.world.anims[0].player.base.position[2] - 50.0).abs() < 1e-2);
+        for _ in 0..115 {
+            if a.world.anims[0].player.movement_name() == "down" {
+                break;
+            }
+            a.update();
+        }
+        assert_eq!(a.world.anims[0].player.movement_name(), "down");
+        // Frames 0..25 are the high vibration phase: tile must stay at full rise height (+50), not drop.
+        assert!((a.world.anims[0].player.base.position[2] - 50.0).abs() < 1e-2);
+        for _ in 0..15 {
+            a.update();
+        }
+        assert!((a.world.anims[0].player.base.position[2] - 50.0).abs() < 1e-2);
+        for _ in 0..50 {
+            if a.world.anims[0].player.movement_name() == "stop" {
+                break;
+            }
+            a.update();
+        }
+        assert_eq!(a.world.anims[0].player.movement_name(), "stop");
+        assert!((a.world.anims[0].player.base.position[2] + 700.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn snowexit_connor_send_event_cue_triggers_archon_special_from_off_range() {
+        let mut a = active("", &[]);
+        a.world.known.insert("shpyrmid".into());
+        a.world.known.insert("archon".into());
+        a.world.sources.insert(
+            "shpyrmid.cs".into(),
+            b"if test $2 == Cue\n if test $3 == 1\n  getEndLoop Archon $1 1\n  KQMonster::setState Archon Special start\n  move Archon 0 113910 77721 17538 0 0 3.14\n else if test $3 == 300\n  if test $5 == start\n   set Snowexit::ArchonDone 1\n  endif\n endif\n endif\nendif\n".to_vec(),
+        );
+        let mut sh = Clickable::plain("shpyrmid", "KQObject", [-100.0; 3], [100.0; 3], Placement::at([113_815.0, 77_767.0, 16_698.0]), 33);
+        sh.script = Some("shpyrmid.cs".into());
+        a.world.clickables.push(sh);
+        let mov = |name: &str, repeat: bool| crate::door::DoorMovement {
+            name: name.into(),
+            start: 0.0,
+            speed: 1.0,
+            repeat,
+            cut_short: repeat,
+            play_time: 1.0,
+            frame_steps: Vec::new(),
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let mut ch = crate::character::Character::new(false, 32, 0.0, false, false, false, 1);
+        ch.in_range = false;
+        a.add_anims([AnimObject {
+            player: NamedAnimPlayer::new("Archon", vec![mov("stop", true), mov("start", false)], 0, Placement::at([100.0, 100.0, 0.0])),
+            script: None,
+            gone: false,
+            character: Some(Box::new(ch)),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        }]);
+        let msg = a.world.cue_event(CONNOR, "sendEvent shpyrmid KQCueEvent 1 0");
+        assert!(msg.is_some());
+        a.update();
+        assert_eq!(a.world.anims[0].player.movement_name(), "start");
+        assert!((a.world.anims[0].player.base.position[0] - 113_910.0).abs() < 1e-3);
+        a.world.characters_in_range.insert("archon".into());
+        for _ in 0..25 {
+            a.update();
+            if a.scripts.vars.get("Snowexit::ArchonDone") == Some("1") {
+                break;
+            }
+        }
+        assert_eq!(a.scripts.vars.get("Snowexit::ArchonDone"), Some("1"));
     }
 
     #[test]

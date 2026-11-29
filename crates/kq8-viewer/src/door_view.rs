@@ -2553,6 +2553,11 @@ pub fn door_step(
             let (from, heading, reach) = (c.mover.position, c.walker.heading, sim.attack_dist);
             sim.active.world.connor_do(from, heading, reach, target.as_deref(), big, &m);
         }
+        for cue in std::mem::take(&mut c.cue_send_events) {
+            if let Some(msg) = sim.active.world.cue_event(kq8_core::talk::CONNOR, &cue) {
+                sim.active.world.note(format!("Connor: {msg}"));
+            }
+        }
     }
     // ropeandhook.md rules 10, 12 (M6 6a-3): a world click with the rope in
     // hand: ignored in handsOff and while dying or dead; otherwise the

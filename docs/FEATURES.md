@@ -1006,13 +1006,17 @@ viewer logs (**not yet checked live by eye in Gnome**):
 
 ## Script coverage batch 5 — Barren (2026-11-28)
 
-Verified across `860` workspace unit tests and headless Barren `--sound off`
-viewer logs (**not yet checked live by eye in Barren**):
+Verified across `871` workspace unit tests and headless Barren `--sound off`
+viewer logs (**live re-check by eye after the vibration-height fix pending**;
+initial live check on 2026-11-28 confirmed puzzle trigger, jumping, rise/sink
+cycle, prime turns to metal, and stopping sinking):
 
 - **Lava bridge tiles (`KQLavaTile`):** Barren's 35 lava tiles (`tile00`–`tile46`)
   unhide and bob on `Cue 2403` / `Cue 2402` (`0.1 s` / `7.0 s` rise/sink cycle),
-  reverse smoothly mid-rise/sink on `Cue 2400` / `2401` / `2402`, lock onto
-  permanent `*1` poses with `lvtile01`–`19.bmp` swaps, and keep colliders synced.
+  reverse smoothly mid-rise/sink on `Cue 2400` / `2401` / `2402`, keep animated
+  root `travel` (`loops_move_base`) across animations so tiles vibrate at full
+  rise height before sinking, lock onto permanent `*1` poses with `lvtile01`–
+  `19.bmp` swaps, and keep colliders synced.
 - **Lava prime puzzle (`Tile3`):** 5 × 7 grid state (`65,536`) with south/north
   bridges (`tiletps.cs`/`tiletpn.cs` -> `tiletps2.cs`/`tiletpn2.cs StartExit`),
   `mlava.aud` music push/pop, weapon sheathing, prime order `3 → 5 → 7 → 11 → 13 → 17 → 19`
@@ -1022,38 +1026,50 @@ viewer logs (**not yet checked live by eye in Barren**):
 
 ## Script coverage batch 6 — IceWorld & Snowexit (2026-11-28)
 
-Verified across `865` workspace unit tests and headless `IceWorld` / `Snowexit`
-`--sound off` runs (**not yet checked live by eye in IceWorld or Snowexit**):
+Verified across `871` workspace unit tests and headless `IceWorld` / `Snowexit`
+`--sound off` runs (**live re-check by eye in IceWorld and Snowexit pending**;
+`Q210` open for dragon-head suspension rule and `Q211` open for `archon1`
+spawn visibility):
 
-- **Ice Dragon (`KQDragonHead`, `KQDragonBody`):** home snapping on `Wait`/loop
-  end, 50/50 bite (`3000` Normal) vs fire breath (`6000` Fire + `draglfir.kq`/
-  `dragrfir.kq` particle emitters + `5.0 s` cooldown), Flame Sword (`ID 1110`)
-  melee cauterizing (`synge` + `6000/35/14/106/1`) vs regrowing (`lopt`,
-  `dl_cut.kqs`/`dr_cut.kqs` `KQAnimOnce` `Cue 300`, `3.0 s` `deadPause` ->
-  `rebirth`), and full dragon defeat (`ic_cave.bmp` map icon, `dragbody` Die
+- **Ice Dragon (`KQDragonHead`, `KQDragonBody`):** `KQDragonHead` keeps gravity
+  disabled (`Q210` open) so both heads stay suspended on the wall, home snap on
+  `Wait`/loop end, 50/50 bite (`3000` Normal) vs fire breath (`6000` Fire +
+  `draglfir.kq`/`dragrfir.kq` particle emitters + `5.0 s` cooldown), Flame Sword
+  (`ID 1110`) melee cauterizing (`synge` + `6000/35/14/106/1`) vs regrowing
+  (`lopt`, `dl_cut.kqs`/`dr_cut.kqs` `KQAnimOnce` `Cue 300`, `3.0 s` `deadPause`
+  -> `rebirth`), and full dragon defeat (`ic_cave.bmp` map icon, `dragbody` Die
   `+50,000` XP, `dragdbox.kq` crystal box, and cleanup of heads/`dragwall`).
 - **Ice pond & scripts:** `KQPuzzleCommand` (`pond.kq` 4-square step/remainder
   surface sequence), `KQObject::setGroupsActive3D[Far]` (live active-group masks),
-  and `playAvi` full-screen non-skippable movies.
+  `playAvi` full-screen non-skippable movies, and Connor `"sendevent"` animation
+  cues (`conpyr.anm` -> `shpyrmid` `Cue 1` fixing the `Archon` cutscene soft-lock).
 
 ## Script coverage batch 7 — Temples & stragglers (2026-11-28)
 
-Verified across `869` workspace unit tests and headless `Daventry`, `temple1`,
-`temple3`, and `temple4` `--sound off` runs (**not yet checked live by eye**):
+Verified across `871` workspace unit tests and headless `Daventry`, `temple1`,
+`temple3`, and `temple4` `--sound off` runs (**Temple 1 sloshing footsteps
+confirmed live by eye and ear on 2026-11-28**; Temple 3 tile-image fix live
+re-check and `Q212` `camHeight2` default pending; Temple 4 and Daventry doorway
+`checkSave` live checks pending):
 
 - **Temple 3 sliding tiles (`KQPushTile`):** `order01`–`order09` push chain
-  checks on a 5 × 5 grid, Connor snap + `tempush.anm` (`tempush`/`trypush`),
-  `780`-unit slide step, and `11..33` solve cueing `door03a` (`Cue 1`) and
-  locking all 9 tiles.
+  checks on a 5 × 5 grid, Connor snap + `tempush.anm` (`tempush`/`trypush`; push
+  and block confirmed live by user on 2026-11-28), `780`-unit slide step,
+  `originalBmp`/`alternateBmp` skin swaps across all 4 directional `.kqs` shapes
+  so `order01`–`order09` show distinct puzzle pieces, and `11..33` solve cueing
+  `door03a` (`Cue 1`) and locking all 9 tiles.
 - **Temple 4 Lucreto & ending (`KQLucreto`):** `LucEnd` / `LucEndFar` 0-damage
   taunt (`7000 0 0 51 1`), `moveTime` idle guard, `changeDist` (`2000`) melee ↔
   ranged swaps, `KQConner::reduceHealth`, `KQMonster::setState Connor Die [Now]`,
   `killGame`, and `doCredits` (opening Credits when `playAvi` ends).
-- **Temples 1/3/4 & Daventry stragglers:** `KQObject::setFootStepSound` (`temple1`),
-  `KQCamera::setHeight2` / `setHeight` follow-camera height switch, `checkSave`
-  session flag (`Daventry/savegmh.cs`), and `KQMonster::clearstateChangeNotify`
-  (`SCRIPT-COVERAGE.md`: `10/10` Connor states, `7/7` event kinds, and `133/136`
-  commands built — only unregistered `beep` remains missing).
+- **Temples 1/3/4 & Daventry stragglers:** `KQObject::setFootStepSound` (`temple1`
+  sloshing footsteps confirmed live 2026-11-28), `KQCamera::setHeight2` /
+  `setHeight` follow-camera height switch (`Q212` open for default `camHeight2`),
+  `checkSave` session flag (triggered by `GAME/kq/walk_la.cs` on Daventry's 6
+  house doorways; `Daventry/savegmh.cs` is unused), and
+  `KQMonster::clearstateChangeNotify` (`SCRIPT-COVERAGE.md`: `10/10` Connor
+  states, `7/7` event kinds, and `133/136` commands built — only unregistered
+  `beep` remains missing).
 
 ## The main menu (milestone M4, step 4f, 2026-11-23; done)
 

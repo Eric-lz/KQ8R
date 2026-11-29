@@ -245,6 +245,9 @@ pub struct ConnorSim {
     pub swing: Option<Swing>,
     /// His swing passed its `Do` cue this update: taken by `door_view`.
     pub do_cues: Vec<String>,
+    /// Script events fired from Connor movement cues (`sendEvent ...`, e.g. `conpyr.anm`):
+    /// drained by `door_view` via `WorldState::cue_event` (`anim-scripts.md` rule 35).
+    pub cue_send_events: Vec<String>,
     /// The shot asked or playing (`ranged-weapons.md` rule 20; M5 5f-5).
     pub shot: Option<Shot>,
     /// His swing's target, kept until another pick within reach replaces
@@ -917,6 +920,7 @@ pub fn spawn_connor(
         last_ouch: f64::NEG_INFINITY,
         swing: None,
         do_cues: Vec::new(),
+        cue_send_events: Vec::new(),
         shot: None,
         melee_target: None,
         shot_cues: Vec::new(),
@@ -2737,6 +2741,10 @@ pub fn connor_step(
                     "the hammer leaves (azriel-hammer.md rule 3)".to_string()
                 }
                 "interruptable" => "can be cut short or not from here (anim-scripts.md rule 7)".to_string(),
+                "sendevent" => {
+                    sim.cue_send_events.push(cue.trim().to_string());
+                    "sendEvent cue queued for world (anim-scripts.md rule 35)".to_string()
+                }
                 _ => "cue action not done for Connor".to_string(),
             };
             events.push(format!("cue '{cue}' of {} fires (phase {:.4} -> {:.4}): {what}", s.played, s.played_from, s.played_to));

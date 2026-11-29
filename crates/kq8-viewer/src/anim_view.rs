@@ -444,10 +444,10 @@ pub fn spawn_animated(
         if a.random {
             player = player.with_random_start(&mut rng);
         }
-        // character-movement.md rule 1 (M5 5a-2).
-        player.loops_move_base = a.character.is_some();
+        // character-movement.md rule 1 (M5 5a-2) and tile-puzzle.md rule 42 (KQLavaTile).
+        player.loops_move_base = a.character.is_some() || a.lava_tile;
         // Q164: its walk and run speeds by `objects.md` "Loops" rule 6a.
-        if player.loops_move_base {
+        if a.character.is_some() {
             let speeds: Vec<String> = player
                 .movements
                 .iter()
@@ -501,6 +501,9 @@ pub fn spawn_animated(
                 ch.mandragore_root = Some(kq8_core::mandragore::MandragorRoot::new(k.root_offset, k.rebirth_delay, k.too_close, k.repel_dist));
             }
             if k.class == kq8_data::characters::Class::DragonHead {
+                // Q210: draglhed/dragrhed omit monUseGravity=0 and use colliderMask=0, so leaving
+                // gravity on drops them through icecave's floor; fighting.md 7c anchors them on dragbody.
+                ch.gravity = false;
                 let orig_hp = c.fight.as_ref().map_or(600, |f| f.stats[0]);
                 ch.dragon_head = Some(kq8_core::dragon::DragonHead::new(k.dead_pause, k.bite_rad, k.fire_file.clone(), orig_hp));
             }
@@ -876,7 +879,7 @@ pub fn anim_step(
             }
         }
         let Some(player) = player(p, doors.as_deref()) else { continue };
-        let (movement, frame) = (player.current, player.frame());
+        let (movement, frame, loops_move_base) = (player.current, player.frame(), player.loops_move_base);
         // From the place core keeps (a `move` or `KQMoveEvent` changes it;
         // G-3), as the drawing does.
         let base = player.base;
@@ -911,7 +914,11 @@ pub fn anim_step(
             continue;
         }
         let frame = frame.min(drawn.frames.saturating_sub(1));
-        let (rotation, position) = combine(&pose_at_frame(&drawn.steps, frame), &base.rotation, base.position);
+        let mut pose = pose_at_frame(&drawn.steps, frame);
+        if loops_move_base {
+            pose.p = [0.0; 3];
+        }
+        let (rotation, position) = combine(&pose, &base.rotation, base.position);
         let old_pos = colliders.0[i].placement.position;
         colliders.0[i].placement = kq8_core::collide::Placement { rotation, position };
         if let Some((cpos, ref cballs)) = connor_target {
@@ -1121,7 +1128,7 @@ pub fn anim_draw(
         // T-2b, T-2d: the drawing still added theirs, so twice).
         let loop_moves_base = player.loops_move_base;
         // T-2c check: a character's play-once movement with steps.
-        let once = player.loops_move_base && player.movement().is_some_and(|m| !m.repeat) && !drawn.steps.is_empty();
+        let once = p.character.is_some() && player.loops_move_base && player.movement().is_some_and(|m| !m.repeat) && !drawn.steps.is_empty();
         let once_name = if once || p.drawn_once_trace > 0 { player.movement_name().to_string() } else { String::new() };
         // Its place may have changed (a script's `move`, objects.md Q20 d;
         // core keeps it): the body follows (M4 4d-2).
