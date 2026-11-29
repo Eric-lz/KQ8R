@@ -15,6 +15,11 @@ detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-11-29)
 
+- **2026-11-29 (B): FFmpeg skip deadlock fixed + `W32mdl_1.avi` -> `temple1` confirmed live (`883` unit tests + headless `Replay Intro` skip pass):**
+  - Fixed `FfmpegVideoStream::stop()` (`movie_view.rs`) so `rx` is dropped before `child.kill()` / `reader.join()` (preventing `tx.send(buf)` from deadlocking Bevy's main thread when the 4-frame buffer is full on skip), and stopped `SoundSim` movie audio before `stream.stop()`.
+  - User confirmed `Snowexit` `W32mdl_1.avi` -> `temple1` video + audio works live in-game.
+  - **Next:** User live check of skipping `Replay Intro` (`cargo play -- --menu`), Step 3 (`.github/workflows/release.yml` when ready), or Study Session A for `Q208`–`Q212`.
+
 - **2026-11-29 (B): Cross-platform movie playback Step 2 complete (`882` unit tests + release build + headless `Snowexit` / `Replay Intro` pass):**
   - Replaced all Win32 MCI / popup / `MciThreadAnchor` code in `movie_view.rs` & `main.rs` with cross-platform `find_ffmpeg` + `FfmpegVideoStream` (raw RGBA pipe into the Bevy 4:3 overlay) for Indeo 5 (`IV50` `.dll`) and H.264 (`w32opn_1.avi`), keeping Cinepak (`cvid`) video and all PCM/MS-ADPCM audio (`SoundSim` / `kq8-audio`) 100% pure Rust, and updated `resolve_movie_path[_with]` to support both original CD (`.dll` only) and GOG (`.avi` + `.dll`) installs cleanly.
   - **Next:** User live check (`W32mdl_1.avi` audio via `kq8-audio`, plus `Replay Intro` / CD `.dll` playback once `ffmpeg` is placed beside `kq8-viewer` / in `MASK/` / on `PATH`), Step 3 (`.github/workflows/release.yml` when ready), or Study Session A for `Q208`–`Q212`.

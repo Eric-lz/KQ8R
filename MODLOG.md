@@ -3,6 +3,16 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Cross-platform movie fix — Fix FFmpeg skip channel deadlock & confirm `W32mdl_1.avi` -> `temple1` live (2026-11-29)
+- **Changed:** `crates/kq8-viewer/src/movie_view.rs`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Fix freeze on key/mouse skip during `Replay Intro` (`w32opn_1.avi` via `ffmpeg`):
+  1. **Bounded-channel deadlock on skip (`movie_view.rs`):** `FfmpegVideoStream`'s background reader filled the 4-frame `sync_channel(4)` and blocked in `tx.send(buf)`. When skipping, `FfmpegVideoStream::stop()` called `child.kill()` + `reader.join()` while `rx` was still held, so `tx.send(buf)` never woke and froze Bevy's main thread forever before `stop_movie_audio()` ran. Wrapped `rx` in `Mutex<Option<Receiver<Vec<u8>>>>` so `stop()` drops `rx` first, then kills/waits `ffmpeg`, then joins the reader; also stopped `SoundSim` movie audio and despawned the overlay before `stream.stop()`.
+  2. **Confirmed live:** User confirmed `Snowexit` crystal pyramid cutscene (`W32mdl_1.avi`) now plays video and `kq8-audio` sound normally and loads `temple1` as expected.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; headless `--menu --key menu:down,10 --key menu:down,12 --key menu:down,14 --key menu:enter_down,16 --key menu:enter_up,20 --key menu:movie:skip,45 --sound off --frames 90` (with `ffmpeg.exe` on `PATH`).
+- **Result:** All `883` workspace unit tests pass (`kq8-viewer` 34 incl. `ffmpeg_stream_stop_does_not_deadlock_when_channel_is_full` on both synthetic full channel and `MASK/w32opn_1.avi` with real `ffmpeg.exe`); clean release build (`0` warnings); headless `--menu` starts `MASK\w32opn_1.avi` (`1609 frames`), skips cleanly (`Replay Intro skipped`), restarts `theme.aud` in `200 ms`, and exits cleanly (`RESULT: PASS`).
+- **Still broken / not tested:** Live interactive key/mouse skip test during `Replay Intro` with sound on (`cargo play -- --menu`) and Linux builds are **not tested** yet.
+- **Next:** User live check of `Replay Intro` skipping (`cargo play -- --menu`), Step 3 release packaging workflow when ready, or Study Session A for `Q208`–`Q212`.
+
 ## Cross-platform movie playback Step 2 — FFmpeg sidecar for `IV50`/`H264`, CD/GOG resolution, & Win32 MCI removal (2026-11-29)
 - **Changed:** `crates/kq8-viewer/src/{movie_view,main}.rs`, `docs/{DESIGN,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
 - **Why:** Complete Step 2 of the cross-platform Option B movie plan in `docs/DESIGN.md` so all movie playback works cleanly across Windows, Linux, and macOS for both original CD (`.dll` `IV50`) and GOG (`.avi` + `.dll`) installs without any Win32/MCI code:

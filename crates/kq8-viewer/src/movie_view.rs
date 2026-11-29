@@ -144,7 +144,7 @@ fn spawn_overlay(commands: &mut Commands, image: Handle<Image>) -> Entity {
 }
 
 struct FfmpegVideoStream {
-    rx: Mutex<Receiver<Vec<u8>>>,
+    rx: Mutex<Option<Receiver<Vec<u8>>>>,
     child: Arc<Mutex<Option<Child>>>,
     reader: Option<JoinHandle<()>>,
 }
@@ -202,13 +202,19 @@ impl FfmpegVideoStream {
         });
 
         Ok(Self {
-            rx: Mutex::new(rx),
+            rx: Mutex::new(Some(rx)),
             child: child_arc,
             reader: Some(reader),
         })
     }
 
     fn stop(&mut self) {
+        // Drop the receiver FIRST so a reader thread blocked in `tx.send(...)`
+        // (because the bounded 4-frame buffer is full) wakes immediately.
+        if let Ok(mut guard) = self.rx.lock() {
+            guard.take();
+        }
+        // Kill the child next so a reader blocked in `stdout.read_exact` gets EOF.
         if let Ok(mut guard) = self.child.lock() {
             if let Some(mut c) = guard.take() {
                 let _ = c.kill();
@@ -401,16 +407,16 @@ impl MoviePlayer {
     fn stop_with(&mut self, commands: Option<&mut Commands>, sound: Option<&mut SoundSim>) {
         self.pending = None;
         if let Some(mut active) = self.active.take() {
-            if let MovieBackend::Ffmpeg { stream, .. } = &mut active.backend {
-                stream.stop();
-            }
-            if let Some(cmds) = commands {
-                cmds.entity(active.overlay_entity).despawn();
-            }
             if active.uses_mixer_audio {
                 if let Some(snd) = sound {
                     snd.stop_movie_audio();
                 }
+            }
+            if let Some(cmds) = commands {
+                cmds.entity(active.overlay_entity).despawn();
+            }
+            if let MovieBackend::Ffmpeg { stream, .. } = &mut active.backend {
+                stream.stop();
             }
         }
     }
@@ -618,7 +624,11 @@ pub fn movie_step(
                 } else {
                     let mut latest: Option<Vec<u8>> = None;
                     while !*eof && *next_frame_to_read <= target {
-                        let recv = stream.rx.lock().map_or(Err(TryRecvError::Disconnected), |rx| rx.try_recv());
+                        let recv = stream.rx.lock().map_or(Err(TryRecvError::Disconnected), |guard| {
+                            guard
+                                .as_ref()
+                                .map_or(Err(TryRecvError::Disconnected), |rx| rx.try_recv())
+                        });
                         match recv {
                             Ok(rgba) => {
                                 latest = Some(rgba);
@@ -785,5 +795,46 @@ mod tests {
         assert_eq!(found, expected);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ffmpeg_stream_stop_does_not_deadlock_when_channel_is_full() {
+        // Fill a bounded sync_channel(4) + block a sender thread on the 5th send,
+        // verifying that dropping `rx` before `join()` unblocks immediately.
+        let (tx, rx) = sync_channel::<Vec<u8>>(4);
+        let reader = std::thread::spawn(move || {
+            for _ in 0..8 {
+                if tx.send(vec![0u8; 16]).is_err() {
+                    break;
+                }
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let mut stream = FfmpegVideoStream {
+            rx: Mutex::new(Some(rx)),
+            child: Arc::new(Mutex::new(None)),
+            reader: Some(reader),
+        };
+        let started = std::time::Instant::now();
+        stream.stop();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "FfmpegVideoStream::stop took {:?} (deadlocked?)",
+            started.elapsed()
+        );
+
+        // Also exercise a real ffmpeg child if both ffmpeg and MASK/w32opn_1.avi exist locally.
+        if let (Some(ff), true) = (find_ffmpeg(None), Path::new("MASK/w32opn_1.avi").is_file()) {
+            let mut real = FfmpegVideoStream::spawn(&ff, Path::new("MASK/w32opn_1.avi"), 640, 480).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let t0 = std::time::Instant::now();
+            real.stop();
+            assert!(
+                t0.elapsed() < std::time::Duration::from_secs(2),
+                "real FfmpegVideoStream::stop took {:?}",
+                t0.elapsed()
+            );
+        }
     }
 }
