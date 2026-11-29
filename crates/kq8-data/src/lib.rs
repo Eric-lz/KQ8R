@@ -9,6 +9,7 @@ pub mod aud;
 pub mod bitmap;
 pub mod bounds;
 pub mod characters;
+pub mod cinepak;
 pub mod building;
 pub mod chunks;
 pub mod conv_info;

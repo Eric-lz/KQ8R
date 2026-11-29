@@ -1536,16 +1536,19 @@ pub fn setup_menu(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     ));
 }
 
-/// Manages the fallback 2D camera when the Main Menu is open and no 3D world
-/// camera or loading screen camera exists yet.
+/// Manages the fallback 2D camera when the Main Menu or a movie is open and no
+/// 3D world camera or loading screen camera exists yet.
 pub fn menu_camera_step(
     mut commands: Commands,
     menu: Option<Res<MenuView>>,
+    movie: Option<Res<crate::movie_view::MoviePlayer>>,
     cam3d: Query<Entity, With<Camera3d>>,
     loading_cam: Query<Entity, (With<Camera2d>, With<LoadingScreen>)>,
     menu_cam: Query<Entity, With<MenuCamera>>,
 ) {
-    let want_cam = menu.is_some_and(|m| m.state.open) && cam3d.is_empty() && loading_cam.is_empty();
+    let want_cam = (menu.is_some_and(|m| m.state.open) || movie.is_some_and(|m| m.is_playing()))
+        && cam3d.is_empty()
+        && loading_cam.is_empty();
     if want_cam && menu_cam.is_empty() {
         commands.spawn((Camera2d, bevy::ui_render::UiAntiAlias::Off, Persistent, MenuCamera));
     } else if !want_cam {

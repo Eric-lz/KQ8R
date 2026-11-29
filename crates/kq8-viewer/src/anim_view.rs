@@ -629,14 +629,19 @@ pub fn spawn_animated(
         // Steps 4b, 4d, 4e: every animated object is drawn the new way
         // too (the unused ones, copy templates, only with H; their copies
         // from the recipe).
-        let is_dragon_body = a.character.as_ref().is_some_and(|c| c.keys.class == kq8_data::characters::Class::DragonBody);
+        let is_dragon_part = a.character.as_ref().is_some_and(|c| {
+            matches!(
+                c.keys.class,
+                kq8_data::characters::Class::DragonBody | kq8_data::characters::Class::DragonHead
+            )
+        });
         let mut chains_cutout_img: Option<Handle<Image>> = None;
         let mut chains_cutout_mats = 0usize;
         let mut chains_zeroed_px = 0usize;
         let mut own = SlotMaterials::new();
         for (_, _, i) in &a.movements {
             for (m, h) in &built[*i].materials {
-                let is_chains = is_dragon_body
+                let is_chains = is_dragon_part
                     && built[*i]
                         .textures
                         .iter()
@@ -644,33 +649,7 @@ pub fn spawn_animated(
                 let mut handle = crate::object_light::for_object(materials, h, opacity, p.haze_solid, p.haze_multiplier);
                 if is_chains {
                     if let Some(mut mat) = materials.get(&handle).cloned() {
-                        if chains_cutout_img.is_none() {
-                            if let Some(orig) = mat.texture.as_ref().and_then(|th| images.get(th)).cloned() {
-                                let mut img = orig;
-                                if let Some(data) = img.data.as_mut() {
-                                    for px in data.chunks_exact_mut(4) {
-                                        if px[0] == 0 && px[1] == 0 && px[2] == 0 {
-                                            px[3] = 0;
-                                            chains_zeroed_px += 1;
-                                        }
-                                    }
-                                }
-                                img.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
-                                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
-                                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
-                                    mag_filter: bevy::image::ImageFilterMode::Nearest,
-                                    min_filter: bevy::image::ImageFilterMode::Nearest,
-                                    ..default()
-                                });
-                                chains_cutout_img = Some(images.add(img));
-                            }
-                        }
-                        if let Some(cut) = &chains_cutout_img {
-                            mat.texture = Some(cut.clone());
-                        }
-                        mat.settings.cutout = 1;
-                        // models-and-textures.md 0x1000: colour key forces lighting to none.
-                        mat.settings.lighting = 0;
+                        chains_zeroed_px += crate::object_light::apply_black_cutout(&mut mat, images, &mut chains_cutout_img);
                         handle = materials.add(mat);
                         chains_cutout_mats += 1;
                     }

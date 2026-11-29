@@ -445,7 +445,13 @@ pub fn setup_objects(
     let mut shadow_surfaces: Vec<Vec<Vec<[[f32; 3]; 3]>>> = Vec::new();
     // Each model's `.kqs` ball (M4 4d-7b-5b); `None` for buildings.
     let mut model_balls: Vec<Option<crate::shadow_view::ModelBall>> = Vec::new();
-    for (_, model) in objects.shapes {
+    let mut db_dead_chains_img: Option<Handle<Image>> = None;
+    for (shape_name, model) in objects.shapes {
+        let is_dragon_corpse = shape_name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&shape_name)
+            .eq_ignore_ascii_case("db_dead.kqs");
         let mut by_surface = vec![Vec::new(); if model.light_atlas.is_some() { model.surfaces.len() } else { 0 }];
         for t in model.groups.iter().flat_map(|g| &g.triangles) {
             if let Some(s) = by_surface.get_mut(t.node) {
@@ -482,7 +488,13 @@ pub fn setup_objects(
                         _ => None,
                     };
                     let mesh = model_mesh(&group.triangles, group.shading.lighting, [0.0; 3]);
-                    let material = object_material(group.look, group.shading, &light, &mut images);
+                    let mut material = object_material(group.look, group.shading, &light, &mut images);
+                    if is_dragon_corpse && tex_name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("chains.bmp")) {
+                        let zeroed = crate::object_light::apply_black_cutout(&mut material, &mut images, &mut db_dead_chains_img);
+                        log.detail(format!(
+                            "corpse {shape_name}: chains.bmp 0x1000 colour-key cutout applied (zeroed {zeroed} black pixel(s), lighting=none, cutout=1)"
+                        ));
+                    }
                     parts.push((meshes.add(mesh), object_materials.add(material)));
                     tex_names.push(tex_name);
                 }

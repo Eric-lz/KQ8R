@@ -146,6 +146,46 @@ impl From<&ObjectMaterial> for ObjectKey {
     }
 }
 
+/// Applies a pure-black `(0, 0, 0)` colour-key cutout to `mat`'s texture
+/// (e.g. IceWorld dragon `chains.bmp`, `fighting.md` 7c / `models-and-textures.md` `0x1000`),
+/// caching the converted `Image` handle in `cache` so repeated materials share one GPU image.
+/// Returns the number of pixels zeroed on first conversion (0 on cache hits).
+pub fn apply_black_cutout(
+    mat: &mut ObjectMaterial,
+    images: &mut Assets<Image>,
+    cache: &mut Option<Handle<Image>>,
+) -> usize {
+    let mut zeroed_px = 0usize;
+    if cache.is_none() {
+        if let Some(orig) = mat.texture.as_ref().and_then(|th| images.get(th)).cloned() {
+            let mut img = orig;
+            if let Some(data) = img.data.as_mut() {
+                for px in data.chunks_exact_mut(4) {
+                    if px[0] == 0 && px[1] == 0 && px[2] == 0 {
+                        px[3] = 0;
+                        zeroed_px += 1;
+                    }
+                }
+            }
+            img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                mag_filter: bevy::image::ImageFilterMode::Nearest,
+                min_filter: bevy::image::ImageFilterMode::Nearest,
+                ..default()
+            });
+            *cache = Some(images.add(img));
+        }
+    }
+    if let Some(cut) = cache {
+        mat.texture = Some(cut.clone());
+    }
+    mat.settings.cutout = 1;
+    // models-and-textures.md 0x1000: colour key forces lighting to none.
+    mat.settings.lighting = 0;
+    zeroed_px
+}
+
 /// An animated copy of `material` (step 4).
 pub fn animated(material: &ObjectMaterial) -> ObjectMaterial {
     ObjectMaterial { animated: true, ..material.clone() }

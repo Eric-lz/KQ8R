@@ -599,6 +599,11 @@ fn apply_pers_world_object(
                 let hidden = l.anim_object.object.visible.hidden != 0;
                 let reversed = l.reversed != 0;
                 let metal = l.metal != 0;
+                let stopped = matches!(
+                    st.movement.to_ascii_lowercase().as_str(),
+                    "stop" | "stopup" | "stop1" | "stopup1"
+                );
+                let speed = if stopped { 0.0 } else if reversed { -1.0 } else { 1.0 };
                 kw.lava_tiles.push(crate::save_game::SavedLavaTile {
                     name: st.name.clone(),
                     mode: if metal { 1 } else { 0 },
@@ -607,7 +612,7 @@ fn apply_pers_world_object(
                     use_alt_anim: metal,
                     reversing: reversed,
                     hidden,
-                    speed: if reversed { -1.0 } else { 1.0 },
+                    speed,
                     bmp: l.top_bmp.filter(|s| !s.is_empty()),
                     movement: st.movement.clone(),
                     phase: st.phase,

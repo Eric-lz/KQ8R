@@ -4532,6 +4532,13 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 | `Class::Lucreto` (`KQLucreto`, `changeDist`, `moveTime`), 0-damage taunt (`7000 0 0 51 1`), `now < moveTime` idle wait, and `LucEnd` <-> `LucEndFar` swap across `changeDist` (`2000`) | `fighting.md` section 7d; `MASK/temple4/kq/{lucend.kq,monsters.kq,vortrap.cs}` | unit tests `lucreto_keys` (`kq8-data`) & `batch7_kq_lucreto_zero_hit_taunt_move_time_and_swap` (`kq8-core`); headless `temple4` (`LucEnd`/`LucEndFar` loaded, `RESULT: PASS`); live eye check **not tested** |
 | `KQObject::setFootStepSound`, `KQCamera::setHeight2` / `setHeight`, `KQConner::reduceHealth`, `killGame`, `doCredits` (`pending_credits` on `playAvi` end), `checkSave` (`saved_this_session`), `KQMonster::setState Connor Die [Now]`, and lowercase `KQMonster::clearstateChangeNotify` (`beep` left unregistered) | `script-commands.md` rules 12i–12n | unit test `batch7_commands_12i_to_12n_camera_health_save_kill_credits_and_die_now` (`869` passed); `script-coverage` (`133/136` distinct commands, only `beep` missing; `100.0%` uses; `10/10` Connor states); headless `Daventry`/`temple1`/`temple3`/`temple4` (`RESULT: PASS`); live eye check **not tested** |
 
+## Post-Batch-5–7 follow-up fixes (2026-11-29) — `cinepak.rs`, `active.rs`, `save_import.rs`, `{anim,menu,movie,object_light,terrain,world_build}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Pure-Rust RIFF/AVI + Cinepak (`cvid`) software decoder (`CinepakAvi`, `CinepakDecoder`) on a `Persistent` 4:3 UI overlay (`GlobalZIndex(200)`) with MCI audio, pausing `world_build::{running,playing}` and deferring `world_change_step` across movies | `submenus.md` rule 27; `MASK/{W32mdl_1,W32ndg_1}.avi` (RIFF + public Cinepak bitstream format) | unit tests `cinepak::tests::*` decoding all `255` (`W32mdl_1.avi`) and `774` (`W32ndg_1.avi`) frames; headless `Snowexit` `portal4` -> `W32mdl_1.avi` -> `temple1` (`viewer.log`, `RESULT: PASS`); live eye/audio check **not tested** |
+| `kept_lava_tiles` / `restore_lava_tiles` stationary speed `0.0` preservation; `loaded_dormant` reload after `deleteObject`; `apply_black_cutout` on `Class::{DragonBody, DragonHead}` and corpse `db_dead.KQS` | `tile-puzzle.md` rule 42; `objects.md` rule 6 (`Q90`); `fighting.md` 7c / `models-and-textures.md` `0x1000` | unit tests `lava_tile_save_restore_does_not_launch_stopped_tiles_into_sky`, `load_kq_dormant_reloads_after_delete_object` (`879` passed); headless `IceWorld` (`anim.log` + `viewer.log`, `RESULT: PASS`); live eye check **not tested** |
+
 
 
 

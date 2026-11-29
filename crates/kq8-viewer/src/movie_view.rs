@@ -12,12 +12,17 @@ use std::path::PathBuf;
 #[cfg(windows)]
 use std::sync::Mutex;
 
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use kq8_data::cinepak::{CinepakAvi, CinepakDecoder};
 use kq8_data::GameDir;
 
 use crate::gui_view::{KeyAt, ScreenFrame};
 use crate::menu_view::MenuView;
 use crate::sound_view::SoundSim;
+use crate::world_build::Persistent;
 use crate::Shared;
 
 const MCI_POLL_INTERVAL_MS: f64 = 50.0;
@@ -394,16 +399,30 @@ struct PendingMovie {
     sound_off: bool,
 }
 
-#[derive(Debug)]
+enum MovieBackend {
+    MciVideo {
+        hooks: Vec<isize>,
+        poll_timer_ms: f64,
+        length_frames: u32,
+    },
+    Cinepak {
+        avi: CinepakAvi,
+        decoder: CinepakDecoder,
+        current_frame: usize,
+        image: Handle<Image>,
+        overlay_entity: Entity,
+        mci_audio_open: bool,
+    },
+}
+
 struct ActiveMovie {
     path: PathBuf,
     allow_skip: bool,
     from_replay_intro: bool,
-    poll_timer_ms: f64,
     elapsed_ms: f64,
     skip_requested: bool,
     length_frames: u32,
-    hooks: Vec<isize>,
+    backend: MovieBackend,
 }
 
 #[derive(Resource, Default)]
@@ -414,7 +433,7 @@ pub struct MoviePlayer {
 
 impl Drop for MoviePlayer {
     fn drop(&mut self) {
-        self.stop();
+        self.stop_with(None);
     }
 }
 
@@ -439,7 +458,10 @@ impl MoviePlayer {
         });
     }
 
-    /// Opens and begins playback of `path` using Windows MCI (`kq8movie`).
+    /// Opens and begins playback of `path`. Cinepak (`cvid`) `.avi` files decode
+    /// directly in Rust onto a persistent Bevy 4:3 UI overlay (fixing 64-bit
+    /// Windows lacking `iccvid.dll`, with MCI supplying audio); other codecs
+    /// (`w32opn_1.avi` H.264) use a borderless Windows MCI popup overlay.
     pub fn start(
         &mut self,
         path: PathBuf,
@@ -447,12 +469,99 @@ impl MoviePlayer {
         from_replay_intro: bool,
         sound_off: bool,
         _client_dest: Option<[i32; 4]>,
+        commands: &mut Commands,
+        images: &mut Assets<Image>,
     ) -> Result<u32, String> {
-        self.stop();
+        self.stop_with(Some(commands));
         let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let mut abs_str = abs.to_string_lossy().to_string();
         if let Some(stripped) = abs_str.strip_prefix(r"\\?\") {
             abs_str = stripped.to_string();
+        }
+
+        if CinepakAvi::is_cinepak_avi(&path) {
+            let avi = CinepakAvi::open(&path)?;
+            let mut decoder = CinepakDecoder::new(avi.width, avi.height);
+            if let Some(first) = avi.frame_bytes(0) {
+                decoder.decode_frame(first)?;
+            }
+            let mut img = Image::new(
+                Extent3d {
+                    width: avi.width,
+                    height: avi.height,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                decoder.rgba().to_vec(),
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::default(),
+            );
+            img.sampler = ImageSampler::linear();
+            let image = images.add(img);
+
+            let overlay_entity = commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::BLACK),
+                    GlobalZIndex(200),
+                    Persistent,
+                ))
+                .with_child((
+                    Node {
+                        height: Val::Percent(100.0),
+                        max_width: Val::Percent(100.0),
+                        aspect_ratio: Some(4.0 / 3.0),
+                        ..default()
+                    },
+                    ImageNode {
+                        image_mode: bevy::ui::widget::NodeImageMode::Stretch,
+                        ..ImageNode::new(image.clone())
+                    },
+                    Persistent,
+                ))
+                .id();
+
+            let mut mci_audio_open = false;
+            if !sound_off {
+                let _ = mci_send("close kq8movie");
+                let cmd = format!("open \"{abs_str}\" type mpegvideo alias kq8movie");
+                if mci_send(&cmd).is_ok() {
+                    let _ = mci_send("window kq8movie state hide");
+                    if mci_send("play kq8movie").is_ok() {
+                        mci_audio_open = true;
+                    } else {
+                        let _ = mci_send("close kq8movie");
+                    }
+                }
+            }
+
+            let length_frames = avi.frame_count() as u32;
+            self.active = Some(ActiveMovie {
+                path,
+                allow_skip,
+                from_replay_intro,
+                elapsed_ms: 0.0,
+                skip_requested: false,
+                length_frames,
+                backend: MovieBackend::Cinepak {
+                    avi,
+                    decoder,
+                    current_frame: 0,
+                    image,
+                    overlay_entity,
+                    mci_audio_open,
+                },
+            });
+            return Ok(length_frames);
         }
 
         let _ = mci_send("close kq8movie");
@@ -507,31 +616,52 @@ impl MoviePlayer {
             path,
             allow_skip,
             from_replay_intro,
-            poll_timer_ms: MCI_POLL_INTERVAL_MS,
             elapsed_ms: 0.0,
             skip_requested: false,
             length_frames,
-            hooks,
+            backend: MovieBackend::MciVideo {
+                hooks,
+                poll_timer_ms: MCI_POLL_INTERVAL_MS,
+                length_frames,
+            },
         });
         Ok(length_frames)
     }
 
-    /// Stops and closes any active MCI movie (`submenus.md` rule 28).
-    pub fn stop(&mut self) {
+    fn stop_with(&mut self, commands: Option<&mut Commands>) {
         self.pending = None;
         if let Some(active) = self.active.take() {
-            clear_overlay_hooks(&active.hooks);
-            let _ = mci_send("stop kq8movie");
-            let _ = mci_send("close kq8movie");
+            match active.backend {
+                MovieBackend::MciVideo { hooks, .. } => {
+                    clear_overlay_hooks(&hooks);
+                    let _ = mci_send("stop kq8movie");
+                    let _ = mci_send("close kq8movie");
+                }
+                MovieBackend::Cinepak {
+                    overlay_entity,
+                    mci_audio_open,
+                    ..
+                } => {
+                    if let Some(cmds) = commands {
+                        cmds.entity(overlay_entity).despawn();
+                    }
+                    if mci_audio_open {
+                        let _ = mci_send("stop kq8movie");
+                        let _ = mci_send("close kq8movie");
+                    }
+                }
+            }
         }
     }
 }
 
-/// Polls active MCI playback (`50 ms` interval), handles queued `Replay Intro`
-/// and `playMovie` requests on Bevy's main Win32 thread, and triggers
-/// `Replay Intro` post-movie 200 ms theme restart.
+/// Polls active movie playback, renders Cinepak (`cvid`) frames into its 4:3
+/// overlay, handles queued `Replay Intro` and `playMovie` requests on Bevy's
+/// main Win32 thread, and triggers `Replay Intro` post-movie 200 ms theme restart.
 #[allow(clippy::too_many_arguments)]
 pub fn movie_step(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
     mut movie: Option<ResMut<MoviePlayer>>,
     mut menu: Option<ResMut<MenuView>>,
     mut sim: Option<ResMut<crate::door_view::DoorSim>>,
@@ -558,6 +688,8 @@ pub fn movie_step(
             req.from_replay_intro,
             req.sound_off,
             dest,
+            &mut commands,
+            &mut images,
         ) {
             Ok(len) => {
                 let msg = format!(
@@ -610,7 +742,15 @@ pub fn movie_step(
                         snd.set_game_paused(true);
                     }
                     let dest = movie_client_dest(&window, &frame);
-                    match movie.start(path.clone(), allow_skip, false, sound_off, dest) {
+                    match movie.start(
+                        path.clone(),
+                        allow_skip,
+                        false,
+                        sound_off,
+                        dest,
+                        &mut commands,
+                        &mut images,
+                    ) {
                         Ok(len) => shared.log.lock().unwrap().summary(format!(
                             "movie: playMovie {name} -> {} ({len} frames, allowSkip={allow_skip}; submenus.md rule 27)",
                             path.display()
@@ -641,9 +781,8 @@ pub fn movie_step(
         }
     }
 
-    // 2. Drive active playback (keep overlay aligned, check skip, poll MCI).
+    // 2. Drive active playback (keep overlay aligned / advance Cinepak frames, check skip, poll MCI).
     let Some(active) = movie.active.as_mut() else { return };
-    sync_overlay_window(false);
 
     let dt_ms = time.delta_secs_f64() * 1000.0;
     active.elapsed_ms += dt_ms;
@@ -664,38 +803,85 @@ pub fn movie_step(
     }
 
     let mut finished_reason: Option<&'static str> = None;
-    if active.allow_skip {
+    if active.skip_requested {
+        finished_reason = Some("skipped");
+    } else if active.allow_skip {
         let manual_input = active.elapsed_ms >= SKIP_ARM_DELAY_MS
             && (keys.get_just_pressed().next().is_some()
                 || buttons.just_pressed(MouseButton::Left)
                 || buttons.just_pressed(MouseButton::Right));
-        if active.skip_requested || manual_input {
+        if manual_input {
             finished_reason = Some("skipped");
         }
     }
 
     if finished_reason.is_none() {
-        active.poll_timer_ms -= dt_ms;
-        if active.poll_timer_ms <= 0.0 {
-            active.poll_timer_ms += MCI_POLL_INTERVAL_MS;
-            match mci_send("status kq8movie mode") {
-                Ok(mode) if mode.eq_ignore_ascii_case("stopped") => {
-                    finished_reason = Some("finished");
-                }
-                Ok(_) => {
-                    if active.length_frames > 0 {
-                        if let Ok(pos_s) = mci_send("status kq8movie position") {
-                            if let Ok(pos) = pos_s.parse::<u32>() {
-                                if pos >= active.length_frames {
-                                    finished_reason = Some("finished");
+        match &mut active.backend {
+            MovieBackend::MciVideo {
+                poll_timer_ms,
+                length_frames,
+                ..
+            } => {
+                sync_overlay_window(false);
+                *poll_timer_ms -= dt_ms;
+                if *poll_timer_ms <= 0.0 {
+                    *poll_timer_ms += MCI_POLL_INTERVAL_MS;
+                    match mci_send("status kq8movie mode") {
+                        Ok(mode) if mode.eq_ignore_ascii_case("stopped") => {
+                            finished_reason = Some("finished");
+                        }
+                        Ok(_) => {
+                            if *length_frames > 0 {
+                                if let Ok(pos_s) = mci_send("status kq8movie position") {
+                                    if let Ok(pos) = pos_s.parse::<u32>() {
+                                        if pos >= *length_frames {
+                                            finished_reason = Some("finished");
+                                        }
+                                    }
                                 }
                             }
                         }
+                        Err(e) => {
+                            shared.log.lock().unwrap().summary(format!("movie: MCI status error: {e}"));
+                            finished_reason = Some("stopped");
+                        }
                     }
                 }
-                Err(e) => {
-                    shared.log.lock().unwrap().summary(format!("movie: MCI status error: {e}"));
-                    finished_reason = Some("stopped");
+            }
+            MovieBackend::Cinepak {
+                avi,
+                decoder,
+                current_frame,
+                image,
+                ..
+            } => {
+                let target = ((active.elapsed_ms * avi.fps) / 1000.0).floor() as usize;
+                if target >= avi.frame_count() {
+                    finished_reason = Some("finished");
+                } else if target > *current_frame {
+                    let mut decoded_any = false;
+                    for f in (*current_frame + 1)..=target {
+                        if let Some(chunk) = avi.frame_bytes(f) {
+                            if let Err(e) = decoder.decode_frame(chunk) {
+                                shared.log.lock().unwrap().summary(format!(
+                                    "movie: Cinepak decode error at frame {f}: {e}"
+                                ));
+                                finished_reason = Some("stopped");
+                                break;
+                            }
+                            *current_frame = f;
+                            decoded_any = true;
+                        }
+                    }
+                    if decoded_any && finished_reason.is_none() {
+                        if let Some(mut img) = images.get_mut(&*image) {
+                            let src = decoder.rgba();
+                            match img.data.as_mut() {
+                                Some(dst) if dst.len() == src.len() => dst.copy_from_slice(src),
+                                _ => img.data = Some(src.to_vec()),
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -705,7 +891,7 @@ pub fn movie_step(
         let path = active.path.clone();
         let len = active.length_frames;
         let from_replay = active.from_replay_intro;
-        movie.stop();
+        movie.stop_with(Some(&mut commands));
 
         if from_replay {
             if let Some(m) = menu.as_deref_mut() {
@@ -720,7 +906,7 @@ pub fn movie_step(
                 m.summary(
                     &shared,
                     format!(
-                        "Replay Intro {reason} ({}, {len} frames): MCI closed, theme.aud restart scheduled in 200 ms (submenus.md rules 27-28)",
+                        "Replay Intro {reason} ({}, {len} frames): movie closed, theme.aud restart scheduled in 200 ms (submenus.md rules 27-28)",
                         path.display()
                     ),
                 );

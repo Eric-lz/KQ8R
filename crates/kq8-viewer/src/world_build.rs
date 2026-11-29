@@ -292,6 +292,7 @@ impl WorldChange {
 /// is playing (`submenus.md` rule 27).
 pub fn playing(
     change: Res<WorldChange>,
+    sim: Option<Res<crate::door_view::DoorSim>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
     movie: Option<Res<crate::movie_view::MoviePlayer>>,
 ) -> bool {
@@ -299,22 +300,30 @@ pub fn playing(
         && !change.current.is_empty()
         && !menu.is_some_and(|m| m.state.open)
         && !movie.is_some_and(|m| m.is_playing())
+        && !sim.is_some_and(|s| !s.active.world.movie_requests.is_empty())
 }
 
 /// The run condition of the game's updates and of the drawing that
 /// follows them (M6 6e-6): a world is in, the Main Menu is not open
-/// (`main-menu.md` rule 7), and the Portal state's question or Help popup
-/// is not open (`world-change.md` rule 26: the game pauses; the panels
-/// and the sounds go on).
+/// (`main-menu.md` rule 7), no full-motion movie is playing (`submenus.md`
+/// rule 27), and the Portal state's question or Help popup is not open
+/// (`world-change.md` rule 26: the game pauses; the panels and the sounds
+/// go on).
 pub fn running(
     change: Res<WorldChange>,
     sim: Option<Res<crate::door_view::DoorSim>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
+    movie: Option<Res<crate::movie_view::MoviePlayer>>,
 ) -> bool {
     matches!(change.step, Step::Playing)
         && !change.current.is_empty()
         && !menu.is_some_and(|m| m.state.open)
-        && !sim.is_some_and(|s| s.active.world.portal_asking() || s.active.world.help_open())
+        && !movie.is_some_and(|m| m.is_playing())
+        && !sim.is_some_and(|s| {
+            s.active.world.portal_asking()
+                || s.active.world.help_open()
+                || !s.active.world.movie_requests.is_empty()
+        })
 }
 
 /// For systems that keep values from frame to frame (`Local`): true the
@@ -736,6 +745,16 @@ pub fn world_change_step(world: &mut World) {
     let log = world.resource::<Shared>().log.clone();
     match step {
         Step::Playing => {
+            let movie_busy = world
+                .get_resource::<crate::movie_view::MoviePlayer>()
+                .is_some_and(|m| m.is_playing())
+                || world
+                    .get_resource::<crate::door_view::DoorSim>()
+                    .is_some_and(|s| !s.active.world.movie_requests.is_empty());
+            if movie_busy {
+                world.resource_mut::<WorldChange>().step = Step::Playing;
+                return;
+            }
             let Some(request) = world.resource_mut::<WorldChange>().asked.take() else { return };
             let from = world.resource::<WorldChange>().current.clone();
             let pending_restore = world.resource_mut::<WorldChange>().pending_restore.take();

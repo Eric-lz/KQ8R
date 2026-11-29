@@ -850,6 +850,11 @@ pub struct WorldState {
     /// Objects prepared for a script's `loadKQ` (3k-4): lower-case file
     /// name → the object's name and script.
     dormant: BTreeMap<String, (String, Option<String>)>,
+    /// Dormant entries that have been brought in via `loadKQ`, keyed by
+    /// lower-case object name → `(file_key, name, script)`, so `deleteObject`
+    /// returns them to `dormant` for subsequent `loadKQ` calls (`shpyrmid.cs`
+    /// placing/picking up `pyramid.kq`).
+    loaded_dormant: BTreeMap<String, (String, String, Option<String>)>,
     /// K-2: the `KQMonster::add` prototypes, by the lower-case live name:
     /// the prototype's name.
     add_prototypes: BTreeMap<String, String>,
@@ -1352,7 +1357,7 @@ impl WorldState {
             let lower = a.player.name.to_ascii_lowercase();
             let hidden = self.hidden_now(&a.player.name, true);
             let bmp = self.bmp_swaps.get(&lower).and_then(|v| v.first()).map(|(_, dst)| dst.clone());
-            let speed = a.player.speed_override.unwrap_or(1.0);
+            let speed = a.player.speed();
             let mv = a.player.movement_name().to_string();
             let untouched = lt.mode == 0
                 && lt.active_count == 0
@@ -1405,7 +1410,19 @@ impl WorldState {
                 self.bmp_swaps.insert(lower.clone(), vec![("lvtile01.bmp".to_string(), bmp.clone())]);
             }
             self.anims[i].player.base = t.placement;
-            self.anims[i].player.start_at_phase_with_speed(&t.movement, t.phase, t.speed);
+            let default_speed = self.anims[i]
+                .player
+                .movements
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(&t.movement))
+                .map_or(t.speed, |m| m.speed);
+            // Stationary movements (stop/stopup/stop1/stopup1) have default speed 0.0 and
+            // repeat=1 with loops_move_base=1; never let a stale override keep them playing.
+            let effective_speed = if default_speed == 0.0 { 0.0 } else { t.speed };
+            self.anims[i].player.start_at_phase_with_speed(&t.movement, t.phase, effective_speed);
+            if (effective_speed - default_speed).abs() <= 1e-6 {
+                self.anims[i].player.speed_override = None;
+            }
             self.anims[i].player.started_this_update = false;
             if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&canonical)) {
                 c.placement = t.placement;
@@ -3113,9 +3130,12 @@ impl WorldState {
             return "1".into();
         }
         self.dormant.remove(&key);
+        self.loaded_dormant.insert(lower.clone(), (key.clone(), name.clone(), script.clone()));
         self.prior_gone.remove(&lower);
         self.deleted.remove(&lower);
-        self.came_in.push((key.clone(), name.clone()));
+        if !self.came_in.iter().any(|(_, n)| n.eq_ignore_ascii_case(&name)) {
+            self.came_in.push((key.clone(), name.clone()));
+        }
         self.loading.insert(lower.clone());
         self.known.insert(lower);
         // A trap: its box is in place from now on (it was off since the start).
@@ -4703,7 +4723,10 @@ impl WorldState {
         self.trap_visitor_deleted(name, "deleteObject");
         self.requests.push(Request::Delete { name: name.to_string(), at: at.to_string() });
         self.deleted_this_event.insert(key.clone());
-        self.deleted.insert(key);
+        self.deleted.insert(key.clone());
+        if let Some((file_key, orig_name, script)) = self.loaded_dormant.get(&key).cloned() {
+            self.dormant.entry(file_key).or_insert((orig_name, script));
+        }
         true
     }
 
@@ -5631,6 +5654,7 @@ impl Active {
                 stats: BTreeMap::new(),
                 plain_hidden: BTreeMap::new(),
                 dormant: BTreeMap::new(),
+                loaded_dormant: BTreeMap::new(),
                 add_prototypes: BTreeMap::new(),
                 came_in: Vec::new(),
                 start_states: BTreeMap::new(),
@@ -14476,6 +14500,109 @@ mod talk_tests {
     }
 
     #[test]
+    fn lava_tile_save_restore_does_not_launch_stopped_tiles_into_sky() {
+        use crate::door::{identity, DoorMovement};
+        let shift_up = kq8_data::shape::Transform {
+            p: [0.0, 0.0, 750.0],
+            ..identity()
+        };
+        let mv = |name: &str, speed: f32, repeat: bool, steps: Vec<kq8_data::shape::Transform>| DoorMovement {
+            name: name.to_string(),
+            start: 0.0,
+            speed,
+            repeat,
+            cut_short: repeat,
+            play_time: 1.0,
+            frame_steps: steps,
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let make_tile = |name: &str, x: f32, y: f32| {
+            let mut p = NamedAnimPlayer::new(
+                name,
+                vec![
+                    mv("stop", 0.0, true, vec![identity(), identity()]),
+                    mv("up", 1.0, false, vec![identity(), shift_up]),
+                    mv("stopup", 0.0, true, vec![identity(), shift_up]),
+                    mv("stop1", 0.0, true, vec![identity(), identity()]),
+                    mv("up1", 1.0, false, vec![identity(), shift_up]),
+                    mv("stopup1", 0.0, true, vec![identity(), shift_up]),
+                ],
+                0,
+                Placement::at([x, y, -700.0]),
+            );
+            p.loops_move_base = true;
+            AnimObject {
+                player: p,
+                script: None,
+                gone: false,
+                character: None,
+                translucency: None,
+                boulder: None,
+                lava_tile: Some(crate::lava_tile::LavaTileState::default()),
+                push_tile: None,
+            }
+        };
+
+        let mut a = active("", &[]);
+        a.add_anims([
+            make_tile("tile01", 90_640.0, 151_943.0),
+            make_tile("tile03", 92_640.0, 151_943.0),
+            make_tile("tile05", 94_640.0, 151_943.0),
+        ]);
+        // tile01: waiting at top (stopup, mode=0, speed=0.0)
+        // tile03: locked metal bridge (stopup1, mode=1, speed=0.0)
+        // tile05: mid-rise (up, phase=0.4, speed=1.0)
+        a.world.queue.send(a.world.now(), 0.0, "tile01", "KQCueEvent", &["2403".into()], "test");
+        a.world.queue.send(a.world.now(), 0.0, "tile03", "KQCueEvent", &["2403".into()], "test");
+        a.world.queue.send(a.world.now(), 0.0, "tile05", "KQCueEvent", &["2403".into()], "test");
+        a.update();
+
+        a.world.anims[0].player.base.position[2] = 50.0;
+        a.world.anims[0].player.start("stopup");
+        a.world.anims[1].player.base.position[2] = 50.0;
+        a.world.anims[1].player.start("stopup1");
+        a.world.anims[1].lava_tile.as_mut().unwrap().mode = 1;
+        a.world.anims[2].player.start_at_phase_with_speed("up", 0.4, 1.0);
+
+        let saved = a.world.kept_lava_tiles();
+        assert_eq!(saved.len(), 3);
+        assert_eq!(saved[0].speed, 0.0);
+        assert_eq!(saved[1].speed, 0.0);
+        assert_eq!(saved[2].speed, 1.0);
+
+        let mut b = active("", &[]);
+        b.add_anims([
+            make_tile("tile01", 90_640.0, 151_943.0),
+            make_tile("tile03", 92_640.0, 151_943.0),
+            make_tile("tile05", 94_640.0, 151_943.0),
+        ]);
+        b.world.restore_lava_tiles(&saved);
+
+        for _ in 0..5 {
+            b.update();
+        }
+        // Rising tile advances through `up` normally.
+        assert_eq!(b.world.anims[2].player.movement_name(), "up");
+        assert!(b.world.anims[2].player.phase > 0.4);
+
+        for _ in 0..55 {
+            b.update();
+        }
+
+        // Neither stopup nor stopup1 may play or gain +750 Z per loop!
+        assert!(!b.world.anims[0].player.playing);
+        assert_eq!(b.world.anims[0].player.speed(), 0.0);
+        assert!((b.world.anims[0].player.base.position[2] - 50.0).abs() < 1e-3);
+
+        assert!(!b.world.anims[1].player.playing);
+        assert_eq!(b.world.anims[1].player.speed(), 0.0);
+        assert!((b.world.anims[1].player.base.position[2] - 50.0).abs() < 1e-3);
+    }
+
+    #[test]
     fn dragon_head_save_restore_preserves_cauterized_and_severed_regrowth() {
         use crate::character::Character;
         use crate::door::{identity, DoorMovement};
@@ -14581,5 +14708,45 @@ mod talk_tests {
         // Advance past 4.6s: right head regrows!
         b.world.dragon_regrow_step(4.7);
         assert!(b.world.anims[1].character.as_deref().unwrap().dragon_head.as_ref().unwrap().rebirthing);
+    }
+
+    #[test]
+    fn load_kq_dormant_reloads_after_delete_object() {
+        let mut a = active("", &[]);
+        a.world.sources.insert("place.cs".into(), b"loadKQ pyramid.kq\n".to_vec());
+        a.world.sources.insert("take.cs".into(), b"deleteObject pyramid\n".to_vec());
+        a.set_dormant([("PYRAMID.KQ".to_string(), "pyramid".to_string(), None)]);
+
+        // First placement: loads pyramid from dormant.
+        a.scripts.call("place.cs", &[], &mut a.world);
+        let first_loads: Vec<_> = a
+            .world
+            .requests
+            .iter()
+            .filter(|r| matches!(r, Request::Load { name, .. } if name == "pyramid"))
+            .collect();
+        assert_eq!(first_loads.len(), 1);
+        assert!(!a.world.is_deleted("pyramid"));
+        assert_eq!(a.world.came_in_files(), vec!["pyramid.kq".to_string()]);
+        a.world.requests.clear();
+        a.update();
+
+        // Player picks crystal pyramid back up: deleteObject hides pyramid.
+        a.scripts.call("take.cs", &[], &mut a.world);
+        assert!(a.world.is_deleted("pyramid"));
+        a.world.requests.clear();
+        a.update();
+
+        // Second placement in a later event: pyramid reloads cleanly from dormant!
+        a.scripts.call("place.cs", &[], &mut a.world);
+        let second_loads: Vec<_> = a
+            .world
+            .requests
+            .iter()
+            .filter(|r| matches!(r, Request::Load { name, .. } if name == "pyramid"))
+            .collect();
+        assert_eq!(second_loads.len(), 1);
+        assert!(!a.world.is_deleted("pyramid"));
+        assert_eq!(a.world.came_in_files(), vec!["pyramid.kq".to_string()]);
     }
 }
