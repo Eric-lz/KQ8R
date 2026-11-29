@@ -15,6 +15,17 @@ detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-11-29)
 
+- **2026-11-29 (B): Windows `.exe` & runtime window icon embedded from `docs/img/logo.png` (`887` unit tests + release builds + `ExtractAssociatedIcon` check + headless `--menu --frames 15` pass):**
+  - Removed black background & eye-socket fill with anti-aliased de-fringed edges from `docs/img/logo.png` into multi-size `crates/kq8-viewer/assets/kq8r.ico` (`16`–`256` px); embedded via `crates/kq8-viewer/build.rs` into `kq8r.exe` (MSVC Windows) and applied at runtime to the window/taskbar via `PostMessageW(WM_SETICON)` in `main.rs`; whitelisted in `.gitignore`.
+  - **Not tested:** live eye check of the Explorer, taskbar, and titlebar icons.
+
+- **2026-11-29 (B): Standalone portable packaging (`kq8r` / `kq8r/` / `no-console`) & GitHub Actions release workflow ready (`887` unit tests + release builds + headless `--menu` / `Daventry` pass):**
+  - Confirmed `Replay Intro` skip fix works live.
+  - Renamed binary to `kq8r` (`kq8-viewer` crate kept so `cargo play` works), fixed embedded `.wesl` shader paths for `CARGO_CRATE_NAME`, added `paths.rs` (`Mask.exe` + `data/` auto-detection and portable `kq8r/` data/ffmpeg dir with OS user-data fallback), and added Windows `no-console` GUI feature + `MessageBoxW` startup error dialog.
+  - Added `.github/workflows/release.yml` (whitelisted in `.gitignore`) for automated Windows (`kq8r.exe` + `kq8r/`) and Linux (`kq8r.x86_64` + `kq8r/`) `.zip` releases with `BtbN/FFmpeg-Builds` LGPL `ffmpeg`.
+  - **Not tested:** live standalone `no-console` launch outside repo dev mode, GitHub Actions CI run, and Linux build/runtime.
+  - **Next:** Test `no-console` `kq8r.exe` in a standalone game folder if desired, or commit and trigger `.github/workflows/release.yml`.
+
 - **2026-11-29 (B): Clean-install full-codebase audit, CLI tools & rules complete (`885` unit tests + release build + all `16` `kq8` CLI verify commands + headless `Daventry`/`--menu` pass on fresh `MASK/`):**
   - Added fresh-install rule #7 to `AGENTS.md` (and updated `docs/DESIGN.md`, `docs/SESSIONS.md`, `README.md`) so all asset loading must work on an unlaunched GOG 1.03 or CD install without unpacked `<World>/` folders or third-party patches.
   - Cleaned up `kq8-data` (`aud.rs` unused `WORLD_FOLDERS` removed; `avi.rs` test checks `.dll` movies too), `kq8-core`/`kq8-viewer` test strings (`active.rs`, `talk.rs`, `movie_view.rs`), and fixed `kq8-cli` (`font_verify.rs`, `aud_verify.rs`, `vol_verify.rs`, `save_verify.rs`) so all 16 `kq8` CLI verification commands pass on a fresh `MASK/` install.

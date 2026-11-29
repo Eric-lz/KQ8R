@@ -6,8 +6,12 @@ edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "kq8-viewer"
+name = "kq8r"
 path = "src/main.rs"
+
+[features]
+# Hides the Windows console window in packaged end-user release builds.
+no-console = []
 
 [dependencies]
 kq8-data.workspace = true

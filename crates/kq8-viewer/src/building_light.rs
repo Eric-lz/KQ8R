@@ -52,7 +52,7 @@ use crate::load::Look;
 use crate::object_light::{texture_image, ObjectLight};
 use crate::{Shared, UNITS_PER_METRE};
 
-const SHADER: &str = "embedded://kq8_viewer/building_light.wesl";
+const SHADER: &str = concat!("embedded://", env!("CARGO_CRATE_NAME"), "/building_light.wesl");
 
 /// One building's light maps packed into one picture.
 #[derive(Debug, Clone)]

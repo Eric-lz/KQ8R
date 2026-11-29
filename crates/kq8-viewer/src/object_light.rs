@@ -59,7 +59,7 @@ use crate::light_view::{GroundLight, LightMode};
 use crate::load::{Look, Shading};
 use crate::{Shared, UNITS_PER_METRE};
 
-const SHADER: &str = "embedded://kq8_viewer/object_light.wesl";
+const SHADER: &str = concat!("embedded://", env!("CARGO_CRATE_NAME"), "/object_light.wesl");
 
 /// Suns the shader takes; more are left out and logged (the data has one
 /// per world).

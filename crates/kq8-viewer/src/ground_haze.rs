@@ -21,7 +21,7 @@ use crate::load::Look;
 use crate::object_light::{texture_image, ObjectLight};
 use crate::{Shared, UNITS_PER_METRE};
 
-const SHADER: &str = "embedded://kq8_viewer/ground_haze.wesl";
+const SHADER: &str = concat!("embedded://", env!("CARGO_CRATE_NAME"), "/ground_haze.wesl");
 
 /// The material's settings, as the shader reads them.
 #[derive(Debug, Clone, Copy, ShaderType)]

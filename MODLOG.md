@@ -3,6 +3,43 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Windows `.exe` & window icon from `docs/img/logo.png` with transparent background (2026-11-29)
+
+- **Changed:**
+  - Generated transparent multi-size `crates/kq8-viewer/assets/kq8r.ico` (`16`, `24`, `32`, `48`, `64` 32-bit BGRA DIB + `256` RGBA PNG) from `docs/img/logo.png`: flood-filled outer black background and hollow eye sockets (`max(R,G,B) <= 14`, border-touching or area `>= 10,000 px`), anti-aliased and de-fringed the 2-pixel edge rim, tightly cropped and centered into a square canvas (`4%` padding), and downsampled with premultiplied-alpha area averaging.
+  - Added `crates/kq8-viewer/build.rs` to pack `assets/kq8r.ico` into a Windows 32-bit `.res` resource (`RT_ICON` + `RT_GROUP_ICON`) and link it into `kq8r.exe` (`cargo:rustc-link-arg-bin=kq8r=...`) on MSVC Windows builds, with zero extra Cargo dependencies.
+  - Added `apply_window_icon` (`#[cfg(windows)]`) in `crates/kq8-viewer/src/main.rs` to load the embedded icon resource (`LoadImageW`) and apply `ICON_BIG` / `ICON_SMALL` via `PostMessageW(hwnd, WM_SETICON, ...)` (using `PostMessageW` rather than `SendMessageW` because Bevy `Update` systems can run on worker threads while the main thread waits, which would deadlock synchronous `SendMessageW`).
+  - Whitelisted `!/crates/*/build.rs`, `!/crates/kq8-viewer/assets/`, and `!/crates/kq8-viewer/assets/*.ico` in `.gitignore`.
+- **Why:** Give `kq8r.exe`, Windows Explorer shortcuts/taskbar, and the running window the KQ8R mask icon with a clean transparent background.
+- **Tested how:**
+  - Visually inspected rendered `256×256` through `16×16` sizes on light and dark checkerboards (`icon_checkerboard.png`).
+  - `cargo test --workspace` after the final code edit.
+  - `cargo build --release -p kq8-viewer --features no-console` and `cargo build --release -p kq8-viewer`.
+  - Extracted the embedded icon from `target\release\kq8r.exe` with `[System.Drawing.Icon]::ExtractAssociatedIcon` and checked corner/center pixel alpha values.
+  - Headless run `.\target\release\kq8r.exe --menu --sound off --frames 15`.
+  - Checked `git status -s`.
+- **Result:** All `887` workspace unit tests pass; both `--features no-console` and default release builds compile cleanly; extracted icon from `kq8r.exe` reports `32x32` with `A=0` corners and `A=211` / `A=193` mask pixels; `--menu --sound off --frames 15` completed with `RESULT: PASS`; `git status -s` shows `build.rs` and `assets/` properly included.
+- **Still broken / Not tested:** Live visual inspection of the taskbar/titlebar/Explorer icon on Windows and Alt+Tab scaling are **not tested** visually (`apply_window_icon` ran without error in `--menu --frames 15`, though the visual window icon needs user eyes).
+- **Next:** Inspect `kq8r.exe` in Explorer and launch `cargo play` (or `--features no-console`) to visually confirm the Explorer, taskbar, and titlebar icons.
+
+## Standalone portable packaging (`kq8r` / `kq8r/` / `no-console`) & GitHub Actions release workflow (2026-11-29)
+
+- **Changed:**
+  - Confirmed live `Replay Intro` skip fix from the previous turn (pressing any key returns cleanly to the menu).
+  - Renamed the viewer binary to `kq8r` (`crates/kq8-viewer/Cargo.toml`, keeping package name `kq8-viewer` so `cargo play` continues to work) and fixed embedded shader paths in `building_light.rs`, `ground_haze.rs`, and `object_light.rs` to use `env!("CARGO_CRATE_NAME")` so `embedded_asset!` resolves cleanly under `kq8r`.
+  - Added `crates/kq8-viewer/src/paths.rs` (`detect_game_dir`, `resolve_data_dirs`, `init`, `user_file`, `user_save_dir`, `logs_dir`) and wired `main.rs`, `log.rs`, `menu_view.rs`, and `movie_view.rs` to auto-detect a standalone install folder (`Mask.exe` + `data/`) next to `kq8r` or in the working directory, keeping saves, `Options.cs`, `movekeys.kq`, logs, and `ffmpeg` inside a portable `kq8r/` subfolder next to the executable (falling back to `%LOCALAPPDATA%\KQ8R` on Windows or `$XDG_DATA_HOME/kq8r` / `~/.local/share/kq8r` on Linux if the game folder is read-only, while dev runs keep using `kq8-artifacts/{user,logs}/`).
+  - Added the optional `no-console` Cargo feature (`crates/kq8-viewer/Cargo.toml`, `main.rs`, `console.rs`) to compile a Windows GUI-subsystem binary without a console window and show startup errors in a Win32 message box.
+  - Added `.github/workflows/release.yml` (and whitelisted `.github/workflows/*.yml` in `.gitignore`) to test, build, and bundle `kq8r-windows-x64.zip` (`kq8r.exe` + `kq8r/ffmpeg.exe`) and `kq8r-linux-x64.zip` (`kq8r.x86_64` + `kq8r/ffmpeg`) on `v*` tags or manual `workflow_dispatch`. Updated `docs/DESIGN.md` and `README.md`.
+- **Why:** Let end users download a self-contained release archive, extract `kq8r.exe` (or `kq8r.x86_64`) and `kq8r/` directly into any existing KQ8 install folder, and launch the game with no console window and portable saves/configs/ffmpeg.
+- **Tested how:**
+  - `cargo test --workspace` after the shader path edit (`887` unit tests across workspace).
+  - `cargo build --release -p kq8-viewer --features no-console` and `cargo build --release -p kq8-viewer` after final code edits.
+  - Headless release runs `target\release\kq8r.exe --menu --sound off --frames 15` and `target\release\kq8r.exe --world Daventry --skip-menu --sound off --frames 5`.
+  - Checked `.github/workflows/release.yml` has no tab characters and verified `.gitignore` via `git status -s`.
+- **Result:** All `887` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 681, `kq8-data` 163, `kq8r` 37); both `--features no-console` and default release builds compile with 0 warnings; both headless runs exited with `RESULT: PASS` and zero shader errors.
+- **Still broken / Not tested:** Live double-click launch of `no-console` `kq8r.exe` from a standalone copy of `MASK/`, full YAML schema validation via CI, GitHub Actions workflow execution, and Linux build/run are **not tested**.
+- **Next:** User tests a copied standalone `kq8r.exe` (optional local test) and triggers `.github/workflows/release.yml` (`workflow_dispatch` or pushing a `v*` tag).
+
 ## Clean-install full-codebase audit, CLI tools & fresh-install rule (2026-11-29)
 - **Changed:** `AGENTS.md`, `docs/{DESIGN,SESSIONS,provenance/README}.md`, `README.md`, `STATUS.md`, `MODLOG.md`, `crates/kq8-data/src/{aud,avi}.rs`, `crates/kq8-core/src/{active,talk}.rs`, `crates/kq8-viewer/src/movie_view.rs`, `crates/kq8-cli/src/{font_verify,aud_verify,vol_verify,save_verify}.rs`.
 - **Why:** Complete the codebase-wide audit for fresh, unlaunched GOG 1.03 / CD installs and lock in the rule for all future sessions:

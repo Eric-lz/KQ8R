@@ -4383,7 +4383,10 @@ Goal: make all cutscene movies (`w32opn_1`, `W32mdl_1`, `W32ndg_1`) play cleanly
 2. **Step 2 — Cross-platform `ffmpeg` sidecar video + remove Windows MCI (`movie_view.rs`, `main.rs`) — Done (2026-11-29):**
    - Spawn `ffmpeg` (`ffmpeg.exe` on Windows, `ffmpeg` on Unix) next to the executable, in `MASK/`, or on `PATH` (`find_ffmpeg`) to decode non-Cinepak streams (`IV50` Indeo 5 and `H264`) to raw RGBA frames over a pipe into the same `Persistent` Bevy 4:3 UI overlay, while `kq8-audio` plays the decoded audio track.
    - Deleted all `winmm` / MCI / `MciThreadAnchor` Win32 code, and updated `resolve_movie_path` (`resolve_movie_path_with`) to support both CD-only `.dll` and GOG `.avi` installs cleanly.
-3. **Step 3 (later) — Self-contained GitHub Actions release packaging:** bundle `kq8-viewer` and `ffmpeg` into Windows and Linux `.zip` release artifacts.
+3. **Step 3 — Standalone portable runtime & GitHub Actions release packaging (`paths.rs`, `no-console`, `.github/workflows/release.yml`) — Done (2026-11-29):**
+   - Renamed the viewer binary to `kq8r` (`kq8r.exe` on Windows, packaged as `kq8r.x86_64` on Linux so it can sit alongside the `kq8r/` folder without a filename/folder collision; package name stays `kq8-viewer` so `cargo play` continues to work) and added `crates/kq8-viewer/src/paths.rs` to auto-detect the game directory (`--game` / `KQ8_GAME_DIR`, then the executable's folder, then the current working directory, then `./MASK`).
+   - In standalone mode, saves, settings (`Options.cs`, `movekeys.kq`), logs, and the bundled `ffmpeg` binary live in a portable `kq8r/` folder next to `kq8r` (falling back to OS per-user data directories if the install folder is read-only), while repo dev runs keep using `kq8-artifacts/{user,logs}/`.
+   - Added an optional `no-console` Cargo feature on Windows (`windows_subsystem = "windows"`, skipping console stdin/terminal setup and reporting startup errors with a dialog) used for release builds, plus `.github/workflows/release.yml` to build and package self-contained Windows and Linux `.zip` releases (with `BtbN/FFmpeg-Builds` LGPL `ffmpeg` binaries).
 
 ---
 

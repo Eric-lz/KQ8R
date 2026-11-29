@@ -85,6 +85,10 @@ So far everything is built and tested (mostly) in the first world, **Daventry**.
   panels can sit at the window's edges on wide screens, and smooth
   animation with `--smooth`.)
 
+## Running a prebuilt release
+
+Extract the release archive (`kq8r.exe` on Windows or `kq8r.x86_64` on Linux, plus the `kq8r/` folder with `ffmpeg`) into your existing *King's Quest: Mask of Eternity* install folder and launch it; saves, settings, and logs stay inside `kq8r/` unless the folder is read-only (GitHub Actions workflow configured, not yet run on CI).
+
 ## What you need
 
 - Windows (only tested on Windows 11).
@@ -207,6 +211,8 @@ docs/
   behaviour/    notes on how the original game behaves, and open questions
   provenance/   where each piece of knowledge came from
   RESEARCH.md   existing tools and documentation for this game
+.github/
+  workflows/    GitHub Actions release packaging for Windows and Linux
 MODLOG.md       every change, with how it was tested
 ```
 

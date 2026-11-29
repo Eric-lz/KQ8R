@@ -42,24 +42,27 @@ fn ffmpeg_binary_name() -> &'static str {
 }
 
 /// Locates a bundled or system `ffmpeg` binary:
-/// 1. Next to `kq8-viewer` (standard self-contained release archive layout)
-/// 2. Inside the game folder (`MASK/`)
-/// 3. In `kq8-artifacts/tools/` (dev convenience)
-/// 4. On `PATH`
+/// 1. Inside `kq8r/` next to `kq8r` (standard portable release archive layout)
+/// 2. Next to the executable (`kq8r`)
+/// 3. Inside `<game>/kq8r/` or `<game>/`
+/// 4. In `kq8-artifacts/tools/` (dev convenience)
+/// 5. On `PATH`
 pub fn find_ffmpeg(game: Option<&GameDir>) -> Option<PathBuf> {
     let bin = ffmpeg_binary_name();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let p = dir.join(bin);
-            if p.is_file() {
-                return Some(p);
+            for candidate in [dir.join("kq8r").join(bin), dir.join(bin)] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
     if let Some(g) = game {
-        let p = g.root().join(bin);
-        if p.is_file() {
-            return Some(p);
+        for candidate in [g.root().join("kq8r").join(bin), g.root().join(bin)] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     let tools = Path::new("kq8-artifacts").join("tools").join(bin);
@@ -343,9 +346,10 @@ impl MoviePlayer {
         } else {
             let ffmpeg = find_ffmpeg(game).ok_or_else(|| {
                 format!(
-                    "ffmpeg binary not found (needed for {} video in {}; place {} next to kq8-viewer, in the game folder, or on PATH)",
+                    "ffmpeg binary not found (needed for {} video in {}; place kq8r/{} or {} next to kq8r, in the game folder, or on PATH)",
                     avi.info.video.fourcc_str(),
                     path.display(),
+                    ffmpeg_binary_name(),
                     ffmpeg_binary_name()
                 )
             })?;
@@ -793,6 +797,12 @@ mod tests {
         let game = GameDir::open(&dir).unwrap();
         let found = find_ffmpeg(Some(&game)).unwrap();
         assert_eq!(found, expected);
+
+        let kq8r_dir = dir.join("kq8r");
+        std::fs::create_dir_all(&kq8r_dir).unwrap();
+        let in_kq8r = kq8r_dir.join(ffmpeg_binary_name());
+        std::fs::write(&in_kq8r, b"").unwrap();
+        assert_eq!(find_ffmpeg(Some(&game)).unwrap(), in_kq8r);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

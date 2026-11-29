@@ -23,7 +23,7 @@ static OPENED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 impl Log {
     pub fn create(name: &str) -> io::Result<Self> {
-        let dir = Path::new("kq8-artifacts").join("logs");
+        let dir = crate::paths::logs_dir();
         fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{name}.log"));
         let first = OPENED.lock().map(|mut o| o.insert(name.to_string())).unwrap_or(true);
@@ -36,8 +36,9 @@ impl Log {
     /// (another open writer would write over it); `skip` the others.
     pub fn mark_all(line: &str, skip: &[&str]) {
         let names: Vec<String> = OPENED.lock().map(|o| o.iter().cloned().collect()).unwrap_or_default();
+        let dir = crate::paths::logs_dir();
         for name in names.iter().filter(|n| !skip.contains(&n.as_str())) {
-            let path = Path::new("kq8-artifacts").join("logs").join(format!("{name}.log"));
+            let path = dir.join(format!("{name}.log"));
             if let Ok(mut f) = OpenOptions::new().append(true).open(&path) {
                 let _ = writeln!(f, "{line}");
             }

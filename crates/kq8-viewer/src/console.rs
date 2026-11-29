@@ -35,6 +35,14 @@ impl Console {
     /// input, as in our tests).
     pub fn start() -> Self {
         let (send, lines) = mpsc::channel();
+        if cfg!(all(windows, feature = "no-console")) {
+            let mut log = Log::create("console").ok();
+            let msg = "console: disabled in no-console release build";
+            if let Some(log) = log.as_mut() {
+                log.detail(msg);
+            }
+            return Console { lines: Mutex::new(lines), waiting: Vec::new(), log, closed: true };
+        }
         let boxed = screen::open();
         let spawned = std::thread::Builder::new().name("console".into()).spawn(move || {
             if boxed {

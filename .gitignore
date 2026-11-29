@@ -34,6 +34,15 @@
 
 # Rust sources
 !/crates/*/Cargo.toml
+!/crates/*/build.rs
 !/crates/*/src/**/*.rs
 # Shaders (our own, embedded in the viewer)
 !/crates/*/src/**/*.wesl
+# Viewer assets
+!/crates/kq8-viewer/assets/
+!/crates/kq8-viewer/assets/*.ico
+
+# GitHub Actions workflows
+!/.github/
+!/.github/workflows/
+!/.github/workflows/*.yml

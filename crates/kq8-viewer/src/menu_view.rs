@@ -68,9 +68,10 @@ const CREDITS_SMALL_FONT: &str = "20sl.pft";
 const CREDITS_LARGE_FONT: &str = "27sl.pft";
 
 /// Path for user-written config files (`Options.cs`, `movekeys.kq`) under
-/// `kq8-artifacts/user/` so `MASK/` remains strictly read-only (`AGENTS.md` rule 4).
+/// `kq8r/` (standalone) or `kq8-artifacts/user/` (dev) so the original game
+/// files remain untouched (`AGENTS.md` rule 4).
 pub fn user_config_path(filename: &str) -> PathBuf {
-    PathBuf::from("kq8-artifacts").join("user").join(filename)
+    crate::paths::user_file(filename)
 }
 
 /// Reads `<filename>` from `kq8-artifacts/user/` first, falling back to `MASK/` read-only.
@@ -92,9 +93,9 @@ pub fn write_user_config(filename: &str, contents: &str) -> std::io::Result<Path
     Ok(path)
 }
 
-/// Directory for user-written save archives (`kq8-artifacts/user/save/`, keeping `MASK/` read-only).
+/// Directory for user-written save archives (`kq8r/save/` or `kq8-artifacts/user/save/`).
 pub fn user_save_dir() -> PathBuf {
-    PathBuf::from("kq8-artifacts").join("user").join("save")
+    crate::paths::user_save_dir()
 }
 
 /// Maps a Windows virtual-key code (`movekeys.kq` `KeyChar<n>`) to a Bevy `KeyCode`.

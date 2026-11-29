@@ -42,6 +42,8 @@
 //! no animation in the model view. Back faces are hidden as in the original
 //! (docs/behaviour/models-and-textures.md, Q2).
 
+#![cfg_attr(all(windows, feature = "no-console"), windows_subsystem = "windows")]
+
 // The memory allocator: `mimalloc`, see `memory.rs`.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -72,6 +74,7 @@ mod memory;
 mod menu_view;
 mod movie_view;
 mod object_light;
+mod paths;
 mod portal_view;
 mod potion_view;
 mod renderer;
@@ -126,7 +129,7 @@ struct Args {
     /// `--menu`: start on the Main Menu even when other options are passed.
     menu: bool,
     palette: Option<String>,
-    game: PathBuf,
+    game: Option<PathBuf>,
     frames: Option<u64>,
     /// Test: lift Connor this much at the start (like the G/B keys).
     lift: Option<f32>,
@@ -212,7 +215,7 @@ fn parse_args() -> Result<Args, String> {
         skip_menu: false,
         menu: false,
         palette: None,
-        game: std::env::var_os("KQ8_GAME_DIR").map(PathBuf::from).unwrap_or_else(|| "MASK".into()),
+        game: std::env::var_os("KQ8_GAME_DIR").map(PathBuf::from),
         frames: None,
         lift: None,
         hold: Vec::new(),
@@ -254,7 +257,7 @@ fn parse_args() -> Result<Args, String> {
             "--skip-menu" | "--no-menu" => a.skip_menu = true,
             "--menu" => a.menu = true,
             "--palette" => a.palette = Some(value()?),
-            "--game" => a.game = value()?.into(),
+            "--game" => a.game = Some(value()?.into()),
             // The ground is the default now; kept so older commands still run.
             "--terrain" => {}
             "--model" => a.model = Some(value()?),
@@ -542,6 +545,77 @@ Keys while playing are listed in README.md; details of every option in
 docs/FEATURES.md (\"Launch options\").
 ";
 
+fn show_startup_error(msg: &str) {
+    eprintln!("error: {msg}");
+    #[cfg(all(windows, feature = "no-console"))]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
+        }
+        let text: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
+        let title: Vec<u16> = "KQ8R".encode_utf16().chain(std::iter::once(0)).collect();
+        const MB_OK_ICONERROR: u32 = 0x0000_0010;
+        unsafe {
+            MessageBoxW(0, text.as_ptr(), title.as_ptr(), MB_OK_ICONERROR);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn apply_window_icon(
+    mut done: Local<bool>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if *done {
+        return;
+    }
+    let Ok(win) = windows.single() else {
+        return;
+    };
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn LoadImageW(hinst: isize, name: *const u16, ty: u32, cx: i32, cy: i32, fuload: u32) -> isize;
+        // PostMessageW (not SendMessageW): Update systems can run on Bevy worker threads while
+        // the main thread waits for Update to finish, so a synchronous SendMessageW deadlocks.
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+    const IMAGE_ICON: u32 = 1;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+
+    let wide_title: Vec<u16> = win.title.encode_utf16().chain(std::iter::once(0)).collect();
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), wide_title.as_ptr()) };
+    if hwnd == 0 {
+        return;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid != std::process::id() {
+        return;
+    }
+    let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let res_id = 1usize as *const u16;
+    let big = unsafe { LoadImageW(hinst, res_id, IMAGE_ICON, 32, 32, 0) };
+    let small = unsafe { LoadImageW(hinst, res_id, IMAGE_ICON, 16, 16, 0) };
+    unsafe {
+        if big != 0 {
+            PostMessageW(hwnd, WM_SETICON, ICON_BIG, big);
+        }
+        if small != 0 {
+            PostMessageW(hwnd, WM_SETICON, ICON_SMALL, small);
+        }
+    }
+    *done = true;
+}
+
 fn main() -> ExitCode {
     memory::set_allocator();
     timeline::start();
@@ -562,11 +636,11 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("error: {e}");
-            eprintln!("Run `cargo play --help` for the list of options.");
+            show_startup_error(&format!("{e}\n\nRun `--help` for the list of options."));
             return ExitCode::FAILURE;
         }
     };
+    let app_paths = paths::init(args.game.as_deref());
     if let Some(on) = args.dynamic {
         load::override_dynamic_lighting(on);
     }
@@ -574,12 +648,19 @@ fn main() -> ExitCode {
     let mut log = match Log::create("viewer") {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("error: cannot create log file: {e}");
+            show_startup_error(&format!("Cannot create log file: {e}"));
             return ExitCode::FAILURE;
         }
     };
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
+    log.summary(format!(
+        "paths: mode={}, game={}, user={}, logs={}",
+        if app_paths.standalone { "standalone" } else { "dev" },
+        app_paths.game_dir.display(),
+        app_paths.user_dir.display(),
+        app_paths.logs_dir.display(),
+    ));
     log.summary(smooth_line);
     timeline::mark(&mut log, "the program runs, its log is open (cargo's own checks come before this)");
     // Made once at start-up, so the size difference between the two
@@ -591,7 +672,7 @@ fn main() -> ExitCode {
     }
     // How any world is built (M6 6e-1).
     let opts = world_build::Options {
-        game: args.game.clone(),
+        game: app_paths.game_dir.clone(),
         light: args.light,
         haze: args.haze,
         corners: args.corners,
@@ -600,8 +681,10 @@ fn main() -> ExitCode {
         check_pack: args.check_pack,
     };
     let skip_menu = args.should_skip_menu();
-    let loaded = GameDir::open(&args.game)
-        .map_err(|e| format!("{e} (pass --game <folder> or set KQ8_GAME_DIR)"))
+    let loaded = GameDir::open(&app_paths.game_dir)
+        .map_err(|e| format!(
+            "{e}\n\nPlace kq8r and the kq8r/ folder directly inside your King's Quest: Mask of Eternity install folder (the folder with Mask.exe and data/), or pass --game <folder> / KQ8_GAME_DIR."
+        ))
         .and_then(|game| match &args.model {
             // With `--skip-menu` (or test options), the world is read at
             // startup (6e-1); otherwise we start on the Main Menu (M4 4f-3)
@@ -624,6 +707,7 @@ fn main() -> ExitCode {
         Err(e) => {
             log.summary(format!("error: {e}"));
             log.summary("RESULT: FAIL");
+            show_startup_error(&e);
             return ExitCode::FAILURE;
         }
     };
@@ -649,8 +733,10 @@ fn main() -> ExitCode {
             .set(args.renderer.plugin()),
     )
     .insert_resource(renderer::RendererChoice(args.renderer))
-    .add_systems(Update, renderer::report_renderer)
-    .insert_resource(ClearColor(Color::srgb(0.18, 0.2, 0.24)))
+    .add_systems(Update, renderer::report_renderer);
+    #[cfg(windows)]
+    app.add_systems(Update, apply_window_icon);
+    app.insert_resource(ClearColor(Color::srgb(0.18, 0.2, 0.24)))
     .insert_resource(shared.clone())
     .insert_resource(match &mut scene {
         Scene::Model(_, light) => light.take().expect("the model's light is put in once"),
