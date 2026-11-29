@@ -1390,6 +1390,7 @@ impl MoveKeysState {
 
 /// Layout constants and assets for `Loadgame.gui` / `Savegame.gui` (`submenus.md` rules 3–10, `gui-verify.log`).
 pub const SL_BG_PICTURE: &str = "save4x6.pbm";
+pub const SL_BG_FALLBACK: &str = "saveload.pbm";
 pub const SL_HILITE_PICTURE: &str = "sl_hilite.pba";
 pub const SL_BTN_PICTURE: &str = "sl_buton.pba";
 pub const SL_HIBTN_PICTURE: &str = "sl_hibtn.pba";

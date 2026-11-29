@@ -35,7 +35,7 @@ use kq8_core::submenus::{
     GRA_RES_LABEL_RECT, GRA_ROW_COUNT, GRA_SHADOW_BITS, GRA_TITLE_RECT, GRA_VALUE_RECTS,
     LOAD_NAME_RECT, MOVE_KEY_COUNT, MOVE_TITLE_RECT, OPT_LABEL_RECTS, OPT_ROW_COUNT,
     OPT_ROW_RECTS, OPT_SLIDER_RECTS, OPT_TITLE_RECT, OPT_VALUE_RECTS, SAVE_NAME_RECT,
-    SL_BG_PICTURE, SL_BTN_PICTURE, SL_BUTTON_RECTS, SL_DOWN_PICTURE, SL_HIBTN_PICTURE,
+    SL_BG_FALLBACK, SL_BG_PICTURE, SL_BTN_PICTURE, SL_BUTTON_RECTS, SL_DOWN_PICTURE, SL_HIBTN_PICTURE,
     SL_HILITE_PICTURE, SL_LIST_FONT, SL_LIST_ROWS, SL_NOTMB_PICTURE, SL_POPUP_BG, SL_POPUP_BTN,
     SL_POPUP_FONT, SL_POPUP_HIBTN, SL_SAVE_BAR, SL_SAVE_BAR_RECT, SL_SAVE_RED, SL_SAVE_RED_RECT,
     SL_SCROLL_DOWN_RECT, SL_SCROLL_UP_RECT, SL_TAB_PICTURE, SL_THUMB_RECT, SL_TITLE_FONT,
@@ -383,6 +383,21 @@ fn find_bytes(game: &GameDir, candidates: &[&str]) -> Option<(String, Vec<u8>)> 
     })
 }
 
+/// Loads the Save/Load background picture: prefers `save4x6.pbm` (patched /
+/// `kqmoefix` 640×480) and falls back to `saveload.pbm` (stock GOG/CD 640×480).
+fn load_saveload_bg(game: &GameDir) -> Option<(String, Vec<Bitmap>)> {
+    for name in [SL_BG_PICTURE, SL_BG_FALLBACK] {
+        let rel1 = format!("GAME/8Gui/{name}");
+        let rel2 = format!("GAME/Resource/{name}");
+        if let Some((path, bytes)) = find_bytes(game, &[&rel1, &rel2]) {
+            if let Ok(bmp) = Bitmap::parse(&bytes) {
+                return Some((path, vec![bmp]));
+            }
+        }
+    }
+    None
+}
+
 impl MenuView {
     pub fn load(game: &GameDir, skip_at_startup: bool, main_log: &mut Log) -> Self {
         let mut log = match Log::create("menu") {
@@ -449,7 +464,6 @@ impl MenuView {
             SUBMENU_CURSOR_PICTURE,
             SLIDER_PICTURE,
             CREDITS_PHOTO_FILE,
-            SL_BG_PICTURE,
             SL_HILITE_PICTURE,
             SL_BTN_PICTURE,
             SL_HIBTN_PICTURE,
@@ -475,6 +489,23 @@ impl MenuView {
                     files.insert(name.to_ascii_lowercase(), bmps);
                 }
             }
+        }
+        let sl_bg_note = match load_saveload_bg(game) {
+            Some((path, bmps)) => {
+                let dims = bmps.first().map_or((0, 0), |b| (b.width, b.height));
+                files.insert(SL_BG_PICTURE.to_ascii_lowercase(), bmps);
+                format!("menu: save/load background {path} ({}x{})", dims.0, dims.1)
+            }
+            None => {
+                let msg = format!(
+                    "menu: save/load background missing ({SL_BG_PICTURE} and {SL_BG_FALLBACK} not found)"
+                );
+                main_log.summary(&msg);
+                msg
+            }
+        };
+        if let Some(l) = &mut log {
+            l.detail(sl_bg_note);
         }
 
         let mut fonts = HashMap::new();
@@ -2933,5 +2964,51 @@ pub fn menu_step(
             }
         }
         menu.last_drawn_key = Some(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tiny_pbm(width: u32, height: u32) -> Vec<u8> {
+        let stride = (width as usize).next_multiple_of(4);
+        let data_len = stride * height as usize;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"PBMP");
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(b"head");
+        b.extend_from_slice(&20u32.to_le_bytes());
+        b.extend_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&width.to_le_bytes());
+        b.extend_from_slice(&height.to_le_bytes());
+        b.extend_from_slice(&8u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data_len as u32).to_le_bytes());
+        b.resize(b.len() + data_len, 0);
+        b
+    }
+
+    #[test]
+    fn saveload_bg_falls_back_to_stock_saveload_pbm_and_prefers_save4x6() {
+        let root = std::env::temp_dir().join(format!("kq8_saveload_bg_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::create_dir_all(root.join("GAME/8Gui")).unwrap();
+        std::fs::write(root.join("Mask.exe"), b"").unwrap();
+        std::fs::write(root.join("GAME/8Gui/saveload.pbm"), tiny_pbm(4, 4)).unwrap();
+
+        let game = GameDir::open(&root).unwrap();
+        let (path, bmps) = load_saveload_bg(&game).expect("stock saveload.pbm fallback");
+        assert_eq!(path, "GAME/8Gui/saveload.pbm");
+        assert_eq!((bmps[0].width, bmps[0].height), (4, 4));
+
+        std::fs::write(root.join("GAME/8Gui/save4x6.pbm"), tiny_pbm(8, 8)).unwrap();
+        let (path, bmps) = load_saveload_bg(&game).expect("patched save4x6.pbm preferred");
+        assert_eq!(path, "GAME/8Gui/save4x6.pbm");
+        assert_eq!((bmps[0].width, bmps[0].height), (8, 8));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

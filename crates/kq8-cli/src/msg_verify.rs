@@ -1,8 +1,6 @@
-//! `kq8 msg-verify`: reads every message file (`<n>.MSG`) in the worlds'
-//! `English` folders and `GAME/ENGLISH`, `TALKERS.SH` and every lip-sync
-//! file next to them, and compares the counts with
-//! `docs/behaviour/talking.md` (rules 1-5, 17). The copies under
-//! `MASK/data/` are not counted (the note's 12 files are the loose ones).
+//! `kq8 msg-verify`: reads every message file (`<n>.MSG`) in `data/<World>/English`
+//! and `GAME/ENGLISH`, `TALKERS.SH` and every lip-sync file next to them, and
+//! compares the counts with `docs/behaviour/talking.md` (rules 1-5, 17).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -74,7 +72,7 @@ fn verify(game: &GameDir, log: &mut Log) -> bool {
     let mut bytes_of: BTreeMap<(String, String), Vec<u8>> = BTreeMap::new();
     let (mut lips, mut lip_changes, mut lip_above_7, mut lip_failed) = (0usize, 0usize, 0usize, Vec::new());
     for (folder, number, want_lines, want_marks, want_silent) in EXPECTED {
-        let dir_rel = if folder == "GAME" { "GAME/ENGLISH".to_string() } else { format!("{folder}/English") };
+        let dir_rel = if folder == "GAME" { "GAME/ENGLISH".to_string() } else { format!("data/{folder}/English") };
         let rel = format!("{dir_rel}/{number}.MSG");
         let Some(path) = game.find(&rel) else {
             check(log, format!("{rel} found"), false);

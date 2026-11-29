@@ -189,9 +189,9 @@ fn verify(game: &GameDir, log: &mut Log) -> bool {
         let loose = !lower.starts_with("data/");
         if is_aud {
             auds.add(&rel, &bytes, loose, log);
-            // Loose files the "How to check" list names.
+            // Files the "How to check" list names (`data/<World>/Sound` or `GAME/SOUND`).
             let name = lower.rsplit('/').next().unwrap_or("");
-            if loose && ["axedoor.aud", "forest.aud", "none.aud", "ambdead.aud"].contains(&name) {
+            if ["axedoor.aud", "forest.aud", "none.aud", "ambdead.aud"].contains(&name) {
                 if let Ok(s) = aud::parse(&bytes) {
                     sounds.insert(lower.clone(), s);
                 }
@@ -272,7 +272,7 @@ fn verify(game: &GameDir, log: &mut Log) -> bool {
     );
     // "How to check", file lookup (rule 13), for Daventry.
     for (name, want) in [
-        ("raven.snd", "daventry/sound/RAVEN.AUD"),
+        ("raven.snd", "data/Daventry/Sound/RAVEN.AUD"),
         ("sprgouch.wav", "GAME/SOUND/SPRGOUCH.AUD"),
         ("chstopen", "GAME/SOUND/CHSTOPEN.AUD"),
         ("door4.aud", "GAME/SOUND/DOOR4.AUD"),

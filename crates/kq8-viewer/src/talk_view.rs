@@ -1,9 +1,9 @@
 //! Remarks and speech in the viewer (M4 step 4a, docs/DESIGN.md; rules:
 //! docs/behaviour/talking.md).
 //!
-//! 4a-2: [`load_talk`] reads the message files of the world's `English`
-//! folder, then `GAME/ENGLISH` (rule 1: the world's first, our reading of
-//! the data), `TALKERS.SH`, and gives the world's rules a way to find a
+//! 4a-2: [`load_talk`] reads the message files of `data/<World>/English`,
+//! then `GAME/ENGLISH` (rule 1: the world's first, our reading of the
+//! data), `TALKERS.SH`, and gives the world's rules a way to find a
 //! line's voice and lip-sync files next to its message file (rule 4).
 //! The queues themselves run in `kq8_core::talk`, inside the door
 //! simulation; their lines go to `kq8-artifacts/logs/talk.log`.
@@ -52,7 +52,7 @@ use crate::log::Log;
 /// `Options::Captions`, rule 10).
 pub fn load_talk(game: &GameDir, world: &str, log: &mut Log) -> (Talk, Vec<(String, String)>) {
     let mut book = Book::default();
-    for folder in [format!("{world}/English"), "GAME/ENGLISH".to_string()] {
+    for folder in [format!("data/{world}/English"), "GAME/ENGLISH".to_string()] {
         let Some(dir) = game.find(&folder) else {
             log.summary(format!("talk: no folder {folder}"));
             continue;
@@ -263,10 +263,11 @@ fn first_found(game: &GameDir, names: &[String]) -> Option<(String, Vec<u8>)> {
 
 /// 4b-3: reads the caption box of `GAME/Resource/Gplayscr.gui`
 /// (`IDDLG_CAPTION` by the tag file), the font and strip picture it
-/// names (the world's `8gui` folder first, then `GAME/8Gui`), and the
-/// world's palette (`KQWorld::objectPalette` from `world.cs`, Q118;
-/// `crate::load::screen_palette_paths`). `None` (logged) if any is missing.
-pub fn load_caption(game: &GameDir, world: &str, log: &mut Log) -> Option<CaptionStyle> {
+/// names (`data/<World>/8gui.vol` first, then `GAME/8Gui` and
+/// `GAME/Resource`), and the world's palette (`KQWorld::objectPalette`
+/// from `world.cs`, Q118; `crate::load::load_screen_palette`). `None`
+/// (logged) if any is missing.
+pub fn load_caption(game: &GameDir, world: &crate::load::World, log: &mut Log) -> Option<CaptionStyle> {
     use kq8_data::gui::{self, Kind, Tags};
     fn fail(log: &mut Log, why: String) -> Option<CaptionStyle> {
         log.summary(format!("caption: {why}; the 4a-4 text panel is used"));
@@ -283,14 +284,19 @@ pub fn load_caption(game: &GameDir, world: &str, log: &mut Log) -> Option<Captio
     let Some(c) = layout.find(id as u32) else { return fail(log, "no IDDLG_CAPTION in Gplayscr.gui".into()) };
     let Kind::Dialog { caption: Some(cap), picture } = &c.kind else { return fail(log, "IDDLG_CAPTION is not a caption dialog".into()) };
     let Some(font_name) = tags.string(cap.text.font) else { return fail(log, format!("font tag {} has no file name", cap.text.font)) };
-    let in_world = |name: &str| vec![format!("{world}/8gui/{name}"), format!("GAME/8Gui/{name}"), format!("GAME/Resource/{name}")];
-    let Some((font_path, font_bytes)) = first_found(game, &in_world(font_name)) else { return fail(log, format!("font {font_name} not found")) };
+    let find_gui = |name: &str| -> Option<(String, Vec<u8>)> {
+        if let Some(Ok(pair)) = world.load_from("8gui", name) {
+            return Some(pair);
+        }
+        first_found(game, &[format!("GAME/8Gui/{name}"), format!("GAME/Resource/{name}")])
+    };
+    let Some((font_path, font_bytes)) = find_gui(font_name) else { return fail(log, format!("font {font_name} not found")) };
     let font = match kq8_data::font::Font::parse(&font_bytes) {
         Ok(f) => f,
         Err(e) => return fail(log, format!("{font_path}: {e}")),
     };
     let strip_name = picture.and_then(|p| tags.string(p.bitmap));
-    let strip = strip_name.and_then(|n| first_found(game, &in_world(n))).and_then(|(path, b)| match kq8_data::Bitmap::parse(&b) {
+    let strip = strip_name.and_then(find_gui).and_then(|(path, b)| match kq8_data::Bitmap::parse(&b) {
         Ok(bm) if bm.bit_count == 8 => Some((path, (bm.width, bm.height, bm.pixels))),
         Ok(_) => None,
         Err(e) => {
@@ -299,8 +305,8 @@ pub fn load_caption(game: &GameDir, world: &str, log: &mut Log) -> Option<Captio
         }
     });
     // interface.md rules 1c-1g (Q118): the world's objectPalette, as the bars.
-    let (pal_names, pal_note) = crate::load::screen_palette_paths(game, world);
-    let Some((pal_path, pal_bytes)) = first_found(game, &pal_names) else { return fail(log, format!("no palette found ({pal_note}; tried {pal_names:?})")) };
+    let (pal_found, pal_note) = crate::load::load_screen_palette(game, world);
+    let Some((pal_path, pal_bytes)) = pal_found else { return fail(log, format!("no palette found ({pal_note})")) };
     let palette = match kq8_data::Palette::parse(&pal_bytes) {
         Ok(p) => p.shown_colors(),
         Err(e) => return fail(log, format!("{pal_path}: {e}")),

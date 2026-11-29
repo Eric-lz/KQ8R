@@ -66,6 +66,19 @@ impl World {
         })
     }
 
+    /// Unpacks `name` (any case) from the specific volume `volume` (e.g.
+    /// `"8gui"`, `"resource"`).
+    pub fn load_from(&self, volume: &str, name: &str) -> Option<Result<(String, Vec<u8>), String>> {
+        self.vols.iter().find_map(|(v, a)| {
+            if !v.eq_ignore_ascii_case(volume) {
+                return None;
+            }
+            let e = a.find(name)?;
+            let label = format!("vol:{}/{v}/{}", self.name, e.name);
+            Some(self.unpack(a, e, &label).map(|data| (label, data)))
+        })
+    }
+
     /// Unpacks entry `e` of archive `a`, small ones only once.
     fn unpack(&self, a: &VolArchive, e: &kq8_data::vol::VolEntry, label: &str) -> Result<Vec<u8>, String> {
         if let Some(data) = self.unpacked.lock().unwrap().get(label) {
@@ -1462,23 +1475,15 @@ fn world_allow_shadows(world: &World) -> Option<bool> {
     found
 }
 
-/// The game-play screen's palette (bars, caption strip, fonts): the
-/// paths to try, best first, and a line for the log (`interface.md`
-/// rules 1c, 1e, 1f, Q118). The file is the world's
-/// `KQWorld::objectPalette` from `world.cs`; if that one is missing the
-/// panels keep the last palette that loaded, so `loadingPalette`, then
-/// the interior, terrain and Connor ones follow. Each name is looked up
-/// in the world's `resource` folder, then `GAME/Resource` (the copies are
-/// the same).
-pub fn screen_palette_paths(game: &GameDir, world: &str) -> (Vec<String>, String) {
+/// Reads the screen/GUI palette named by `world.cs` (`KQWorld::objectPalette`,
+/// etc.; `interface.md` rules 1c–1f, Q118) from the world's `.vol` archives
+/// (`resource.vol`, then `8gui.vol`) first, falling back to `GAME/Resource`
+/// and `GAME/8Gui`.
+pub fn load_screen_palette(game: &GameDir, world: &World) -> (Option<(String, Vec<u8>)>, String) {
     const SETTINGS: [&str; 5] = ["objectPalette", "loadingPalette", "interiorPalette", "terrainPalette", "connorPalette"];
-    let w = match World::open(game, world) {
-        Ok(w) => w,
-        Err(e) => return (Vec::new(), format!("world.cs not read ({e})")),
-    };
     let mut names: Vec<(&str, String)> = Vec::new();
     for s in SETTINGS {
-        if let Some(n) = world_palette_name(&w, s).filter(|n| !names.iter().any(|(_, m)| m.eq_ignore_ascii_case(n))) {
+        if let Some(n) = world_palette_name(world, s).filter(|n| !names.iter().any(|(_, m)| m.eq_ignore_ascii_case(n))) {
             names.push((s, n));
         }
     }
@@ -1487,8 +1492,23 @@ pub fn screen_palette_paths(game: &GameDir, world: &str) -> (Vec<String>, String
     } else {
         names.iter().map(|(s, n)| format!("KQWorld::{s} {n}")).collect::<Vec<_>>().join(", ")
     };
-    let paths = names.iter().flat_map(|(_, n)| [format!("{world}/resource/{n}"), format!("GAME/Resource/{n}")]).collect();
-    (paths, note)
+    let found = names.iter().find_map(|(_, n)| {
+        if let Some(Ok(pair)) = world.load_from("resource", n) {
+            return Some(pair);
+        }
+        if let Some(Ok(pair)) = world.load_from("8gui", n) {
+            return Some(pair);
+        }
+        for rel in [format!("GAME/Resource/{n}"), format!("GAME/8Gui/{n}")] {
+            if let Some(path) = game.find(&rel) {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    return Some((rel, bytes));
+                }
+            }
+        }
+        None
+    });
+    (found, note)
 }
 
 /// Daventry's (or any world's) placed objects: each different model once,

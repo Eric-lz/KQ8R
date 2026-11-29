@@ -4375,3 +4375,18 @@ Goal: make all cutscene movies (`w32opn_1`, `W32mdl_1`, `W32ndg_1`) play cleanly
    - Spawn `ffmpeg` (`ffmpeg.exe` on Windows, `ffmpeg` on Unix) next to the executable, in `MASK/`, or on `PATH` (`find_ffmpeg`) to decode non-Cinepak streams (`IV50` Indeo 5 and `H264`) to raw RGBA frames over a pipe into the same `Persistent` Bevy 4:3 UI overlay, while `kq8-audio` plays the decoded audio track.
    - Deleted all `winmm` / MCI / `MciThreadAnchor` Win32 code, and updated `resolve_movie_path` (`resolve_movie_path_with`) to support both CD-only `.dll` and GOG `.avi` installs cleanly.
 3. **Step 3 (later) — Self-contained GitHub Actions release packaging:** bundle `kq8-viewer` and `ffmpeg` into Windows and Linux `.zip` release artifacts.
+
+---
+
+### Clean-install asset reading (no unpacked world folders — Done 2026-11-29)
+
+Goal: make `cargo play` and CLI verify tools work out of the box on a fresh, unlaunched GOG 1.03 or original CD install in `MASK/` without relying on unpacked top-level `MASK/<World>/` folders or patched `save4x6.pbm`:
+
+1. **`crates/kq8-data/src/aud.rs` (`aud::find`, `DATA_WORLD_FOLDERS`) — Done:** resolve world sounds under `<World>/patch` and `data/<World>/{English,KQ,Sound}` and resolve folder-qualified names like `daventry\sound\c_drwndi.aud` under `data/` before falling back to `GAME/`, instead of requiring unpacked `<World>/sound/`.
+2. **`crates/kq8-viewer/src/load.rs` (`World::load_from`, `load_screen_palette`) — Done:** unpack world screen palettes (`objectPalette`, etc.) from `data/<World>/resource.vol` and `8gui.vol` before falling back to `GAME/Resource` and `GAME/8Gui`.
+3. **`crates/kq8-viewer/src/gui_view.rs` (`load_gui`, `Gui::load_asset_bytes`) — Done:** read HUD bitmaps, animations, and fonts directly from `data/<World>/8gui.vol`, falling back to `GAME/8Gui` and `GAME/Resource`.
+4. **`crates/kq8-viewer/src/talk_view.rs` & `world_build.rs` (`load_talk`, `load_caption`) — Done:** read speech `.MSG`/SOL/lip-sync files from `data/<World>/English` (parent world) and read caption `console.pft` / `stontran.pbm` from `data/<World>/8gui.vol` before `GAME/`.
+5. **`crates/kq8-core/src/submenus.rs` & `crates/kq8-viewer/src/menu_view.rs` (`SL_BG_FALLBACK`, `load_saveload_bg`) — Done:** prefer `save4x6.pbm` (patched) and fall back to `saveload.pbm` (stock GOG/CD `640×480`) for the Save/Load background.
+6. **`crates/kq8-cli/src/{conv_verify,msg_verify,aud_verify}.rs` — Done:** align CLI verification lookups with `data/<World>/English` and `data/<World>/Sound`.
+
+Verified on a fresh unlaunched GOG 1.03 `MASK/` install: `885` workspace unit tests pass, clean release build (`0` warnings), headless `Daventry`/`--menu`/`CastleD` load all HUD pictures (`0` missing, true red `4red.pbm`), stone/gold captions, `data/Daventry/English/` speech, `data/Daventry/Sound/` audio, and `GAME/8Gui/saveload.pbm` (`640×480`, `26` menu pictures); `kq8 msg-verify` (`RESULT: PASS`) and `kq8 conv-verify` pass; confirmed working live in `cargo play` by the user (2026-11-29).

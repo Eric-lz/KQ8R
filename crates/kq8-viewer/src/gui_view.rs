@@ -358,6 +358,7 @@ enum Spec {
 pub struct Gui {
     game: GameDir,
     world: String,
+    gui_vol: Option<kq8_data::VolArchive>,
     tags: Tags,
     root: Control,
     screen: [u32; 2],
@@ -476,7 +477,7 @@ fn first_found(game: &GameDir, names: &[String]) -> Option<(String, Vec<u8>)> {
 
 /// Reads the layout, the tag file, the world's palette and the keys
 /// (`movekeys.kq`). `None` (logged) if the layout can't be read.
-pub fn load_gui(game: &GameDir, world: &str, main: &mut Log) -> Option<Gui> {
+pub fn load_gui(game: &GameDir, world: &crate::load::World, main: &mut Log) -> Option<Gui> {
     let fail = |main: &mut Log, why: String| {
         main.summary(format!("gui: {why}; no panels drawn"));
         None
@@ -489,11 +490,24 @@ pub fn load_gui(game: &GameDir, world: &str, main: &mut Log) -> Option<Gui> {
         Err(e) => return fail(main, format!("Gplayscr.gui: {e}")),
     };
     // interface.md rules 1c-1f (Q118): the world's objectPalette.
-    let (pal_names, pal_note) = crate::load::screen_palette_paths(game, world);
-    let Some((pal_path, pal_bytes)) = first_found(game, &pal_names) else { return fail(main, format!("no palette found ({pal_note}; tried {pal_names:?})")) };
+    let (pal_found, pal_note) = crate::load::load_screen_palette(game, world);
+    let Some((pal_path, pal_bytes)) = pal_found else { return fail(main, format!("no palette found ({pal_note})")) };
     let palette = match kq8_data::Palette::parse(&pal_bytes) {
         Ok(p) => p.shown_colors(),
         Err(e) => return fail(main, format!("{pal_path}: {e}")),
+    };
+    let gui_vol = match game.volume_path(&world.name, "8gui") {
+        Some(path) => match kq8_data::VolArchive::open(&path) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                main.summary(format!("gui: cannot open {}: {e}", path.display()));
+                None
+            }
+        },
+        None => {
+            main.summary(format!("gui: no data/{}/8gui.vol; only GAME/8Gui assets available", world.name));
+            None
+        }
     };
     let wide = crate::talk_view::set800mode(game);
     let screen = kq8_core::caption::screen(wide);
@@ -547,7 +561,8 @@ pub fn load_gui(game: &GameDir, world: &str, main: &mut Log) -> Option<Gui> {
     Some(Gui {
         popup: None,
         game: game.clone(),
-        world: world.to_string(),
+        world: world.name.clone(),
+        gui_vol,
         tags,
         root,
         screen,
@@ -627,8 +642,23 @@ impl Gui {
         }
     }
 
-    fn paths(&self, name: &str) -> Vec<String> {
-        vec![format!("{}/8gui/{name}", self.world), format!("GAME/8Gui/{name}"), format!("GAME/Resource/{name}")]
+    fn load_asset_bytes(&mut self, name: &str) -> Option<(String, Vec<u8>)> {
+        let vol_err = if let Some(vol) = &self.gui_vol {
+            if let Some(entry) = vol.find(name) {
+                match vol.unpack(entry) {
+                    Ok(u) => return Some((format!("vol:{}/8gui/{}", self.world, entry.name), u.data)),
+                    Err(e) => Some(format!("vol:{}/8gui/{}: {e}", self.world, entry.name)),
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(msg) = vol_err {
+            self.note(msg);
+        }
+        first_found(&self.game, &[format!("GAME/8Gui/{name}"), format!("GAME/Resource/{name}")])
     }
 
     /// Loads a picture file once (`.pbm` one bitmap, `.pba` an array).
@@ -637,7 +667,7 @@ impl Gui {
         if self.files.contains_key(&key) {
             return;
         }
-        let read = first_found(&self.game, &self.paths(name)).map(|(path, b)| {
+        let read = self.load_asset_bytes(name).map(|(path, b)| {
             let r = if key.ends_with(".pba") { kq8_data::font::bitmap_array(&b) } else { Bitmap::parse(&b).map(|b| vec![b]) };
             (path, r)
         });
@@ -652,7 +682,8 @@ impl Gui {
                 None
             }
             None => {
-                self.note(format!("picture {name}: not found in {:?}; not drawn", self.paths(name)));
+                let tried = [format!("vol:{}/8gui/{name}", self.world), format!("GAME/8Gui/{name}"), format!("GAME/Resource/{name}")];
+                self.note(format!("picture {name}: not found in {tried:?}; not drawn"));
                 None
             }
         };
@@ -664,7 +695,7 @@ impl Gui {
         if self.fonts.contains_key(&key) {
             return;
         }
-        let font = first_found(&self.game, &self.paths(name)).and_then(|(path, b)| match Font::parse(&b) {
+        let font = self.load_asset_bytes(name).and_then(|(path, b)| match Font::parse(&b) {
             Ok(f) => Some(f),
             Err(e) => {
                 self.note(format!("font {path}: {e}; its texts not drawn"));

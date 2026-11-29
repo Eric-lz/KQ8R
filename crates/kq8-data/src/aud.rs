@@ -26,6 +26,11 @@ use crate::GameDir;
 /// "Where texture names are looked up": the folder loaded last wins).
 pub const WORLD_FOLDERS: [&str; 7] = ["patch", "8gui", "resource", "English", "8bit", "kq", "sound"];
 
+/// A world's loose folders under `data/<World>/` in search order (`English`
+/// before `KQ` before `Sound`, matching `WORLD_FOLDERS`), so lookups work on
+/// fresh GOG and CD installs without unpacked `<World>/` directories.
+pub const DATA_WORLD_FOLDERS: [&str; 3] = ["English", "KQ", "Sound"];
+
 /// `GAME`'s folders after the world's: `patch` first (the note's likely
 /// reading), the rest in an order of ours (not traced; only `SOUND` holds
 /// `.aud` files, so it makes no difference).
@@ -49,19 +54,25 @@ pub fn name_variants(name: &str) -> Vec<String> {
 }
 
 /// Finds a sound file for `world` (rule 13). A name with a folder in it
-/// (`daventry\sound\c_drwndi.aud`) is looked up from the game folder;
-/// otherwise each name of [`name_variants`] is tried in the world's
-/// folders, then `GAME`'s. `None`: not found anywhere.
+/// (`daventry\sound\c_drwndi.aud`) is looked up under `data/` first, then
+/// from the game root; otherwise each name of [`name_variants`] is tried in
+/// `<world>/patch`, `data/<world>/{English,KQ,Sound}`, and `GAME`'s folders.
+/// `None`: not found anywhere.
 pub fn find(game: &GameDir, world: &str, name: &str) -> Option<PathBuf> {
     let has_folder = name.contains(['/', '\\']);
     for variant in name_variants(name) {
         if has_folder {
+            if let Some(p) = game.find(&format!("data/{variant}")).filter(|p| p.is_file()) {
+                return Some(p);
+            }
             if let Some(p) = game.find(&variant).filter(|p| p.is_file()) {
                 return Some(p);
             }
             continue;
         }
-        let folders = WORLD_FOLDERS.iter().map(|f| format!("{world}/{f}")).chain(GAME_FOLDERS.iter().map(|f| format!("GAME/{f}")));
+        let folders = std::iter::once(format!("{world}/patch"))
+            .chain(DATA_WORLD_FOLDERS.iter().map(|f| format!("data/{world}/{f}")))
+            .chain(GAME_FOLDERS.iter().map(|f| format!("GAME/{f}")));
         for folder in folders {
             if let Some(p) = game.find(&format!("{folder}/{variant}")).filter(|p| p.is_file()) {
                 return Some(p);
@@ -394,5 +405,30 @@ mod tests {
         assert_eq!(s.samples, [0, 0x7F00, i16::MIN, 0]);
         assert_eq!(s.frames(), 2);
         assert!(parse(&wav(24, 1, &[0, 0, 0])).is_err());
+    }
+
+    #[test]
+    fn find_works_without_unpacked_world_folders() {
+        let root = std::env::temp_dir().join(format!("kq8_aud_find_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data/Daventry/Sound")).unwrap();
+        std::fs::create_dir_all(root.join("GAME/SOUND")).unwrap();
+        std::fs::write(root.join("Mask.exe"), b"").unwrap();
+        std::fs::write(root.join("data/Daventry/Sound/RAVEN.AUD"), b"raven").unwrap();
+        std::fs::write(root.join("data/Daventry/Sound/c_drwndi.aud"), b"drown").unwrap();
+        std::fs::write(root.join("GAME/SOUND/SPRGOUCH.AUD"), b"ouch").unwrap();
+
+        let game = GameDir::open(&root).unwrap();
+        let rel = |p: Option<PathBuf>| p.map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"));
+
+        assert_eq!(rel(find(&game, "Daventry", "raven.snd")).as_deref(), Some("data/Daventry/Sound/RAVEN.AUD"));
+        assert_eq!(
+            rel(find(&game, "Daventry", "daventry\\sound\\c_drwndi.aud")).as_deref(),
+            Some("data/Daventry/Sound/c_drwndi.aud")
+        );
+        assert_eq!(rel(find(&game, "Daventry", "sprgouch.wav")).as_deref(), Some("GAME/SOUND/SPRGOUCH.AUD"));
+        assert_eq!(find(&game, "Daventry", "poffup.aud"), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

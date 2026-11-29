@@ -15,6 +15,10 @@ detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-11-29)
 
+- **2026-11-29 (B): Clean-install asset reading fixed & confirmed live (`885` unit tests + release build + headless `Daventry`/`--menu`/`CastleD` + `msg-verify`/`conv-verify` pass; confirmed live in `cargo play`):**
+  - Removed remaining assumptions that `MASK/` has unpacked `<World>/` folders or `kqmoefix`-patched `save4x6.pbm`: `gui_view.rs`, `load.rs` (`load_screen_palette`), and `talk_view.rs` (`load_caption`) now unpack HUD art, palettes, fonts, and caption strips from `data/<World>/{8gui,resource}.vol`; `talk_view.rs` (`load_talk`), `aud.rs` (`aud::find`), and `kq8-cli` (`conv_verify`, `msg_verify`, `aud_verify`) read from `data/<World>/{English,KQ,Sound}` (plus `<World>/patch`); and `menu_view.rs` (`load_saveload_bg`) falls back from `save4x6.pbm` to stock `GAME/8Gui/saveload.pbm` (`640×480`).
+  - **Next:** Follow-up if official 1.03 `<world>/patch/` script overrides are needed without unpacked folders, Step 3 release packaging workflow, or Study Session A for `Q208`–`Q212`.
+
 - **2026-11-29 (B): FFmpeg skip deadlock fixed + `W32mdl_1.avi` -> `temple1` confirmed live (`883` unit tests + headless `Replay Intro` skip pass):**
   - Fixed `FfmpegVideoStream::stop()` (`movie_view.rs`) so `rx` is dropped before `child.kill()` / `reader.join()` (preventing `tx.send(buf)` from deadlocking Bevy's main thread when the 4-frame buffer is full on skip), and stopped `SoundSim` movie audio before `stream.stop()`.
   - User confirmed `Snowexit` `W32mdl_1.avi` -> `temple1` video + audio works live in-game.

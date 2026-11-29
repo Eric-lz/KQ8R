@@ -84,12 +84,12 @@ pub fn run(game: &GameDir) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// A message file of the world (its `English` folder), else `GAME/ENGLISH`.
+/// A message file of the world (`data/<World>/English`), else `GAME/ENGLISH`.
 fn message_file(game: &GameDir, world: &str, number: u16, cache: &mut BTreeMap<u16, Option<MessageFile>>) -> Option<MessageFile> {
     cache
         .entry(number)
         .or_insert_with(|| {
-            [format!("{}/English/{number}.MSG", world.to_ascii_lowercase()), format!("GAME/ENGLISH/{number}.MSG")]
+            [format!("data/{world}/English/{number}.MSG"), format!("GAME/ENGLISH/{number}.MSG")]
                 .iter()
                 .find_map(|rel| game.find(rel).and_then(|p| std::fs::read(p).ok()))
                 .and_then(|b| MessageFile::parse(number, &b).ok())
