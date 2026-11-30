@@ -33,34 +33,32 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 
 ### Done
 
-- **M0 – Reading the game's files.** Terrain, buildings, pictures and
-  colour palettes are read straight from your own copy of the game.
-- **M1 – Seeing Daventry.** The ground, buildings, trees and objects are
-  drawn with the original's lighting and distance fog. All 12 worlds load.
-- **M2 – Walking around.** Connor walks, runs, steps back, turns, jumps
-  and wades through water. He falls, slides off steep slopes and bumps
-  into walls the way he does in the original.
-- **M3 – Daventry comes alive.** Doors, chests, items, traps, animated scenery,
-  sound effects, music, scripted puzzles, cutscenes, and the follow camera work.
-- **M4 – Talk, listen, use the menus.** Speech with captions and lip sync,
-  the HUD and inventory, NPCs and conversations, help popups, main menu and submenus,
-  cutscene videos, and full save/load work.
-- **M5 – Fight.** Creature AI, melee and ranged combat, item drops, corpses,
-health items, timed potions, and game over work.
+- **M0 – Reading the game's files.** Terrain, buildings, textures and
+  colour palettes are read straight from the game's files.
+- **M1 – Seeing Daventry.** Ground, buildings, trees and objects are
+  drawn with the correct lighting and distance fog. All 12 worlds load.
+- **M2 – Walking around.** Connor's movement is complete: walking,
+  running, jumping, falling, colliding with the world.
+- **M3 – Daventry comes alive.** Doors, chests, items, animated scenery, SFX and music,
+  cutscenes and the third-person camera work.
+- **M4 – Talk, listen, use the menus.** Speech with captions, HUD and inventory,
+  NPCs and conversations, help popups, main menu and submenus, saving and loading, and video cutscenes.
+- **M5 – Fight.** Creature AI, weapons, melee and ranged combat, item drops, corpses,
+  health itemsm, and timed potions work.
 - **M6 – So far.** Rope climbing, the magic map, world travel
-  with persistent world state, and world-specific puzzles, scripts, and bosses
-  across the other worlds are implemented (live playthrough checks ongoing).
+  with persistent world state, world-specific puzzles and scripts, and bosses
+  across the other worlds are implemented.
 
 ### Next
 
-- **M6 – Match the original:** Implement remaining scripts/puzzles across all 12 worlds
-  and complete a live playthrough, checking for bugs and missed details.
+- **M6 – Match the original:** Implement remaining scripts/puzzles across all 12 worlds,
+  fix save/load bugs, and complete a live playthrough, checking for bugs and missed details.
 
 ### Later
 
-- **M7 – Improve on the original.** The improvements
-  this project was started for: better controls, better graphics and
-  gameplay fixes. (First ones are already in: smooth animation with `--smooth`.)
+- **M7 – Improve on the original.** The improvements this project was started for:
+  better controls, better graphics and gameplay fixes.
+  (First improvement is already implemented: smooth animation with `--smooth`.)
 
 ## Running a prebuilt release
 
@@ -68,9 +66,10 @@ health items, timed potions, and game over work.
 2. **Extract** it into your existing *King's Quest: Mask of Eternity* install folder;
 3. **Launch** it.
 
-Saves, settings, and logs stay inside `kq8r/` unless the folder is read-only,
-in which case `%LOCALAPPDATA%\KQ8R\` or `%APPDATA%\KQ8R\` on Windows,
-`$XDG_DATA_HOME/kq8r/` or `~/.local/share/kq8r/` on Linux).
+> [!NOTE]
+> Saves, settings, and logs stay inside `kq8r/` unless the folder is read-only,
+> in which case `%LOCALAPPDATA%\KQ8R\` or `%APPDATA%\KQ8R\` on Windows,
+> `$XDG_DATA_HOME/kq8r/` or `~/.local/share/kq8r/` on Linux).
 
 ## Building from source
 
@@ -80,15 +79,20 @@ You will need:
 - [Rust](https://www.rust-lang.org/tools/install), stable, with the MSVC
   toolchain (the default on Windows).
 - *King's Quest: Mask of Eternity*, installed in a `MASK` folder inside this repository.
-  The game is only read, never changed. A fresh, unlaunched GOG 1.03 install works
-  directly with no need to run the original game or unpack its archives.
-  If your game is somewhere else, add `--game <folder>` to the commands below,
-  or set the `KQ8_GAME_DIR` environment variable. *Tested only with GOG.com copy (version 1.3, also called
-  1.03).*
+  A fresh GOG install works.
 
-To run the *original* game for comparison on Windows 11 we use the
-[KQ8FixWin11](https://github.com/SegMash/KQ8FixWin11) compatibility
-fix (also used as a no-CD patch).
+> [!TIP]
+> If your game is installed elsewhere, add `--game <folder>` when launching the game,
+> or set the `KQ8_GAME_DIR` environment variable.
+> *Tested only with GOG.com copy*
+
+<!-- comment to stop markdown linting warning -->
+
+> [!NOTE]
+> To run the *original* game on Windows 11 we use the
+> [KQ8FixWin11](https://github.com/SegMash/KQ8FixWin11) compatibility
+> fix (also used as a no-CD patch), because the GOG.com release does not work
+> out of the box on Windows 11.
 
 ## Try it
 
@@ -135,7 +139,7 @@ and use console commands. Type `help` to get a list of commands.
 
 ### Key bindings
 
-Follows original game's default keybindings, plus extra debugging keys. Pressing **F1** opens the in-game help book.
+Follows original game's default keybindings, plus extra debugging keys.
 
 | Debug key | What it does |
 | --- | --- |
@@ -150,6 +154,8 @@ Follows original game's default keybindings, plus extra debugging keys. Pressing
 | F3 | Test: god mode on / off (Connor can't be hurt or die from a fall) |
 | F4 | Test: creatures' AI off / on (they don't notice or attack Connor) |
 | F12 | Show / hide on-screen debug text |
+
+Remapping keys is possible through the Options menu in-game.
 
 ## How the work is done
 
@@ -221,6 +227,7 @@ cargo run --release -- save-verify
 ```
 
 Other debugging tools:
+
 - `cargo run --release -- text <file>` prints one of the game's text files;
 - `cargo run --release -- shape-parts <file>` prints a model's named parts;
 - `cargo run --release -- script-coverage --out docs/SCRIPT-COVERAGE.md`
