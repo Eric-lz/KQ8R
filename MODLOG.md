@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Clarify `Checking the game files` section in `README.md` (2026-11-29)
+
+- **Changed:** Expanded the intro sentence under `### Checking the game files` in `README.md` to explain what the `*-verify` developer commands inspect across `MASK/` and where they log results.
+- **Why:** Make the purpose of those CLI verification commands clear in 2–3 lines.
+- **Tested how:** Documentation-only edit verified with `git diff README.md`; no code or behaviour changed.
+- **Result:** Description reads clearly while keeping the README concise.
+- **Still broken:** None.
+- **Next:** Continue M6 playthrough checks and polish across all 12 worlds.
+
 ## Mark M4 & M5 Done in `README.md` (2026-11-29)
 
 - **Changed:** Updated `README.md` milestone table and summary (`M4` and `M5` set to `✅ Done`; condensed `M3`–`M6` bullets under `Done` to 1–2 line summaries; cleaned up completed `Next` / `Later` items so only `M6` and `M7` remain open).

@@ -198,8 +198,11 @@ Not in the repository: `MASK/` (the game),
 
 ### Checking the game files
 
-These commands read the whole game and report any file they can't
-understand (each also writes a log to `kq8-artifacts/logs/`):
+These developer checks scan your `MASK/` install (read-only) to verify that our
+parsers cleanly decode every original asset type across all worlds — archives,
+images, 3D models, terrain, lighting, buildings, items, audio, dialogue,
+characters, maps, and saved games. Each command flags any malformed or
+unrecognised data and writes a summary log to `kq8-artifacts/logs/`:
 
 ```sh
 cargo run --release -- vol-verify
@@ -224,7 +227,7 @@ Other debugging tools:
   lists what the game's scripts ask of the program and what we have built;
 - `cargo play --model smlchest.KQS` shows one model on its own.
 
-## More
+## Docs
 
 - [STATUS.md](STATUS.md): current state of the project, used for session hand-over
 - [MODLOG.md](MODLOG.md): change log
