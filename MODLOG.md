@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Mark M4 & M5 Done in `README.md` (2026-11-29)
+
+- **Changed:** Updated `README.md` milestone table and summary (`M4` and `M5` set to `✅ Done`; condensed `M3`–`M6` bullets under `Done` to 1–2 line summaries; cleaned up completed `Next` / `Later` items so only `M6` and `M7` remain open).
+- **Why:** Verified every `4a`–`4h` and `5a`–`5g` step in `docs/DESIGN.md` is already marked **done**.
+- **Tested how:** Documentation-only edit verified with `git diff README.md`; no code or behaviour changed.
+- **Result:** Table and milestone sections match current implementation status.
+- **Still broken:** None.
+- **Next:** Continue M6 playthrough checks and polish across all 12 worlds.
+
 ## Windows `.exe` & window icon from `docs/img/logo.png` with transparent background (2026-11-29)
 
 - **Changed:**
