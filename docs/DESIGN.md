@@ -4414,3 +4414,20 @@ Goal: finish cleaning up all remaining references to unpacked `<World>/` folders
 3. **Test strings (`kq8-core/src/{active,talk}.rs`, `kq8-viewer/src/movie_view.rs`) — Done:** updated `"daventry/English"` / `"deadcity/English"` labels to `"data/.../English"` and allowed `W32opn_1.dll` in `movie_view`'s FFmpeg stop test.
 4. **CLI tools (`kq8-cli/src/{font_verify,aud_verify,vol_verify,save_verify}.rs`) — Done:** read `.pft` fonts from `GAME/` + `data/<World>/*.vol` (`font-verify`, `75/75`), count single-copy `GAME/` + `data/` + `<world>/patch` audio (`aud-verify`, `1007` `.aud` + `1492` speech SOL = `2498` SOL), verify all `48` `.vol` archives directly without unpacked reference directories (`vol-verify`, `14444` entries), and allow `save-verify` to scan `kq8-artifacts/user/save` + optional `MASK/save` and succeed cleanly on a fresh install.
 5. **Verification — Done:** `cargo test --workspace` (`885` passed), clean release build (`0` warnings), all `16` `kq8` CLI verify commands (`exit=0`), and `60`-frame headless `Daventry` / `--menu` viewer smoke checks (`RESULT: PASS`) all passed on the fresh `MASK/` install. (Note: wiring `<world>/patch/` script overrides for `barren`/`deadcity`/`iceworld`/`temple4` remains a separate follow-up.)
+
+---
+
+### Official 1.03 `<world>/patch/` script & data overrides (2026-12-21 — Done)
+
+Goal: apply the official 1.03 `<world>/patch/` replacement scripts and `.kq` object files (`barren/patch`, `deadcity/patch`, `iceworld/patch`, `temple4/patch`) ahead of `data/<World>/*.vol` archives, matching the stock install layout (`GAME/patch/BOUNDS.KQ` and `GAME/patch/*.cs` are already checked ahead of `GAME/Kq`):
+
+1. **`crates/kq8-viewer/src/load.rs` (`World`) — Done:**
+   - Store `patch_dir: Option<PathBuf>` from `game.find(&format!("{canonical}/patch"))` in `World::open`.
+   - Check `<World>/patch/` (case-insensitive) ahead of `self.vols` in `World::load`, labeling overrides `patch:<World>/<FILE>`.
+   - In `World::entries_ending`, emit matching `<World>/patch/` files first and skip any `.vol` entry with the same lower-cased filename so patched `.cs`/`.kq` files replace the 1.00 copies without duplicates.
+   - Log the list of active `<World>/patch/` overrides per world when loading scripts/objects.
+2. **`crates/kq8-cli/src/script_coverage.rs` — Done:**
+   - Overlay `<world>/patch/` on top of `data/<world>/kq.vol` (and check `GAME/patch` before `GAME/Kq` with case-insensitive deduplication) so coverage reports reflect the actual 1.03 scripts.
+3. **`docs/behaviour/QUESTIONS.md` (`Q213`) — Done:**
+   - Opened `Q213` for the two commands introduced by `barren/patch/Elevator.cs` and `iceworld/patch/WORLD.CS`: `KQConner::inTrap <trapName>` and `KQConner::removeFromTrap <trapName>`.
+4. **Verification — Done:** `cargo test --workspace` (`889` passed, incl. `world_prefers_patch_dir_overrides_and_deduplicates_entries_ending`), release build of `kq8-viewer` & `kq8-cli` (`0` warnings), regenerated `docs/SCRIPT-COVERAGE.md` (`KQConner::inTrap` and `KQConner::removeFromTrap` now listed as missing), and 30-frame headless `--sound off` runs on `Barren` (`13` overrides), `DeadCity` (`5` overrides), `IceWorld` (`3` overrides), and `temple4` (`1` override), all `exit=0` and `RESULT: PASS`. Live interactive play of the patched worlds is not tested yet.

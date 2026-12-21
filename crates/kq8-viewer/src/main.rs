@@ -616,6 +616,16 @@ fn apply_window_icon(
     *done = true;
 }
 
+fn format_missing_game_error(explicit: Option<&std::path::Path>, err: &str) -> String {
+    if explicit.is_some() {
+        format!(
+            "{err}\n\nCheck that the path points to your King's Quest: Mask of Eternity installation folder (the folder containing Mask.exe and data/)."
+        )
+    } else {
+        "Could not find a King's Quest: Mask of Eternity installation.\n\nPlace kq8r and the kq8r/ folder directly inside your game installation folder (the folder containing Mask.exe and data/), or pass --game <folder> / KQ8_GAME_DIR.".to_string()
+    }
+}
+
 fn main() -> ExitCode {
     memory::set_allocator();
     timeline::start();
@@ -641,6 +651,13 @@ fn main() -> ExitCode {
         }
     };
     let app_paths = paths::init(args.game.as_deref());
+    let game_dir = match GameDir::open(&app_paths.game_dir) {
+        Ok(g) => g,
+        Err(e) => {
+            show_startup_error(&format_missing_game_error(args.game.as_deref(), &e.to_string()));
+            return ExitCode::FAILURE;
+        }
+    };
     if let Some(on) = args.dynamic {
         load::override_dynamic_lighting(on);
     }
@@ -681,27 +698,24 @@ fn main() -> ExitCode {
         check_pack: args.check_pack,
     };
     let skip_menu = args.should_skip_menu();
-    let loaded = GameDir::open(&app_paths.game_dir)
-        .map_err(|e| format!(
-            "{e}\n\nPlace kq8r and the kq8r/ folder directly inside your King's Quest: Mask of Eternity install folder (the folder with Mask.exe and data/), or pass --game <folder> / KQ8_GAME_DIR."
-        ))
-        .and_then(|game| match &args.model {
-            // With `--skip-menu` (or test options), the world is read at
-            // startup (6e-1); otherwise we start on the Main Menu (M4 4f-3)
-            // and load Daventry when `New` is chosen.
-            None if skip_menu => Ok(Scene::Ground(Some(world_build::read_world(&game, &args.world, &opts, None, None, &mut log)?))),
-            None => Ok(Scene::Ground(None)),
-            Some(name) => {
-                let world = World::open(&game, &args.world)?;
-                log.summary(format!("world: {}", world.name));
-                // M1 step 5b: the lights for models; step 6: the haze (no
-                // terrain in the model view: the note's defaults).
-                let lights = load::load_object_lights(&game, &world, &mut log);
-                let model = load::load_model(&game, &world, name, args.palette.as_deref(), None, &mut log)?;
-                let haze = load::load_haze(&game, &world, None, &mut log);
-                Ok(Scene::Model(model, Some(object_light::ObjectLight::new(lights, args.light, haze, args.haze))))
-            }
-        });
+    let loaded = match &args.model {
+        // With `--skip-menu` (or test options), the world is read at
+        // startup (6e-1); otherwise we start on the Main Menu (M4 4f-3)
+        // and load Daventry when `New` is chosen.
+        None if skip_menu => world_build::read_world(&game_dir, &args.world, &opts, None, None, &mut log)
+            .map(|r| Scene::Ground(Some(r))),
+        None => Ok(Scene::Ground(None)),
+        Some(name) => (|| -> Result<Scene, String> {
+            let world = World::open(&game_dir, &args.world)?;
+            log.summary(format!("world: {}", world.name));
+            // M1 step 5b: the lights for models; step 6: the haze (no
+            // terrain in the model view: the note's defaults).
+            let lights = load::load_object_lights(&game_dir, &world, &mut log);
+            let model = load::load_model(&game_dir, &world, name, args.palette.as_deref(), None, &mut log)?;
+            let haze = load::load_haze(&game_dir, &world, None, &mut log);
+            Ok(Scene::Model(model, Some(object_light::ObjectLight::new(lights, args.light, haze, args.haze))))
+        })(),
+    };
     let mut scene = match loaded {
         Ok(s) => s,
         Err(e) => {
@@ -1090,5 +1104,25 @@ fn frame_stats(
     }
     if settings.frame_limit.is_some_and(|n| s.frames >= n) {
         commands.write_message(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_missing_game_error;
+    use std::path::Path;
+
+    #[test]
+    fn missing_game_error_hides_dev_mask_default_and_preserves_explicit_error() {
+        let auto_msg = format_missing_game_error(None, "MASK does not look like a KQ8 install");
+        assert!(!auto_msg.contains("MASK"));
+        assert!(auto_msg.contains("Mask.exe and data/"));
+
+        let explicit_msg = format_missing_game_error(
+            Some(Path::new("D:\\Bad")),
+            "D:\\Bad does not look like a KQ8 install",
+        );
+        assert!(explicit_msg.contains("D:\\Bad does not look like a KQ8 install"));
+        assert!(explicit_msg.contains("Mask.exe and data/"));
     }
 }

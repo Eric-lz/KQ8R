@@ -15,6 +15,7 @@ use crate::log::Log;
 /// The archives of one world, opened once.
 pub struct World {
     pub name: String,
+    patch_dir: Option<std::path::PathBuf>,
     vols: Vec<(String, VolArchive)>,
     /// Textures already read and converted, by name and palette (2,855
     /// loads were 264 textures in Daventry; the user asked for faster
@@ -53,12 +54,49 @@ impl World {
                 vols.push((v.to_string(), a));
             }
         }
-        Ok(World { name: canonical.to_string(), vols, textures: Default::default(), shapes: Default::default(), unpacked: Default::default(), palettes: Default::default() })
+        let patch_dir = game.find(&format!("{canonical}/patch"));
+        Ok(World { name: canonical.to_string(), patch_dir, vols, textures: Default::default(), shapes: Default::default(), unpacked: Default::default(), palettes: Default::default() })
     }
 
-    /// Unpacks the first entry called `name` (any case) from any archive.
-    /// Returns the archive it came from as `vol:<World>/<volume>/<NAME>`.
+    fn patch_files(&self) -> Vec<(String, std::path::PathBuf)> {
+        let Some(dir) = &self.patch_dir else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let mut files: Vec<_> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let path = e.path();
+                if !path.is_file() {
+                    return None;
+                }
+                let name = e.file_name().to_str()?.to_string();
+                Some((name, path))
+            })
+            .collect();
+        files.sort_by_key(|(n, _)| n.to_ascii_lowercase());
+        files
+    }
+
+    pub fn patch_override_names(&self) -> Vec<String> {
+        self.patch_files().into_iter().map(|(n, _)| n).collect()
+    }
+
+    fn load_patch(&self, name: &str) -> Option<Result<(String, Vec<u8>), String>> {
+        let dir = self.patch_dir.as_ref()?;
+        let path = kq8_data::game_dir::find_ci(dir, name)?;
+        if !path.is_file() {
+            return None;
+        }
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or(name);
+        let label = format!("patch:{}/{}", self.name, file_name);
+        Some(std::fs::read(&path).map(|data| (label, data)).map_err(|e| format!("{}: {e}", path.display())))
+    }
+
+    /// Unpacks the first entry called `name` (any case) from `<World>/patch/`
+    /// or any archive. Returns `patch:<World>/<NAME>` or `vol:<World>/<volume>/<NAME>`.
     pub fn load(&self, name: &str) -> Option<Result<(String, Vec<u8>), String>> {
+        if let Some(found) = self.load_patch(name) {
+            return Some(found);
+        }
         self.vols.iter().find_map(|(v, a)| {
             let e = a.find(name)?;
             let label = format!("vol:{}/{v}/{}", self.name, e.name);
@@ -93,20 +131,33 @@ impl World {
         Ok(data)
     }
 
-    /// Every entry whose name ends with `ext` (any case), unpacked, with
-    /// its file name and archive label.
+    /// Every entry whose name ends with `ext` (any case), with official
+    /// `<World>/patch/` files overriding matching archive entries.
     pub fn entries_ending(&self, ext: &str) -> Vec<(String, String, Result<Vec<u8>, String>)> {
         let ext = ext.to_ascii_lowercase();
-        self.vols
-            .iter()
-            .flat_map(|(v, a)| {
-                a.entries().iter().filter(|e| e.name.to_ascii_lowercase().ends_with(&ext)).map(move |e| {
-                    let label = format!("vol:{}/{v}/{}", self.name, e.name);
-                    let data = self.unpack(a, e, &label);
-                    (e.name.clone(), label, data)
-                })
-            })
-            .collect()
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for (name, path) in self.patch_files() {
+            if !name.to_ascii_lowercase().ends_with(&ext) {
+                continue;
+            }
+            seen.insert(name.to_ascii_lowercase());
+            let label = format!("patch:{}/{}", self.name, name);
+            let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()));
+            out.push((name, label, data));
+        }
+        for (v, a) in &self.vols {
+            for e in a.entries() {
+                let lower = e.name.to_ascii_lowercase();
+                if !lower.ends_with(&ext) || seen.contains(&lower) {
+                    continue;
+                }
+                let label = format!("vol:{}/{v}/{}", self.name, e.name);
+                let data = self.unpack(a, e, &label);
+                out.push((e.name.clone(), label, data));
+            }
+        }
+        out
     }
 }
 
@@ -2087,6 +2138,10 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         u8::from(allow_shadows),
         if allow_shadows_explicit.is_some() { "world.cs" } else { "not in world.cs: default 1" }
     ));
+    let patch_names = world.patch_override_names();
+    if !patch_names.is_empty() {
+        log.summary(format!("patch: {} override(s) in {}/patch: {:?}", patch_names.len(), world.name, patch_names));
+    }
     let all_scripts: Vec<(String, String)> = world
         .entries_ending(".cs")
         .into_iter()
@@ -6489,5 +6544,47 @@ mod item_tests {
                 ("INVITEM_FullArmor".to_string(), "armor.kqs".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn world_prefers_patch_dir_overrides_and_deduplicates_entries_ending() {
+        use kq8_data::GameDir;
+        use std::path::Path;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let uniq = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kq8r_patch_override_test_{uniq}"));
+        std::fs::create_dir_all(base.join("data")).unwrap();
+        std::fs::write(base.join("Mask.exe"), b"").unwrap();
+        let patch_dir = base.join("Barren").join("patch");
+        std::fs::create_dir_all(&patch_dir).unwrap();
+        std::fs::write(patch_dir.join("hello.cs"), b"echo patched").unwrap();
+
+        let fake_game = GameDir::open(&base).unwrap();
+        let fake_world = super::World::open(&fake_game, "Barren").unwrap();
+        let (label, bytes) = fake_world.load("HELLO.CS").unwrap().unwrap();
+        assert!(label.starts_with("patch:Barren/"), "unexpected label: {label}");
+        assert_eq!(bytes, b"echo patched");
+        let cs_entries = fake_world.entries_ending(".cs");
+        assert_eq!(cs_entries.len(), 1);
+        assert!(cs_entries[0].1.starts_with("patch:Barren/"));
+        let _ = std::fs::remove_dir_all(&base);
+
+        if Path::new("MASK/barren/patch").is_dir() {
+            let game = GameDir::open("MASK").unwrap();
+            let world = super::World::open(&game, "Barren").unwrap();
+            let (label, bytes) = world.load("BROKBRIG.KQ").unwrap().unwrap();
+            assert!(label.starts_with("patch:Barren/"), "unexpected label: {label}");
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(text.contains("locY=151000"), "expected patched BROKBRIG.KQ locY=151000");
+
+            let tiletps: Vec<_> = world
+                .entries_ending(".cs")
+                .into_iter()
+                .filter(|(n, _, _)| n.eq_ignore_ascii_case("tiletps.cs"))
+                .collect();
+            assert_eq!(tiletps.len(), 1, "expected tiletps.cs exactly once");
+            assert!(tiletps[0].1.starts_with("patch:Barren/"), "unexpected label: {}", tiletps[0].1);
+        }
     }
 }

@@ -138,19 +138,53 @@ pub fn run(game: &GameDir, out: Option<&str>) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let files: Vec<(String, Vec<u8>)> = vol.entries().iter().filter_map(|e| vol.unpack(e).ok().map(|u| (e.name.clone(), u.data))).collect();
+        let mut files: Vec<(String, Vec<u8>)> = vol.entries().iter().filter_map(|e| vol.unpack(e).ok().map(|u| (e.name.clone(), u.data))).collect();
+        // Overlay official 1.03 `<world>/patch/` files on top of `kq.vol`.
+        if let Some(patch_dir) = game.find(&format!("{world}/patch")) {
+            let mut patches: Vec<_> = std::fs::read_dir(&patch_dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            patches.sort();
+            for p in patches {
+                let Some(name) = p.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+                let Ok(bytes) = std::fs::read(&p) else { continue };
+                if let Some(existing) = files.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                    *existing = (name, bytes);
+                } else {
+                    files.push((name, bytes));
+                }
+            }
+        }
         read_world(world, &files, &mut found);
     }
-    // The shared scripts and object files (`GAME/Kq`).
-    if let Some(dir) = game.find("GAME/Kq") {
-        let files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).ok()?)))
-            .collect();
-        read_world(COMMON, &files, &mut found);
+    // The shared scripts and object files (`GAME/patch` before `GAME/Kq`).
+    let mut shared_files: Vec<(String, Vec<u8>)> = Vec::new();
+    for folder in ["GAME/patch", "GAME/Kq"] {
+        if let Some(dir) = game.find(folder) {
+            let mut paths: Vec<_> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            paths.sort();
+            for p in paths {
+                let Some(name) = p.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+                if shared_files.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&p) {
+                    shared_files.push((name, bytes));
+                }
+            }
+        }
     }
+    read_world(COMMON, &shared_files, &mut found);
     let quoted = quoted_words(Path::new("crates"));
     let report = report(&mut found, &quoted);
     match out {

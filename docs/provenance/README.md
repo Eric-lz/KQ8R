@@ -4561,6 +4561,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 | `aud::WORLD_FOLDERS` removed; `avi::tests::probes_and_decodes_audio_across_all_mask_avi_and_dll_files_if_present` probes `.dll` or `.avi` movies and asserts `checked > 0`; `movie_view::tests` falls back to `MASK/W32opn_1.dll`; `active.rs`/`talk.rs` test labels use `data/<World>/English` | `AGENTS.md` rule 7; fresh GOG 1.03 `MASK/` layout | `cargo test --workspace` (`885` passed, `0` failed, incl. `avi::tests` on `MASK/W32*.dll`) |
 | `font-verify` reads `.pft` fonts from `GAME/` and all 48 `data/<World>/*.vol` archives; `vol-verify` verifies all 48 `.vol` archives directly without unpacked `<world>/<volume>/` directories; `aud-verify` walks `GAME/`, `data/`, and `<world>/patch/` with single-copy `1007` `.aud` (`1004/2` rates, `958/48` formats) and `1492` speech SOL (`1487/5` rates) = `2498` unique SOL; `save-verify` scans `kq8-artifacts/user/save` and optional `MASK/save` cleanly on fresh installs | `docs/behaviour/sound.md` (single-copy reconciliation of double-counted totals); `docs/behaviour/savefile.md`; fresh GOG 1.03 `MASK/` layout | All 16 `kq8` CLI verify commands (`vol-verify` `48` archives / `14444` entries, `aud-verify` `RESULT: PASS`, `font-verify` `75/75`, `save-verify` `exit=0`, plus all 12 other `*-verify` tools) exited `0`; headless `Daventry` (`60` frames) and `--menu` (`60` frames) exited `0` (`RESULT: PASS`) |
 
+## Official 1.03 `<world>/patch/` script & data overrides (2026-12-21) — `load.rs`, `script_coverage.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| `World::load` and `World::entries_ending` check `<World>/patch/` ahead of `data/<World>/*.vol` (case-insensitive, deduplicated, labeled `patch:<World>/<FILE>`); `script_coverage.rs` overlays `<world>/patch/` on `kq.vol` and checks `GAME/patch` before `GAME/Kq` | Observed: stock GOG 1.03 `MASK/{barren,deadcity,iceworld,temple4}/patch/` layout (`22` files across 4 worlds, plus `GAME/patch/BOUNDS.KQ` already loaded) | `cargo test --workspace` (`889` passed, incl. `world_prefers_patch_dir_overrides_and_deduplicates_entries_ending`); `kq8 script-coverage --out docs/SCRIPT-COVERAGE.md` (`KQConner::inTrap`/`removeFromTrap` now listed); 30-frame headless `--sound off` runs on `Barren` (`13`), `DeadCity` (`5`), `IceWorld` (`3`), and `temple4` (`1`), all `exit=0` and `RESULT: PASS` |
+
 
 
 

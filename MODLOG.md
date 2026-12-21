@@ -3,6 +3,33 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Apply official 1.03 `<world>/patch/` script & data overrides (2026-12-21)
+
+- **Changed:** `crates/kq8-viewer/src/load.rs` (added `patch_dir`, `patch_files`, `patch_override_names`, `load_patch`; checked `<World>/patch/` ahead of `self.vols` in `World::load` and deduplicated in `World::entries_ending`; logged active overrides per world; added unit test `world_prefers_patch_dir_overrides_and_deduplicates_entries_ending`), `crates/kq8-cli/src/script_coverage.rs` (overlaid `<world>/patch/` on `kq.vol` and checked `GAME/patch` before `GAME/Kq`), `docs/SCRIPT-COVERAGE.md` (regenerated), `docs/behaviour/QUESTIONS.md` (opened `Q213`), `docs/DESIGN.md`, `docs/provenance/README.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Load the official 1.03 patch overrides in `MASK/{barren,deadcity,iceworld,temple4}/patch/` (`22` files fixing DeadCity return portals & `FEATHER.CS`, Barren Basilisk/lava bridge/elevator scripts & `.kq` placements, IceWorld elevator sync, and Temple 4 `archon.cs` delay) instead of reading only the 1.00 `.vol` copies. `GAME/patch/BOUNDS.KQ` and `GAME/patch/*.cs` were already prioritized.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer -p kq8-cli`; `.\target\release\kq8.exe script-coverage --out docs/SCRIPT-COVERAGE.md`; 30-frame headless `--sound off` runs on `Barren`, `DeadCity`, `IceWorld`, and `temple4`.
+- **Result:** All `889` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 681, `kq8-data` 163, `kq8r` 39 incl. `world_prefers_patch_dir_overrides_and_deduplicates_entries_ending`); both release builds succeed with `0` compiler warnings; `SCRIPT-COVERAGE.md` now shows `133/138` distinct commands (picking up `KQConner::inTrap` and `KQConner::removeFromTrap`, 2 uses each in `Barren/Elevator.cs` and `IceWorld/WORLD.CS`); all four headless runs exited `0` with `RESULT: PASS` and logged exact patch counts (`Barren`: `13`, `DeadCity`: `5`, `IceWorld`: `3`, `temple4`: `1`).
+- **Still broken / Not tested:** `KQConner::inTrap` and `KQConner::removeFromTrap` are not implemented yet (awaiting Study Session A for `Q213`); live interactive play in the four patched worlds is **not tested** yet.
+- **Next:** Run Study Session A for `Q213` (and `Q208`–`Q212` if desired), or play-test the patched worlds (`Barren`, `DeadCity`, `IceWorld`, `temple4`) live.
+
+## Fix missing-game startup error & confirm standalone `no-console` `kq8r.exe` live (2026-12-21)
+
+- **Changed:** `crates/kq8-viewer/src/main.rs` (added `format_missing_game_error` helper, moved `GameDir::open(&app_paths.game_dir)` ahead of `Log::create("viewer")`, reused the opened `GameDir` when loading the scene, and added `tests::missing_game_error_hides_dev_mask_default_and_preserves_explicit_error`), `STATUS.md`, `MODLOG.md`.
+- **Why:** User confirmed standalone `no-console` `kq8r.exe` works when double-clicked inside a fresh clean install of the original game, and reported that launching it from an unrelated empty folder showed `"MASK does not look like a KQ8 install"` (because `detect_game_dir` falls back to `"MASK"` as the dev-repo default when neither the exe folder nor cwd is a KQ8 install). Checking `GameDir::open` before `Log::create` also prevents creating a stray `kq8-artifacts/logs/` folder in unrelated directories.
+- **Tested how:** `cargo test --workspace`, `cargo build --release -p kq8-viewer --features no-console`, and live double-click check by the user inside `empty\` (2026-12-21).
+- **Result:** All `888` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 681, `kq8-data` 163, `kq8r` 38 incl. `missing_game_error_hides_dev_mask_default_and_preserves_explicit_error`); release `--features no-console` build succeeds with `0` compiler warnings; user confirmed the updated error dialog looks right live.
+- **Still broken / Not tested:** GitHub Actions `.github/workflows/release.yml` and Linux build/runtime remain untested.
+- **Next:** Commit when ready and trigger `.github/workflows/release.yml` manually on GitHub (or continue M6 playthrough / `Q208`–`Q212`).
+
+## Add local VS Code build-and-run tasks (2026-12-21)
+
+- **Changed:** Created local `.vscode/tasks.json` (kept untracked by the whitelist `.gitignore`) with three shell tasks: `Play KQ8R` (default build task running `cargo play`), `Play KQ8R (skip menu)` (`cargo play --skip-menu`), and `Test KQ8R` (default test task running `cargo test --workspace`).
+- **Why:** Let the user build and launch KQ8R from VS Code with `Ctrl+Shift+B` without typing `cargo play` manually or needing extra VS Code extensions.
+- **Tested how:** Validated `.vscode/tasks.json` syntax with PowerShell `ConvertFrom-Json`.
+- **Result:** JSON syntax is valid (`JSON OK`).
+- **Still broken / Not tested:** Running `Ctrl+Shift+B` live inside VS Code is **not tested**.
+- **Next:** Press `Ctrl+Shift+B` in VS Code to confirm it builds and launches KQ8R with the interactive console terminal focused.
+
 ## Clarify `Checking the game files` section in `README.md` (2026-11-29)
 
 - **Changed:** Expanded the intro sentence under `### Checking the game files` in `README.md` to explain what the `*-verify` developer commands inspect across `MASK/` and where they log results.

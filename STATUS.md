@@ -7,13 +7,24 @@ and **`Q202`** (throwing a rock onto a pressure plate and picking it back up rai
 live in-game (following **M4 step `4h`** `4h-1`..`4h-5` + fixes **`4h-F1`**–**`4h-F4`** for
 saved games and binary `PERS` support, `Q207`; one-way save compatibility by user decision
 2026-11-26).
-**Open questions in `docs/behaviour/QUESTIONS.md` for Study Session A:** **`Q208`** (`worldFlags` bit layout, `KQDoor::state` `0`/`3`, `KQConner::doMode` enum mapping), **`Q209`** (`STATS.AUD` silent on save reload; bottom-bar item blink on save reload), **`Q210`** (`KQDragonHead` gravity/suspension), **`Q211`** (`Snowexit` `archon1` hidden at spawn), and **`Q212`** (default `KQCamera::camHeight2` for `temple3/traphz1.cs`).
+**Open questions in `docs/behaviour/QUESTIONS.md` for Study Session A:** **`Q208`** (`worldFlags` bit layout, `KQDoor::state` `0`/`3`, `KQConner::doMode` enum mapping), **`Q209`** (`STATS.AUD` silent on save reload; bottom-bar item blink on save reload), **`Q210`** (`KQDragonHead` gravity/suspension), **`Q211`** (`Snowexit` `archon1` hidden at spawn), **`Q212`** (default `KQCamera::camHeight2` for `temple3/traphz1.cs`), and **`Q213`** (`KQConner::inTrap` / `KQConner::removeFromTrap` from official 1.03 patch scripts).
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md`
 (newest entries at the top). The short public summary is `README.md`; the
 detailed "what works" list is `docs/FEATURES.md`.
 
-## Where we are (2026-11-29)
+## Where we are (2026-12-21)
+
+- **2026-12-21 (B): Official 1.03 `<world>/patch/` script & data overrides wired (`889` unit tests + release builds + `SCRIPT-COVERAGE.md` + headless `Barren`/`DeadCity`/`IceWorld`/`temple4` pass; `Q213` opened):**
+  - `World` (`crates/kq8-viewer/src/load.rs`) now checks `<World>/patch/` (case-insensitive, labeled `patch:<World>/<FILE>`) ahead of `data/<World>/*.vol` in `load()` and `entries_ending()` (deduplicating patched files), and logs active overrides per world.
+  - `crates/kq8-cli/src/script_coverage.rs` overlays `<world>/patch/` on `data/<world>/kq.vol` and checks `GAME/patch` before `GAME/Kq`; regenerated `docs/SCRIPT-COVERAGE.md` now lists `KQConner::inTrap` and `KQConner::removeFromTrap` as missing (`133/138` distinct commands).
+  - Opened **`Q213`** in `docs/behaviour/QUESTIONS.md` for `KQConner::inTrap` and `KQConner::removeFromTrap` (`barren/patch/Elevator.cs`, `iceworld/patch/WORLD.CS`).
+  - **Not tested:** live interactive play of the patched worlds (`Barren`, `DeadCity`, `IceWorld`, `temple4`).
+
+- **2026-12-21 (B): Standalone `no-console` `kq8r.exe` confirmed live on fresh install; missing-game startup error fixed (`888` unit tests + release `--features no-console` build pass):**
+  - User confirmed compiling with `--features no-console`, copying `kq8r.exe` into a fresh clean install of the original game, and double-clicking it works cleanly.
+  - Fixed the confusing `"MASK does not look like a KQ8 install"` message shown when launching outside a game folder: added `format_missing_game_error` in `crates/kq8-viewer/src/main.rs` and checked `GameDir::open` *before* `Log::create("viewer")` so no stray `kq8-artifacts/logs/` directory is created inside an empty/unrelated folder. Confirmed live by the user (2026-12-21).
+  - **Not tested:** GitHub Actions `.github/workflows/release.yml` run; Linux build/runtime.
 
 - **2026-11-29 (B): Windows `.exe` & runtime window icon embedded from `docs/img/logo.png` (`887` unit tests + release builds + `ExtractAssociatedIcon` check + headless `--menu --frames 15` pass):**
   - Removed black background & eye-socket fill with anti-aliased de-fringed edges from `docs/img/logo.png` into multi-size `crates/kq8-viewer/assets/kq8r.ico` (`16`–`256` px); embedded via `crates/kq8-viewer/build.rs` into `kq8r.exe` (MSVC Windows) and applied at runtime to the window/taskbar via `PostMessageW(WM_SETICON)` in `main.rs`; whitelisted in `.gitignore`.
