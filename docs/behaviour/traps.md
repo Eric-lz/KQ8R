@@ -157,6 +157,35 @@ never blocks anything.
        watching traps, and disables its collision shape; the trap sees
        `(0, 0, 0)` is outside its box and calls rule 8 (`Off` or `Cue
        302`).
+8c. **Saved/pending visitor list (`trappedObject`) and 1.03 patch trap
+   commands (traced 2026-12-21, Q213):** each `KQTrap` keeps two separate
+   visitor lists: its **live visitor list** (objects currently inside)
+   and a **saved/pending visitor-name list** loaded from `trappedObject`
+   entries in a saved game or kept-world snapshot (`savefile.md` rule
+   30).
+   - **Rehydrating saved visitors on touch:** while any saved visitor
+     name is still pending, when an object touches the trap, the trap
+     checks the object's name (ignoring case) against the pending list:
+     on a match it silently adds the object to the live visitor list and
+     decrements the pending count **without** firing `On` or `Cue 301`
+     (and clears the pending list once all saved visitors have matched).
+     While the pending count remains non-zero, normal `On` / `Cue 301`
+     entry is blocked — which is why a stale saved `trappedObject` entry
+     for Connor on the Barren/IceWorld elevator portal traps
+     (`portalt6`, `portalt6.01`) needed clearing in the official 1.03
+     patch.
+   - **`KQConner::inTrap <trapName>`** checks **only the live visitor
+     list** for Connor (exact, case-sensitive trap lookup; no geometric
+     test; ignores the pending `trappedObject` list; sets
+     `$Console::Return` to `1` or `0`).
+   - **`KQConner::removeFromTrap <trapName>`** removes Connor's name
+     (matched ignoring case) **only from the saved/pending
+     `trappedObject` list** and decrements the pending count (exact,
+     case-sensitive trap lookup; always sets `$Console::Return` to `0`).
+     It does not modify the live visitor list, does not unregister
+     move/delete notifications, does not shrink a sticky trap, and does
+     not fire `Off` or `Cue 302`. Full command details:
+     `script-commands.md` rule 12o.
 9. So `On` comes when he first **touches** the box, and `Off` only once
    he is **out of touch and his middle is outside** it.
 
@@ -276,8 +305,9 @@ Connor when a spirit is passing. Extra key: `damage` (a fraction; data
 
 - Trap `.kq` files: `classType=KQTrap`, `loc`, `BBMin/BBMax`, `script`,
   `colliderMask`, `trapType`, `innerPercent`.
-- Their scripts (`*.cs`), and the shared ones in `GAME/Kq/`
-  (`walk_la.cs`, `run_la.cs`, ...).
+- Their scripts (`*.cs`), the shared ones in `GAME/Kq/` (`walk_la.cs`,
+  `run_la.cs`, ...), and the official 1.03 patch callers
+  `MASK/barren/patch/Elevator.cs` and `MASK/iceworld/patch/WORLD.CS`.
 - `GAME/patch/BOUNDS.KQ` for the box of the object inside (Connor's).
 
 ## Edge cases

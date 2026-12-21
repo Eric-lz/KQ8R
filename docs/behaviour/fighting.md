@@ -849,6 +849,15 @@ a cave wall (`dragwall`).
   reach; data: `3000`), and `fireFile` (particle emitter `.kq` loaded
   when breathing fire; data: `draglfir.kq` / `dragrfir.kq`, `KQEmitter`
   following the head's `fire` mesh).
+- **Gravity off by default on `KQDragonHead` (traced 2026-12-21, Q210):**
+  unlike ordinary characters (which default to `monUseGravity = 1`),
+  **`KQDragonHead` explicitly turns gravity off (`monUseGravity = 0`)
+  when created** (and defaults its collision type to `0x4042`). Because
+  `draglhed.kq` and `dragrhed.kq` omit `monUseGravity`, gravity stays off
+  when they enter the world and throughout the fight (including after a
+  non-cauterized head regrows), keeping both heads suspended aloft. By
+  contrast, `KQDragonBody` keeps the ordinary `monUseGravity = 1`
+  default, which is why `dragbody.kq` explicitly sets `monUseGravity=0`.
 
 **`KQDragonHead` combat and attacks:**
 - Whenever a head changes state or finishes an animation loop, it snaps

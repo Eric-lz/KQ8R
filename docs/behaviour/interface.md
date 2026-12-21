@@ -455,8 +455,24 @@ uses whatever the window holds [traced].
       is measured against the new, doubled threshold, so the percent
       usually drops and only `LEVEL.AUD` plays. If the new percent is
       still at least the old one, both play, `STATS.AUD` first.
-    - **Inferred, not checked in the original:** arriving in a world
-      (or loading) with experience above 0 % plays `STATS.AUD` once.
+    - **Silent during world load and save restore (traced 2026-12-21,
+      Q209 a; confirmed in the running original by the user 2026-11-26):**
+      immediately before loading or restoring a world (both new-world /
+      portal entry and saved-game / portal restore), the game saves the
+      current sound-effects volume (covering world, menu, and
+      interface/HUD sound effects, including `STATS.AUD` and `LEVEL.AUD`)
+      and speech volume, and **mutes both to zero**. While Connor loads
+      during the world-load script, his setup still sends his experience
+      percent (and level) to the meters panel, which still runs the normal
+      check (updating the last shown percent and starting `STATS.AUD`),
+      **but because all sound effects are muted to zero during loading,
+      `STATS.AUD` plays silently** while the rest of the world finishes
+      loading. Sound-effect and speech volumes are restored only when the
+      world-begin event runs **after the first frame of the new world has
+      been drawn**; during live gameplay sound-effect volume is restored,
+      so live experience gains play `STATS.AUD` audibly. (Corrects the
+      earlier unverified inference that arriving or loading with
+      experience above 0 % plays `STATS.AUD` audibly.)
     - **How:** the interface sound group (as `LEVEL.AUD` and the other
       interface sounds), no position, volume 1.0; each play is a new
       sound, so two can overlap [inferred]. Nothing checks `handsOff`, a
@@ -601,6 +617,14 @@ uses whatever the window holds [traced].
     0.25 s (real time), 5 times [traced].
     **Except the mini-map slot** (Q150 d, traced 2026-10-22): it never
     blinks; it goes straight to the live map (`magic-map.md` rule 27).
+    **On save reload or world change (traced 2026-12-21, Q209 b):** when
+    Connor's inventory loads into the world, it triggers a full HUD
+    inventory refresh across all four bars (top bar, bottom-left,
+    bottom-right, and the eight health/potion slots). Each bar clears
+    every slot to empty and then feeds every carried item through the
+    **same single-item add path** used for live item pickups — so every
+    occupied slot (except the mini-map slot) automatically blinks 5 times
+    as an incidental side effect (see "Do not reproduce").
 
 ## The bottom-right panel
 
@@ -792,6 +816,11 @@ Traced 2026-11-20 (Batch 1).
   help cue waits while deferred, the original fails to remove index 0
   when showing it (while indices `1+` re-queue at `+3.0 s` and remove
   themselves). Keep a clean FIFO queue with the same 3.0 s spacing.
+- **Inventory slot blink on save reload or world change** (rule 44,
+  Q209 b): the 5-change blink of occupied bottom-bar/top-bar slots on
+  loading a saved game or entering a world is an accidental side effect
+  of clearing all slots and reusing the live-pickup add path without a
+  silent-populate flag. No need to reproduce it.
 
 ## How to check
 

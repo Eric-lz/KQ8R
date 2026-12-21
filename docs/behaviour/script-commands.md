@@ -224,14 +224,32 @@ hints with no visible gameplay effect.
     parsed integer and returns `0`. Used by `temple1/sloshtrp.cs` to set
     `temple_e` to `3` (water/slosh footsteps) and back to `0` (default).
 12j. **`KQCamera::setHeight2 <height>` and `KQCamera::setHeight <0|1>`
-    (traced 2026-11-25, Batch 7):**
-    - `KQCamera::setHeight2 <float>` stores an alternate follow-camera
-      height (`camHeight2`, e.g. `2000` in `temple4/archon.cs`).
-    - `KQCamera::setHeight <int>` switches the camera's active follow
-      height (or zoomed follow height when zoomed) to the default
-      `camHeight` when `0`, or to `camHeight2` when non-zero, then
-      recomputes the follow camera position (`temple3/traphz1.cs`,
-      `temple4/archon.cs`).
+    (traced 2026-11-25, Batch 7; corrected and expanded 2026-12-21,
+    Q212):**
+    - **Built-in defaults:** the third-person follow camera has three
+      separate height settings (all readable/saveable in `.kq` files):
+      **aim height** (`conHeadHeight`, **1,400 units** above the followed
+      object's base), **default follow height** (`camHeight1`, **1,400
+      units**), and **alternate follow height** (`camHeight2`, **2,800
+      units** by default when neither `.kq` data nor `setHeight2` sets
+      it).
+    - **`KQCamera::setHeight2 <height>`:** requires 2 words (otherwise
+      prints usage and does nothing). Stores `<height>` as `camHeight2`
+      (e.g. `2000` in `temple4/archon.cs`). Does not change the active
+      follow height or move the camera until `KQCamera::setHeight` is
+      called.
+    - **`KQCamera::setHeight <0|1>`:** requires 2 words (otherwise prints
+      usage and does nothing). Selects `camHeight1` (default `1,400`)
+      when the integer argument is `0`, or `camHeight2` (default `2,800`)
+      when non-zero, then immediately runs one follow-camera update
+      (`temple3/traphz1.cs`, `temple4/archon.cs`). It changes **only the
+      third-person follow height** (`camera.md` "Height above the
+      ground" rule 1), leaves the aim-point height (`1,400`) unchanged,
+      and has **nothing to do with zoom** (correcting the earlier Batch 7
+      note). In **third person**, it updates the active follow height
+      directly; in **first person**, it updates only the saved
+      third-person follow height, leaving the first-person eye height
+      (`1,200` units) untouched until switching back to third person.
 12k. **`KQConner::reduceHealth <fraction> <minFraction>` (traced
     2026-11-25, Batch 7):** Subtracts `trunc(level * 10 * fraction)` from
     Connor's health (the same level-scaled formula as `KQSpiriTrap`). If
@@ -266,6 +284,36 @@ hints with no visible gameplay effect.
     - `beep` (`Swamp/BOILOIL.CS` line 4): **not** a registered command in
       `Mask.exe` — leftover unknown command that safely sets
       `$Console::Return = 1` (rule 5).
+12o. **`KQConner::inTrap <trapName>` and `KQConner::removeFromTrap
+    <trapName>` (official 1.03 patch, traced 2026-12-21, Q213):**
+    Both commands work for **any** `KQTrap` in the world (not restricted
+    to `portalt6*`), and neither command changes any state on Connor
+    himself (see `traps.md` rule 8c for the live vs saved/pending visitor
+    lists).
+    - **`KQConner::inTrap <trapName>`:** requires 2 words (otherwise
+      prints usage and sets `$Console::Return` to `0`). Looks up
+      `<trapName>` as a `KQTrap` using **exact, case-sensitive**
+      object-name matching. If missing or not a trap, prints an error and
+      sets `$Console::Return` to `0`. Otherwise checks **only the trap's
+      live visitor list** for Connor (no live geometric/collision overlap
+      test, and does not check the saved `trappedObject` pending list):
+      sets `$Console::Return` to **`1`** if Connor is in the live visitor
+      list, or **`0`** otherwise.
+    - **`KQConner::removeFromTrap <trapName>`:** requires 2 words
+      (otherwise prints usage and sets `$Console::Return` to `0`). Looks
+      up `<trapName>` as a `KQTrap` using **exact, case-sensitive**
+      object-name matching (prints an error if missing or not a trap).
+      Always sets `$Console::Return` to **`0`**. When found, removes
+      Connor's name (matched **ignoring case**) from the trap's
+      **saved/pending `trappedObject` name list** and decrements the
+      pending count. It does **not** touch the live visitor list, does
+      not unregister move/delete notifications, does not shrink a sticky
+      trap, and does not fire `Off` or `Cue 302`.
+    - Used by the official 1.03 patch scripts
+      `MASK/barren/patch/Elevator.cs` (`portalt6.01` during `Init`) and
+      `MASK/iceworld/patch/WORLD.CS` (`portalt6` during `Load` when
+      `UsedElevator == 1`) to clear stale saved `trappedObject` entries
+      for Connor on the Barren/IceWorld elevator portal traps.
 
 13. **Pure memory/timing hints (confirmed safe no-ops for rendering and
     logic, aside from save tracking / loading bar):**
@@ -304,7 +352,9 @@ hints with no visible gameplay effect.
 - `MASK/IceWorld/kq/{icelord,lucreto,sentry,grifnymp}.cs` (`Preload`, `preSpecial`).
 - `MASK/Barren/kq/{dockup,gsetup,witchdoc,chest1,symbol}.cs` (`setcat`, `setRelDamage`, `preSpecial`).
 - `MASK/Gnome/kq/{rollside,armorgnm,brikwall,gnometlk,weapngnm,fusebox,brnzplat,chnmlst,myarmor}.cs`.
-- `MASK/temple4/kq/altar.cs`.
+- `MASK/temple3/kq/traphz1.cs`, `MASK/temple4/kq/{altar,archon}.cs`.
+- `MASK/barren/patch/Elevator.cs`, `MASK/iceworld/patch/WORLD.CS` (1.03
+  patch `KQConner::inTrap` / `KQConner::removeFromTrap`).
 - `MASK/daventry/kq/{drawings,girl,horsie,ax}.cs`,
   `MASK/temple2/kq/cauldtp.cs` (`getConnorFlag`, `mouseAction`).
 - `MASK/swamp/kq/fienfir*.cs`, `MASK/temple4/kq/vortrap.cs`,

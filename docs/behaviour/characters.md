@@ -181,7 +181,12 @@ Words used here:
      for `ravenwiz` and `sprgnbow`). With gravity on, the character falls
      onto the ground or a building floor as Connor does. With it off, it
      stays at its z (the Wizard's raven on its perch at 7,245, the bow
-     spriggan on the tomb roof at 8,370).
+     spriggan on the tomb roof at 8,370). Exception: **`KQDragonHead`**
+     explicitly clears `monUseGravity` to `0` on creation (traced
+     2026-12-21, Q210; see `fighting.md` section 7c), so IceWorld's
+     `draglhed` and `dragrhed` stay suspended without setting
+     `monUseGravity=0` in their `.kq` files (whereas `KQDragonBody` keeps
+     the default `1` and sets `monUseGravity=0` in `dragbody.kq`).
    - **`keepOnGround`** (`buildings.md`, `water.md`): default on (−1 =
      floor), `keepOnGround=1` = onto the water surface (the Uglybeast, the
      Unicorn, the Lady, the Knight, the bats, the ravens, the Henchman),
@@ -216,6 +221,15 @@ Words used here:
      (`keepOnGround`, step 5 of the mover) stops it, at the terrain.
      Data: the Wizard stands at the terrain height of his house anyway; the
      Knight's script turns his gravity off before placing him.
+   - **No collision shape skips terrain and floors (traced 2026-12-21,
+     Q211):** in the mover's sweep step, an object with **no collision
+     shape** (because its `BOUNDS.KQ` lookup missed, rule 9) immediately
+     reports "no hit" — skipping **both** building/object collisions
+     **and** the terrain height check. Therefore, a character with no
+     collision shape, gravity on (`monUseGravity = 1`), and
+     `keepOnGround = 0` has nothing to stop it and falls unimpeded
+     straight through floors and terrain into the void once it begins
+     updating in near range.
    - **No Fall state, no fall death, no steep-slope gravity** (traced): the
      mover starts the Fall state after 5 updates in the air, and switches
      gravity on when landing on steep ground, only for an object whose
@@ -241,16 +255,36 @@ Words used here:
      so a flyer over water ends each update **on the surface**, not 150
      under it. Details and how they fly about: `character-movement.md`
      rules 31–32.
-9. **The box** (traced): a character's collision box comes from `BOUNDS.KQ`
-   looked up by its `monsterType` (from the monster list: the line's type,
-   e.g. `goblin2`, `sprgnbowtype`, `knighttype`) and, if that finds
-   nothing, by its object name (`Wizard`, `Girl`, `Lakelady`,
-   `Uglybeast`, `Ravenw`, …). The lookup is **exact, capitals included**
-   (`connor-physics.md`; `BOUNDS.KQ` has both `henchman` 3,000 high and
-   `Henchman` 2,000 high, and the Henchman's type is `henchman`). The box
-   is also the ball for the near / far / off test (`object-lighting.md`
-   rule 35). Characters collide as a stack of spheres (as in
-   `connor-collision.md`); not needed to draw them.
+9. **The box** (traced; refined 2026-12-21, Q211): a character's
+   collision box comes from `BOUNDS.KQ` looked up in order by its
+   `monsterType` (from the monster list: the line's type, e.g. `goblin2`,
+   `sprgnbowtype`, `knighttype`), then by its object name (`Wizard`,
+   `Girl`, `Lakelady`, `Uglybeast`, `Ravenw`, …), and finally by its
+   starting movement's model filename. Every lookup is **exact, capitals
+   included** (case-sensitive; `connor-physics.md`; `BOUNDS.KQ` has both
+   `henchman` 3,000 high and `Henchman` 2,000 high, and the Henchman's
+   type is `henchman`). If all lookups miss, the character is created
+   with **no collision shape** (see rule 8). The box is also the ball for
+   the near / far / off test (`object-lighting.md` rule 35). Characters
+   collide as a stack of spheres (as in `connor-collision.md`); not
+   needed to draw them.
+   - **Example — `Snowexit` `archon1` (Q211, traced 2026-12-21):**
+     `Snowexit/monsters.kq` spawns `archon1` at `(113,774, 77,681,
+     17,553)` with lowercase `monsterType` `archon` (using `archon.kq`,
+     which sets `keeponground=0` and leaves gravity on by default, and
+     starting model `arc1stop.kqs`; `flags=32` does not hide characters,
+     and `monsters.kq` overwrites `archon.kq`'s `locX/Y/Z`). Because
+     `BOUNDS.KQ` only contains capitalized `Archon` (no `archon`, no
+     `archon1`, and `arcstop.kqs` rather than `arc1stop.kqs`), `archon1`
+     gets **no collision shape**. Since Connor spawns ~15,640 units away
+     (already inside near-update range for Snowexit's `visibleDistance`
+     of `27,000`), `archon1` begins updating right away and falls
+     straight through the floor and terrain into the void within about a
+     second. By contrast, `Snowexit/newworld.cs` separately loads
+     `archon.kq` directly as `[Archon]` at `(100, 100, -1)`: its
+     capitalized object name `Archon` matches `BOUNDS.KQ`, so it gets a
+     real collision shape and stands on the ground normally until
+     `shpyrmid.cs` moves it to the pyramid for the cutscene.
 10. **Textures**: as for any model (`models-and-textures.md`), from the
     current world's folders. The skin swap of rule 4 and the mouth of rule
     28 replace single textures by name.

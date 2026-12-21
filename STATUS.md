@@ -1,19 +1,21 @@
 # STATUS
 
-Hand-over in case the chat is lost. Brought up to date 2026-11-28 after the user
-confirmed **`4f/4g-F4`** (Main Menu pointer size), **`4g-F3`** (Main Menu & Save/Load
-button hold-down/release), **`Q206`** (Options/Graphics sliders and Credits page layout/score),
-and **`Q202`** (throwing a rock onto a pressure plate and picking it back up raises the plate)
-live in-game (following **M4 step `4h`** `4h-1`..`4h-5` + fixes **`4h-F1`**–**`4h-F4`** for
-saved games and binary `PERS` support, `Q207`; one-way save compatibility by user decision
-2026-11-26).
-**Open questions in `docs/behaviour/QUESTIONS.md` for Study Session A:** **`Q208`** (`worldFlags` bit layout, `KQDoor::state` `0`/`3`, `KQConner::doMode` enum mapping), **`Q209`** (`STATS.AUD` silent on save reload; bottom-bar item blink on save reload), **`Q210`** (`KQDragonHead` gravity/suspension), **`Q211`** (`Snowexit` `archon1` hidden at spawn), **`Q212`** (default `KQCamera::camHeight2` for `temple3/traphz1.cs`), and **`Q213`** (`KQConner::inTrap` / `KQConner::removeFromTrap` from official 1.03 patch scripts).
+Hand-over in case the chat is lost. Brought up to date 2026-12-21 after Study Session (A) answered all six remaining open questions (**`Q208`–`Q213`**) in `docs/behaviour/QUESTIONS.md` (`0` open questions remaining).
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md`
 (newest entries at the top). The short public summary is `README.md`; the
 detailed "what works" list is `docs/FEATURES.md`.
 
 ## Where we are (2026-12-21)
+
+- **2026-12-21 (A): Study Session (A) answered `Q208`–`Q213` (`0` open questions remaining in `docs/behaviour/QUESTIONS.md`; traced in `Mask.exe` and checked against `MASK/` data; not checked by hand in the running original during this session; `Q209` live behaviour previously confirmed by user 2026-11-26; no Rust code written):**
+  - **`Q208` (`docs/behaviour/savefile.md` rules 25, 35, 37):** documented `KQDoor::state` (`1` Opened, `2` Closed, `4` Opening, `5` Closing; `0`/`3` unused), `doMode` (`0` sword, `1` bow, `4` empty-handed; `2`/`3` unused; `requiredWeaponMode` adds `-1`), and the complete 32-bit `KQConner::worldFlags` table (bits `0`–`30`, bit `31` unused).
+  - **`Q209` (`docs/behaviour/interface.md` rules 26a, 44, "Do not reproduce"):** world load/restore mutes SFX and speech volumes to `0` before loading and restores them only on world-begin after the first rendered frame (so `STATS.AUD` runs silently on load/restore); the 5-change inventory slot blink on save reload / world change is an incidental side effect of the full HUD refresh reusing the live-pickup add path (no need to reproduce).
+  - **`Q210` (`docs/behaviour/fighting.md` 7c, `docs/behaviour/characters.md` rule 8):** `KQDragonHead` explicitly clears `monUseGravity = 0` on creation (confirming B's suspension fix), whereas `KQDragonBody` keeps `1` and sets `monUseGravity=0` in `dragbody.kq`.
+  - **`Q211` (`docs/behaviour/characters.md` rules 8–9):** `BOUNDS.KQ` lookup (`monsterType`, then object name, then starting model filename) is exact and case-sensitive, and a mover with no collision shape skips both building/object collisions and terrain in its sweep — so `Snowexit/monsters.kq` `archon1` (lowercase `archon`, `keeponground=0`, default gravity on, `arc1stop.kqs`) falls straight through floor and terrain into the void within ~1 s while cutscene `[Archon]` matches `Archon` and stands normally.
+  - **`Q212` (`docs/behaviour/camera.md` "Height above the ground" rule 1, `docs/behaviour/script-commands.md` rule 12j):** built-in defaults are `conHeadHeight = 1,400`, `camHeight1 = 1,400`, and `camHeight2 = 2,800`; `KQCamera::setHeight` switches only third-person follow height (not aim height or zoom; in first person it updates only the saved third-person height).
+  - **`Q213` (`docs/behaviour/script-commands.md` rule 12o, `docs/behaviour/traps.md` rule 8c):** documented `KQTrap`'s live vs saved/pending `trappedObject` rehydration list, `KQConner::inTrap <trapName>` (case-sensitive trap lookup, live visitor list only, returns `1`/`0`), and `KQConner::removeFromTrap <trapName>` (case-sensitive trap lookup, always returns `0`, removes Connor ignoring case from the saved/pending `trappedObject` list only, without touching the live list or firing `Off`/`Cue 302`).
+  - **Next:** Ready for Implementation Session (B) to implement `Q208`, `Q211`, `Q212`, and `Q213` (and confirm patched worlds live).
 
 - **2026-12-21 (B): Official 1.03 `<world>/patch/` script & data overrides wired (`889` unit tests + release builds + `SCRIPT-COVERAGE.md` + headless `Barren`/`DeadCity`/`IceWorld`/`temple4` pass; `Q213` opened):**
   - `World` (`crates/kq8-viewer/src/load.rs`) now checks `<World>/patch/` (case-insensitive, labeled `patch:<World>/<FILE>`) ahead of `data/<World>/*.vol` in `load()` and `entries_ending()` (deduplicating patched files), and logs active overrides per world.

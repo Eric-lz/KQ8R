@@ -112,9 +112,25 @@ needed for normal play; keep them behind a debug switch.
 
 ### Height above the ground
 
-1. The camera wants to be at least **1,400 units above the terrain under
-   the camera**, and at least 1,400 units above the followed object's base.
-   The higher of the two wins (the **wanted height**).
+1. The camera wants to be at least the active **follow height** above the
+   terrain under the camera, and at least that same follow height above
+   the followed object's base. The higher of the two wins (the **wanted
+   height**). **Height settings and defaults (traced 2026-12-21, Q212):**
+   the third-person follow camera keeps three separate height settings
+   (all readable and saveable in `.kq` files):
+   - **Aim height (`conHeadHeight`):** **1,400 units** above the followed
+     object's base (where the camera looks; unchanged by
+     `KQCamera::setHeight`).
+   - **Default follow height (`camHeight1`):** **1,400 units** (active by
+     default).
+   - **Alternate follow height (`camHeight2`):** **2,800 units** by
+     default when neither `.kq` data nor `KQCamera::setHeight2` sets it.
+   Scripts switch the active follow height between `camHeight1` (`0`) and
+   `camHeight2` (non-zero) with `KQCamera::setHeight`, and can override
+   `camHeight2` with `KQCamera::setHeight2` (`script-commands.md` rule
+   12j). Calling `KQCamera::setHeight` while in first person updates only
+   the saved third-person follow height, leaving the first-person eye
+   height (1,200 units) untouched until switching back to third person.
 2. **Refined 2026-10-18 (traced, Q97, Q99 c).** In one camera update,
    after the leash (step 3 of "Each camera update"), the height is worked
    out in three steps:

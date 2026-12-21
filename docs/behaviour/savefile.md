@@ -1,6 +1,6 @@
 # Saved games and binary `PERS` format
 
-Study session A, 2026-11-24. Sources: the program (traced in `Mask.exe`), the game's data and scripts in `MASK/`, and all 24 real saved games in `MASK/save/save1.vol`–`save24.vol` (read-only; 9,686 binary `PERS` chunks verified byte-for-byte with 0 failures). Answers `Q207` in `docs/behaviour/QUESTIONS.md`. Builds on [submenus.md](submenus.md) (rules 3–11) and [world-change.md](world-change.md) (rules 6–20).
+Study session A, 2026-11-24; updated 2026-12-21 for `Q208` (`KQDoor::state`, `KQConner::doMode`, full 32-bit `worldFlags` bit table). Sources: the program (traced in `Mask.exe`), the game's data and scripts in `MASK/`, and all 24 real saved games in `MASK/save/save1.vol`–`save24.vol` (read-only; 9,686 binary `PERS` chunks verified byte-for-byte with 0 failures). Answers `Q207` and `Q208` in `docs/behaviour/QUESTIONS.md`. Builds on [submenus.md](submenus.md) (rules 3–11) and [world-change.md](world-change.md) (rules 6–20).
 
 ## Purpose
 
@@ -160,7 +160,13 @@ Every subclass begins with all fields of its parent class in exact inheritance o
     - `ownsAnimList` (`i32`), `notifyObject` (`string`).
     - **`KQAnimLoopList` (inherits `KQBase`):** `nMovement` (`i32`), followed by `nMovement` records of `(movementName: string, loopSpec: string, nCue: i32, cues: string[nCue], nTransition: i32, transitions: string[nTransition])`.
 24. **`KQAnimOnce` (inherits `KQAnimObject`):** `deleteWhenDone` (`i32`).
-25. **`KQDoor` (inherits `KQAnimObject`):** `state` (`i32` — door state; open/closed mesh and animation phase come from `KQAnimObject`'s `currAnimName` and `animPos`, while `state` tracks the door state machine). Note: wall switches such as Daventry's `arroswt1`–`3` are `KQDoor` instances; there is no `KQSwitch` class (`KQSwitchPlate` is the pressure plate class).
+25. **`KQDoor` (inherits `KQAnimObject`):** `state` (`i32` — door state; open/closed mesh and animation phase come from `KQAnimObject`'s `currAnimName` and `animPos`, while `state` tracks the door state machine). Exact `state` values (traced 2026-12-21, `Q208`):
+    - `1` = **Opened** (resting open, playing `"opened"`),
+    - `2` = **Closed** (default on creation; resting closed, playing `"closed"`),
+    - `4` = **Opening** (playing `"open"`; on completion switches to `1`, plays `"opened"`, and runs the door's `Open` script),
+    - `5` = **Closing** (playing `"close"`; on completion switches to `2`, plays `"closed"`, and runs the door's `Close` script).
+    - Values `0` and `3` are **never** used as door states (`3` is the default "toggle" action value on a door event, not a state). Door events are ignored while in state `4` or `5`.
+    - Note: wall switches such as Daventry's `arroswt1`–`3` are `KQDoor` instances; there is no `KQSwitch` class (`KQSwitchPlate` is the pressure plate class).
 26. **`KQChest` (inherits `KQAnimObject`):**
     - `invItemTypeName` (`string`), `invQuantity` (`i32`), `invLoc` (`Point3F`), `invDir` (`EulerF`), `chestState` (`i32`), `invItemName` (`string`),
     - 6 `i32`: `TakeMsg`, `TakeNoun`, `TakeVerb`, `TakeCase`, `TakeSeq`, `TakeEnd`,
@@ -194,7 +200,7 @@ Every subclass begins with all fields of its parent class in exact inheritance o
     - 3 `i32`: `returningToHomeRadius`, `bMustGoHome`, `keepingDistance`,
     - 6 `f32`: `homeRadius`, `chaseRadius`, `attackDist`, `attackTooClose`, `attackFarEnough`, `likelyToFlee`,
     - `mustFlee` (`i32`), 6 `f32`: `attackDelay`, `birthDelay`, `alarmTime`, `attackTime`, `chaseTime`, `reactTime`,
-    - `hitsSinceAlarmed` (`i32`), `doMode` (`i32`), `doLoc` (`Point3F`), `lookedUpProjectile` (`i32`),
+    - `hitsSinceAlarmed` (`i32`), `doMode` (`i32`: `0` = melee / sword mode, default for monsters; `1` = ranged / bow mode; `4` = empty-handed mode, default for Connor; values `2` and `3` are never assigned or tested — traced 2026-12-21, `Q208`), `doLoc` (`Point3F`), `lookedUpProjectile` (`i32`),
     - `connerDist` (`f32`), `connerTime` (`f32`), `lastConnerPos` (`Point3F`), `canSeeConner` (`i32`), `canAlwaysSeeConner` (`i32`), `lineOfSightOffset` (`f32`), `conVec` (`Point3F`),
     - `inGoodBye` (`i32`), `noTurn` (`i32`), `startLoc` (`Point3F`), `minWanderDist` (`f32`),
     - 4 `string`: `deadDts`, `idedKqs`, `projdKqs`, `deadBmp`,
@@ -217,7 +223,7 @@ Every subclass begins with all fields of its parent class in exact inheritance o
 37. **`Connor.kq` (`KQConner`, inherits `KQMonster`):**
     - 4 `f32`: `zoomULY`, `zoomULX`, `zoomLRY`, `zoomLRX`,
     - `allowShadowsInGame` (`u32`),
-    - `nextDoMode` (`i32`), `requiredWeaponMode` (`i32`), `requiredWeaponScript` (`string`),
+    - `nextDoMode` (`i32` — queued weapon/hand mode using the same `0`/`1`/`4` values as `doMode`), `requiredWeaponMode` (`i32` — `-1` = none required, or `0`/`1`/`4`; note that `Invinfo.itl`'s `Mode` column uses a separate UI/cursor numbering where `-1` = no change, `0` = hand, `1` = sword, `2` = bow, `3` = rope), `requiredWeaponScript` (`string`),
     - 14 `i32`: `handsOff`, `guiBottom`, `talkguiBottom`, `handsOffCursor`, `animSetHandsOff`, `solvedTile3`, `connorExited`, `firstperson`, `tilePuzzleJump`, `inWeaponDoMode`, `AttackFireFrame`, `bowAttacking`, `bWalkToLoc`, `bCanChangeFPMode`,
     - `walkToLocation` (`Point3F`),
     - 7 `i32`: `PointCueFlag`, `PointCueI1`, `PointCueI2`, `WalkCueFlag`, `RunCueFlag`, `WalkCueI1`, `WalkCueI2`,
@@ -226,7 +232,7 @@ Every subclass begins with all fields of its parent class in exact inheritance o
     - 5 `Point3F`/`EulerF`: `ropeLoc`, `ropeDir`, `ropeCamLoc1`, `ropeCamLoc2`, `ropeCam2Loc`,
     - 7 `f32`: `ropeCamAng`, `ropeCamRange`, `ropeCamTopLimit`, `ropeCamBottomLimit`, `boxUpTime`, `waitExitTime`, `lastplayedscroll`,
     - `lockedStateId` (`i32`), `lockedStateData` (`string`),
-    - 5 `i32`: `wasInFirst`, `wasInThird`, `startHelp`, `worldFlags`, `wasInBowMode`,
+    - 5 `i32`: `wasInFirst`, `wasInThird`, `startHelp`, `worldFlags` (32-bit bitmask, starts at `0`; see table below), `wasInBowMode`,
     - 2 `string`: `PointCueObj`, `WalkCueObj`,
     - `allowLeaning` (`i32`), `level` (`i32`), `itemInHand` (`string`),
     - 9 `i32`: `claritySpell`, `strengthSpell`, `invulnerabilitySpell`, `invisibilitySpell`, `strengthSpellPoints`, `armorBeforeSpell`, `altShort`, `altLong`, `altArmor`,
@@ -235,6 +241,21 @@ Every subclass begins with all fields of its parent class in exact inheritance o
     - 3 `NestedNamed` `KQSkinList` (`KQBase` + `nSkin: i32` + `string[nSkin]` `"<bmp> <mask>"` + `nInvItems: i32` + `string[nInvItems]`): `skinList`, `skinList_firstperson`, `lipsList`,
     - 4 `i32`: `curSkin`, `oldSkin`, `curLips`, `oldLips`,
     - `holdHelpSize` (`i32`), followed by `holdHelpSize` decimal-integer `string`s.
+
+    **`KQConner::worldFlags` 32-bit bitmask (traced 2026-12-21, `Q208`):**
+
+    | Bit(s) | Mask | Meaning |
+    | --- | --- | --- |
+    | `0` | `0x00000001` | Been to Castle Daventry (`BeenToCastle`). |
+    | `1` | `0x00000002` | Met the girl in Dimension of Death / Dead City (`MetGirlInDC`). |
+    | `2` | `0x00000004` | Earned teleportation to the Barren Region from the Sage Gnome (`SageGnomeEarnedTeleport`). Allows teleporting to the Barren Region page on the Magic Map whenever the current map permits teleporting, even if the Barren Region's own map has not been marked as teleport-earned. |
+    | `3`–`18` | `0x00000008` – `0x00040000` | Visited-world map bits (`1 << (3 + index)` for map indices `0..15`, matching `500.MSG` `#38`–`#53`). Set automatically when Connor moves in a world and checked when paging through visited maps on the Magic Map: `3` (`0x00000008`, `#38`) Kingdom of Daventry; `4` (`0x00000010`, `#39`) Dimension of Death (Dead City); `5` (`0x00000020`, `#40`) The Swamp; `6` (`0x00000040`, `#41`) Underground Realm of the Gnomes; `7` (`0x00000080`, `#42`) The Barren Region; `8` (`0x00000100`, `#43`) The Dwarf Underground; `9` (`0x00000200`, `#44`) The Frozen Reaches (Ice World); `10` (`0x00000400`, `#45`) Realm of the Sun Level 1 (Temple 1); `11` (`0x00000800`, `#46`) Realm of the Sun Level 2 (Temple 2); `12` (`0x00001000`, `#47`) Realm of the Sun Level 3 (Temple 3); `13` (`0x00002000`, `#48`) Realm of the Sun Altar Room (Temple 4); `14` (`0x00004000`, `#49`) Icelord's Castle Level 1; `15` (`0x00008000`, `#50`) Icelord's Castle Level 2; `16` (`0x00010000`, `#51`) Icelord's Castle Level 3; `17` (`0x00020000`, `#52`) Castle Daventry; `18` (`0x00040000`, `#53`) Paradise Lost (Snow Exit). |
+    | `19` | `0x00080000` | Saw the Swamp vision (`SawSwampVision`). |
+    | `20` | `0x00100000` | Knows about the feather (`KnowAboutFeather`). |
+    | `21` | `0x00200000` | In Realm of the Sun Altar Room / Temple 4 (`InTemple4`). While set and Connor's invulnerability/shield potion is active, effective armour protection on incoming hits is halved toward his pre-potion armour and capped at `85`. |
+    | `22`–`29` | `0x00400000` – `0x20000000` | Earned-teleport bits for the 8 main teleportable realms (`1 << (22 + index)` for indices `0..7`: Daventry `0x00400000`, Dead City `0x00800000`, Swamp `0x01000000`, Gnomes `0x02000000`, Barren Region `0x04000000`, Dwarf Underground `0x08000000`, Frozen Reaches `0x10000000`, Realm of the Sun Level 1 `0x20000000`). Set when teleport is earned for the current realm and counted across `0x3fc00000`. The Sage Gnome teleport grant sets `0x04000084` (bit `2` + bit `7` Barren visited + bit `26` Barren teleport earned) together. |
+    | `30` | `0x40000000` | Used the Barren/IceWorld elevator (`UsedElevator`, used by 1.03 patch world-load scripts). |
+    | `31` | `0x80000000` | Unused. |
 38. **Common `KQState` subclasses** (each starts with `KQBase` + `fromState: i32`):
     - `KQStateWait`, `KQStateConnerWait`: `conRadius` (`f32`), `monRadius` (`f32`).
     - `KQStateMove`: `conRadius` (`f32`), `monRadius` (`f32`), `startedMoving` (`i32`).
@@ -297,4 +318,4 @@ Every subclass begins with all fields of its parent class in exact inheritance o
 
 ## Open questions
 
-- None for `Q207`. Niche `KQState` subclasses for late-world puzzles not present in the 24 Daventry–Swamp saves (such as `KQStateConnerTile2`/`3`, `KQStateConnerScales`) follow the same `KQBase` + `fromState` + class fields pattern if ever needed.
+- None for `Q207` or `Q208`. Niche `KQState` subclasses for late-world puzzles not present in the 24 Daventry–Swamp saves (such as `KQStateConnerTile2`/`3`, `KQStateConnerScales`) follow the same `KQBase` + `fromState` + class fields pattern if ever needed.
