@@ -2665,7 +2665,10 @@ pub fn menu_step(
                     .as_ref()
                     .map(|c| (c.mover.position, c.walker.heading));
                 let connor_anim = connor.as_ref().map(|c| c.snapshot_anim());
-                let camera = game_cam.as_ref().map(|c| c.snapshot());
+                let camera = game_cam.as_ref().map(|c| {
+                    let can_change_fp = sim.as_ref().is_none_or(|s| !s.active.world.is_first_person_locked());
+                    c.snapshot(can_change_fp)
+                });
                 let rope = sim.as_ref().map(|s| s.active.world.rope.clone());
                 let rope_climb = connor.as_ref().and_then(|c| c.rope.clone());
                 let active_talk = sim

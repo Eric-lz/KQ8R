@@ -1388,6 +1388,7 @@ pub fn gui_step(
                 && !lower.starts_with("help:")
                 && !lower.starts_with("menu:")
                 && lower != "f1"
+                && lower != "f2"
                 && lower != "escape"
         });
     key_at.0 = later;

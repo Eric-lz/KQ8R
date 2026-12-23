@@ -756,8 +756,10 @@ Words used here:
       traps …); (c) he casts only while he is **solid** (`translucency`
       256: a see-through Connor has no shadow) and while his figure is
       drawn (the shadow is made as part of drawing it, so a hidden Connor
-      has none). Whether first person skips that drawing step was **not
-      traced**.
+      has none). In first person, entering the mode sets Connor's
+      `shadowMask` to **0** (so his shadow is **not** drawn), and
+      leaving restores it to **1** (traced 2026-12-23; see
+      `first-person.md`).
     **The user's check in the original (2026-10-19):** the shadow is a
     **dark copy of the figure** on the ground, and where parts of it
     overlap (e.g. an arm over the body) the ground gets **darker again**:

@@ -99,6 +99,12 @@ impl ConnorSim {
         tp::where_is(self.mover.position[0], self.mover.position[1])
     }
 
+    /// FP-4 (`first-person.md` 5.2): true during the Tile teleport sequence
+    /// (`teleportdown` -> camera flight -> `teleportup`).
+    pub fn tile_is_teleporting(&self) -> bool {
+        self.tile.as_ref().is_some_and(|t| matches!(t.stage, Stage::Down { .. } | Stage::Up { .. }))
+    }
+
     /// `tileExit 0|1` (rule 21): the exit switch; with 1 he goes to Wait
     /// at once. Nothing outside the state.
     pub fn tile_exit(&mut self, can_exit: bool, at: &str) -> String {

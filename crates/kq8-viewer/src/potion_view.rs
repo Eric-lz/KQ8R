@@ -60,6 +60,12 @@ pub struct ConnorLooks {
     /// The skin list entry drawn for his body skin now (`None`: the body
     /// skin itself).
     skin: Option<String>,
+    /// FP-3: first-person arm skin list (`ConnerFpSkinList`, `armcon*.bmp`).
+    fp_skins: kq8_data::characters::SkinList,
+    fp_body_skin: Option<String>,
+    fp_iron: Option<(String, Handle<Image>)>,
+    fp_armour: BTreeMap<String, Handle<Image>>,
+    fp_skin: Option<String>,
     faces: kq8_data::characters::SkinList,
     face_sets: BTreeMap<String, Vec<Option<Handle<Image>>>>,
     /// The `I_` pictures of this world by his texture's name (5g-6).
@@ -89,6 +95,8 @@ impl ConnorLooks {
         };
         let iron = l.iron.and_then(|(n, look)| Some((n.to_ascii_lowercase(), image(look)?)));
         let armour = l.armour.into_iter().filter_map(|(n, look)| Some((n, image(look)?))).collect();
+        let fp_iron = l.fp_iron.and_then(|(n, look)| Some((n.to_ascii_lowercase(), image(look)?)));
+        let fp_armour = l.fp_armour.into_iter().filter_map(|(n, look)| Some((n, image(look)?))).collect();
         let face_sets = l.face_sets.into_iter().map(|(n, set)| (n, set.into_iter().map(|s| s.and_then(&mut image)).collect())).collect();
         let ghosts = l.ghosts.into_iter().filter_map(|(n, look)| Some((n, image(look)?))).collect();
         ConnorLooks {
@@ -98,6 +106,11 @@ impl ConnorLooks {
             skins: l.skins,
             armour,
             skin: None,
+            fp_skins: l.fp_skins,
+            fp_body_skin: l.fp_body_skin.map(|s| s.to_ascii_lowercase()),
+            fp_iron,
+            fp_armour,
+            fp_skin: None,
             faces: l.faces,
             face_sets,
             ghosts,
@@ -252,7 +265,16 @@ pub fn look_step(sim: Option<ResMut<DoorSim>>, connor: Option<ResMut<ConnorSim>>
         c.looks.skins.best(skin_bits).map(str::to_ascii_lowercase)
     }
     .filter(|s| c.looks.body_skin.as_ref() != Some(s));
-    if strength == c.looks.iron_on && wanted == c.looks.face && invisible == c.looks.invisible && skin == c.looks.skin && !c.looks.redo {
+    // FP-3: first-person arm skin list (`ConnerFpSkinList`, `armcon*.bmp`).
+    let fp_strength_bit = c.looks.fp_skins.bit_of("INVITEM_Strength").unwrap_or(0);
+    let fp_skin_bits = kq8_core::potions::list_bits(w, &c.looks.fp_skins.items) & !fp_strength_bit;
+    let fp_skin = if strength {
+        c.looks.fp_iron.as_ref().map(|(n, _)| n.clone())
+    } else {
+        c.looks.fp_skins.best(fp_skin_bits).map(str::to_ascii_lowercase)
+    }
+    .filter(|s| c.looks.fp_body_skin.as_ref() != Some(s));
+    if strength == c.looks.iron_on && wanted == c.looks.face && invisible == c.looks.invisible && skin == c.looks.skin && fp_skin == c.looks.fp_skin && !c.looks.redo {
         return;
     }
     c.looks.redo = false;
@@ -272,6 +294,14 @@ pub fn look_step(sim: Option<ResMut<DoorSim>>, connor: Option<ResMut<ConnorSim>>
             if found { "" } else { ", not in this world: his own skin kept" }
         ));
     }
+    if fp_skin != c.looks.fp_skin && !strength {
+        let found = fp_skin.as_ref().is_none_or(|s| c.looks.fp_armour.contains_key(s));
+        lines.push(format!(
+            "fp skin list bits {fp_skin_bits}: arm skin drawn as {}{} (FP-3)",
+            fp_skin.as_deref().or(c.looks.fp_body_skin.as_deref()).unwrap_or("?"),
+            if found { "" } else { ", not in this world: his own arm skin kept" }
+        ));
+    }
     if invisible != c.looks.invisible {
         let what = if invisible { "I_ pictures where this world has them, else mesh copies; the holes cut out" } else { "his own pictures back" };
         lines.push(format!("invisible {}: {what} (potions.md rule 29)", if invisible { "on" } else { "off" }));
@@ -284,9 +314,12 @@ pub fn look_step(sim: Option<ResMut<DoorSim>>, connor: Option<ResMut<ConnorSim>>
             continue;
         }
         let body = c.looks.body_skin.as_ref() == Some(texture);
-        let (name, base) = match (&c.looks.iron, &skin) {
-            (Some((iron, img)), _) if strength && (body || c.looks.armour.contains_key(texture)) => (iron.clone(), Some(img.clone())),
-            (_, Some(s)) if body && c.looks.armour.contains_key(s) => (s.clone(), c.looks.armour.get(s).cloned()),
+        let fp_body = c.looks.fp_body_skin.as_ref() == Some(texture);
+        let (name, base) = match (&c.looks.iron, &skin, &c.looks.fp_iron, &fp_skin) {
+            (_, _, Some((fp_iron, img)), _) if strength && (fp_body || c.looks.fp_armour.contains_key(texture)) => (fp_iron.clone(), Some(img.clone())),
+            (_, _, _, Some(s)) if fp_body && c.looks.fp_armour.contains_key(s) => (s.clone(), c.looks.fp_armour.get(s).cloned()),
+            (Some((iron, img)), _, _, _) if strength && (body || c.looks.armour.contains_key(texture)) => (iron.clone(), Some(img.clone())),
+            (_, Some(s), _, _) if body && c.looks.armour.contains_key(s) => (s.clone(), c.looks.armour.get(s).cloned()),
             _ => (texture.clone(), own.clone()),
         };
         let pic = if !invisible {
@@ -331,6 +364,7 @@ pub fn look_step(sim: Option<ResMut<DoorSim>>, connor: Option<ResMut<ConnorSim>>
     }
     c.looks.iron_on = strength;
     c.looks.skin = skin;
+    c.looks.fp_skin = fp_skin;
     c.looks.invisible = invisible;
     let line = format!("{}; mouth {mouth} shown", lines.join("; "));
     c.log.detail(format!("connor update {}: {line}", c.updates));

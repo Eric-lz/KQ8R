@@ -162,7 +162,7 @@ impl WorldState {
             at: at.clone(),
         });
 
-        let anim_name = match (can_push, self.forced_first_person) {
+        let anim_name = match (can_push, self.first_person) {
             (true, false) => "tempush",
             (true, true) => "tempushf",
             (false, false) => "trypush",

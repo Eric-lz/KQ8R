@@ -520,6 +520,9 @@ pub fn mouth_draw(mut speech: ResMut<Speech>, connor: Option<ResMut<crate::conno
     }
     let changes = std::mem::take(&mut speech.mouths);
     let Some(mut c) = connor else { return };
+    if c.first_person {
+        return;
+    }
     for (speaker, shape) in changes {
         if !speaker.eq_ignore_ascii_case(CONNOR) || shape == c.mouth {
             continue;

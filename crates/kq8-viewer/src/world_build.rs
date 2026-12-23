@@ -1192,6 +1192,14 @@ pub fn world_change_step(world: &mut World) {
                     if let Some(mut cam) = world.get_resource_mut::<crate::game_camera::GameCam>() {
                         cam.restore(saved_cam, connor_base);
                     }
+                    if let Some(mut sim) = world.get_resource_mut::<crate::door_view::DoorSim>() {
+                        sim.active.world.restore_fp_state(saved_cam.first_person, saved_cam.can_change_fp_mode);
+                    }
+                    if saved_cam.first_person {
+                        if let Some(mut c) = world.get_resource_mut::<connor_view::ConnorSim>() {
+                            c.pending_fp = Some((true, "save restore".to_string()));
+                        }
+                    }
                 }
                 if apply.rope.is_some() || apply.rope_climb.is_some() {
                     let is_hanging = apply

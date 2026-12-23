@@ -1330,7 +1330,7 @@ pub fn shadow_draw(
     // the notes, Q130): while his body is shown and world mask bit 0x01 is on.
     let world_mask = shadow_world.as_ref().map_or(0x0F, |w| w.mask);
     if let Some(c) = connor.as_ref() {
-        if world_mask & 0x01 == 0 {
+        if world_mask & 0x01 == 0 || c.first_person {
             crate::shadow_view::show_shadow(&[], &mut connor_shadow, &mut commands, &mut meshes, &material);
         } else {
             let body = connor_body.iter().next();

@@ -480,6 +480,9 @@ pub struct LateSets {
     pub palette: [Rgb; 256],
     pub lip_base: Option<String>,
     pub sets: Vec<(String, String)>,
+    /// FP-3: all unique first-person `.anm` filenames from `Connor.kq`,
+    /// lazy-loaded on demand when entering FP or switching weapons in FP.
+    pub fp_sets: Vec<String>,
 }
 
 /// A movement list file (`conSword.anm`): from the world's archives, else
@@ -511,6 +514,11 @@ pub struct PotionLooks {
     /// H-1: the skin list's other pictures (the worn armour's, lower
     /// case), those this world has.
     pub armour: Vec<(String, Look)>,
+    /// FP-3: `skinList_firstperson` (`ConnerFpSkinList`, `armcon*.bmp`).
+    pub fp_skins: kq8_data::characters::SkinList,
+    pub fp_body_skin: Option<String>,
+    pub fp_iron: Option<(String, Look)>,
+    pub fp_armour: Vec<(String, Look)>,
     pub face_sets: Vec<(String, Vec<Option<Look>>)>,
     /// M5 5g-6: his textures' `I_` versions in this world (his texture's
     /// name, lower case; the `I_` picture with entry 0 see-through).
@@ -662,6 +670,107 @@ pub fn connor_set(
         log.summary(format!("connor: weapon set {f}: its own versions of his movements loaded; not in it (his own play): {missing:?}"));
     }
     Ok(())
+}
+
+/// FP-3: loads a Connor `.anm` set including all `CONNOR_MOVEMENTS` (via
+/// [`connor_set`]), plus `Movement0` and combat/weapon/special extras
+/// (`attack`, `attack2`, `attackb`, `away`, `away2`, `out`, `draw`,
+/// `undraw`, `wait`, `catch`, `throw`) so first-person combat, weapon swaps,
+/// and the fallback to movement index 0 (`first-person.md` 5.4) work.
+/// Returns the name of `Movement0` in `set_list`, if any.
+#[allow(clippy::too_many_arguments)]
+pub fn connor_anm_set(
+    game: &GameDir,
+    world: &World,
+    palette: &[Rgb; 256],
+    log: &mut Log,
+    sections: &[kq8_data::kq_text::Section],
+    set_list: &str,
+    file: &str,
+    movements: &mut Vec<ConnorMovement>,
+    animations: &mut Vec<Animation>,
+    index_of: &mut BTreeMap<String, usize>,
+) -> Result<Option<String>, String> {
+    use kq8_data::kq_text;
+    connor_set(game, world, palette, log, sections, set_list, Some(file), movements, animations, index_of)?;
+    let first_movement = sections
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case(set_list))
+        .and_then(|s| s.get("Movement0"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut extras: Vec<String> = ["attack", "attack2", "attackb", "away", "away2", "out", "draw", "undraw", "wait", "catch", "throw"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if let Some(m0) = &first_movement {
+        if !extras.iter().any(|e| e.eq_ignore_ascii_case(m0)) {
+            extras.insert(0, m0.clone());
+        }
+    }
+    let mut loaded_extras = Vec::new();
+    for word in extras {
+        let wanted = kq8_core::connor::special_movement_name(file, &word);
+        if movements.iter().any(|m| m.name.eq_ignore_ascii_case(&wanted)) {
+            continue;
+        }
+        let mut with_ask = sections.to_vec();
+        with_ask.extend(kq_text::parse(format!("[ConnorAsks]\nanimLoops={set_list}\ncurrAnimName={word}\n").as_bytes()));
+        let c = match kq8_data::objects::current_loop(&with_ask, with_ask.last().unwrap()) {
+            Ok(Some(c)) if !c.fell_back => c,
+            _ => continue,
+        };
+        let spelled = with_ask
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(set_list))
+            .and_then(|s| s.get(&format!("Movement{}", c.movement)))
+            .unwrap_or(&word)
+            .to_string();
+        let name = kq8_core::connor::intern(&kq8_core::connor::special_movement_name(file, &spelled));
+        if movements.iter().any(|m| m.name.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let key = format!("{}|{}", c.shape.to_ascii_lowercase(), c.sequence.to_ascii_lowercase());
+        let animation = match index_of.get(&key) {
+            Some(&i) => i,
+            None => {
+                log.quiet = true;
+                let a = load_animation(game, world, &c.shape, &c.sequence, palette, log);
+                log.quiet = false;
+                match a {
+                    Ok(a) => {
+                        animations.push(a);
+                        index_of.insert(key, animations.len() - 1);
+                        animations.len() - 1
+                    }
+                    Err(e) => {
+                        log.summary(format!("connor: fp set {file}: extra {name} ({} {}): {e}", c.shape, c.sequence));
+                        continue;
+                    }
+                }
+            }
+        };
+        let a = &animations[animation];
+        log.detail(format!(
+            "connor: fp set {file}: extra {name}: movement {} loop={} {} speed {} repeat {}: {} frames, {:.4} s",
+            c.movement, c.shape, c.sequence, c.speed, c.repeat, a.frame_count, a.duration
+        ));
+        loaded_extras.push(name);
+        movements.push(ConnorMovement {
+            name,
+            animation,
+            speed: c.speed,
+            start: c.start,
+            repeat: c.repeat,
+            cut_short: c.unknown != 0,
+            transitions: Vec::new(),
+            cues: c.cues.clone(),
+        });
+    }
+    if !loaded_extras.is_empty() {
+        log.summary(format!("connor: fp set {file}: loaded {} extra movement(s): {loaded_extras:?}; Movement0={first_movement:?}", loaded_extras.len()));
+    }
+    Ok(first_movement)
 }
 
 /// Loads all frames of loop `loop_name` of `model`. Frame transforms are
@@ -3303,6 +3412,16 @@ impl Placer<'_> {
             // ranged-weapons.md rules 10, 17, 21 (M5 5f-4): the ranged
             // weapons' lists, the shoot offsets by item, the start values.
             let long_lists = lists("LongAnimList");
+            // FP-3 (first-person.md 3.1, 5.4): first-person anim lists.
+            let fp_list = lists("FpAnimList").into_iter().next().map(|(_, f)| f);
+            let short_fp_lists = lists("ShortFpAnimList");
+            let long_fp_lists = lists("LongFpAnimList");
+            let mut fp_sets: Vec<String> = Vec::new();
+            for f in fp_list.iter().chain(short_fp_lists.iter().map(|(_, f)| f)).chain(long_fp_lists.iter().map(|(_, f)| f)) {
+                if !fp_sets.iter().any(|s| s.eq_ignore_ascii_case(f)) {
+                    fp_sets.push(f.clone());
+                }
+            }
             let shoot_offsets: Vec<(String, [f32; 3])> = section
                 .entries
                 .iter()
@@ -3321,12 +3440,21 @@ impl Placer<'_> {
                 long_lists.iter().map(|(w, a)| format!("{w} {a}")).collect::<Vec<_>>().join(", "),
                 shoot_offsets.len()
             ));
+            self.log.summary(format!(
+                "connor: first-person lists (FP-3): base={fp_list:?}, {} short, {} long ({} unique lazy .anm sets: {fp_sets:?})",
+                short_fp_lists.len(),
+                long_fp_lists.len(),
+                fp_sets.len(),
+            ));
             self.connor_fight = Some(kq8_core::fight::ConnorFight {
                 ouch_sound: section.get("ouchSound").map_or(kq8_core::fight::DEFAULT_OUCH.to_string(), |s| s.trim().to_string()),
                 min_damage_factor: num("minDamageFactor", 1.0),
                 max_damage_factor: num("maxDamageFactor", 1.0),
+                fp_list,
                 short_lists,
+                short_fp_lists,
                 long_lists,
+                long_fp_lists,
                 shoot_offsets,
                 start_projectile,
                 start_offset,
@@ -3382,7 +3510,7 @@ impl Placer<'_> {
             }
             // potions.md rules 25, 30 (M5 5g-5): his skin and face lists.
             let list_of = |key: &str| section.get(key).and_then(|n| file.iter().find(|s| s.name.eq_ignore_ascii_case(n.trim()))).and_then(kq8_data::characters::SkinList::from_section).unwrap_or_default();
-            let mut potion_looks = PotionLooks { skins: list_of("skinList"), faces: list_of("lipsList"), ..Default::default() };
+            let mut potion_looks = PotionLooks { skins: list_of("skinList"), fp_skins: list_of("skinList_firstperson"), faces: list_of("lipsList"), ..Default::default() };
             self.log.quiet = true;
             potion_looks.body_skin = potion_looks.skins.exact(0).map(str::to_string);
             if let Some(iron) = potion_looks.skins.bit_of("INVITEM_Strength").and_then(|b| potion_looks.skins.exact(b)).map(str::to_string) {
@@ -3402,6 +3530,28 @@ impl Placer<'_> {
                     }
                 }
             }
+            // FP-3: first-person arm skins (`ConnerFpSkinList`, `armcon*.bmp`).
+            potion_looks.fp_body_skin = potion_looks.fp_skins.exact(0).map(str::to_string);
+            if let Some(iron) = potion_looks.fp_skins.bit_of("INVITEM_Strength").and_then(|b| potion_looks.fp_skins.exact(b)).map(str::to_string) {
+                if self.world.load(&iron).is_some() {
+                    let look = load_texture(self.world, self.game, &iron, &palette, self.log);
+                    if matches!(look, Look::Texture { .. }) {
+                        potion_looks.fp_iron = Some((iron, look));
+                    }
+                }
+            }
+            let mut fp_skin_names: Vec<String> = potion_looks.fp_skins.entries.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
+            fp_skin_names.sort();
+            fp_skin_names.dedup();
+            let fp_known = |n: &String| potion_looks.fp_body_skin.as_ref().is_some_and(|b| b.eq_ignore_ascii_case(n)) || potion_looks.fp_iron.as_ref().is_some_and(|(i, _)| i.eq_ignore_ascii_case(n));
+            for name in fp_skin_names.into_iter().filter(|n| !fp_known(n)) {
+                if self.world.load(&name).is_some() {
+                    let look = load_texture(self.world, self.game, &name, &palette, self.log);
+                    if matches!(look, Look::Texture { .. }) {
+                        potion_looks.fp_armour.push((name, look));
+                    }
+                }
+            }
             let mut names: Vec<String> = potion_looks.faces.entries.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
             names.sort();
             names.dedup();
@@ -3415,11 +3565,15 @@ impl Placer<'_> {
             }
             self.log.quiet = false;
             self.log.summary(format!(
-                "connor: skin list {} entries, body skin {:?}, Strength skin {:?}, {} armour skins in this world (H-1); face list {} entries, face sets {:?} (pictures found: {:?}) (potions.md rules 25, 30)",
+                "connor: skin list {} entries, body skin {:?}, Strength skin {:?}, {} armour skins in this world (H-1); fp skin list {} entries, fp body {:?}, fp Strength {:?}, {} fp armour skins in this world (FP-3); face list {} entries, face sets {:?} (pictures found: {:?}) (potions.md rules 25, 30)",
                 potion_looks.skins.entries.len(),
                 potion_looks.body_skin,
                 potion_looks.iron.as_ref().map(|(n, l)| (n.clone(), matches!(l, Look::Texture { .. }))),
                 potion_looks.armour.len(),
+                potion_looks.fp_skins.entries.len(),
+                potion_looks.fp_body_skin,
+                potion_looks.fp_iron.as_ref().map(|(n, l)| (n.clone(), matches!(l, Look::Texture { .. }))),
+                potion_looks.fp_armour.len(),
                 potion_looks.faces.entries.len(),
                 potion_looks.face_sets.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
                 potion_looks.face_sets.iter().map(|(_, s)| s.iter().filter(|l| l.is_some()).count()).collect::<Vec<_>>()
@@ -3434,7 +3588,7 @@ impl Placer<'_> {
             let (weapons, late) = self.weapon_sets();
             sets.extend(weapons);
             self.log.summary(format!("connor: weapon sets not loaded now, loaded when the weapon is given (M6 6c-2): {:?}", late.iter().map(|(_, f)| f.clone()).collect::<Vec<_>>()));
-            assets.late = Some(LateSets { game: self.game.clone(), world: self.world.name.clone(), palette, lip_base, sets: late });
+            assets.late = Some(LateSets { game: self.game.clone(), world: self.world.name.clone(), palette, lip_base, sets: late, fp_sets });
             for (sections, set_list, file) in &sets {
                 connor_set(self.game, self.world, &palette, self.log, sections, set_list, file.as_deref(), &mut assets.movements, &mut assets.animations, &mut index_of)?;
             }

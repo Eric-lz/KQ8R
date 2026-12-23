@@ -528,17 +528,33 @@ starts a swing (not checked in the game).
 
 ### First person (F2)
 
-1. The view is from Connor's eyes, facing where he faces.
-2. Tilt is limited to between −0.54 rad and +1.57 rad (the first-person
-   limits differ from third person).
-3. Mouse forward/back tilts (factor 0.1 × 10 per unit of mouse value).
-4. If the player has tilted and Connor then moves more than 10 units (and
-   the mouse is not tilting), the tilt snaps back to the default.
-5. The game also tips the view to follow the slope of the ground Connor
-   stands on (amount scaled by 2/π of the slope angle, within the tilt
-   limits). Details are open question 5.
+Full details (eye offset, slope-tilt formula and airborne grace counter,
+arm rendering and depth/near-plane rules, Connor's shadow, controls and
+combat aiming, all states that block F2 or force third person, and
+mid-movement animation switching) are in **`first-person.md`** (traced
+2026-12-23). Summary:
+
+1. The view is from **(0, +50, +1,200)** in Connor's local space (50
+   units behind his centre, 1,200 above his feet), facing where he
+   faces (with no synthetic head-bob and running bank/lean disabled).
+2. Tilt starts at **−0.175 rad** on entry (and after `KQCamera::shake`),
+   with roll 0 and base yaw offset **+3.14 rad**. Tilt is limited to
+   between **−0.54 rad** and **+1.57 rad**.
+3. Mouse forward/back tilts (factor 0.1 × 10 per unit of mouse value);
+   sideways mouse movement is ignored. Page Up/Down always tilt even in
+   fixed-distance mode.
+4. If the player has tilted and Connor then moves more than 10 units
+   horizontally (`|Δx| + |Δy| > 10`) while the mouse is not tilting, the
+   tilt snaps back to the stored default (**−0.2 rad**; **Home** does
+   the same).
+5. The game tips the view to follow the slope of the ground Connor
+   stands on (`first-person.md` section 2: immediate update on ground,
+   holds previous angle for 3 airborne updates then resets to 0;
+   effective pitch is `player_tilt − s` using the `2/π` directional
+   weight).
 6. Connor's first-person animations and arm models come from the
-   `...FpAnimList` and `ConnerFpSkinList` entries in `GAME/Kq/Connor.kq`.
+   `...FpAnimList` and `ConnerFpSkinList` entries in `GAME/Kq/Connor.kq`
+   (yaw only, standard near plane 1.0, shadow mask set to 0).
 7. **`setThirdPerson`** (traced 2026-10-17, Q89 b) is a toggle with a
    memory, kept in the script variable
    `<World>::SetThirdPerson::WasFirstPerson`. Cutscene scripts call it in
@@ -1115,7 +1131,10 @@ view toward what is followed). `follow <object>` switches both on
    or his facing changes ("When the camera updates at all"). Still
    open: the turn direction of the swing is inferred from the signs of
    the two angles, not checked in the game.
-5. First-person slope tilt details and the eye height.
+5. (Answered 2026-12-23 in `first-person.md`: local offset
+   `(0, +50, +1,200)` with no head-bob, slope-tilt formula with `2/π`
+   weight and 3-update airborne grace counter, and the original's
+   clamp-sign quirk.)
 6. Whether the camera updates at the same rate as Connor: answered
    2026-10-18 (Q99): it updates when he sends a "moved" message (one
    per committed move that changes something), handled one update after

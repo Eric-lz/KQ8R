@@ -197,6 +197,20 @@ pub const FIXED_ZOOM_PER_UPDATE: f32 = 125.0;
 pub const TILT_LIMIT: f32 = 1.57;
 /// The player's tilt by default: 0.2 rad down (camera.md "Tilt" rule 1).
 pub const DEFAULT_TILT: f32 = -0.2;
+/// First-person local offset behind/above Connor (`first-person.md` 1.1).
+pub const FP_OFFSET: [f32; 3] = [0.0, 50.0, 1200.0];
+/// First-person entry tilt (`first-person.md` 2.1).
+pub const FP_ENTRY_TILT: f32 = -0.175;
+/// First-person tilt clamp limits (`first-person.md` 2.2).
+pub const FP_TILT_MIN: f32 = -0.54;
+pub const FP_TILT_MAX: f32 = 1.57;
+/// First-person base yaw offset (`first-person.md` 2.1): rotates the
+/// camera's +Y look axis round to match Connor's −Y forward axis.
+pub const FP_YAW_OFFSET: f32 = std::f32::consts::PI;
+/// First-person right-mouse vertical tilt factor (`0.1 × 10.0`, `first-person.md` 4.1).
+pub const FP_MOUSE_TILT_PER_UNIT: f32 = 1.0;
+/// Airborne updates that hold the previous slope tilt before resetting to 0 (`first-person.md` 2.4).
+pub const FP_AIR_GRACE: u32 = 3;
 /// Tilt snaps back once the followed object moved more than this
 /// (|Δx| + |Δy|) in one update, in normal mode.
 pub const MOVE_RESETS_TILT: f32 = 10.0;
@@ -533,8 +547,77 @@ pub struct Camera {
     last_error: f32,
     dragging: bool,
     backward: Option<bool>,
+    /// First-person state (`first-person.md`).
+    first_person: bool,
+    fp_tilt: f32,
+    fp_slope_tilt: f32,
+    fp_off_ground: u32,
+    saved_3p: Option<Saved3p>,
     /// Connor's facing at the previous camera update.
     last_facing: Option<f32>,
+}
+
+/// Saved third-person camera state kept while in first person (`first-person.md` 1.1, 1.5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Saved3p {
+    position: [f32; 3],
+    offset: Option<[f32; 3]>,
+    heading: f32,
+    tilt: f32,
+    view_tilt: f32,
+}
+
+/// Output of one first-person camera update, for logging (`first-person.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FpStep {
+    pub eye_pos: [f32; 3],
+    pub player_tilt: f32,
+    pub slope_tilt: f32,
+    pub effective_pitch: f32,
+    pub off_ground: u32,
+}
+
+/// Rotates [`FP_OFFSET`] by Connor's yaw-only orientation matrix and adds
+/// `connor_pos` (`first-person.md` 1.2–1.3).
+pub fn fp_eye_position(connor_pos: [f32; 3], connor_yaw: f32) -> [f32; 3] {
+    let r = kq8_data::objects::rotation([0.0, 0.0, connor_yaw]);
+    let [ox, oy, oz] = FP_OFFSET;
+    [
+        connor_pos[0] + ox * r[0][0] + oy * r[1][0] + oz * r[2][0],
+        connor_pos[1] + ox * r[0][1] + oy * r[1][1] + oz * r[2][1],
+        connor_pos[2] + ox * r[0][2] + oy * r[1][2] + oz * r[2][2],
+    ]
+}
+
+/// Ground slope tilt angle `s` (`first-person.md` 2.4).
+/// Effective pitch is `(player_tilt - s).clamp(FP_TILT_MIN, FP_TILT_MAX)`.
+pub fn compute_slope_tilt(
+    on_ground: bool,
+    ground_normal: [f32; 3],
+    connor_yaw: f32,
+    prev_slope: f32,
+    off_ground_updates: &mut u32,
+) -> f32 {
+    if !on_ground {
+        *off_ground_updates += 1;
+        return if *off_ground_updates <= FP_AIR_GRACE { prev_slope } else { 0.0 };
+    }
+    *off_ground_updates = 0;
+    let [nx, ny, nz] = ground_normal;
+    let horiz_sq = nx * nx + ny * ny;
+    if nz <= 0.0 || horiz_sq <= 1e-12 {
+        return 0.0;
+    }
+    let horiz_len = horiz_sq.sqrt();
+    let v = [nx / horiz_len, ny / horiz_len];
+    let r = kq8_data::objects::rotation([0.0, 0.0, connor_yaw]);
+    // Local backward vector (0, +1, 0) rotated by yaw only = second row of R.
+    let f = [r[1][0], r[1][1]];
+    let dot = (f[0] * v[0] + f[1] * v[1]).clamp(-1.0, 1.0);
+    let alpha = dot.acos();
+    let w = (std::f32::consts::FRAC_PI_2 - alpha) * (2.0 / std::f32::consts::PI);
+    let m = (-horiz_sq / nz).clamp(-1.0, 1.0).asin();
+    w * m
 }
 
 /// What one update did, for the log.
@@ -689,7 +772,124 @@ impl Camera {
             last_error: 0.0,
             dragging: false,
             backward: None,
+            first_person: false,
+            fp_tilt: FP_ENTRY_TILT,
+            fp_slope_tilt: 0.0,
+            fp_off_ground: 0,
+            saved_3p: None,
             last_facing: None,
+        }
+    }
+
+    pub fn is_first_person(&self) -> bool {
+        self.first_person
+    }
+
+    pub fn fp_tilt(&self) -> f32 {
+        self.fp_tilt
+    }
+
+    pub fn fp_slope_tilt(&self) -> f32 {
+        self.fp_slope_tilt
+    }
+
+    pub fn fp_off_ground(&self) -> u32 {
+        self.fp_off_ground
+    }
+
+    /// Sets the first-person flag directly (for save restore).
+    pub fn set_first_person_flag(&mut self, on: bool) {
+        self.first_person = on;
+    }
+
+    /// Enters first-person mode, saving the current third-person state
+    /// (`first-person.md` 1.1, 2.1).
+    pub fn enter_first_person(&mut self, connor_pos: [f32; 3], connor_yaw: f32) {
+        if self.first_person {
+            return;
+        }
+        self.saved_3p = Some(Saved3p {
+            position: self.position,
+            offset: self.prev_offset,
+            heading: self.heading,
+            tilt: self.tilt,
+            view_tilt: self.view_tilt,
+        });
+        self.first_person = true;
+        self.fp_tilt = FP_ENTRY_TILT;
+        self.fp_slope_tilt = 0.0;
+        self.fp_off_ground = 0;
+        self.position = fp_eye_position(connor_pos, connor_yaw);
+        self.heading = wrap(connor_yaw + FP_YAW_OFFSET);
+        self.view_tilt = FP_ENTRY_TILT;
+    }
+
+    /// Exits first-person mode, restoring the saved third-person camera
+    /// offset and rotation (`first-person.md` 1.5).
+    pub fn exit_first_person(&mut self, connor_pos: [f32; 3]) {
+        if !self.first_person {
+            return;
+        }
+        self.first_person = false;
+        self.fp_slope_tilt = 0.0;
+        self.fp_off_ground = 0;
+        if let Some(s) = self.saved_3p.take() {
+            self.position = match s.offset {
+                Some(off) => add(self.aim_point(connor_pos), off),
+                None => s.position,
+            };
+            self.prev_offset = s.offset;
+            self.heading = s.heading;
+            self.tilt = s.tilt;
+            self.view_tilt = s.view_tilt;
+        }
+    }
+
+    /// One first-person camera update (`first-person.md` sections 1, 2, 4).
+    pub fn update_first_person(
+        &mut self,
+        connor_pos: [f32; 3],
+        connor_yaw: f32,
+        on_ground: bool,
+        ground_normal: [f32; 3],
+        input: &Input,
+        moved_xy: f32,
+    ) -> FpStep {
+        let mf = if input.mouse_held && self.mouse_was_held { input.mouse_forward } else { 0.0 };
+        self.mouse_was_held = input.mouse_held;
+        if mf != 0.0 {
+            self.fp_tilt -= FP_MOUSE_TILT_PER_UNIT * mf;
+        }
+        // Page Up / Page Down always tilt in FP, even in Mode::Fixed.
+        if input.tilt_keys != 0 {
+            self.fp_tilt += TILT_PER_UPDATE * f32::from(input.tilt_keys);
+        }
+        if input.reset_tilt {
+            self.fp_tilt = DEFAULT_TILT;
+        }
+        if moved_xy > MOVE_RESETS_TILT && mf == 0.0 && input.tilt_keys == 0 && !self.shaking {
+            self.fp_tilt = DEFAULT_TILT;
+        }
+        self.fp_tilt = self.fp_tilt.clamp(FP_TILT_MIN, FP_TILT_MAX);
+        let slope_tilt = compute_slope_tilt(
+            on_ground,
+            ground_normal,
+            connor_yaw,
+            self.fp_slope_tilt,
+            &mut self.fp_off_ground,
+        );
+        self.fp_slope_tilt = slope_tilt;
+        let effective_pitch = (self.fp_tilt - slope_tilt).clamp(FP_TILT_MIN, FP_TILT_MAX);
+        let eye_pos = fp_eye_position(connor_pos, connor_yaw);
+        self.position = eye_pos;
+        self.heading = wrap(connor_yaw + FP_YAW_OFFSET);
+        self.view_tilt = effective_pitch;
+        FpStep {
+            eye_pos,
+            player_tilt: self.fp_tilt,
+            slope_tilt,
+            effective_pitch,
+            off_ground: self.fp_off_ground,
         }
     }
 
@@ -1770,5 +1970,133 @@ mod tests {
         let h = r.height.expect("height rule ran");
         assert_eq!(h.wanted, DEFAULT_ALT_HEIGHT);
         assert_eq!(c.position[2], DEFAULT_ALT_HEIGHT);
+    }
+
+    #[test]
+    fn fp_yaw_and_offset_match_connor_forward_at_cardinal_angles() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let cases = [
+            (0.0f32, [0.0, -1.0, 0.0], [0.0, 50.0, 1200.0]),
+            (FRAC_PI_2, [1.0, 0.0, 0.0], [-50.0, 0.0, 1200.0]),
+            (PI, [0.0, 1.0, 0.0], [0.0, -50.0, 1200.0]),
+            (-FRAC_PI_2, [-1.0, 0.0, 0.0], [50.0, 0.0, 1200.0]),
+        ];
+        for (yaw, expected_fwd, expected_off) in cases {
+            let mut c = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+            c.enter_first_person([100.0, 200.0, 300.0], yaw);
+            let look = view_direction(0.0, c.heading);
+            for k in 0..3 {
+                assert!((look[k] - expected_fwd[k]).abs() < 1e-5, "yaw {yaw}: look {look:?} vs {expected_fwd:?}");
+                assert!((c.position[k] - (expected_off[k] + [100.0, 200.0, 300.0][k])).abs() < 1e-4, "yaw {yaw}: pos {:?}", c.position);
+            }
+        }
+    }
+
+    #[test]
+    fn fp_slope_tilt_flat_uphill_downhill_sideways_and_air_grace() {
+        let mut off = 5u32;
+        assert_eq!(compute_slope_tilt(true, [0.0, 0.0, 1.0], 0.0, 0.25, &mut off), 0.0);
+        assert_eq!(off, 0);
+        // Very steep / downward normal guarded to 0.
+        assert_eq!(compute_slope_tilt(true, [0.0, 1.0, 0.0], 0.0, 0.25, &mut off), 0.0);
+        assert_eq!(compute_slope_tilt(true, [0.0, 0.0, -1.0], 0.0, 0.25, &mut off), 0.0);
+
+        // Connor faces -Y (yaw 0). A hill rising in -Y has normal tilted toward +Y.
+        let s = 0.3f32.sin();
+        let c = 0.3f32.cos();
+        let uphill = compute_slope_tilt(true, [0.0, s, c], 0.0, 0.0, &mut off);
+        assert!(uphill < 0.0, "uphill slope_tilt should be negative so player_tilt - s looks up: {uphill}");
+        let downhill = compute_slope_tilt(true, [0.0, -s, c], 0.0, 0.0, &mut off);
+        assert!((downhill + uphill).abs() < 1e-6, "downhill should mirror uphill: {downhill} vs {uphill}");
+        let sideways = compute_slope_tilt(true, [s, 0.0, c], 0.0, 0.0, &mut off);
+        assert!(sideways.abs() < 1e-6, "sideways slope should be 0: {sideways}");
+
+        // Airborne grace: holds for updates 1, 2, 3, resets on 4.
+        for expected_off in 1..=3 {
+            let held = compute_slope_tilt(false, [0.0, 0.0, 1.0], 0.0, uphill, &mut off);
+            assert_eq!(off, expected_off);
+            assert_eq!(held, uphill);
+        }
+        let reset = compute_slope_tilt(false, [0.0, 0.0, 1.0], 0.0, uphill, &mut off);
+        assert_eq!(off, 4);
+        assert_eq!(reset, 0.0);
+    }
+
+    #[test]
+    fn fp_controls_mouse_page_keys_home_move_reset_and_fixed_mode() {
+        let mut c = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+        c.mode = Mode::Fixed { distance: 2500.0 };
+        c.enter_first_person([0.0; 3], 0.0);
+        assert_eq!(c.fp_tilt(), FP_ENTRY_TILT);
+
+        // First frame of mouse hold produces zero delta; horizontal is always ignored.
+        let m1 = Input { mouse_held: true, mouse_x: 0.5, mouse_forward: 0.2, ..Input::default() };
+        c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &m1, 0.0);
+        assert_eq!(c.fp_tilt(), FP_ENTRY_TILT);
+        assert!((c.heading - FP_YAW_OFFSET).abs() < 1e-5);
+
+        let step = c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &m1, 0.0);
+        assert!((step.player_tilt - (FP_ENTRY_TILT - 0.2)).abs() < 1e-5);
+        assert!((c.heading - FP_YAW_OFFSET).abs() < 1e-5, "mouse_x must be ignored in FP");
+
+        // Releasing clears mouse_was_held.
+        c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &Input::default(), 0.0);
+
+        // Page Up/Down work even in Mode::Fixed.
+        let before = c.fp_tilt();
+        c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &Input { tilt_keys: 1, ..Input::default() }, 0.0);
+        assert!((c.fp_tilt() - (before + TILT_PER_UPDATE)).abs() < 1e-5);
+
+        // Home snaps to DEFAULT_TILT (-0.2).
+        c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &Input { reset_tilt: true, ..Input::default() }, 0.0);
+        assert_eq!(c.fp_tilt(), DEFAULT_TILT);
+
+        // Move > 10 snaps back to DEFAULT_TILT when not tilting.
+        c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &Input { tilt_keys: 1, ..Input::default() }, 0.0);
+        assert!(c.fp_tilt() != DEFAULT_TILT);
+        c.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &Input::default(), MOVE_RESETS_TILT + 1.0);
+        assert_eq!(c.fp_tilt(), DEFAULT_TILT);
+
+        // Effective pitch is clamped to [FP_TILT_MIN, FP_TILT_MAX].
+        let mut c2 = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+        c2.enter_first_person([0.0; 3], 0.0);
+        let up = Input { tilt_keys: 1, ..Input::default() };
+        for _ in 0..200 {
+            c2.update_first_person([0.0; 3], 0.0, true, [0.0, 0.0, 1.0], &up, 0.0);
+        }
+        assert_eq!(c2.fp_tilt(), FP_TILT_MAX);
+        let st = c2.update_first_person([0.0; 3], 0.0, true, [0.0, 0.5, 0.866], &Input::default(), 0.0);
+        assert_eq!(st.effective_pitch, FP_TILT_MAX);
+    }
+
+    #[test]
+    fn fp_enter_exit_restores_3p_and_set_height_leaves_eye_untouched() {
+        let mut c = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+        c.update([0.0; 3], &Input::default(), &Flat(0.0));
+        let saved_pos = c.position;
+        let saved_heading = c.heading;
+        let saved_tilt = c.tilt;
+        let saved_view_tilt = c.view_tilt;
+
+        c.enter_first_person([0.0; 3], 0.5);
+        assert!(c.is_first_person());
+        let fp_pos = c.position;
+        let fp_vt = c.view_tilt;
+        assert_eq!(c.set_height(true), (MIN_HEIGHT, DEFAULT_ALT_HEIGHT));
+        assert_eq!(c.position, fp_pos);
+        assert_eq!(c.view_tilt, fp_vt);
+
+        c.exit_first_person([0.0; 3]);
+        assert!(!c.is_first_person());
+        assert_eq!(c.position, saved_pos);
+        assert_eq!(c.heading, saved_heading);
+        assert_eq!(c.tilt, saved_tilt);
+        assert_eq!(c.view_tilt, saved_view_tilt);
+        assert_eq!(c.follow_height, DEFAULT_ALT_HEIGHT);
+
+        // If Connor walked while in FP, exit restores the saved 3P offset relative to new position.
+        c.enter_first_person([0.0; 3], 0.0);
+        c.exit_first_person([1000.0, -500.0, 0.0]);
+        assert_eq!(c.position, [saved_pos[0] + 1000.0, saved_pos[1] - 500.0, saved_pos[2]]);
     }
 }

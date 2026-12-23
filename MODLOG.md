@@ -3,6 +3,44 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix missing first-time weapon equip animation in first-person mode (2026-12-23)
+
+- **Changed:** `crates/kq8-viewer/src/connor_view.rs` (`carried_fp_sets`, `first_person_step`, `late_set_step`), `MODLOG.md`.
+- **Why:** First-person weapon `.anm` sets (`conFisFp.anm`, `conAxeFp.anm`, etc.) were only lazy-loaded in `first_person_step` *after* `door_step` had already called `ConnorSim::ready_set`. On the very first equip in first person, the draw/out movement wasn't in `self.movements` yet so the animation was skipped; putting the weapon away and re-equipping worked because the set was loaded by then.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; headless Daventry `--skip-menu --sound off --frames 450 --key f2,10 --command "KQConner::setDoMode 0",20`, inspecting `kq8-artifacts/logs/connor.log`.
+- **Result:** All `915` workspace unit tests pass (`0` warnings); release build succeeds (`0` warnings); `connor.log` confirms `update 10` loads both `connerFp.anm` (`67 ms`) and carried `conFisFp.anm` (`69 ms`), and `update 20` plays `["confisfp.anm/draw"]` on the very first equip (`rule 6 case 1: none to the Fists`).
+- **Still broken / Not tested:** None reported; confirmed working live by the user (2026-12-23).
+- **Next:** M6 parity polish (Brightness shader, `Q170`/`Q130`), live playthrough checks (Gnome / IceWorld / Temple 4), or M7 improvements.
+
+## Implement first-person mode (`F2` / `setFirstPerson`) (2026-12-23)
+
+- **Changed:** `crates/kq8-core/src/{camera,active,push_tile,fight,save_game,save_import,save_export}.rs`, `crates/kq8-viewer/src/{load,potion_view,game_camera,connor_view,connor_tile,anim_view,talk_view,door_view,gui_view,menu_view,world_build,main}.rs`, `docs/{DESIGN,FEATURES,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Implement `docs/behaviour/first-person.md`, `docs/behaviour/camera.md` ("First person (F2)"), and `docs/behaviour/characters.md` rule 36:
+  - Core (`kq8-core`): `FP_OFFSET (0, +50, +1,200)`, entry tilt `−0.175`, reset default `−0.2`, tilt clamp `[−0.54, +1.57]`, yaw offset `+π`, `compute_slope_tilt` with 3-update airborne grace (clamping effective pitch `player_tilt − s`), `enter_first_person`/`exit_first_person`/`update_first_person` (mouse vertical tilt, Page Up/Down even in fixed mode, Home/move reset), `WorldState::first_person`, `Request::SetFirstPersonMode`, `can_change_fp`, `restore_fp_state`, full `setThirdPerson`/`setFirstPerson` transitions, `force_third_person_push`/`pop` (incl. `RiverDip`), `push_tile.rs` using `first_person`, `ConnorFight::anim_list_for`, and `SavedCameraState::can_change_fp_mode` persistence.
+  - Viewer (`kq8-viewer`): `FpAnimList`/`ShortFpAnimList`/`LongFpAnimList` lazy-loaded on demand (`LateSets::fp_sets`, `connor_anm_set`, `Movement0` fallback), `ConnerFpSkinList` (`armcon*.bmp`, `armconfx.bmp`) swapping in `ConnorLooks`, `F2` / `--key f2,N`, FP `camera_step` & periodic/toggle logging, leaning/banking off, Connor shadow (`shadowMask = 0`) & mouth swaps suppressed, FP combat/aiming rules (no auto-turn on picked melee/ranged/hammer/rock; `attack` not `attackb`; `away` not `away2`), forced-3P scopes (`Push`, `ThrowRock`, `Tile` teleport, `Rope`, `Talk`, `TowerSkeleton`, fatal fall/`Die` no-restore), and `door_step` guard against spurious `away` during pending FP/3P toggles.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; headless `--skip-menu --sound off` runs on `Daventry` (`--frames 650 --key f2,10 --hold 1,0,0,40 --jump 20 --key f2,45`) and `Swamp` (`--frames 450 --command "setFirstPerson",10 --command "setFirstPerson",35`), inspecting `camera.log`, `connor.log`, and `doors.log`.
+- **Result:** All `915` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 705, `kq8-data` 163, `kq8r` 41) with `0` warnings; release build succeeds with `0` warnings; Daventry logs confirm eye `(277795.2, 199122.4, 14822.8)` vs Connor `(277795.2, 199072.4, 13622.8)`, `player_tilt` `-0.175` -> `-0.200` on move, `connerFp.anm` loaded on demand (`52` movements, `22` animations, `64 ms`, GPU check `0.0000`), `19` `armcon*.bmp` skins found, `off_ground` `1..=3` holding `slope_tilt +0.004` and `4` resetting to `+0.000`, and clean `F2` exit restoring 3P and `shadowMask=1`; Swamp logs confirm `armcon9.bmp` (bits `11`), `setFirstPerson` pair `WasThirdPerson 1 -> 0` with no spurious `away`, and clean `RESULT: PASS`.
+- **Still broken / Not tested:** None reported; live interactive check (including first-time weapon equip after the follow-up fix and Swamp `Rtswdoor` `setFirstPerson` cutscene) confirmed working by the user (2026-12-23).
+- **Next:** M6 parity polish (Brightness shader, `Q170`/`Q130`), live playthrough checks (Gnome / IceWorld / Temple 4), or M7 improvements.
+
+## Study Session (A): first-person camera and mode (`first-person.md`) (2026-12-23)
+
+- **Changed:** `docs/behaviour/first-person.md` (new), `docs/behaviour/camera.md` (updated "First person (F2)" summary and marked open question 5 answered), `docs/behaviour/characters.md` (rule 36: Connor's shadow in first person), `STATUS.md`, `MODLOG.md`; scratch notes written to gitignored `re/first-person-scratch.md`.
+- **Why:** Document how first-person mode (`F2` / `setFirstPerson`) works in `Mask.exe` so Implementation Session (B) can build it accurately: exact eye offset and bobbing, slope-tilt formula and airborne grace counter, arm model placement/depth/near-plane and Connor's shadow, controls and combat/aiming differences, states blocking F2 or forcing third person, and mid-movement animation switching.
+- **Tested how:** Study Session (A) only (no Rust code written). Traced in `Mask.exe` via Ghidra and cross-checked against `MASK/GAME/Kq/` data (`Connor.kq`, `connerFp.anm`, `conbsFp.anm`, `Consbowfp.anm`). Not checked live in the running original game.
+- **Result:** All requested first-person topics are documented in plain language in `docs/behaviour/first-person.md`. `camera.md` open question 5 and the untraced first-person shadow note in `characters.md` rule 36 are now answered. No open items in `docs/behaviour/QUESTIONS.md` needed changes (`Q1`–`Q213` had `0` open questions).
+- **Still broken / Not tested:** Not checked live in the original game; one minor open question remains in `first-person.md` (exact audio mapping when F2 is blocked by `handsOff` / animation hands-off).
+- **Next:** Implementation Session (B) can implement first-person mode (`F2` / `setFirstPerson`) from `docs/behaviour/first-person.md`, `docs/behaviour/camera.md`, and `docs/behaviour/characters.md`.
+
+## Housekeeping cleanup of `STATUS.md` (2026-12-23)
+
+- **Changed:** `STATUS.md` (condensed from 1,289 lines to a concise hand-over doc following `docs/SESSIONS.md`), `MODLOG.md`.
+- **Why:** Remove obsolete M0–M5 diary entries, stale "missing" notes (e.g. menus/fighting/saving/travel, `LucEnd`, `changeBmp`, `U-10`/`U-11`, `Q197`/`Q198`), and already-answered questions from `STATUS.md` while keeping all still-relevant facts, decisions, gaps, untested items, known bugs, stand-ins, and remaining low-priority open questions.
+- **Tested how:** Documentation-only edit; checked line count and `git diff --stat` to confirm only `STATUS.md` and `MODLOG.md` changed.
+- **Result:** `STATUS.md` is now concise, accurate, and aligned with `MODLOG.md`, `docs/DESIGN.md`, `docs/SCRIPT-COVERAGE.md`, and `docs/behaviour/QUESTIONS.md`.
+- **Still broken / Not tested:** None.
+- **Next:** M6 parity polish (Brightness shader, `Q170`/`Q130`, first-person mode `F2`), live playthrough checks (Gnome / IceWorld / Temple 4), or M7 improvements.
+
 ## Add F5 debug key to teleport Connor to camera position (2026-12-23)
 
 - **Changed:** `crates/kq8-viewer/src/game_camera.rs` (added `heading_from_camera_transform`, `teleport_to_camera` system bound to `KeyCode::F5`, and unit test `heading_from_camera_transform_matches_game_axes`), `crates/kq8-viewer/src/terrain_view.rs` (made `game_position` `pub`), `crates/kq8-viewer/src/main.rs` (grouped `(game_camera::camera_input, terrain_view::fly_input, game_camera::teleport_to_camera).chain()` inside the `Update` system chain to stay within Bevy's tuple limit), `README.md`, `MODLOG.md`.

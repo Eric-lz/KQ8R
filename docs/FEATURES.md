@@ -152,6 +152,17 @@ again. The view looks a little below the point 1,400 above his feet, so
 it points at about his chest (M3 3o). Checked in the logs (`camera.log`)
 and by eye: the user (2026-10-19) found it matches the original.
 
+**First-person mode (F2 / `setFirstPerson`, 2026-12-23):** toggles between
+third person and Connor's eye view (`(0, +50, +1,200)` in his local space,
+with terrain slope tilt and a 3-update airborne grace counter), lazy-loads
+his `...FpAnimList` arm animations and `ConnerFpSkinList` armour/Strength
+skins on demand, disables running lean, hides his shadow and skips mouth
+swaps, uses the FP aiming/animation rules, honours `F2` locks and
+forced-3P scopes (conversations, ropes, pushing, rock throw, tile
+teleports, river dip, paddle, tower skeleton, death), and saves/restores
+the mode. Checked in unit tests, headless Daventry/Swamp logs, and live
+by the user (2026-12-23), including the Swamp `Rtswdoor` cutscene.
+
 ## Daventry comes alive (milestone M3)
 
 - **Doors:** a left click on a door uses it, as with the game's play

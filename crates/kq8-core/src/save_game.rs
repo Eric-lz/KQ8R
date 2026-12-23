@@ -34,6 +34,7 @@ pub struct SavedCameraState {
     pub range: (f32, f32),
     pub mode_fixed: bool,
     pub first_person: bool,
+    pub can_change_fp_mode: bool,
     pub hold: bool,
     pub offset: [f32; 3],
     pub con_head_height: f32,
@@ -332,7 +333,7 @@ impl SavedWorldSnapshot {
         }
         if let Some(cam) = &self.camera {
             out.push_str(&format!(
-                "camera\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "camera\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 fmt_f32_slice(&cam.position),
                 cam.heading.to_bits(),
                 cam.view_tilt.to_bits(),
@@ -351,6 +352,7 @@ impl SavedWorldSnapshot {
                 cam.cam_height1.to_bits(),
                 cam.cam_height2.to_bits(),
                 cam.follow_height.to_bits(),
+                u8::from(cam.can_change_fp_mode),
             ));
         }
 
@@ -741,6 +743,7 @@ impl SavedWorldSnapshot {
                         range: (parse_f32_bits(f[8])?, parse_f32_bits(f[9])?),
                         mode_fixed: parse_bool(f[10]),
                         first_person: parse_bool(f[11]),
+                        can_change_fp_mode: f.get(19).map_or(true, |s| parse_bool(s)),
                         hold: parse_bool(f[12]),
                         offset: parse_f32_hex_or_dec::<3>(f[13])?,
                         con_head_height,
@@ -1205,6 +1208,7 @@ mod tests {
                 range: (300.0, 1500.0),
                 mode_fixed: false,
                 first_person: false,
+                can_change_fp_mode: true,
                 hold: false,
                 offset: [0.0, 0.0, 0.0],
                 con_head_height: 1500.0,

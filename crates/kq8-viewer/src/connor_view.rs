@@ -307,6 +307,22 @@ pub struct ConnorSim {
     throw_ended: Vec<&'static str>,
     /// The weapon sets not loaded at start-up (M6 6c-2, `late_set_step`).
     pub late: Option<crate::load::LateSets>,
+    /// FP-4 (`first-person.md`): whether Connor is in first-person mode.
+    pub first_person: bool,
+    /// FP-4: last ground contact normal from Connor's mover down pass.
+    pub ground_normal: [f32; 3],
+    /// FP-4: pending mode switch queued by `Request::SetFirstPersonMode` or
+    /// save restore, applied by [`first_person_step`].
+    pub pending_fp: Option<(bool, String)>,
+    /// FP-4: lower-case `.anm` filenames lazy-loaded while playing.
+    pub loaded_sets: std::collections::BTreeSet<String>,
+    /// FP-4: lower-case `.anm` filename -> its `Movement0` name (for fallback
+    /// when a movement is missing on FP toggle, `first-person.md` 5.4).
+    pub set_first_movement: std::collections::BTreeMap<String, &'static str>,
+    /// FP-4: active forced-3P scopes `(tag, was_fp)` (`first-person.md` 5.2).
+    fp_scopes: Vec<(&'static str, bool)>,
+    /// FP-4: death/fatal fall cleared FP with no restore (`first-person.md` 5.2).
+    fp_dead_cleared: bool,
 }
 
 /// Connor's `attackDelay` (`ranged-weapons.md` rule 20: the default 0.5 s;
@@ -607,6 +623,151 @@ fn group_materials(
         .collect()
 }
 
+/// Shared lazy loader for a Connor `.anm` set (used by [`late_set_step`] for
+/// 3P weapon sets and by [`first_person_step`] for FP `.anm` sets).
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn load_connor_anm_now(
+    commands: &mut Commands,
+    c: &mut ConnorSim,
+    late: &crate::load::LateSets,
+    file: &str,
+    label: &str,
+    load_extras: bool,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<ObjectMaterial>,
+    images: &mut Assets<Image>,
+    light: &ObjectLight,
+    log: &mut Log,
+    mut gpu: Option<&mut crate::anim_gpu::AnimGpu>,
+    anim_buffers: Option<&crate::anim_gpu::AnimBuffers>,
+    buffers: &mut Assets<bevy::render::storage::ShaderBuffer>,
+) -> bool {
+    let key = file.to_ascii_lowercase();
+    if c.loaded_sets.contains(&key) {
+        return true;
+    }
+    let started = std::time::Instant::now();
+    let world = match crate::load::World::open(&late.game, &late.world) {
+        Ok(w) => w,
+        Err(e) => {
+            log.summary(format!("connor: {label} {file}: world {} can't be opened again: {e}; not loaded", late.world));
+            return false;
+        }
+    };
+    let sections = crate::load::read_set(&late.game, &world, file);
+    let Some(list) = sections.first().map(|s| s.name.clone()) else {
+        log.summary(format!("connor: {label} {file}: not found; not loaded"));
+        return false;
+    };
+    let (mut movements, mut animations, mut index_of) = (Vec::new(), Vec::new(), std::collections::BTreeMap::new());
+    let first_movement = if load_extras {
+        match crate::load::connor_anm_set(&late.game, &world, &late.palette, log, &sections, &list, file, &mut movements, &mut animations, &mut index_of) {
+            Ok(m0) => m0,
+            Err(e) => {
+                log.summary(format!("connor: {label} {file}: {e}; not loaded"));
+                return false;
+            }
+        }
+    } else {
+        if let Err(e) = crate::load::connor_set(&late.game, &world, &late.palette, log, &sections, &list, Some(file), &mut movements, &mut animations, &mut index_of) {
+            log.summary(format!("connor: {label} {file}: {e}; not loaded"));
+            return false;
+        }
+        sections
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(&list))
+            .and_then(|s| s.get("Movement0"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    // potions.md rule 29: the `I_` versions of its textures.
+    let mut textures: Vec<String> = animations.iter().flat_map(|a| a.looks.iter()).filter_map(|(_, l, _)| match l {
+        crate::load::Look::Texture { name, .. } => Some(name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase()),
+        _ => None,
+    }).collect();
+    textures.sort();
+    textures.dedup();
+    let ghosts: Vec<(String, crate::load::Look)> = textures.into_iter().filter_map(|t| {
+        let ghost = format!("i_{}", t.get(2..)?);
+        Some((t, crate::load::ghost_texture(&world, &ghost, &late.palette)?))
+    }).collect();
+    let loops: Vec<MovementLoop> = animations.iter().map(animation_loop).collect();
+    let parts: Vec<_> = animations.iter().map(|a| a.frame_parts.clone()).collect();
+    // Step 4f: packed and sent to the graphics card first.
+    let (anims, slot_movements) = match (gpu.as_deref_mut(), anim_buffers) {
+        (Some(g), Some(b)) => {
+            let (indices, line) = g.add_connor(&animations, b, buffers, meshes);
+            log.summary(format!("connor: {label} {file}: {line}"));
+            let slot_movements: Vec<_> = indices.iter().zip(&animations).filter_map(|(i, a)| Some(((*i)?, a.source.clone(), crate::shadow_view::ModelBall::of(a.ball)))).collect();
+            (indices.iter().map(|i| i.unwrap_or(usize::MAX)).collect::<Vec<usize>>(), slot_movements)
+        }
+        _ => (vec![usize::MAX; animations.len()], Vec::new()),
+    };
+    let (mut original_face, mut original_all) = (Vec::new(), Vec::new());
+    let mut by_index = Vec::new();
+    let frames: Vec<usize> = animations
+        .into_iter()
+        .enumerate()
+        .map(|(n, a)| {
+            let count = a.frame_count;
+            let (_, own) = animation_materials(a, late.lip_base.as_deref(), materials, light, images, &mut original_face, &mut original_all, false);
+            by_index.extend(own.into_iter().map(|(m, h)| ((anims[n], m), h)));
+            count
+        })
+        .collect();
+    let mut added = Vec::new();
+    if let Some(g) = gpu.as_deref() {
+        let grouped = group_materials(&by_index, materials, &original_all, &mut c.groups);
+        for s in [c.slots.as_mut(), c.rope_slots.as_mut()].into_iter().flatten() {
+            let copies = s.extend(commands, g, slot_movements.clone(), grouped.clone(), materials, &mut c.copies);
+            share_copies(&copies, &by_index, (&original_face, &original_all), &mut c.face, &mut added);
+        }
+    }
+    let mut new = 0;
+    for m in &movements {
+        if !c.movements.iter().any(|d| d.name == m.name) {
+            c.movements.push(drawn_movement(m, &loops, &frames, &parts, &anims));
+            new += 1;
+        }
+    }
+    if let Some(m0) = first_movement {
+        let interned = kq8_core::connor::intern(&kq8_core::connor::special_movement_name(file, &m0));
+        c.set_first_movement.insert(key.clone(), interned);
+    }
+    c.loaded_sets.insert(key);
+    let (n_materials, n_ghosts) = (added.len(), ghosts.len());
+    c.looks.add(added, ghosts, images);
+    let line = format!(
+        "{label} {file} loaded while playing: {new} movements, {} animations, {n_materials} materials ({n_ghosts} I_ pictures), {} ms",
+        frames.len(),
+        started.elapsed().as_millis()
+    );
+    log.summary(format!("connor: {line}"));
+    c.log.detail(format!("connor update {}: {line}", c.updates));
+    true
+}
+
+/// Unique first-person weapon `.anm` filenames for items Connor carries.
+fn carried_fp_sets(w: &kq8_core::active::WorldState) -> Vec<String> {
+    let Some(f) = w.connor_fight.as_ref() else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for o in &w.items.objects {
+        if !o.carried_by(kq8_core::talk::CONNOR) {
+            continue;
+        }
+        for mode in [WeaponMode::Hand, WeaponMode::Ranged] {
+            if let Some(file) = f.anim_list_for(mode, Some(&o.kind), true) {
+                if !out.iter().any(|s| s.eq_ignore_ascii_case(&file)) {
+                    out.push(file);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// M6 6c-2 (DESIGN "6c"; not from a behaviour note): a weapon Connor
 /// carries whose movement set was not loaded at start-up (a console `give`
 /// of a weapon no file of this world names) gets it now: the world's
@@ -628,88 +789,244 @@ pub fn late_set_step(
     let (Some(mut c), Some(sim), Some(light)) = (connor, sim, light) else { return };
     let c = &mut *c;
     let carried: Vec<String> = sim.active.world.items.objects.iter().filter(|o| o.carried_by(kq8_core::talk::CONNOR)).map(|o| o.kind.to_ascii_lowercase()).collect();
-    let Some(mut late) = c.late.take_if(|l| l.sets.iter().any(|(k, _)| carried.contains(k))) else { return };
+    let carried_fp = if c.first_person { carried_fp_sets(&sim.active.world) } else { Vec::new() };
+    let Some(mut late) = c.late.take_if(|l| {
+        l.sets.iter().any(|(k, _)| carried.contains(k))
+            || carried_fp.iter().any(|f| {
+                !c.loaded_sets.contains(&f.to_ascii_lowercase())
+                    && l.fp_sets.iter().any(|s| s.eq_ignore_ascii_case(f))
+            })
+    }) else {
+        return;
+    };
     let due: Vec<(String, String)> = late.sets.iter().filter(|(k, _)| carried.contains(k)).cloned().collect();
     late.sets.retain(|(k, _)| !carried.contains(k));
-    let started = std::time::Instant::now();
+    let due_fp: Vec<String> = carried_fp
+        .into_iter()
+        .filter(|f| {
+            !c.loaded_sets.contains(&f.to_ascii_lowercase())
+                && late.fp_sets.iter().any(|s| s.eq_ignore_ascii_case(f))
+        })
+        .collect();
     let mut log = shared.log.lock().unwrap();
-    match crate::load::World::open(&late.game, &late.world) {
-        Err(e) => log.summary(format!("connor: weapon sets {due:?}: world {} can't be opened again: {e}; not loaded", late.world)),
-        Ok(world) => {
-            for (kind, file) in due {
-                let sections = crate::load::read_set(&late.game, &world, &file);
-                let Some(list) = sections.first().map(|s| s.name.clone()) else {
-                    log.summary(format!("connor: weapon set {file} ({kind}): not found; not loaded"));
-                    continue;
-                };
-                let (mut movements, mut animations, mut index_of) = (Vec::new(), Vec::new(), std::collections::BTreeMap::new());
-                if let Err(e) = crate::load::connor_set(&late.game, &world, &late.palette, &mut log, &sections, &list, Some(&file), &mut movements, &mut animations, &mut index_of) {
-                    log.summary(format!("connor: weapon set {file} ({kind}): {e}; not loaded"));
-                    continue;
-                }
-                // potions.md rule 29: the `I_` versions of its textures.
-                let mut textures: Vec<String> = animations.iter().flat_map(|a| a.looks.iter()).filter_map(|(_, l, _)| match l {
-                    crate::load::Look::Texture { name, .. } => Some(name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase()),
-                    _ => None,
-                }).collect();
-                textures.sort();
-                textures.dedup();
-                let ghosts: Vec<(String, crate::load::Look)> = textures.into_iter().filter_map(|t| {
-                    let ghost = format!("i_{}", t.get(2..)?);
-                    Some((t, crate::load::ghost_texture(&world, &ghost, &late.palette)?))
-                }).collect();
-                let loops: Vec<MovementLoop> = animations.iter().map(animation_loop).collect();
-                let parts: Vec<_> = animations.iter().map(|a| a.frame_parts.clone()).collect();
-                // Step 4f: packed and sent to the graphics card first.
-                let (anims, slot_movements) = match (gpu.as_deref_mut(), anim_buffers.as_deref()) {
-                    (Some(g), Some(b)) => {
-                        let (indices, line) = g.add_connor(&animations, b, &mut buffers, &mut meshes);
-                        log.summary(format!("connor: weapon set {file}: {line}"));
-                        let slot_movements: Vec<_> = indices.iter().zip(&animations).filter_map(|(i, a)| Some(((*i)?, a.source.clone(), crate::shadow_view::ModelBall::of(a.ball)))).collect();
-                        (indices.iter().map(|i| i.unwrap_or(usize::MAX)).collect::<Vec<usize>>(), slot_movements)
-                    }
-                    _ => (vec![usize::MAX; animations.len()], Vec::new()),
-                };
-                let (mut original_face, mut original_all) = (Vec::new(), Vec::new());
-                let mut by_index = Vec::new();
-                let frames: Vec<usize> = animations
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, a)| {
-                        let count = a.frame_count;
-                        let (_, own) = animation_materials(a, late.lip_base.as_deref(), &mut materials, &light, &mut images, &mut original_face, &mut original_all, false);
-                        by_index.extend(own.into_iter().map(|(m, h)| ((anims[n], m), h)));
-                        count
-                    })
-                    .collect();
-                let mut added = Vec::new();
-                if let Some(g) = gpu.as_deref() {
-                    let grouped = group_materials(&by_index, &materials, &original_all, &mut c.groups);
-                    for s in [c.slots.as_mut(), c.rope_slots.as_mut()].into_iter().flatten() {
-                        let copies = s.extend(&mut commands, g, slot_movements.clone(), grouped.clone(), &mut materials, &mut c.copies);
-                        share_copies(&copies, &by_index, (&original_face, &original_all), &mut c.face, &mut added);
-                    }
-                }
-                let mut new = 0;
-                for m in &movements {
-                    if !c.movements.iter().any(|d| d.name == m.name) {
-                        c.movements.push(drawn_movement(m, &loops, &frames, &parts, &anims));
-                        new += 1;
-                    }
-                }
-                let (n_materials, n_ghosts) = (added.len(), ghosts.len());
-                c.looks.add(added, ghosts, &mut images);
-                let line = format!(
-                    "weapon set {file} ({kind}) loaded while playing: {new} movements, {} animations, {n_materials} materials ({n_ghosts} I_ pictures), {} ms so far (M6 6c-2)",
-                    frames.len(),
-                    started.elapsed().as_millis()
-                );
-                log.summary(format!("connor: {line}"));
-                c.log.detail(format!("connor update {}: {line}", c.updates));
-            }
+    for (kind, file) in due {
+        let _ = load_connor_anm_now(
+            &mut commands, c, &late, &file, &format!("weapon set ({kind})"), false,
+            &mut meshes, &mut materials, &mut images, &light, &mut log,
+            gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
+        );
+    }
+    for file in due_fp {
+        if load_connor_anm_now(
+            &mut commands, c, &late, &file, "fp weapon set", true,
+            &mut meshes, &mut materials, &mut images, &light, &mut log,
+            gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
+        ) {
+            late.fp_sets.retain(|s| !s.eq_ignore_ascii_case(&file));
         }
     }
     c.late = Some(late);
+}
+
+/// FP-4 (`first-person.md`): runs in `FixedUpdate` right after
+/// `door_view::trap_step` and before `game_camera::camera_step`. Handles
+/// `--key f2,N`, `GameCam::pressed_fp`, `Request::SetFirstPersonMode`,
+/// forced-3P scopes (`Push`, `ThrowRock`, `Rope`, `Talk`, `Tile` teleport,
+/// `TowerSkeleton` greeting/death, and `Die`/fatal fall), and lazy-loads
+/// first-person `.anm` sets on demand.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn first_person_step(
+    mut commands: Commands,
+    connor: Option<ResMut<ConnorSim>>,
+    sim: Option<ResMut<crate::door_view::DoorSim>>,
+    mut game_cam: Option<ResMut<crate::game_camera::GameCam>>,
+    mut key_at: ResMut<crate::gui_view::KeyAt>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ObjectMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    light: Option<Res<ObjectLight>>,
+    shared: Res<Shared>,
+    (mut gpu, anim_buffers, mut buffers): (Option<ResMut<crate::anim_gpu::AnimGpu>>, Option<Res<crate::anim_gpu::AnimBuffers>>, ResMut<Assets<bevy::render::storage::ShaderBuffer>>),
+) {
+    let (Some(mut c), Some(mut sim), Some(light)) = (connor, sim, light) else { return };
+    let c = &mut *c;
+    let sim = &mut *sim;
+    let updates = sim.active.world.updates;
+
+    // Drain `--key f2,N`.
+    let mut f2_test = false;
+    let mut rest = Vec::with_capacity(key_at.0.len());
+    for (name, n) in std::mem::take(&mut key_at.0) {
+        if name.eq_ignore_ascii_case("f2") && updates >= n {
+            f2_test = true;
+        } else {
+            rest.push((name, n));
+        }
+    }
+    key_at.0 = rest;
+    if f2_test {
+        if let Some(gc) = game_cam.as_deref_mut() {
+            gc.pressed_fp = true;
+        }
+    }
+
+    // Fatal fall / Die state: force 3P with no restore (`first-person.md` 5.2).
+    let dead = matches!(c.walker.mode, Mode::Dying | Mode::Dead) || c.mover.state == State::Dead;
+    if dead && !c.fp_dead_cleared {
+        c.fp_dead_cleared = true;
+        c.fp_scopes.clear();
+        sim.active.world.force_third_person_pop(false, "death/fatal fall (no restore)");
+        if c.first_person || sim.active.world.first_person {
+            c.pending_fp = Some((false, "death/fatal fall (no restore)".to_string()));
+        }
+    } else if !dead {
+        c.fp_dead_cleared = false;
+    }
+
+    // Track forced-3P scopes cleanly (handling overlaps without leaking locks).
+    let scopes: [(&'static str, bool); 6] = [
+        ("Push", c.walker.mode == Mode::Push),
+        ("ThrowRock", c.rock.is_some()),
+        ("Rope", c.rope.is_some() || sim.active.world.connor_roping),
+        ("Talk", c.walker.mode == Mode::Talk || sim.active.world.conversation.is_some()),
+        ("TileTeleport", c.tile_is_teleporting()),
+        ("TowerSkeleton", sim.active.world.anims.iter().any(|a| a.character.as_ref().and_then(|ch| ch.tower.as_ref()).is_some_and(|t| t.greeting || t.fall.is_some()))),
+    ];
+    if !dead {
+        for (tag, active) in scopes {
+            let pos = c.fp_scopes.iter().position(|(t, _)| *t == tag);
+            match (active, pos) {
+                (true, None) => {
+                    let was_fp = if c.fp_scopes.is_empty() {
+                        sim.active.world.force_third_person_push(tag)
+                    } else {
+                        let _ = sim.active.world.force_third_person_push(tag);
+                        false
+                    };
+                    c.fp_scopes.push((tag, was_fp));
+                    c.log.detail(format!("connor update {}: FP scope push {tag} (was_fp={was_fp})", c.updates));
+                }
+                (false, Some(idx)) => {
+                    let (_, was_fp) = c.fp_scopes.remove(idx);
+                    if c.fp_scopes.is_empty() {
+                        sim.active.world.force_third_person_pop(was_fp, tag);
+                        c.log.detail(format!("connor update {}: FP scope pop {tag} (restore_fp={was_fp})", c.updates));
+                    } else {
+                        c.log.detail(format!("connor update {}: FP scope pop {tag} (other scopes active: {:?})", c.updates, c.fp_scopes.iter().map(|(t, _)| *t).collect::<Vec<_>>()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Drain any Request::SetFirstPersonMode emitted by scripts/scopes above.
+    let mut drained_req = None;
+    let mut keep_reqs = Vec::new();
+    for r in std::mem::take(&mut sim.active.world.requests) {
+        if let kq8_core::active::Request::SetFirstPersonMode { on, at } = r {
+            drained_req = Some((on, at));
+        } else {
+            keep_reqs.push(r);
+        }
+    }
+    sim.active.world.requests = keep_reqs;
+
+    // Decide whether a toggle should happen this tick.
+    let mut switch_to: Option<(bool, String)> = drained_req.or_else(|| c.pending_fp.take());
+    if let Some(gc) = game_cam.as_deref_mut() {
+        if std::mem::take(&mut gc.pressed_fp) {
+            if c.hands_off || sim.active.world.connor_hands_off {
+                let line = format!("connor update {}: F2 blocked by handsOff (first-person.md 5.1)", c.updates);
+                c.log.detail(&line);
+                shared.log.lock().unwrap().summary(line);
+            } else if !sim.active.world.can_change_fp() {
+                c.log.detail(format!("connor update {}: F2 silently ignored (first-person locked; first-person.md 5.1)", c.updates));
+            } else {
+                let target = !c.first_person;
+                switch_to = Some((target, if f2_test { "test --key f2".into() } else { "F2".into() }));
+            }
+        }
+    }
+
+    // Helper: resolve target `.anm` for current weapon mode/item in mode `on`.
+    let resolve_target = |w: &kq8_core::active::WorldState, on: bool| -> Option<String> {
+        w.connor_fight.as_ref().and_then(|f| {
+            f.anim_list_for(w.weapon_mode, w.weapon_ready.as_deref(), on)
+                .or_else(|| if on && w.weapon_mode == WeaponMode::None { f.fp_list.clone() } else { None })
+        })
+    };
+
+    if let Some((on, why)) = switch_to {
+        let target_anm = resolve_target(&sim.active.world, on);
+        if on {
+            if let Some(mut late) = c.late.take() {
+                let mut log = shared.log.lock().unwrap();
+                if let Some(file) = target_anm.as_deref() {
+                    if !c.loaded_sets.contains(&file.to_ascii_lowercase())
+                        && late.fp_sets.iter().any(|s| s.eq_ignore_ascii_case(file))
+                    {
+                        if load_connor_anm_now(
+                            &mut commands, c, &late, file, "fp set", true,
+                            &mut meshes, &mut materials, &mut images, &light, &mut log,
+                            gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
+                        ) {
+                            late.fp_sets.retain(|s| !s.eq_ignore_ascii_case(file));
+                        }
+                    }
+                }
+                for file in carried_fp_sets(&sim.active.world) {
+                    if !c.loaded_sets.contains(&file.to_ascii_lowercase())
+                        && late.fp_sets.iter().any(|s| s.eq_ignore_ascii_case(&file))
+                    {
+                        if load_connor_anm_now(
+                            &mut commands, c, &late, &file, "fp weapon set", true,
+                            &mut meshes, &mut materials, &mut images, &light, &mut log,
+                            gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
+                        ) {
+                            late.fp_sets.retain(|s| !s.eq_ignore_ascii_case(&file));
+                        }
+                    }
+                }
+                c.late = Some(late);
+            }
+        }
+        c.set_first_person(on, target_anm, &why);
+        sim.active.world.set_first_person_state(on);
+        if let Some(gc) = game_cam.as_deref_mut() {
+            if on && !gc.is_first_person() {
+                gc.enter_first_person(c.mover.position, c.walker.heading);
+            } else if !on && gc.is_first_person() {
+                gc.exit_first_person(c.mover.position);
+            }
+        }
+        return;
+    }
+
+    // If already in FP and the active weapon list isn't loaded yet, load it now.
+    if c.first_person {
+        let target_anm = resolve_target(&sim.active.world, true);
+        if let Some(file) = target_anm {
+            if !c.loaded_sets.contains(&file.to_ascii_lowercase()) {
+                if let Some(mut late) = c.late.take() {
+                    if late.fp_sets.iter().any(|s| s.eq_ignore_ascii_case(&file)) {
+                        let mut log = shared.log.lock().unwrap();
+                        if load_connor_anm_now(
+                            &mut commands, c, &late, &file, "fp weapon set", true,
+                            &mut meshes, &mut materials, &mut images, &light, &mut log,
+                            gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
+                        ) {
+                            late.fp_sets.retain(|s| !s.eq_ignore_ascii_case(&file));
+                        }
+                    }
+                    c.late = Some(late);
+                }
+            }
+            if c.weapon_set.as_deref().is_none_or(|s| !s.eq_ignore_ascii_case(&file)) {
+                c.weapon_set = Some(file);
+            }
+        }
+    }
 }
 
 /// Spawns Connor (every frame of every movement, hidden but one) and
@@ -945,6 +1262,13 @@ pub fn spawn_connor(
         throw_cues: Vec::new(),
         throw_ended: Vec::new(),
         late,
+        first_person: false,
+        ground_normal: [0.0, 0.0, 1.0],
+        pending_fp: None,
+        loaded_sets: std::collections::BTreeSet::new(),
+        set_first_movement: std::collections::BTreeMap::new(),
+        fp_scopes: Vec::new(),
+        fp_dead_cleared: false,
     };
     sim.log.detail(
         "update time_s x y z on_ground gravity fall_timer air_updates state drop ground_z ground_normal_z began_on_ground up_contact_nz down contact_nx contact_ny contact_nz push check pull_z forward turn run mode movement heading phase wanted_x wanted_y across hits down_what touch_gap blocked played played_from played_to wanted_movement step_left step_forward above_jump_start submerged surface_z bank",
@@ -1434,7 +1758,7 @@ impl ConnorSim {
         if !self.can_be_cut_short() {
             return format!("'{}' can't be cut short (mode {}): no swing (rule 40)", self.walker.movement, self.walker.mode.name());
         }
-        let word = if big { "attack2" } else if coin < 0.5 { "attack" } else { "attackb" };
+        let word = if big { "attack2" } else if self.first_person || coin < 0.5 { "attack" } else { "attackb" };
         let wanted = kq8_core::connor::special_movement_name(list, word);
         let Some(movement) = self.movements.iter().find(|m| m.name.eq_ignore_ascii_case(&wanted)).map(|m| m.name) else {
             return format!("no {wanted} loaded: no swing");
@@ -1453,18 +1777,29 @@ impl ConnorSim {
             None => format!("nothing or a building picked: his target stays {:?}", self.melee_target),
         };
         let off = wrap(heading_towards(feet, point) - self.walker.heading);
-        let waits = picked.is_some() && off.abs() > kq8_core::weapons::SHOT_WAIT_ANGLE;
-        let turn = self.walker.start_auto(AutoMove::new(AutoKind::Point, point, None));
+        // FP-4 (first-person.md 4.5): in FP, clicking an attackable target
+        // attacks immediately in Connor's current facing without turning.
+        let skip_turn = self.first_person && picked.is_some();
+        let waits = !skip_turn && picked.is_some() && off.abs() > kq8_core::weapons::SHOT_WAIT_ANGLE;
+        let turn = if skip_turn {
+            "no turn (first person)".to_string()
+        } else {
+            self.walker.start_auto(AutoMove::new(AutoKind::Point, point, None))
+        };
         self.swing = Some(Swing { movement, target: self.melee_target.clone(), big, waiting: waits, point });
         let start = if waits {
             "more than 45 deg off: the swing waits until 8 updates of turn are left".to_string()
         } else {
             self.walker.start_special(vec![kq8_core::connor::SpecialStep::Play(movement, word.into())]);
-            format!("'{movement}' starts at once, he turns during it")
+            if skip_turn {
+                format!("'{movement}' starts at once (first person, no turn)")
+            } else {
+                format!("'{movement}' starts at once, he turns during it")
+            }
         };
         let line = format!(
             "swing ({}): {pick} (rule 32); {start}; turn toward ({:.0}, {:.0}), {:.0} deg off his heading; {turn}",
-            if big { "Shift: Attack2" } else { "Attack or AttackB, 50/50" },
+            if big { "Shift: Attack2" } else if self.first_person { "Attack (first person)" } else { "Attack or AttackB, 50/50" },
             point[0],
             point[1],
             off.to_degrees()
@@ -1534,7 +1869,7 @@ impl ConnorSim {
             }
             switch_at = steps.len();
         } else {
-            let big = old_mode == WeaponMode::Hand && shift;
+            let big = old_mode == WeaponMode::Hand && shift && !self.first_person;
             case = if big { "3: from a hand weapon with Shift: away2, the list, out" } else { "4: away, the list, out" };
             let away = if big { of(&old, "away2").map(|m| (m, "away2")).or_else(|| of(&old, "away").map(|m| (m, "away"))) } else { of(&old, "away").map(|m| (m, "away")) };
             if let Some((m, w)) = away {
@@ -1639,10 +1974,65 @@ impl ConnorSim {
         Ok(())
     }
 
+    /// FP-4 (`first-person.md` 5.4): switches Connor's first-person flag,
+    /// clears running bank/lean, swaps `weapon_set`, and re-requests his
+    /// current movement name at phase `0.0` in the new set (falling back to
+    /// movement index 0 of that set if missing).
+    pub fn set_first_person(&mut self, on: bool, target_anm: Option<String>, why: &str) {
+        let old_set = self.weapon_set.clone();
+        self.first_person = on;
+        if on {
+            self.walker.bank = 0.0;
+            self.current.3 = 0.0;
+            self.previous.3 = 0.0;
+        }
+        self.weapon_set = target_anm.clone();
+        self.weapon_target = target_anm.clone();
+        let plain = kq8_core::connor::plain_movement_name(self.walker.movement);
+        let chosen = if let Some(m) = target_anm
+            .as_deref()
+            .and_then(|f| {
+                let wanted = kq8_core::connor::special_movement_name(f, plain);
+                self.movements.iter().find(|d| d.name.eq_ignore_ascii_case(&wanted)).map(|d| d.name)
+            })
+            .or_else(|| {
+                if target_anm.is_none() {
+                    self.movements.iter().find(|d| d.name.eq_ignore_ascii_case(plain)).map(|d| d.name)
+                } else {
+                    None
+                }
+            })
+        {
+            kq8_core::connor::plain_movement_name(m)
+        } else if let Some(m0) = target_anm
+            .as_deref()
+            .and_then(|f| self.set_first_movement.get(&f.to_ascii_lowercase()).copied())
+            .filter(|m0| self.movements.iter().any(|d| d.name == *m0))
+        {
+            kq8_core::connor::plain_movement_name(m0)
+        } else if self.movements.iter().any(|d| d.name.eq_ignore_ascii_case("stop")) {
+            "stop"
+        } else {
+            self.walker.movement
+        };
+        self.walker.movement = chosen;
+        self.walker.phase = 0.0;
+        self.walker.wanted = None;
+        self.redraw_from_walker();
+        self.log.detail(format!(
+            "connor update {}: FP toggle -> {} (shadowMask={}, why={why}): set {old_set:?} -> {target_anm:?}, movement '{plain}' -> '{chosen}' at phase 0.0 (first-person.md 3.4, 5.4)",
+            self.updates,
+            if on { "FP" } else { "3P" },
+            u8::from(!on),
+        ));
+    }
+
     /// His full turn now: the lean about his forward axis, then his
     /// heading (as he is drawn; `ranged-weapons.md` rule 23).
+    /// In first person, running bank/lean is disabled (`first-person.md` 1.3).
     pub fn turn_matrix(&self) -> [[f32; 3]; 3] {
         let (_, heading, _, bank) = self.current;
+        let bank = if self.first_person { 0.0 } else { bank };
         let lean = kq8_data::objects::rotation([0.0, bank, 0.0]);
         let r = kq8_data::objects::rotation([0.0, 0.0, heading]);
         std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| lean[i][k] * r[k][j]).sum()))
@@ -1696,8 +2086,13 @@ impl ConnorSim {
             return format!("no {wanted} loaded: no shot");
         };
         let off = wrap(heading_towards(self.mover.position, [aim[0], aim[1]]) - self.walker.heading);
-        let turn = self.walker.start_auto(AutoMove::new(AutoKind::Point, [aim[0], aim[1]], None));
-        let waits = off.abs() > kq8_core::weapons::SHOT_WAIT_ANGLE;
+        // FP-4 (first-person.md 4.5): in FP, fire immediately without turning.
+        let (turn, waits) = if self.first_person {
+            ("no turn (first person)".to_string(), false)
+        } else {
+            let t = self.walker.start_auto(AutoMove::new(AutoKind::Point, [aim[0], aim[1]], None));
+            (t, off.abs() > kq8_core::weapons::SHOT_WAIT_ANGLE)
+        };
         if self.shot.as_ref().is_some_and(|s| s.waiting) {
             self.log.detail(format!("connor update {}: a new click: the shot waiting for the turn is lost (rule 20)", self.updates));
         }
@@ -1732,7 +2127,12 @@ impl ConnorSim {
             return format!("{list} lacks attack, wait or catch: no throw");
         };
         let off = wrap(heading_towards(self.mover.position, [aim[0], aim[1]]) - self.walker.heading);
-        let turn = self.walker.start_auto(AutoMove::new(AutoKind::Point, [aim[0], aim[1]], None));
+        // FP-4 (first-person.md 4.5): in FP, throw immediately without turning.
+        let turn = if self.first_person {
+            "no turn (first person)".to_string()
+        } else {
+            self.walker.start_auto(AutoMove::new(AutoKind::Point, [aim[0], aim[1]], None))
+        };
         let was = self.walker.movement;
         self.walker.throw_play(attack);
         self.hands_off = true;
@@ -2542,6 +2942,10 @@ pub fn connor_step(
         sim.log.detail(l);
     }
     sim.phase_step = sim.phase_step_now();
+    sim.ground_normal = report.down_normal.unwrap_or([0.0, 0.0, 1.0]);
+    if sim.first_person {
+        sim.walker.bank = 0.0;
+    }
     let wanted = step.as_ref().map_or([0.0; 3], |s| s.wanted);
     sim.updates += 1;
     sim.previous = sim.current;
@@ -2812,7 +3216,7 @@ pub fn connor_draw(
     let (p1, h1, phase, b1) = sim.current;
     let p: [f32; 3] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * a);
     let heading = h0 + (h1 - h0) * a;
-    let bank = b0 + (b1 - b0) * a;
+    let bank = if sim.first_person { 0.0 } else { b0 + (b1 - b0) * a };
     let mut placement = sim.placement.clone();
     placement.position = p;
     placement.angles[2] = heading;

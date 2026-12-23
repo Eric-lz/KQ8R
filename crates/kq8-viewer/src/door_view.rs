@@ -1978,6 +1978,10 @@ pub fn trap_step(
                 Some(c) => format!("{at}: applied: {}", c.set_height(use_alt, lookup.as_deref())),
                 None => format!("{at}: KQCamera::setHeight {}: no game camera", u8::from(use_alt)),
             },
+            Request::SetFirstPersonMode { on, at } => {
+                connor.pending_fp = Some((on, at.clone()));
+                format!("{at}: queued first-person mode -> {}", if on { "FP" } else { "3P" })
+            }
             Request::KillGame { at } => {
                 if let Some(m) = menu.as_deref_mut() {
                     m.kill_game(&shared);
@@ -2283,20 +2287,12 @@ pub fn door_click_input(
     sim.log.detail(line);
 }
 
-/// The ready weapon's movement list (`ranged-weapons.md` rule 10): a hand
-/// weapon's from `Connor.kq`'s `ShortAnimList` (`fighting.md` rule 40:
-/// `confists.anm` for `INVITEM_Fists`); a ranged one's from
-/// `LongAnimList` (M5 5f-4); none: his own (`None`).
+/// The ready weapon's movement list (`ranged-weapons.md` rule 10;
+/// `first-person.md` 3.1, 5.4): selects the first-person or third-person
+/// `.anm` list for Connor's current weapon mode and item.
 pub(crate) fn weapon_list(w: &kq8_core::active::WorldState) -> Option<String> {
-    let ready = w.weapon_ready.as_deref()?;
-    let short = ready.strip_prefix(kq8_data::items::PREFIX).unwrap_or(ready);
     let f = w.connor_fight.as_ref()?;
-    let lists = match w.weapon_mode {
-        kq8_core::weapons::WeaponMode::Hand => &f.short_lists,
-        kq8_core::weapons::WeaponMode::Ranged => &f.long_lists,
-        kq8_core::weapons::WeaponMode::None => return None,
-    };
-    lists.iter().find(|(n, _)| n.eq_ignore_ascii_case(short)).map(|(_, f)| f.clone())
+    f.anim_list_for(w.weapon_mode, w.weapon_ready.as_deref(), w.first_person)
 }
 
 /// One update of the doors (15 per second), before Connor's: clicks,
@@ -2449,7 +2445,8 @@ pub fn door_step(
         // 5d fix 11; a conversation's put-away, `conversation.md` rule 7;
         // the `--swing` test): the set follows.
         let list = weapon_list(w);
-        if list != c.weapon_target || w.weapon_ready.is_none() != c.weapon_target.is_none() {
+        let empty_mismatch = !w.first_person && (w.weapon_ready.is_none() != c.weapon_target.is_none());
+        if w.first_person == c.first_person && (list != c.weapon_target || empty_mismatch) {
             let at_once = std::mem::take(&mut w.weapon_swapped);
             let line = c.ready_set(list, w.weapon_mode, w.weapon_ready.clone(), at_once, false, false);
             w.fight_note("Connor", format!("weapon {:?}: {line}", w.weapon_ready));

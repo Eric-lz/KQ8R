@@ -100,6 +100,7 @@ pub struct CameraChoice {
 
 struct Keys {
     change_mode: Option<KeyCode>,
+    first_person: Option<KeyCode>,
     tilt_up: Option<KeyCode>,
     tilt_down: Option<KeyCode>,
     reset: Option<KeyCode>,
@@ -129,8 +130,54 @@ impl GameCam {
         self.cam.position
     }
 
+    /// Whether the camera is currently in first-person mode (`first-person.md`).
+    pub fn is_first_person(&self) -> bool {
+        self.cam.is_first_person()
+    }
+
+    /// Enters first-person mode, snapping `previous = current` so there is
+    /// no 1-frame camera fly between third-person and eyes (`first-person.md` 1, 2).
+    pub fn enter_first_person(&mut self, connor_pos: [f32; 3], connor_yaw: f32) {
+        self.cam.enter_first_person(connor_pos, connor_yaw);
+        self.following = true;
+        self.places = true;
+        self.aims = true;
+        self.view.tilt = self.cam.view_tilt;
+        self.view.heading = self.cam.heading;
+        self.view.roll = 0.0;
+        self.roll_before = 0.0;
+        self.current = (self.cam.position, self.cam.view_tilt, self.cam.heading);
+        self.previous = self.current;
+        self.last_connor = Some((connor_pos, connor_yaw));
+        self.last_fp_log = None;
+        let p = self.cam.position;
+        self.log.detail(format!(
+            "camera update {}: ENTER first-person: eye ({:.1}, {:.1}, {:.1}) connor ({:.1}, {:.1}, {:.1}) yaw {:.3} player_tilt {:+.3} heading {:.3} (first-person.md 1, 2)",
+            self.updates, p[0], p[1], p[2], connor_pos[0], connor_pos[1], connor_pos[2], connor_yaw, self.cam.fp_tilt(), self.cam.heading
+        ));
+    }
+
+    /// Leaves first-person mode and restores the saved third-person offset
+    /// and rotation, snapping `previous = current` (`first-person.md` 1.5).
+    pub fn exit_first_person(&mut self, connor_pos: [f32; 3]) {
+        self.cam.exit_first_person(connor_pos);
+        self.view.tilt = self.cam.view_tilt;
+        self.view.heading = self.cam.heading;
+        self.view.roll = 0.0;
+        self.roll_before = 0.0;
+        self.current = (self.cam.position, self.cam.view_tilt, self.cam.heading);
+        self.previous = self.current;
+        self.last_fp_log = None;
+        self.pending.push("exit_fp");
+        let p = self.cam.position;
+        self.log.detail(format!(
+            "camera update {}: EXIT first-person: pos ({:.1}, {:.1}, {:.1}) heading {:.3} view_tilt {:+.3} tilt {:+.3} (first-person.md 1.5)",
+            self.updates, p[0], p[1], p[2], self.cam.heading, self.cam.view_tilt, self.cam.tilt
+        ));
+    }
+
     /// Snapshots the camera state for saving (`KQCamera`, `savefile.md` rule 19).
-    pub fn snapshot(&self) -> kq8_core::save_game::SavedCameraState {
+    pub fn snapshot(&self, can_change_fp_mode: bool) -> kq8_core::save_game::SavedCameraState {
         kq8_core::save_game::SavedCameraState {
             position: self.cam.position,
             heading: self.cam.heading,
@@ -141,7 +188,8 @@ impl GameCam {
             follow_object: if self.following { Some("Connor".into()) } else { None },
             range: self.cam.range,
             mode_fixed: matches!(self.cam.mode, Mode::Fixed { .. }),
-            first_person: false,
+            first_person: self.cam.is_first_person(),
+            can_change_fp_mode,
             hold: self.cam.hold,
             offset: [0.0; 3],
             con_head_height: self.cam.aim_height,
@@ -190,6 +238,8 @@ impl GameCam {
         } else {
             Mode::Normal
         };
+        self.cam.set_first_person_flag(s.first_person);
+        self.last_fp_log = None;
         self.cam.placed();
         self.current = (s.position, s.view_tilt, self.cam.heading);
         self.previous = self.current;
@@ -198,8 +248,8 @@ impl GameCam {
         self.pending.clear();
         self.last_connor = connor_base;
         self.log.detail(format!(
-            "camera restore: pos ({:.1}, {:.1}, {:.1}) heading {:.3} view_tilt {:+.3} tilt {:+.3} following {} hold {}",
-            s.position[0], s.position[1], s.position[2], self.cam.heading, self.cam.view_tilt, self.cam.tilt, self.following, self.cam.hold
+            "camera restore: pos ({:.1}, {:.1}, {:.1}) heading {:.3} view_tilt {:+.3} tilt {:+.3} following {} hold {} fp {} can_change_fp {}",
+            s.position[0], s.position[1], s.position[2], self.cam.heading, self.cam.view_tilt, self.cam.tilt, self.following, self.cam.hold, s.first_person, s.can_change_fp_mode
         ));
     }
 
@@ -238,7 +288,9 @@ pub struct GameCam {
     /// causes for a camera update).
     mouse_was_held: bool,
     pressed_mode: bool,
+    pub pressed_fp: bool,
     pressed_reset: bool,
+    last_fp_log: Option<(f32, u32)>,
     updates: u64,
     log: Log,
     /// `KQCamera::follow none` (M3 3k-3, `camera.md` rule 1): `false` =
@@ -437,7 +489,7 @@ impl GameCam {
     pub fn set_height(&mut self, use_alt: bool, lookup: Option<&GroundLookup>) -> String {
         let (old, new) = self.cam.set_height(use_alt);
         let mut updated = "";
-        if self.following && !self.cam.hold {
+        if !self.cam.is_first_person() && self.following && !self.cam.hold {
             if let Some((connor_base, facing)) = self.last_connor {
                 struct NoGround;
                 impl kq8_core::connor_mover::GroundLookup for NoGround {
@@ -693,6 +745,9 @@ pub fn make(
         });
     let mut keys = Keys {
         change_mode: key(camera_keys, "CameraChangeMode", 0.0),
+        first_person: key(connor_keys, "CameraFirstPerson", 0.0)
+            .or_else(|| key(camera_keys, "CameraFirstPerson", 0.0))
+            .or(Some(KeyCode::F2)),
         tilt_up: key(camera_keys, "RotateX", 0.05),
         tilt_down: key(camera_keys, "RotateX", -0.05),
         reset: key(camera_keys, "ResetX", 0.0),
@@ -740,7 +795,9 @@ pub fn make(
         mouse: Vec2::ZERO,
         mouse_was_held: false,
         pressed_mode: false,
+        pressed_fp: false,
         pressed_reset: false,
+        last_fp_log: None,
         updates: 0,
         log,
         following: true,
@@ -813,6 +870,9 @@ pub fn camera_input(
     if game.keys.change_mode.is_some_and(|k| keys.just_pressed(k)) {
         game.pressed_mode = true;
     }
+    if game.keys.first_person.is_some_and(|k| keys.just_pressed(k)) {
+        game.pressed_fp = true;
+    }
     if game.keys.reset.is_some_and(|k| keys.just_pressed(k)) {
         game.pressed_reset = true;
     }
@@ -852,8 +912,9 @@ pub fn camera_step(
     // after Connor's update and this tick's scripts, so the update it
     // causes comes after a trap's `move KQCamera` (the note's queue).
     let now = (sim.mover.position, sim.walker.heading);
+    let prev_connor = g.last_connor;
     // M4 4e-5: around a conversation partner, Connor's moves don't count.
-    let mut moved = g.last_connor.is_some_and(|l| connor_moved(l, now)) && g.around.is_none();
+    let mut moved = prev_connor.is_some_and(|l| connor_moved(l, now)) && g.around.is_none();
     g.last_connor = Some(now);
     // ropeandhook.md rule 9 (Q147 c): the first move after the rope was
     // taken at the top is not followed; the flag goes.
@@ -914,6 +975,49 @@ pub fn camera_step(
     g.mouse = Vec2::ZERO;
     g.pressed_mode = false;
     g.pressed_reset = false;
+    // FP-4 (first-person.md 1, 2, 4): eye placement, slope tilt, FP controls.
+    if g.cam.is_first_person() {
+        let moved_xy = prev_connor.map_or(0.0, |(p, _)| (now.0[0] - p[0]).abs() + (now.0[1] - p[1]).abs());
+        let fp = g.cam.update_first_person(
+            sim.mover.position,
+            sim.walker.heading,
+            sim.mover.on_ground,
+            sim.ground_normal,
+            &input,
+            moved_xy,
+        );
+        g.view.roll = 0.0;
+        if let Some(s) = shake_step {
+            let (pitch, roll, yaw) = kq8_core::camera::CameraShake::first_person_angles(s);
+            if matches!(s, kq8_core::camera::ShakeStep::Ended) {
+                g.cam.shaking = false;
+            } else {
+                g.cam.shaking = true;
+            }
+            g.cam.view_tilt = pitch;
+            g.cam.heading = wrap(sim.walker.heading + yaw);
+            g.view.roll = roll;
+        }
+        g.view.tilt = g.cam.view_tilt;
+        g.view.heading = g.cam.heading;
+        g.current = (g.cam.position, g.cam.view_tilt, g.cam.heading);
+        let changed = g.last_fp_log.is_none_or(|(sl, og)| (fp.slope_tilt - sl).abs() > 0.005 || fp.off_ground != og);
+        if g.updates.is_multiple_of(15) || changed || shake_step.is_some() {
+            g.last_fp_log = Some((fp.slope_tilt, fp.off_ground));
+            g.log.detail(format!(
+                "camera update {} [FP]: eye ({:.1}, {:.1}, {:.1}) connor ({:.1}, {:.1}, {:.1}) yaw {:.3} player_tilt {:+.3} slope_tilt {:+.3} eff_pitch {:+.3} off_ground {}",
+                g.updates,
+                fp.eye_pos[0], fp.eye_pos[1], fp.eye_pos[2],
+                sim.mover.position[0], sim.mover.position[1], sim.mover.position[2],
+                sim.walker.heading,
+                fp.player_tilt,
+                fp.slope_tilt,
+                g.cam.view_tilt,
+                fp.off_ground,
+            ));
+        }
+        return;
+    }
     // Ticks without a "moved" message (Connor is moving, the previous aim
     // point), then the causes of a camera update this tick.
     let base = g.around.unwrap_or(sim.mover.position);

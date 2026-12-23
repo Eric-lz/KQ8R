@@ -205,17 +205,56 @@ pub struct ConnorFight {
     /// The big swing's factor range (`minDamageFactor`, `maxDamageFactor`).
     pub min_damage_factor: f32,
     pub max_damage_factor: f32,
+    /// `FpAnimList` `.anm` file (`first-person.md` section 3).
+    pub fp_list: Option<String>,
     /// `ShortAnimList`: (weapon name without `INVITEM_`, `.anm` file).
     pub short_lists: Vec<(String, String)>,
+    /// `ShortFpAnimList`: (weapon name without `INVITEM_`, `.anm` file).
+    pub short_fp_lists: Vec<(String, String)>,
     /// `LongAnimList`, the same for the ranged weapons
     /// (`ranged-weapons.md` rule 10; M5 5f-4).
     pub long_lists: Vec<(String, String)>,
+    /// `LongFpAnimList`, the same for ranged weapons in first person.
+    pub long_fp_lists: Vec<(String, String)>,
     /// `shootOffsets`: (item type, offset in his own space) (rule 17).
     pub shoot_offsets: Vec<(String, [f32; 3])>,
     /// `projectileFile` and `shootOffsetX/Y/Z`: start values the first
     /// ranged item replaces (rule 21).
     pub start_projectile: Option<String>,
     pub start_offset: [f32; 3],
+}
+
+impl ConnorFight {
+    /// Selects the `.anm` file matching `mode`, ready `item_name`, and
+    /// `first_person` (`first-person.md` 3.1, 5.4; `ranged-weapons.md` 10).
+    /// Matches item names case-insensitively after stripping any `INVITEM_`
+    /// prefix.
+    pub fn anim_list_for(
+        &self,
+        mode: crate::weapons::WeaponMode,
+        item_name: Option<&str>,
+        first_person: bool,
+    ) -> Option<String> {
+        match mode {
+            crate::weapons::WeaponMode::None => {
+                if first_person {
+                    self.fp_list.clone()
+                } else {
+                    None
+                }
+            }
+            crate::weapons::WeaponMode::Hand => {
+                let short = drop_part_name(item_name?);
+                let lists = if first_person { &self.short_fp_lists } else { &self.short_lists };
+                lists.iter().find(|(n, _)| n.eq_ignore_ascii_case(short)).map(|(_, f)| f.clone())
+            }
+            crate::weapons::WeaponMode::Ranged => {
+                let short = drop_part_name(item_name?);
+                let lists = if first_person { &self.long_fp_lists } else { &self.long_lists };
+                lists.iter().find(|(n, _)| n.eq_ignore_ascii_case(short)).map(|(_, f)| f.clone())
+            }
+        }
+    }
 }
 
 /// A character's part in the fight (M5 5c).
@@ -2682,5 +2721,32 @@ pub(crate) mod tests {
         assert_eq!(weep_chain_count(750.0), 1);
         assert_eq!(weep_chain_count(1000.0), 2);
         assert_eq!(weep_chain_count(3000.0), 10);
+    }
+
+    #[test]
+    fn anim_list_for_selects_3p_and_fp_lists() {
+        use crate::weapons::WeaponMode;
+        let cf = ConnorFight {
+            ouch_sound: DEFAULT_OUCH.into(),
+            min_damage_factor: 1.0,
+            max_damage_factor: 1.0,
+            fp_list: Some("connerFp.anm".into()),
+            short_lists: vec![("Fists".into(), "confists.anm".into()), ("BroadSword".into(), "conbs.anm".into())],
+            short_fp_lists: vec![("Fists".into(), "confistsfp.anm".into()), ("BroadSword".into(), "conbsFp.anm".into())],
+            long_lists: vec![("ShortBow".into(), "consbow.anm".into())],
+            long_fp_lists: vec![("ShortBow".into(), "Consbowfp.anm".into())],
+            shoot_offsets: vec![],
+            start_projectile: None,
+            start_offset: [0.0; 3],
+        };
+        assert_eq!(cf.anim_list_for(WeaponMode::None, None, false), None);
+        assert_eq!(cf.anim_list_for(WeaponMode::None, None, true).as_deref(), Some("connerFp.anm"));
+        assert_eq!(cf.anim_list_for(WeaponMode::Hand, Some("INVITEM_broadsword"), false).as_deref(), Some("conbs.anm"));
+        assert_eq!(cf.anim_list_for(WeaponMode::Hand, Some("INVITEM_BroadSword"), true).as_deref(), Some("conbsFp.anm"));
+        assert_eq!(cf.anim_list_for(WeaponMode::Hand, Some("Fists"), true).as_deref(), Some("confistsfp.anm"));
+        assert_eq!(cf.anim_list_for(WeaponMode::Ranged, Some("INVITEM_ShortBow"), false).as_deref(), Some("consbow.anm"));
+        assert_eq!(cf.anim_list_for(WeaponMode::Ranged, Some("INVITEM_shortbow"), true).as_deref(), Some("Consbowfp.anm"));
+        assert_eq!(cf.anim_list_for(WeaponMode::Hand, None, true), None);
+        assert_eq!(cf.anim_list_for(WeaponMode::Hand, Some("INVITEM_Missing"), true), None);
     }
 }

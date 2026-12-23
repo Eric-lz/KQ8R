@@ -209,6 +209,8 @@ pub enum Request {
     /// Connor's health fell below 0 (rules 18, 29) or `KQMonster::setState Connor Die [Now]`
     /// (`script-commands.md` rule 12m): `now` skips the death animation.
     ConnorDies { kind: crate::fight::HitKind, now: bool, at: String },
+    /// Switch first-person mode on (`true`) or off (`false`) (`first-person.md`, `camera.md` rules 7–8).
+    SetFirstPersonMode { on: bool, at: String },
     /// `move <who> <flags> x y z rx ry rz` (`objects.md` "(d)") for
     /// Connor, the camera or a plain placed object: the caller moves it.
     Move { who: String, flags: u32, position: [f32; 3], turn: [f32; 3], at: String },
@@ -771,6 +773,7 @@ struct RiverDip {
     item_object: String,
     is_lock: bool,
     stage: RiverStage,
+    was_fp: bool,
 }
 
 /// What the click line picked (M3 step 3g-2, `clicking.md` rules 1-8).
@@ -883,9 +886,11 @@ pub struct WorldState {
     pub(crate) templates: BTreeMap<String, Template>,
     /// Scripts a world command asked to run at once (`ScriptHost::take_calls`).
     calls_out: Vec<(String, Vec<String>)>,
+    /// Whether Connor is currently in first-person mode (`first-person.md`).
+    pub first_person: bool,
     /// `setThirdPerson` (`camera.md` "First person" rule 7): the
     /// first-person key is locked, and the variable
-    /// `…::SetThirdPerson::WasFirstPerson` (we are always in third person).
+    /// `…::SetThirdPerson::WasFirstPerson`.
     first_person_locked: bool,
     was_first_person: bool,
     /// `setFirstPerson` (`camera.md` rule 8): mirror-image state for
@@ -2851,23 +2856,85 @@ impl WorldState {
         "0".into()
     }
 
+    /// Whether the player may toggle first-person mode with F2
+    /// (`first-person.md` 5.1).
+    pub fn can_change_fp(&self) -> bool {
+        !self.connor_hands_off && !self.first_person_locked && !self.rope_first_person_lock
+    }
+
+    pub fn is_first_person_locked(&self) -> bool {
+        self.first_person_locked || self.rope_first_person_lock
+    }
+
+    pub fn set_first_person_state(&mut self, on: bool) {
+        self.first_person = on;
+    }
+
+    /// Restores first-person state and lock from a save without emitting
+    /// [`Request::SetFirstPersonMode`].
+    pub fn restore_fp_state(&mut self, fp: bool, can_change: bool) {
+        self.first_person = fp;
+        self.first_person_locked = !can_change;
+    }
+
+    /// Forces third person for a temporary interaction (Talk, Push, ThrowRock,
+    /// Tile teleport, etc.; `first-person.md` 5.2). Returns `was_fp` to pass
+    /// to [`WorldState::force_third_person_pop`].
+    pub fn force_third_person_push(&mut self, tag: &str) -> bool {
+        let was_fp = self.first_person;
+        self.first_person_locked = true;
+        if was_fp {
+            self.first_person = false;
+            self.requests.push(Request::SetFirstPersonMode { on: false, at: tag.to_string() });
+        }
+        was_fp
+    }
+
+    /// Ends a temporary forced third-person scope started by
+    /// [`WorldState::force_third_person_push`].
+    pub fn force_third_person_pop(&mut self, was_fp: bool, tag: &str) {
+        self.first_person_locked = false;
+        if was_fp {
+            self.first_person = true;
+            self.requests.push(Request::SetFirstPersonMode { on: true, at: tag.to_string() });
+        }
+    }
+
     /// `setThirdPerson [1]` (`camera.md` "First person" rule 7), a toggle
-    /// cutscenes call in pairs. We have no first person, so we are always
-    /// in third person: with the variable at 1 (never, here) it would go
-    /// back to first person; otherwise the first-person key's lock flips
-    /// (`setThirdPerson 1` also sets the variable to 0). Camera place,
-    /// distance and tilt are not touched.
+    /// cutscenes call in pairs.
     fn set_third_person(&mut self, words: &[String], at: &str) -> String {
+        let var = if self.world_name.is_empty() {
+            "SetThirdPerson::WasFirstPerson".to_string()
+        } else {
+            format!("{}::SetThirdPerson::WasFirstPerson", self.world_name)
+        };
+        if self.first_person {
+            self.first_person = false;
+            self.first_person_locked = true;
+            self.was_first_person = true;
+            self.vars_out.push((var, "1".into()));
+            self.requests.push(Request::SetFirstPersonMode { on: false, at: at.to_string() });
+            self.note(format!("{at}: setThirdPerson: first person -> WasFirstPerson 1, F2 locked, switching to third person"));
+            return "0".into();
+        }
         if self.was_first_person {
             self.was_first_person = false;
             self.first_person_locked = false;
-            self.note(format!("{at}: setThirdPerson: WasFirstPerson 1: key unlocked, back to first person (we have no first person; logged only)"));
+            self.first_person = true;
+            self.vars_out.push((var, "0".into()));
+            self.requests.push(Request::SetFirstPersonMode { on: true, at: at.to_string() });
+            self.note(format!("{at}: setThirdPerson: WasFirstPerson 1 -> 0, F2 unlocked, back to first person"));
             return "0".into();
         }
         self.first_person_locked = !self.first_person_locked;
-        let one = if words.get(1).is_some_and(|w| w == "1") { " (setThirdPerson 1: variable set to 0)" } else { "" };
+        let one = if words.get(1).is_some_and(|w| w == "1") {
+            self.vars_out.push((var, "0".into()));
+            " (setThirdPerson 1: variable set to 0)"
+        } else {
+            ""
+        };
         self.note(format!(
-            "{at}: setThirdPerson: third person, WasFirstPerson 0: the first-person key is now {}{one} (we have no first person; camera untouched)",
+            "{at}: setThirdPerson: third person, WasFirstPerson 0: the first-person key is now {}{one}",
             if self.first_person_locked { "locked" } else { "allowed" }
         ));
         "0".into()
@@ -2875,29 +2942,32 @@ impl WorldState {
 
     /// `setFirstPerson` (`camera.md` rule 8, Batch 3): mirror-image toggle
     /// using the unprefixed global variable `SetFirstPerson::WasThirdPerson`.
-    /// Requires exact 1 word; we have no first-person camera yet, so the
-    /// camera stays untouched and the toggle/flag state is tracked cleanly.
+    /// Requires exact 1 word.
     fn set_first_person(&mut self, words: &[String], at: &str) -> String {
         if words.len() != 1 {
             self.note(format!("{at}: usage: setFirstPerson (got {} word(s)); nothing", words.len()));
             return "0".into();
         }
-        if !self.forced_first_person {
+        if !self.first_person {
+            self.first_person = true;
             self.was_third_person = true;
             self.first_person_locked = true;
             self.forced_first_person = true;
             self.vars_out.push(("SetFirstPerson::WasThirdPerson".into(), "1".into()));
-            self.note(format!("{at}: setFirstPerson: third person -> SetFirstPerson::WasThirdPerson 1, F2 locked, forced first person (we have no first person; camera untouched)"));
-        } else if self.was_third_person {
+            self.requests.push(Request::SetFirstPersonMode { on: true, at: at.to_string() });
+            self.note(format!("{at}: setFirstPerson: third person -> SetFirstPerson::WasThirdPerson 1, F2 locked, forced first person"));
+        } else if self.forced_first_person {
+            self.first_person = false;
             self.was_third_person = false;
             self.first_person_locked = false;
             self.forced_first_person = false;
             self.vars_out.push(("SetFirstPerson::WasThirdPerson".into(), "0".into()));
-            self.note(format!("{at}: setFirstPerson: WasThirdPerson 1 -> SetFirstPerson::WasThirdPerson 0, F2 unlocked, back to third person (we have no first person; camera untouched)"));
+            self.requests.push(Request::SetFirstPersonMode { on: false, at: at.to_string() });
+            self.note(format!("{at}: setFirstPerson: WasThirdPerson 1 -> SetFirstPerson::WasThirdPerson 0, F2 unlocked, back to third person"));
         } else {
             self.first_person_locked = !self.first_person_locked;
             self.note(format!(
-                "{at}: setFirstPerson: already first person, WasThirdPerson 0: F2 key now {} (we have no first person; logged only)",
+                "{at}: setFirstPerson: already first person, WasThirdPerson 0: F2 key now {}",
                 if self.first_person_locked { "locked" } else { "allowed" }
             ));
         }
@@ -5744,6 +5814,7 @@ impl Active {
                 held_for_load: Vec::new(),
                 calls_out: Vec::new(),
                 templates: BTreeMap::new(),
+                first_person: false,
                 first_person_locked: false,
                 was_first_person: false,
                 was_third_person: false,
@@ -6515,7 +6586,8 @@ impl Active {
                 let river = self.world.river_controls[dip.river].name.clone();
                 let at = format!("RiverControl {river} 'out' ended");
                 self.world.note(format!("{at}: RiverControl dip ends; handsOff 0 (objects.md rule 3, U-10)"));
-                self.world.requests.push(Request::HandsOff { on: false, at });
+                self.world.requests.push(Request::HandsOff { on: false, at: at.clone() });
+                self.world.force_third_person_pop(dip.was_fp, &at);
             }
         }
     }
@@ -7344,7 +7416,8 @@ impl Active {
             return ClickResult::TooFar;
         }
         let remark = self.world.connor_remark(RIVER_PART1, "RiverControl dip part 1");
-        self.world.river_dip = Some(RiverDip { river: i, item_object: it.object.clone(), is_lock, stage: RiverStage::WaitingPart1 });
+        let was_fp = self.world.force_third_person_push(&format!("RiverControl {}", r.name));
+        self.world.river_dip = Some(RiverDip { river: i, item_object: it.object.clone(), is_lock, stage: RiverStage::WaitingPart1, was_fp });
         self.world.note(format!("click RiverControl {} with {} ({kind}): distance {d:.1} < {:.0}: {remark} (objects.md rules 2-3)", r.name, it.object, r.stretch_dist));
         ClickResult::RiverDip
     }
@@ -10686,7 +10759,7 @@ endif
         // fighting.md rules 39-41, 16 (M5 5c-5).
         let mut a = fighter();
         a.set_connor_stats(ConnorStats { stats: Stats([10, 10, 0, 0, 0]), level: 1 });
-        a.world.connor_fight = Some(crate::fight::ConnorFight { ouch_sound: "conrow3.aud".into(), min_damage_factor: 0.75, max_damage_factor: 4.0, short_lists: vec![], long_lists: vec![], shoot_offsets: vec![], start_projectile: None, start_offset: [0.0; 3] });
+        a.world.connor_fight = Some(crate::fight::ConnorFight { ouch_sound: "conrow3.aud".into(), min_damage_factor: 0.75, max_damage_factor: 4.0, fp_list: None, short_lists: vec![], short_fp_lists: vec![], long_lists: vec![], long_fp_lists: vec![], shoot_offsets: vec![], start_projectile: None, start_offset: [0.0; 3] });
         // The goblin at (0, 0, 100); Connor 2,000 south of it, facing it
         // (heading pi faces +y).
         let from = [0.0, -2000.0, 100.0];
@@ -11367,6 +11440,57 @@ getGuiStatus
         assert!(locked < allowed, "{log}");
         assert!(log.contains("at most (2 + 1) / 15 s"), "{log}");
         assert!(log.contains("held movement keys sent again"), "{log}");
+    }
+
+    #[test]
+    fn set_third_person_from_fp_and_set_first_person_and_can_change_fp() {
+        let mut a = active("", &[]);
+        a.world.world_name = "Daventry".into();
+        assert!(a.world.can_change_fp());
+        assert!(!a.world.first_person);
+
+        // setThirdPerson while in FP switches to 3P, locks F2, sets WasFirstPerson=1, emits request.
+        a.world.set_first_person_state(true);
+        a.test_command("setThirdPerson", "cs1");
+        assert!(!a.world.first_person);
+        assert!(a.world.is_first_person_locked());
+        assert!(!a.world.can_change_fp());
+        assert!(a.world.vars_out.contains(&("Daventry::SetThirdPerson::WasFirstPerson".into(), "1".into())));
+        assert!(matches!(a.world.requests.last(), Some(Request::SetFirstPersonMode { on: false, .. })));
+
+        // Paired setThirdPerson restores FP, unlocks F2, sets WasFirstPerson=0.
+        a.world.vars_out.clear();
+        a.world.requests.clear();
+        a.test_command("setThirdPerson", "cs2");
+        assert!(a.world.first_person);
+        assert!(!a.world.is_first_person_locked());
+        assert!(a.world.can_change_fp());
+        assert!(a.world.vars_out.contains(&("Daventry::SetThirdPerson::WasFirstPerson".into(), "0".into())));
+        assert!(matches!(a.world.requests.last(), Some(Request::SetFirstPersonMode { on: true, .. })));
+
+        // setFirstPerson when already manually in FP (not forced) flips the lock instead.
+        a.world.requests.clear();
+        a.test_command("setFirstPerson", "manual");
+        assert!(a.world.first_person && a.world.is_first_person_locked());
+        assert!(a.world.requests.is_empty());
+        a.test_command("setFirstPerson", "manual2");
+        assert!(a.world.first_person && !a.world.is_first_person_locked());
+
+        // force_third_person_push / pop save and restore FP.
+        let saved = a.world.force_third_person_push("talk");
+        assert!(saved && !a.world.first_person && !a.world.can_change_fp());
+        assert!(matches!(a.world.requests.last(), Some(Request::SetFirstPersonMode { on: false, .. })));
+        a.world.force_third_person_pop(saved, "talk_end");
+        assert!(a.world.first_person && a.world.can_change_fp());
+        assert!(matches!(a.world.requests.last(), Some(Request::SetFirstPersonMode { on: true, .. })));
+
+        // handsOff and rope_first_person_lock both block can_change_fp.
+        a.world.connor_hands_off = true;
+        assert!(!a.world.can_change_fp());
+        a.world.connor_hands_off = false;
+        assert!(a.world.can_change_fp());
+        a.world.rope_first_person_lock = true;
+        assert!(!a.world.can_change_fp());
     }
 
     #[test]

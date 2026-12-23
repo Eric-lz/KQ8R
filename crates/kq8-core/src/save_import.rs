@@ -920,6 +920,7 @@ pub fn import_original_save(
     let mut rope_climb: Option<crate::rope::Climb> = None;
     let mut active_talk: Vec<crate::talk::SavedTalkQueue> = Vec::new();
     let mut camera: Option<SavedCameraState> = None;
+    let mut connor_can_change_fp: Option<bool> = None;
     let mut extra_maps: Vec<(String, MapKeys)> = Vec::new();
 
     let kept_vol_names: BTreeSet<String> = chunk_bytes("worldVolumes")
@@ -939,6 +940,7 @@ pub fn import_original_save(
         if lower == "connor.kq" {
             if is_pers {
                 if let Ok(PersObject::KqConner(c)) = parse_pers(data) {
+                    connor_can_change_fp = Some(c.b_can_change_fp_mode != 0);
                     let (at, pos, anim, j, r, rc, talk) =
                         apply_connor_pers(&c, &world, item_types, &world_vars);
                     connor_at = at;
@@ -996,6 +998,7 @@ pub fn import_original_save(
                         range: (min_d, max_d),
                         mode_fixed: false,
                         first_person: cam.is_first_person != 0,
+                        can_change_fp_mode: connor_can_change_fp.unwrap_or(true),
                         hold: cam.fix_height != 0,
                         offset: cam.third_camera_offset,
                         con_head_height,
@@ -1025,6 +1028,10 @@ pub fn import_original_save(
                 apply_ascii_section(&s, item_types, &mut cur_kept);
             }
         }
+    }
+
+    if let (Some(cam), Some(can_change)) = (camera.as_mut(), connor_can_change_fp) {
+        cam.can_change_fp_mode = can_change;
     }
 
     let mut journey = journey_opt.unwrap_or_else(|| Journey {
