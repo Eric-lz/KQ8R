@@ -1,12 +1,22 @@
 # STATUS
 
-Hand-over in case the chat is lost. Brought up to date 2026-12-21 after Study Session (A) answered all six remaining open questions (**`Q208`–`Q213`**) in `docs/behaviour/QUESTIONS.md` (`0` open questions remaining).
+Hand-over in case the chat is lost. Brought up to date 2026-12-23 after Implementation Session (B) implemented and verified all six answered questions (**`Q208`–`Q213`**) (`908` workspace unit tests + release builds + `SCRIPT-COVERAGE.md` `135/138` + `character-verify` + headless `Snowexit`/`temple3`/`IceWorld`/`Barren` pass; `0` open questions remaining).
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md`
 (newest entries at the top). The short public summary is `README.md`; the
 detailed "what works" list is `docs/FEATURES.md`.
 
-## Where we are (2026-12-21)
+## Where we are (2026-12-23)
+
+- **2026-12-23 (B): Implemented and verified `Q208`–`Q213` (`908` unit tests + release builds + `SCRIPT-COVERAGE.md` `135/138` + `character-verify` + headless `Snowexit`/`temple3`/`IceWorld`/`Barren` pass; `Q209`, `Q211`, `Q212`, `Q213` confirmed live 2026-12-23):**
+  - **`Q208` (`door.rs`, `journey.rs`, `active.rs`, `save_import.rs`, `save_export.rs`):** Fixed `DoorState::from_pers`/`to_pers` (`1` Opened, `2` Closed, `4` Opening, `5` Closing), implemented full 32-bit `KQConner::worldFlags` decode/encode (bits `0..=30`, preserving bit `31` on re-export), synced `SageGnomeEarnedTeleport` with `map_marks.sage_gnome`, and set `required_weapon_mode = -1` on `KqConner` export.
+  - **`Q209` (`sound.rs`, `sound_view.rs`, `world_build.rs`, `gui_view.rs`):** Added `SoundSystem::mute_for_world_load`/`restore_after_world_load` muting SFX (`0..=2`) and speech (`3`) on world load/restore and restoring on `begin_step` after frame 1 (keeping `!first` guard on `STATS.AUD` and keeping save-reload slot blink disabled per "Do not reproduce"). Confirmed live (2026-12-23).
+  - **`Q210` (`characters.rs`, `anim_view.rs`):** `Class::DragonHead` now defaults `monUseGravity = 0` and `colliderType = 0x4042` at creation; removed temporary `anim_view.rs` workaround.
+  - **`Q211` (`connor_mover.rs`, `character.rs`, `draw_distance.rs`, `anim_view.rs`, `load.rs`, `character_verify.rs`):** Added 3rd exact case-sensitive `BOUNDS.KQ` lookup (starting movement model filename) and `Mover::character_no_shape` (`has_shape = false` skips sweep & terrain in passes while keeping `keepOnGround` step 5). Confirmed live in `Snowexit` (`archon1` absent at start, only appears in cutscenes, 2026-12-23).
+  - **`Q212` (`camera.rs`, `game_camera.rs`, `save_game.rs`, `save_import.rs`, `save_export.rs`):** Fixed `DEFAULT_ALT_HEIGHT = 2800.0`, added `aim_height` (`1400.0`), made `GameCam::set_height` run one follow-camera update (third-person follow height only; aim height & zoom untouched), and persisted `conHeadHeight`/`camHeight1`/`camHeight2`/`follow_height`. Confirmed live in `temple3` (camera raises smoothly entering puzzle room and lowers on leaving, 2026-12-23).
+  - **`Q213` (`trap.rs`, `active.rs`, `save_game.rs`, `save_import.rs`, `save_export.rs`, `world_build.rs`, `menu_view.rs`):** Added `Trap::pending_trapped` silent rehydration on touch, implemented `KQConner::inTrap`/`removeFromTrap` (exact case-sensitive trap lookup), wired `KQTrap::trappedObject` save/restore, and regenerated `docs/SCRIPT-COVERAGE.md` (`135/138` distinct commands, only unregistered `beep` missing; `Barren` `81/81`, `IceWorld` `79/79`). Barren/IceWorld elevator confirmed live (2026-12-23).
+  - **Not tested:** live playthrough check of `Q208` Magic Map visited/teleport flags and `Q210` IceWorld dragon fight.
+  - **Next:** Commit when ready or continue M6 playthrough polish.
 
 - **2026-12-21 (A): Study Session (A) answered `Q208`–`Q213` (`0` open questions remaining in `docs/behaviour/QUESTIONS.md`; traced in `Mask.exe` and checked against `MASK/` data; not checked by hand in the running original during this session; `Q209` live behaviour previously confirmed by user 2026-11-26; no Rust code written):**
   - **`Q208` (`docs/behaviour/savefile.md` rules 25, 35, 37):** documented `KQDoor::state` (`1` Opened, `2` Closed, `4` Opening, `5` Closing; `0`/`3` unused), `doMode` (`0` sword, `1` bow, `4` empty-handed; `2`/`3` unused; `requiredWeaponMode` adds `-1`), and the complete 32-bit `KQConner::worldFlags` table (bits `0`–`30`, bit `31` unused).

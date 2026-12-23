@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kq8_data::items::ItemTypes;
 use kq8_data::kq_text;
-use kq8_data::magic_map::{MapKeys, MAP_COUNT};
+use kq8_data::magic_map::MapKeys;
 use kq8_data::objects::{angles_of, rotation};
 use kq8_data::pvol::Pvol;
 use kq8_data::save_pers::{
@@ -295,11 +295,7 @@ fn apply_connor_pers(
         potions.push((r, 15));
     }
 
-    let mut visited = [false; MAP_COUNT];
-    let mut teleport_earned = [false; TELEPORT_MARKS];
-    // Best-effort map bits while Q208 settles exact `worldFlags` layout:
-    // if Connor carries the Magic Map, saved map chunks below mark visited/teleport too.
-    let _ = (&mut visited, &mut teleport_earned);
+    let decoded_flags = crate::journey::decode_world_flags(c.world_flags);
 
     let vars = world_vars
         .iter()
@@ -319,16 +315,16 @@ fn apply_connor_pers(
         shoot_offset: [0.0; 3],
         potions,
         pickup_experience: Vec::new(),
-        flags: BTreeMap::new(),
-        in_temple4: false,
+        flags: decoded_flags.flags,
+        in_temple4: decoded_flags.in_temple4,
         solved_tile3: c.solved_tile3 != 0,
         saved_this_session: false,
         immunities: c.monster.anim_object.object.immunities as u16,
         raw_world_flags: Some(c.world_flags),
         map_marks: ConnorMapMarks {
-            visited,
-            teleport_earned,
-            sage_gnome: false,
+            visited: decoded_flags.visited,
+            teleport_earned: decoded_flags.teleport_earned,
+            sage_gnome: decoded_flags.sage_gnome,
         },
         map_view: START_VIEW,
         other_maps: BTreeMap::new(),
@@ -713,7 +709,31 @@ fn apply_pers_world_object(
                 }
             }
         }
+        PersObject::KqTrap(t) => {
+            record_trap_visitors(&t, kw);
+        }
+        PersObject::KqSpiriTrap(st) => {
+            record_trap_visitors(&st.trap, kw);
+        }
         _ => {}
+    }
+}
+
+fn record_trap_visitors(t: &kq8_data::save_pers::KqTrap, kw: &mut KeptWorldSnapshot) {
+    let name = t.visible.base.name.as_deref().unwrap_or("").trim();
+    if name.is_empty() {
+        return;
+    }
+    let visitors: Vec<String> = t
+        .trapped_object
+        .iter()
+        .flatten()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !visitors.is_empty() {
+        kw.trap_visitors.push((name.to_string(), visitors));
     }
 }
 
@@ -945,6 +965,26 @@ pub fn import_original_save(
                     } else {
                         5000.0
                     };
+                    let height_or = |v: f32, default: f32| {
+                        if v.is_finite() && v > 0.0 { v } else { default }
+                    };
+                    let con_head_height = height_or(
+                        cam.con_head_height,
+                        SavedCameraState::DEFAULT_CON_HEAD_HEIGHT,
+                    );
+                    let cam_height1 = height_or(
+                        cam.cam_height1,
+                        SavedCameraState::DEFAULT_CAM_HEIGHT1,
+                    );
+                    let cam_height2 = height_or(
+                        cam.cam_height2,
+                        SavedCameraState::DEFAULT_CAM_HEIGHT2,
+                    );
+                    let follow_height = if cam.user_height != 0 {
+                        cam_height2
+                    } else {
+                        cam_height1
+                    };
                     camera = Some(SavedCameraState {
                         position: cam.loc,
                         heading: cam.dir[2],
@@ -958,6 +998,10 @@ pub fn import_original_save(
                         first_person: cam.is_first_person != 0,
                         hold: cam.fix_height != 0,
                         offset: cam.third_camera_offset,
+                        con_head_height,
+                        cam_height1,
+                        cam_height2,
+                        follow_height,
                     });
                 }
             }
@@ -1179,6 +1223,42 @@ mod tests {
         let ws_b = write_pers(&ws);
         let door_b = write_pers(&door);
         let con_b = write_pers(&con);
+        let cam_b = write_pers(&PersObject::KqCamMover(KqCamMover {
+            visible: KqVisibleBase {
+                base: KqBase {
+                    name: Some("KQCamera".into()),
+                },
+                ..Default::default()
+            },
+            con_head_height: 0.0,
+            cam_height1: f32::NAN,
+            cam_height2: 3200.0,
+            user_height: 1,
+            ..Default::default()
+        }));
+        let trap_b = write_pers(&PersObject::KqTrap(KqTrap {
+            visible: KqVisibleBase {
+                base: KqBase {
+                    name: Some("portalt6".into()),
+                },
+                ..Default::default()
+            },
+            trapped_object: vec![Some("Connor".into()), Some("".into()), None],
+            ..Default::default()
+        }));
+        let spiritrap_b = write_pers(&PersObject::KqSpiriTrap(KqSpiriTrap {
+            trap: KqTrap {
+                visible: KqVisibleBase {
+                    base: KqBase {
+                        name: Some("spirit1".into()),
+                    },
+                    ..Default::default()
+                },
+                trapped_object: vec![Some("Goblin".into())],
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
         let new_world = b"setCurrentTime 12.0\r\nloadKQ Condoor.kq\r\n";
         let world_var = b"set Daventry::girlhut::FirstTime 0\r\n";
         let vol = Pvol::build(&[
@@ -1187,7 +1267,10 @@ mod tests {
             ("savedGameVersion", b"1.000000"),
             ("GameState.kq", &gs_b),
             ("worldState.kq", &ws_b),
+            ("KQCamera.kq", &cam_b),
             ("Condoor.kq", &door_b),
+            ("portalt6.kq", &trap_b),
+            ("spirit1.kq", &spiritrap_b),
             ("Connor.kq", &con_b),
             ("newWorld.cs", new_world),
             ("WorldVar.cs", world_var),
@@ -1200,12 +1283,25 @@ mod tests {
         assert_eq!(snap.journey.next_no_name, 77);
         assert!((snap.journey.combat_level - 1.5).abs() < 0.001);
         assert_eq!(snap.journey.raw_world_flags, Some(0x8));
+        assert!(snap.journey.map_marks.visited[0]);
         assert_eq!(snap.journey.stats.unwrap().stats.0, [40, 50, 10, 5, 200]);
         assert_eq!(snap.connor_pos.unwrap().0, [202336.0, 262300.0, 8209.0]);
+        let cam = snap.camera.as_ref().unwrap();
+        assert_eq!(cam.con_head_height, 1400.0);
+        assert_eq!(cam.cam_height1, 1400.0);
+        assert_eq!(cam.cam_height2, 3200.0);
+        assert_eq!(cam.follow_height, 3200.0);
         let kw = snap.kept_worlds.get("daventry").unwrap();
         assert_eq!(kw.doors.len(), 1);
         assert_eq!(kw.doors[0].state, DoorState::Opened);
         assert_eq!(kw.pending_events.len(), 1);
+        assert_eq!(
+            kw.trap_visitors,
+            vec![
+                ("portalt6".to_string(), vec!["Connor".to_string()]),
+                ("spirit1".to_string(), vec!["Goblin".to_string()]),
+            ]
+        );
     }
 
     #[test]
@@ -1236,6 +1332,24 @@ mod tests {
         let s18 = import_original_save(&b18, types.as_ref()).unwrap();
         assert_eq!(s18.world, "Swamp");
         assert_eq!(s18.journey.raw_world_flags, Some(0x420038));
+        let visited_idx: Vec<usize> = s18
+            .journey
+            .map_marks
+            .visited
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| v.then_some(i))
+            .collect();
+        let tele_idx: Vec<usize> = s18
+            .journey
+            .map_marks
+            .teleport_earned
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| v.then_some(i))
+            .collect();
+        assert_eq!(visited_idx, vec![0, 1, 2, 14]);
+        assert_eq!(tele_idx, vec![0]);
         assert!(s18.kept_worlds.contains_key("castled"));
         assert!(s18.kept_worlds.contains_key("daventry"));
         assert!(s18.kept_worlds.contains_key("deadcity"));

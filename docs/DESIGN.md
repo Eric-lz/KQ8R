@@ -4431,3 +4431,25 @@ Goal: apply the official 1.03 `<world>/patch/` replacement scripts and `.kq` obj
 3. **`docs/behaviour/QUESTIONS.md` (`Q213`) — Done:**
    - Opened `Q213` for the two commands introduced by `barren/patch/Elevator.cs` and `iceworld/patch/WORLD.CS`: `KQConner::inTrap <trapName>` and `KQConner::removeFromTrap <trapName>`.
 4. **Verification — Done:** `cargo test --workspace` (`889` passed, incl. `world_prefers_patch_dir_overrides_and_deduplicates_entries_ending`), release build of `kq8-viewer` & `kq8-cli` (`0` warnings), regenerated `docs/SCRIPT-COVERAGE.md` (`KQConner::inTrap` and `KQConner::removeFromTrap` now listed as missing), and 30-frame headless `--sound off` runs on `Barren` (`13` overrides), `DeadCity` (`5` overrides), `IceWorld` (`3` overrides), and `temple4` (`1` override), all `exit=0` and `RESULT: PASS`. Live interactive play of the patched worlds is not tested yet.
+
+---
+
+### Answered questions `Q208`–`Q213` (Done 2026-12-23, unit/log-verified only)
+
+Goal: implement and fix all six behaviour clarifications answered by Study Session (A) on 2026-12-21 (`docs/behaviour/savefile.md`, `interface.md`, `fighting.md`, `characters.md`, `camera.md`, `script-commands.md`, `traps.md`):
+
+1. **`Q208` — Save flags & enums (`savefile.md` rules 25, 35, 37) — Done:**
+   - `crates/kq8-core/src/door.rs`: fixed `DoorState::from_pers` / `to_pers` to `1` Opened, `2` Closed, `4` Opening, `5` Closing (`0`/`3` unused -> fallback `Closed`).
+   - `crates/kq8-core/src/journey.rs`, `save_import.rs`, `save_export.rs`, `active.rs`, `magic_map.rs`: implemented exact 32-bit `KQConner::worldFlags` decode/encode helpers (bits `0..=30`, preserving bit `31` on re-export), synced `SageGnomeEarnedTeleport` with `map_marks.sage_gnome`, and set `required_weapon_mode: -1` on `KqConner` export.
+2. **`Q209` — World-load/restore SFX & speech mute (`interface.md` rules 26a, 44, "Do not reproduce") — Done:**
+   - `crates/kq8-core/src/sound.rs`, `crates/kq8-viewer/src/{sound_view,world_build,gui_view}.rs`: save and mute SFX (groups `0..=2`) and speech (group `3`) to `0.0` before loading/restoring a world and restore them when `world.cs <World> Begin` runs after the first rendered frame (or after frame 1 when launched directly without `BeginNow`); keep `!first` on `STATS.AUD` and keep save-reload slot blink disabled per "Do not reproduce".
+3. **`Q210` — `KQDragonHead` defaults (`fighting.md` 7c, `characters.md` rule 8) — Done:**
+   - `crates/kq8-data/src/characters.rs` & `crates/kq8-viewer/src/anim_view.rs`: default `Class::DragonHead` to `monUseGravity = 0` (`gravity = false`) and `colliderType = 0x4042` at creation; removed the temporary `Q210` workaround in `anim_view.rs`.
+4. **`Q211` — Exact case-sensitive 3-step `BOUNDS.KQ` lookup & shapeless mover sweep (`characters.md` rules 8–9) — Done:**
+   - `crates/kq8-viewer/src/{draw_distance,anim_view,load}.rs` & `crates/kq8-cli/src/character_verify.rs`: look up character boxes in exact case-sensitive order (`monsterType`, object name, starting movement model filename).
+   - `crates/kq8-core/src/{connor_mover,character}.rs` & `crates/kq8-viewer/src/anim_view.rs`: construct a shapeless `Mover` (`has_shape = false`) when `BOUNDS.KQ` misses; when `!has_shape`, the mover's sweep immediately returns "no hit" (skipping both building/object collisions and terrain in the passes while keeping `keepOnGround` step 5), so `Snowexit` `archon1` falls into the void while `[Archon]` stands normally.
+5. **`Q212` — `camHeight2` default `2,800` & `setHeight` follow update (`camera.md`, `script-commands.md` rule 12j) — Done:**
+   - `crates/kq8-core/src/camera.rs` & `crates/kq8-viewer/src/game_camera.rs`: added `DEFAULT_ALT_HEIGHT = 2800.0` and `aim_height` (`1400.0`), ran an actual follow-camera update on `KQCamera::setHeight` (third-person follow height only; aim height & zoom untouched; first-person guard), and persisted `conHeadHeight`/`camHeight1`/`camHeight2`/`follow_height` in `SavedCameraState` / `PERS`.
+6. **`Q213` — `KQTrap` pending `trappedObject` & 1.03 patch trap commands (`script-commands.md` rule 12o, `traps.md` rule 8c) — Done:**
+   - `crates/kq8-core/src/trap.rs` & `active.rs`: tracked `pending_trapped` separately from live `inside`, silently rehydrated matching touching visitors (case-insensitive) while blocking normal `On`/`Cue 301` until pending is empty, and implemented `KQConner::inTrap <trapName>` and `KQConner::removeFromTrap <trapName>` with exact case-sensitive trap lookup.
+   - `crates/kq8-core/src/{save_game,save_import,save_export}.rs` & `crates/kq8-viewer/src/{world_build,menu_view}.rs`: persisted/restored `KQTrap::trappedObject` across saves and kept worlds; regenerated `docs/SCRIPT-COVERAGE.md` (`135/138` distinct commands, only unregistered `beep` missing).

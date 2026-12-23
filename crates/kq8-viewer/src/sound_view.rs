@@ -130,6 +130,42 @@ impl SoundSim {
         self.system.set_sliders(music, sfx, speech);
     }
 
+    /// Mutes SFX (`0..=2`) and speech (`3`) for world load / save restore,
+    /// leaving music (`4..=5`) untouched (`interface.md` rule 26a, Q209 a).
+    pub fn mute_for_world_load(&mut self) {
+        if self.system.is_world_load_muted() {
+            return;
+        }
+        self.system.mute_for_world_load();
+        let frame = self.frames;
+        for line in self.system.log.drain(..) {
+            self.log.detail(format!("frame {frame} {line}"));
+        }
+    }
+
+    /// Restores SFX (`0..=2`) and speech (`3`) sliders saved by
+    /// [`Self::mute_for_world_load`] (`interface.md` rule 26a, Q209 a).
+    pub fn restore_after_world_load(&mut self) {
+        if !self.system.is_world_load_muted() {
+            return;
+        }
+        self.system.restore_after_world_load();
+        let frame = self.frames;
+        for line in self.system.log.drain(..) {
+            self.log.detail(format!("frame {frame} {line}"));
+        }
+    }
+
+    /// Whether SFX and speech are currently muted for world load / restore.
+    pub fn is_world_load_muted(&self) -> bool {
+        self.system.is_world_load_muted()
+    }
+
+    /// Number of frames `sound_step` has run for this world's `SoundSim`.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
     /// A sound object prepared for a script's `loadKQ` comes into the
     /// world (M3 3k-4): it plays as any other from now on.
     pub fn wake(&mut self, name: &str) -> bool {

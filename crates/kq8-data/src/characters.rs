@@ -676,7 +676,8 @@ pub struct CharacterKeys {
 /// (`characters.md` rule 8, Q122).
 pub const CHARACTER_TYPE: u32 = 0x42;
 pub const CHARACTER_MASK: u32 = 0x281F;
-/// Mandragore trunk and roots start projectile-immune (`0x42 | 0x4000`, `fighting.md` 7b).
+/// Mandragore trunk and roots (`fighting.md` 7b) and Ice Dragon heads (`fighting.md` 7c, Q210)
+/// start projectile-immune (`0x42 | 0x4000`).
 pub const MANDRAGORE_TYPE: u32 = 0x4042;
 /// `KQMandragorRoot` collider mask restored when `Birth` finishes (`fighting.md` 7b).
 pub const MANDRAGORE_ROOT_RESURFACE_MASK: u32 = 0x201f;
@@ -688,7 +689,8 @@ impl CharacterKeys {
         let text = |k: &str| s.get(k).map(|v| v.split(|c: char| c.is_whitespace() || c == '#').next().unwrap_or("").to_string()).filter(|v| !v.is_empty());
         let number = |k: &str| s.number(k).and_then(Result::ok);
         let switch = |k: &str, default: bool| number(k).map_or(default, |v| v != 0.0);
-        let default_type = if matches!(class, Class::MandragorTree | Class::MandragorRoot) { MANDRAGORE_TYPE } else { CHARACTER_TYPE };
+        let default_type = if matches!(class, Class::MandragorTree | Class::MandragorRoot | Class::DragonHead) { MANDRAGORE_TYPE } else { CHARACTER_TYPE };
+        let default_gravity = class != Class::DragonHead;
         let is_root = class == Class::MandragorRoot;
         let is_tree = class == Class::MandragorTree;
         Some(CharacterKeys {
@@ -698,7 +700,7 @@ impl CharacterKeys {
             lips: text("lips"),
             base_lip: text("baseLip"),
             flags: s.get("flags").map_or(DEFAULT_FLAGS, |f| f.trim().parse::<i64>().unwrap_or(0) as u32),
-            gravity: switch("monUseGravity", true),
+            gravity: switch("monUseGravity", default_gravity),
             no_turn: switch("noTurn", false),
             wanders: switch("wanders", true),
             monster_type: text("monsterType"),
@@ -1651,7 +1653,13 @@ useDynamicLighting 1
         assert!(hk.no_turn);
         assert_eq!((hk.dead_pause, hk.bite_rad), (3.0, 3000.0));
         assert_eq!(hk.fire_file.as_deref(), Some("draglfir.kq"));
-        assert_eq!((hk.collider_type, hk.collider_mask), (CHARACTER_TYPE, 0));
+        assert!(!hk.gravity);
+        assert_eq!((hk.collider_type, hk.collider_mask), (MANDRAGORE_TYPE, 0));
+
+        let body_default = kq_text::parse(b"[dragbody]\nclassType=KQDragonBody\n");
+        let bdk = CharacterKeys::from_section(&body_default[0]).unwrap();
+        assert_eq!(bdk.class, Class::DragonBody);
+        assert!(bdk.gravity);
 
         let body = kq_text::parse(
             b"[dragbody]\nclassType=KQDragonBody\ndeadDts=db_dead.KQS\nnoTurn=1\ncolliderType=1\ncolliderMask=0\nmonUseGravity=0\n",

@@ -179,11 +179,16 @@ impl ShapeBalls {
         ShapeBalls { table, shapes }
     }
 
-    /// A character's collision box (`characters.md` rules 8, 9): its
-    /// `BOUNDS.KQ` entry by type, else by name (exact).
-    pub fn character_box(&self, name: &str, box_type: Option<&str>) -> Option<([f32; 3], [f32; 3])> {
+    /// A character's collision box (`characters.md` rules 8, 9, Q211): its
+    /// `BOUNDS.KQ` entry by type, else by name, else by its starting
+    /// movement's model filename (every lookup exact, case-sensitive).
+    pub fn character_box(&self, name: &str, box_type: Option<&str>, start_shape: Option<&str>) -> Option<([f32; 3], [f32; 3])> {
         let table = self.table.as_ref()?;
-        box_type.and_then(|t| table.lookup(t)).or_else(|| table.lookup(name)).map(|e| (e.min, e.max))
+        box_type
+            .and_then(|t| table.lookup(t))
+            .or_else(|| table.lookup(name))
+            .or_else(|| start_shape.and_then(|s| table.lookup(s)))
+            .map(|e| (e.min, e.max))
     }
 
     /// The ball of a `BOUNDS.KQ` entry for `name` exactly.
@@ -219,17 +224,19 @@ impl ShapeBalls {
         DistanceTest::new(placement, ball, from)
     }
 
-    /// The test for a character (characters.md rule 9): its box by
+    /// The test for a character (`characters.md` rule 9, Q211): its box by
     /// `box_type` (the monster list's type, else `monsterType`), else by
-    /// its name, exact.
-    pub fn test_character(&self, placement: &Placement, box_type: Option<&str>) -> DistanceTest {
+    /// its name, else by its starting movement's model filename (exact,
+    /// case-sensitive); else radius 100.
+    pub fn test_character(&self, placement: &Placement, box_type: Option<&str>, start_shape: Option<&str>) -> DistanceTest {
         let mut test = if let Some(b) = box_type.and_then(|t| self.bounds(t)) {
             DistanceTest::new(placement, Some(b), "BOUNDS.KQ by the character's type")
+        } else if let Some(b) = self.bounds(&placement.name) {
+            DistanceTest::new(placement, Some(b), "BOUNDS.KQ by the character's name")
+        } else if let Some(b) = start_shape.and_then(|s| self.bounds(s)) {
+            DistanceTest::new(placement, Some(b), "BOUNDS.KQ by the character's start shape")
         } else {
-            match self.bounds(&placement.name) {
-                Some(b) => DistanceTest::new(placement, Some(b), "BOUNDS.KQ by the character's name"),
-                None => DistanceTest::new(placement, None, "character without a box: radius 100"),
-            }
+            DistanceTest::new(placement, None, "character without a box: radius 100")
         };
         test.character = true;
         test.animated = true;
@@ -581,5 +588,65 @@ fn describe(o: &Option<(f32, f32, String)>) -> String {
     match o {
         Some((ball, position, name)) => format!("[{name}] ball centre {ball:.0}, position {position:.0}"),
         None => "none".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn character_bounds_lookup_uses_three_exact_case_sensitive_steps() {
+        let (table, problems) = BoundingBoxes::parse(
+            b"[BoundingBoxes]\n\
+nItems=4\n\
+item0=Archon -100 -100 0 100 100 1800\n\
+item1=arcstop.kqs -50 -50 0 50 50 900\n\
+item2=heroType -200 -200 0 200 200 2000\n\
+item3=HeroName -150 -150 0 150 150 1500\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let balls = ShapeBalls::new(Some(table), std::iter::empty());
+        let placement = |name: &str| {
+            let mut p = Placement::from_section(&kq8_data::kq_text::parse(b"[c]\n")[0]);
+            p.name = name.to_string();
+            p
+        };
+
+        // Q211: Snowexit's archon1 misses all three exact lookups.
+        assert_eq!(balls.character_box("archon1", Some("archon"), Some("arc1stop.kqs")), None);
+        let t_miss = balls.test_character(&placement("archon1"), Some("archon"), Some("arc1stop.kqs"));
+        assert_eq!((t_miss.radius, t_miss.ball_from), (NO_SHAPE_RADIUS, "character without a box: radius 100"));
+
+        // Exact capitalized name matches.
+        assert_eq!(
+            balls.character_box("Archon", Some("archon"), Some("arc1stop.kqs")),
+            Some(([-100.0, -100.0, 0.0], [100.0, 100.0, 1800.0]))
+        );
+        assert_eq!(
+            balls.test_character(&placement("Archon"), Some("archon"), Some("arc1stop.kqs")).ball_from,
+            "BOUNDS.KQ by the character's name"
+        );
+
+        // 3rd fallback: starting movement's model filename (exact case).
+        assert_eq!(
+            balls.character_box("archon1", Some("archon"), Some("arcstop.kqs")),
+            Some(([-50.0, -50.0, 0.0], [50.0, 50.0, 900.0]))
+        );
+        assert_eq!(
+            balls.test_character(&placement("archon1"), Some("archon"), Some("arcstop.kqs")).ball_from,
+            "BOUNDS.KQ by the character's start shape"
+        );
+        assert_eq!(balls.character_box("archon1", Some("archon"), Some("ArcStop.kqs")), None);
+
+        // Precedence: monsterType > name > start_shape.
+        assert_eq!(
+            balls.character_box("HeroName", Some("heroType"), Some("arcstop.kqs")),
+            Some(([-200.0, -200.0, 0.0], [200.0, 200.0, 2000.0]))
+        );
+        assert_eq!(
+            balls.test_character(&placement("HeroName"), Some("heroType"), Some("arcstop.kqs")).ball_from,
+            "BOUNDS.KQ by the character's type"
+        );
     }
 }

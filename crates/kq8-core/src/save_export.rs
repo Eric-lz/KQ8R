@@ -22,8 +22,8 @@ use crate::magic_map::{View, TELEPORT_MARKS};
 use crate::potions::{Effect, Running};
 use crate::rope::{Climb, End, Rope, Stage, Status as RopeStatus};
 use crate::save_game::{
-    esc, fmt_f32_slice, fmt_opt_str, format_world_var_cs, parse_f32_hex_or_dec, parse_opt_str,
-    unesc, SavedWorldSnapshot,
+    esc, fmt_f32_slice, fmt_opt_str, format_kw_trap_line, format_world_var_cs,
+    parse_f32_hex_or_dec, parse_kw_trap_visitors, parse_opt_str, unesc, SavedWorldSnapshot,
 };
 use crate::weapons::WeaponMode;
 
@@ -325,7 +325,13 @@ fn build_connor_pers(snap: &SavedWorldSnapshot, item_types: Option<&ItemTypes>) 
         rope_cam_top_limit: r.map_or(0.0, |r| r.top_limit),
         rope_cam_bottom_limit: r.map_or(0.0, |r| r.bottom_limit),
         start_help: i32::from(j.not_starting_help),
-        world_flags: j.raw_world_flags.unwrap_or(0),
+        required_weapon_mode: -1,
+        world_flags: crate::journey::encode_world_flags(
+            &j.flags,
+            j.in_temple4,
+            &j.map_marks,
+            j.raw_world_flags,
+        ),
         was_in_bow_mode: i32::from(j.last_away_ranged),
         level: j.stats.as_ref().map_or(1, |s| s.level.max(1) as i32),
         item_in_hand: j.hand.clone(),
@@ -648,13 +654,17 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
     ));
     if let Some(cam) = &snap.camera {
         out.push_str(&format!(
-            "cam_meta\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "cam_meta\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             u8::from(cam.mode_fixed),
             cam.range.0.to_bits(),
             cam.range.1.to_bits(),
             cam.heading.to_bits(),
             cam.view_tilt.to_bits(),
             cam.tilt.to_bits(),
+            cam.con_head_height.to_bits(),
+            cam.cam_height1.to_bits(),
+            cam.cam_height2.to_bits(),
+            cam.follow_height.to_bits(),
         ));
     }
     if let Some((anim, phase)) = &snap.connor_anim {
@@ -811,6 +821,11 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
                 u8::from(kw.dragon_regrow_spoken),
             ));
         }
+        for (trap_name, visitors) in &kw.trap_visitors {
+            if !visitors.is_empty() {
+                out.push_str(&format_kw_trap_line(wname, trap_name, visitors));
+            }
+        }
     }
 
     let _ = (fmt_f32_slice, parse_f32_hex_or_dec::<3>);
@@ -848,6 +863,7 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
     let mut replaced_corpses = BTreeSet::new();
     let mut replaced_lava_tiles = BTreeSet::new();
     let mut replaced_dragon_heads = BTreeSet::new();
+    let mut replaced_traps = BTreeSet::new();
 
     for raw in lines {
         if raw.trim().is_empty() {
@@ -1019,6 +1035,12 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                     cam.heading = parse_f32_bits(f[4])?;
                     cam.view_tilt = parse_f32_bits(f[5])?;
                     cam.tilt = parse_f32_bits(f[6])?;
+                    if f.len() >= 11 {
+                        cam.con_head_height = parse_f32_bits(f[7])?;
+                        cam.cam_height1 = parse_f32_bits(f[8])?;
+                        cam.cam_height2 = parse_f32_bits(f[9])?;
+                        cam.follow_height = parse_f32_bits(f[10])?;
+                    }
                 }
             }
             "connor_anim" if f.len() >= 3 => {
@@ -1229,6 +1251,17 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                 kw.dragon_cauterize_spoken = parse_bool(f[2]);
                 kw.dragon_regrow_spoken = parse_bool(f[3]);
             }
+            "kw_trap" if f.len() >= 4 => {
+                let wname = unesc(f[1]);
+                let kw = snap.kept_worlds.entry(wname.clone()).or_default();
+                if replaced_traps.insert(wname.to_ascii_lowercase()) {
+                    kw.trap_visitors.clear();
+                }
+                let visitors = parse_kw_trap_visitors(f[3]);
+                if !visitors.is_empty() {
+                    kw.trap_visitors.push((unesc(f[2]), visitors));
+                }
+            }
             _ => {}
         }
     }
@@ -1319,6 +1352,11 @@ pub fn export_save_vol(
     owned.push(("GameState.kq".into(), write_pers(&game_state)));
 
     if let Some(cam) = &snap.camera {
+        let user_height = i32::from(
+            cam.cam_height2 != cam.cam_height1
+                && (cam.follow_height - cam.cam_height2).abs()
+                    < (cam.follow_height - cam.cam_height1).abs(),
+        );
         let cam_pers = PersObject::KqCamMover(KqCamMover {
             visible: kq_visible("KQCamera", false),
             follow_object_name: cam.follow_object.clone(),
@@ -1329,11 +1367,15 @@ pub fn export_save_vol(
             fix_height: i32::from(cam.hold),
             cam_move_radius: cam.range.1,
             conner_min_dist: cam.range.0,
+            con_head_height: cam.con_head_height,
+            cam_height1: cam.cam_height1,
+            cam_height2: cam.cam_height2,
             loc: cam.position,
             third_camera_offset: cam.offset,
             camera_rotation: [cam.tilt, 0.0, 0.0],
             dir: [cam.view_tilt, cam.roll, cam.heading],
             is_first_person: i32::from(cam.first_person),
+            user_height,
             ..Default::default()
         });
         owned.push(("KQCamera.kq".into(), write_pers(&cam_pers)));
@@ -1664,6 +1706,7 @@ mod tests {
             ],
             dragon_cauterize_spoken: true,
             dragon_regrow_spoken: false,
+            trap_visitors: vec![("portalt6".into(), vec!["Connor".into()])],
         };
         let mut sw_kept = KeptWorldSnapshot {
             vars: vec![("Swamp::Gate::Open".into(), "1".into())],
@@ -1771,6 +1814,10 @@ mod tests {
                 first_person: false,
                 hold: false,
                 offset: [0.0, -300.0, 200.0],
+                con_head_height: 1400.0,
+                cam_height1: 1400.0,
+                cam_height2: 3200.0,
+                follow_height: 3200.0,
             }),
             rope: Some(Rope {
                 status: RopeStatus::Bottom,
@@ -1939,6 +1986,26 @@ mod tests {
         let maps_entry = pvol.find("maps").expect("maps");
         assert_eq!(pvol.data(maps_entry).unwrap(), b"SwampMap.kq");
 
+        let connor_entry = pvol.find("Connor.kq").expect("Connor.kq");
+        match parse_pers(pvol.data(connor_entry).unwrap()).expect("Connor.kq PERS") {
+            PersObject::KqConner(c) => {
+                assert_eq!(c.required_weapon_mode, -1);
+                // sage_gnome (bit 2) | visited[0] (bit 3) | visited[2] (bit 5) | teleport_earned[0] (bit 22)
+                assert_eq!(c.world_flags, 0x0040_002c);
+            }
+            other => panic!("expected KqConner, got {other:?}"),
+        }
+        let cam_entry = pvol.find("KQCamera.kq").expect("KQCamera.kq");
+        match parse_pers(pvol.data(cam_entry).unwrap()).expect("KQCamera.kq PERS") {
+            PersObject::KqCamMover(cam) => {
+                assert_eq!(cam.con_head_height, 1400.0);
+                assert_eq!(cam.cam_height1, 1400.0);
+                assert_eq!(cam.cam_height2, 3200.0);
+                assert_eq!(cam.user_height, 1);
+            }
+            other => panic!("expected KqCamMover, got {other:?}"),
+        }
+
         // Round-trip through import_original_save + apply_kq8r_meta.
         let mut imported =
             import_original_save(&bytes, Some(&item_types)).expect("import_original_save");
@@ -1987,6 +2054,7 @@ mod tests {
         assert_eq!(dv.dragon_heads, dv_kept.dragon_heads);
         assert_eq!(dv.dragon_cauterize_spoken, dv_kept.dragon_cauterize_spoken);
         assert_eq!(dv.dragon_regrow_spoken, dv_kept.dragon_regrow_spoken);
+        assert_eq!(dv.trap_visitors, dv_kept.trap_visitors);
 
         let sw = imported.kept_worlds.get("swamp").expect("swamp kept");
         assert_eq!(sw.doors, sw_kept.doors);

@@ -1641,6 +1641,10 @@ pub fn gui_step(
     gui.slot_items = worn;
     // 4c-3: what the bars show; new items and higher counts blink (rule
     // 44); a new quest item or mask piece pops the top bar (rule 13).
+    // On initial world load or save restore (`first_inv`), existing slots are
+    // populated silently with no blink (Q209 b, `interface.md` rule 44 /
+    // "Do not reproduce": the original blinks every occupied slot except the
+    // mini-map as an accidental side effect of reusing the pickup add path).
     let inv = inventory_view(gui, &sim.active.world.items);
     if inv != gui.inv {
         let now = gui.panels.now_ms;
@@ -1733,9 +1737,13 @@ pub fn gui_step(
         let k = Slot::ALL.iter().position(|x| x == s).expect("listed");
         gui.flashes[k] = Some(now);
     }
-    // interface.md rule 26a (Q159, Q209): synchronize the last shown
-    // experience percent on screen open silently; play STATS.AUD only on
-    // live gains (`!first`), per user check in original 2026-11-26.
+    // interface.md rule 26a (Q159, Q209 a): synchronize the last shown
+    // experience percent on screen open silently. In the original, STATS.AUD
+    // starts during world load while SFX and speech are muted to 0 until
+    // world.cs Begin after the first rendered frame (SoundSystem::mute_for_world_load).
+    // We also keep the `!first` guard so a load-time STATS.AUD cannot become
+    // audible if it is still playing when SoundSystem::update refreshes gains
+    // after restore_after_world_load().
     if let Some(p) = sent.experience_percent {
         let last = LAST_EXPERIENCE_PERCENT.swap(p.clamp(0, 100), std::sync::atomic::Ordering::Relaxed);
         let plays = !first && kq8_core::stats::experience_sound_plays(p, last);
@@ -1745,13 +1753,14 @@ pub fn gui_step(
         let line = format!(
             "update {updates}: experience {p} % set (last shown {last} %): {} (interface.md rule 26a{})",
             if plays { "STATS.AUD plays" } else { "no sound" },
-            if first { "; initial load silent per Q209" } else { "" }
+            if first { "; initial load silent per Q209 a" } else { "" }
         );
         gui.note(&line);
         shared.log.lock().unwrap().detail(format!("gui: {line}"));
     }
-    // Rule 26 (Q149 b): the shown level changed (not when the screen opens:
-    // not traced): the flame from its first frame and LEVEL.AUD.
+    // Rule 26 (Q149 b, Q209 a): the shown level changed (not when the screen
+    // opens; SFX is also muted during world load/restore): the flame from its
+    // first frame and LEVEL.AUD.
     if !first && sent.level != old_level {
         gui.level_flame = Some(now);
         sim.active.world.sounds.push(kq8_core::sound::Start::plain_one_shot(kq8_core::stats::LEVEL_UP_SOUND, format!("the meters' level {old_level} -> {}", sent.level)));

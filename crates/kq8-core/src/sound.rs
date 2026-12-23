@@ -324,6 +324,9 @@ pub struct SoundSystem {
     clock: f64,
     since_housekeeping: f64,
     game_paused: bool,
+    /// Saved SFX (`0..=2`) and speech (`3`) sliders while muted during world
+    /// load / save restore (`interface.md` rule 26a, Q209 a).
+    world_load_saved_sliders: Option<[f32; 4]>,
     failed: BTreeSet<String>,
     /// Lines for `sound.log`, taken by the caller.
     pub log: Vec<String>,
@@ -357,6 +360,7 @@ impl SoundSystem {
             clock: 0.0,
             since_housekeeping: 0.0,
             game_paused: false,
+            world_load_saved_sliders: None,
             failed: BTreeSet::new(),
             log: Vec::new(),
             orders: Vec::new(),
@@ -369,21 +373,78 @@ impl SoundSystem {
     }
 
     /// Updates Music (`4..=5`), SFX (`0..=2`), and Speech (`3`) sliders live
-    /// (`docs/behaviour/submenus.md` rule 14).
+    /// (`docs/behaviour/submenus.md` rule 14). While muted for world load /
+    /// restore (`interface.md` rule 26a, Q209 a), SFX and speech updates are
+    /// stored in the saved sliders without unmuting prematurely, while music
+    /// remains live.
     pub fn set_sliders(&mut self, music: f32, sfx: f32, speech: f32) {
         let sfx = sfx.clamp(0.0, 1.0);
         let speech = speech.clamp(0.0, 1.0);
         let music = music.clamp(0.0, 1.0);
-        for g in 0..=2 {
-            self.groups.slider[g] = sfx;
+        if let Some(saved) = &mut self.world_load_saved_sliders {
+            saved[0] = sfx;
+            saved[1] = sfx;
+            saved[2] = sfx;
+            saved[3] = speech;
+        } else {
+            for g in 0..=2 {
+                self.groups.slider[g] = sfx;
+            }
+            self.groups.slider[3] = speech;
         }
-        self.groups.slider[3] = speech;
         for g in 4..=5 {
             self.groups.slider[g] = music;
         }
+        let note_suffix = if self.world_load_saved_sliders.is_some() {
+            " (sfx/speech saved while world load muted)"
+        } else {
+            ""
+        };
         self.note(format!(
-            "sliders updated live: music={music:.2}, sfx={sfx:.2}, speech={speech:.2}"
+            "sliders updated live: music={music:.2}, sfx={sfx:.2}, speech={speech:.2}{note_suffix}"
         ));
+    }
+
+    /// Saves the current SFX (`0..=2`) and speech (`3`) sliders and zeroes them
+    /// for world load / save restore, leaving music (`4..=5`) untouched
+    /// (`interface.md` rule 26a, Q209 a). Idempotent while already muted.
+    pub fn mute_for_world_load(&mut self) {
+        if self.world_load_saved_sliders.is_some() {
+            return;
+        }
+        let saved = [
+            self.groups.slider[0],
+            self.groups.slider[1],
+            self.groups.slider[2],
+            self.groups.slider[3],
+        ];
+        self.world_load_saved_sliders = Some(saved);
+        for g in 0..=3 {
+            self.groups.slider[g] = 0.0;
+        }
+        self.note(format!(
+            "world load mute on (interface.md rule 26a, Q209 a): saved sfx={:.2}/{:.2}/{:.2} speech={:.2}; groups 0..=3 set to 0.00 (music groups 4={:.2}, 5={:.2} untouched)",
+            saved[0], saved[1], saved[2], saved[3], self.groups.slider[4], self.groups.slider[5]
+        ));
+    }
+
+    /// Restores the SFX (`0..=2`) and speech (`3`) sliders saved by
+    /// [`Self::mute_for_world_load`] (`interface.md` rule 26a, Q209 a).
+    /// No-op if not currently muted.
+    pub fn restore_after_world_load(&mut self) {
+        let Some(saved) = self.world_load_saved_sliders.take() else {
+            return;
+        };
+        self.groups.slider[0..4].copy_from_slice(&saved);
+        self.note(format!(
+            "world load mute off (interface.md rule 26a, Q209 a): restored sfx={:.2}/{:.2}/{:.2} speech={:.2}",
+            saved[0], saved[1], saved[2], saved[3]
+        ));
+    }
+
+    /// Whether SFX and speech are currently muted for world load / restore.
+    pub fn is_world_load_muted(&self) -> bool {
+        self.world_load_saved_sliders.is_some()
     }
 
     /// `sound.md` rule 54: when the game pauses, groups 0, 2, 3 and 5 pause
@@ -1353,5 +1414,103 @@ mod tests {
             _ => None,
         });
         assert!(bg_gain.is_some_and(|[l, r]| close(l, 0.1) && close(r, 0.1)), "expected ducked gains on bg, got {:?}", s.orders);
+    }
+
+    #[test]
+    fn world_load_mute_zeroes_sfx_and_speech_leaves_music_and_restores_exact_gains() {
+        let mut s = SoundSystem::default();
+        s.set_sliders(0.60, 0.25, 0.75);
+        assert!(!s.is_world_load_muted());
+
+        s.mute_for_world_load();
+        assert!(s.is_world_load_muted());
+        assert_eq!(&s.groups().slider[0..4], &[0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(&s.groups().slider[4..6], &[0.60, 0.60]);
+
+        // Idempotent when called a second time while already muted.
+        s.mute_for_world_load();
+        assert!(s.is_world_load_muted());
+        assert_eq!(&s.groups().slider[0..4], &[0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(&s.groups().slider[4..6], &[0.60, 0.60]);
+
+        s.orders.clear();
+        let stats_id = s
+            .start(&Start::plain_one_shot("STATS.AUD", "load exp".into()), found(0.5), &ears())
+            .unwrap();
+        let level_id = s
+            .start(&Start::plain_one_shot("LEVEL.AUD", "load lvl".into()), found(0.5), &ears())
+            .unwrap();
+        let menu_id = s
+            .start(&Start::menu_one_shot("button1.aud", "load menu".into()), found(0.5), &ears())
+            .unwrap();
+        let speech_id = s
+            .start(&Start::speech("A0RS0000.001", None, "load speech".into()), found(1.0), &ears())
+            .unwrap();
+        let music_id = s
+            .start(
+                &Start {
+                    name: "forest.aud".into(),
+                    placed: None,
+                    looping: true,
+                    group: GROUP_WORLD_MUSIC,
+                    why: "load music".into(),
+                },
+                found(10.0),
+                &ears(),
+            )
+            .unwrap();
+
+        let start_gains = |s: &SoundSystem, id| {
+            s.orders.iter().find_map(|o| match o {
+                Order::Start { id: i, gains, .. } if *i == id => Some(*gains),
+                _ => None,
+            })
+        };
+        assert_eq!(start_gains(&s, stats_id), Some([0.0, 0.0]));
+        assert_eq!(start_gains(&s, level_id), Some([0.0, 0.0]));
+        assert_eq!(start_gains(&s, menu_id), Some([0.0, 0.0]));
+        assert_eq!(start_gains(&s, speech_id), Some([0.0, 0.0]));
+        assert_eq!(start_gains(&s, music_id), Some([0.60, 0.60]));
+
+        s.restore_after_world_load();
+        assert!(!s.is_world_load_muted());
+        assert_eq!(s.groups().slider, [0.25, 0.25, 0.25, 0.75, 0.60, 0.60]);
+
+        // No-op if called when not muted.
+        s.restore_after_world_load();
+        assert_eq!(s.groups().slider, [0.25, 0.25, 0.25, 0.75, 0.60, 0.60]);
+
+        s.orders.clear();
+        let live_stats = s
+            .start(&Start::plain_one_shot("STATS.AUD", "live exp".into()), found(0.5), &ears())
+            .unwrap();
+        let live_speech = s
+            .start(&Start::speech("A0RS0000.002", None, "live speech".into()), found(1.0), &ears())
+            .unwrap();
+        assert_eq!(start_gains(&s, live_stats), Some([0.25, 0.25]));
+        assert_eq!(start_gains(&s, live_speech), Some([0.75, 0.75]));
+    }
+
+    #[test]
+    fn set_sliders_while_world_load_muted_updates_saved_values_and_keeps_music_live() {
+        let mut s = SoundSystem::default();
+        s.set_sliders(0.40, 0.20, 0.50);
+        s.mute_for_world_load();
+        let theme = s
+            .start(&Start::menu_theme("theme.aud", "menu".into()), found(10.0), &ears())
+            .unwrap();
+        s.orders.clear();
+
+        s.set_sliders(0.80, 0.35, 0.90);
+        s.update(0.016, &ears());
+
+        assert!(s.is_world_load_muted());
+        assert_eq!(&s.groups().slider[0..4], &[0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(&s.groups().slider[4..6], &[0.80, 0.80]);
+        assert!(s.orders.contains(&Order::Gains { id: theme, gains: [0.80, 0.80] }));
+
+        s.restore_after_world_load();
+        assert!(!s.is_world_load_muted());
+        assert_eq!(s.groups().slider, [0.35, 0.35, 0.35, 0.90, 0.80, 0.80]);
     }
 }

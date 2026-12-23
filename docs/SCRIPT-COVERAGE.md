@@ -13,7 +13,7 @@ What the game's scripts (`.cs`) and object files (`.kq`) ask of the program, fro
 
 | Category | Covered / Total (distinct) | Distinct % | Covered / Total (uses) | Uses % |
 | --- | ---: | ---: | ---: | ---: |
-| Commands (built, excl. loading hints) | 133 / 138 | 96.4% | 15999 / 16008 | 99.9% |
+| Commands (built, excl. loading hints) | 135 / 138 | 97.8% | 16003 / 16008 | 100.0% |
 | Connor's states (built) | 10 / 10 | 100.0% | 251 / 251 | 100.0% |
 | Event kinds (named in code) | 7 / 7 | 100.0% | 1870 / 1870 | 100.0% |
 | Script calls (`test $2 ==`, named) | 28 / 30 | 93.3% | 1658 / 1660 | 99.9% |
@@ -28,15 +28,15 @@ What the game's scripts (`.cs`) and object files (`.kq`) ask of the program, fro
 | DeadCity | 281 | 97 | 88/89 (98.9%) | 0 (0) | 0 (0) | — |
 | Swamp | 93 | 82 | 75/76 (98.7%) | 1 (1) | 0 (0) | — |
 | Gnome | 111 | 79 | 72/72 (100.0%) | 0 (0) | 0 (0) | — |
-| Barren | 118 | 88 | 79/81 (97.5%) | 2 (2) | 0 (0) | — |
-| IceWorld | 78 | 86 | 77/79 (97.5%) | 2 (2) | 0 (0) | — |
+| Barren | 118 | 88 | 81/81 (100.0%) | 0 (0) | 0 (0) | — |
+| IceWorld | 78 | 86 | 79/79 (100.0%) | 0 (0) | 0 (0) | — |
 | Snowexit | 13 | 34 | 31/31 (100.0%) | 0 (0) | 0 (0) | — |
 | temple1 | 59 | 51 | 46/46 (100.0%) | 0 (0) | 0 (0) | — |
 | temple2 | 37 | 55 | 48/48 (100.0%) | 0 (0) | 0 (0) | — |
 | temple3 | 30 | 45 | 41/41 (100.0%) | 0 (0) | 0 (0) | — |
 | temple4 | 17 | 68 | 63/63 (100.0%) | 0 (0) | 0 (0) | — |
 | Common | 30 | 14 | 14/14 (100.0%) | 0 (0) | 0 (0) | — |
-| **Total (unique)** | **1058** | **147** | **133/138 (96.4%)** | **3 (5)** | **0 (0)** | — |
+| **Total (unique)** | **1058** | **147** | **135/138 (97.8%)** | **1 (1)** | **0 (0)** | — |
 
 Not counted as commands: 139 calls of other scripts by name, 0 lines starting with a variable. Loading hints are left out of the summary's counts.
 
@@ -44,8 +44,6 @@ Not counted as commands: 139 calls of other scripts by name, 0 lines starting wi
 
 | Command | Status | Uses (start-up) | Worlds | First seen in |
 | --- | --- | ---: | --- | --- |
-| `KQConner::inTrap` | **missing** | 2 (0) | Barren 1, IceWorld 1 | `Barren/Elevator.cs` |
-| `KQConner::removeFromTrap` | **missing** | 2 (0) | Barren 1, IceWorld 1 | `Barren/Elevator.cs` |
 | `beep` | **missing** | 1 (0) | Swamp 1 | `Swamp/BOILOIL.CS` |
 | `lockShape` | start-up only: counted, not run (loading hint?) | 379 (379) | Daventry 71, DeadCity 49, Gnome 48, Barren 43, IceWorld 86, temple1 50, temple2 32 | `Daventry/PERMWRLD.CS` |
 | `lockInterior` | start-up only: counted, not run (loading hint?) | 112 (112) | Daventry 26, DeadCity 18, Swamp 6, Gnome 16, Barren 16, IceWorld 9, temple1 10, temple2 5, temple3 6 | `Daventry/PERMWRLD.CS` |
@@ -169,6 +167,8 @@ Not counted as commands: 139 calls of other scripts by name, 0 lines starting wi
 | `purgeResources` | built | 3 (0) | IceWorld 1, temple2 2 | `IceWorld/icelord.cs` |
 | `setcat` | built | 3 (0) | Barren 3 | `Barren/dockup.cs` |
 | `KQCamera::setCamRelConner` | built | 2 (0) | Daventry 1, DeadCity 1 | `Daventry/RAVENCNR.CS` |
+| `KQConner::inTrap` | built | 2 (0) | Barren 1, IceWorld 1 | `Barren/Elevator.cs` |
+| `KQConner::removeFromTrap` | built | 2 (0) | Barren 1, IceWorld 1 | `Barren/Elevator.cs` |
 | `KQConner::setRequiredWeaponMode` | built | 2 (0) | DeadCity 2 | `DeadCity/towSklTp.CS` |
 | `KQObject::setFootStepSound` | built | 2 (0) | temple1 2 | `temple1/sloshtrp.cs` |
 | `checkSave` | built | 2 (0) | Daventry 1, Common 1 | `Daventry/savegmh.cs` |

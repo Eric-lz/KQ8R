@@ -79,6 +79,11 @@ pub struct Trap {
     /// A spirit trap: a spirit is passing now (Cue 1; cleared by Cue 0,
     /// and by Cue 2, the user's choice: traps.md "Spirit traps").
     pub spirit_here: bool,
+    /// Saved/pending `trappedObject` visitor names loaded from a save or
+    /// kept-world snapshot (`traps.md` rule 8c, Q213). While non-empty,
+    /// normal `On`/`Cue 301` entry is blocked; a matching visitor touching
+    /// the trap silently rehydrates into `inside`.
+    pub pending_trapped: Vec<String>,
 }
 
 /// An object that has just moved, as a trap sees it.
@@ -108,13 +113,46 @@ pub struct Check {
     /// The script's arguments after `$1` (the trap's name): `On <who>`,
     /// `Off <who>`, `Cue 301|302 <who>`; `None` = no call.
     pub call: Option<Vec<String>>,
+    /// Diagnostic notes (e.g. silent rehydration or pending-blocked entry).
+    pub notes: Vec<String>,
 }
 
 impl Trap {
     /// The trap as it enters the world: sticky ones start shrunk (rule 10).
     pub fn new(settings: TrapSettings) -> Self {
         let shrunk = settings.trap_type & STICKY != 0 && settings.inner_percent.is_some();
-        Trap { settings, inside: Vec::new(), shrunk, gone: false, spirit_here: false }
+        Trap {
+            settings,
+            inside: Vec::new(),
+            shrunk,
+            gone: false,
+            spirit_here: false,
+            pending_trapped: Vec::new(),
+        }
+    }
+
+    /// Replaces the saved/pending `trappedObject` visitor list, filtering
+    /// out empty strings (`traps.md` rule 8c, Q213).
+    pub fn set_pending(&mut self, names: Vec<String>) {
+        self.pending_trapped = names.into_iter().filter(|n| !n.is_empty()).collect();
+    }
+
+    /// Whether `name` is currently in the live visitor list (`inside`),
+    /// ignoring ASCII case (`traps.md` rule 8c, Q213).
+    pub fn has_visitor(&self, name: &str) -> bool {
+        self.inside.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    /// Removes the first matching entry (ignoring ASCII case) from
+    /// `pending_trapped` only. Does not touch `inside`, `shrunk`, or emit
+    /// any script call (`traps.md` rule 8c, Q213).
+    pub fn remove_pending(&mut self, name: &str) -> bool {
+        if let Some(pos) = self.pending_trapped.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+            self.pending_trapped.remove(pos);
+            true
+        } else {
+            false
+        }
     }
 
     /// The box in use now, world space.
@@ -163,7 +201,7 @@ impl Trap {
         });
         let centre: [f32; 3] = std::array::from_fn(|i| v.position[i] + (v.min[i] + v.max[i]) / 2.0);
         let centre_inside = (0..3).all(|i| centre[i] >= min[i] && centre[i] <= max[i]);
-        let mut out = Check { counts, touching, centre_inside, min, max, call: None };
+        let mut out = Check { counts, touching, centre_inside, min, max, call: None, notes: Vec::new() };
         let was_inside = self.inside.iter().any(|n| n.eq_ignore_ascii_case(v.name));
         // Only coming in needs the mask (rule 16); a deleted trap does nothing.
         if self.gone || (!was_inside && !counts) {
@@ -171,17 +209,35 @@ impl Trap {
         }
         let sticky = self.settings.trap_type & STICKY != 0 && self.settings.inner_percent.is_some();
         if may_enter && !was_inside && touching {
-            self.inside.push(v.name.to_string());
-            out.call = Some(if self.inside.len() == 1 {
-                vec!["On".into(), v.name.into()]
+            if !self.pending_trapped.is_empty() {
+                if self.remove_pending(v.name) {
+                    self.inside.push(v.name.to_string());
+                    out.notes.push(format!(
+                        "rehydrated saved visitor {} silently (no On/Cue 301; {} pending left; traps.md rule 8c)",
+                        v.name,
+                        self.pending_trapped.len()
+                    ));
+                } else {
+                    out.notes.push(format!(
+                        "blocked entry for {} while {} saved visitor(s) pending: [{}] (traps.md rule 8c)",
+                        v.name,
+                        self.pending_trapped.len(),
+                        self.pending_trapped.join(", ")
+                    ));
+                }
             } else {
-                vec!["Cue".into(), CUE_ENTER.into(), v.name.into()]
-            });
-            if sticky {
-                self.shrunk = false;
-            }
-            if self.settings.trap_type & ONE_SHOT != 0 && self.inside.len() == 1 {
-                self.gone = true;
+                self.inside.push(v.name.to_string());
+                out.call = Some(if self.inside.len() == 1 {
+                    vec!["On".into(), v.name.into()]
+                } else {
+                    vec!["Cue".into(), CUE_ENTER.into(), v.name.into()]
+                });
+                if sticky {
+                    self.shrunk = false;
+                }
+                if self.settings.trap_type & ONE_SHOT != 0 && self.inside.len() == 1 {
+                    self.gone = true;
+                }
             }
         } else if was_inside && !centre_inside && !touching {
             self.inside.retain(|n| !n.eq_ignore_ascii_case(v.name));
@@ -449,5 +505,90 @@ mod tests {
         assert_eq!(t.remove_visitor("NoName1").as_deref(), Some(&["Off".into(), "NoName1".into()][..]));
         assert!(t.inside.is_empty());
         assert!(t.shrunk);
+    }
+
+    #[test]
+    fn pending_visitor_rehydrates_silently_on_touch() {
+        let balls = BallStack::from_box(MIN, MAX);
+        let mut t = trap(ONE_SHOT | STICKY, Some(0.9));
+        t.set_pending(vec!["".into(), "Connor".into(), "".into()]);
+        assert_eq!(t.pending_trapped, vec!["Connor".to_string()]);
+        assert!(t.shrunk);
+
+        let c = t.check(&at("Connor", 10_000.0, &balls));
+        assert!(c.touching);
+        assert_eq!(c.call, None);
+        assert!(!c.notes.is_empty());
+        assert_eq!(t.inside, vec!["Connor".to_string()]);
+        assert!(t.has_visitor("connor"));
+        assert!(t.pending_trapped.is_empty());
+        assert!(!t.gone, "silent rehydration must not trigger one-shot deletion");
+        assert!(t.shrunk, "silent rehydration must not change shrunk state");
+    }
+
+    #[test]
+    fn non_matching_visitor_is_blocked_while_pending_non_empty() {
+        let balls = BallStack::from_box(MIN, MAX);
+        let mut t = trap(0, None);
+        t.set_pending(vec!["Connor".into()]);
+
+        let c = t.check(&at("Other", 10_000.0, &balls));
+        assert!(c.touching);
+        assert_eq!(c.call, None);
+        assert!(!c.notes.is_empty());
+        assert!(t.inside.is_empty());
+        assert_eq!(t.pending_trapped, vec!["Connor".to_string()]);
+    }
+
+    #[test]
+    fn clearing_pending_by_match_or_remove_allows_normal_entry() {
+        let balls = BallStack::from_box(MIN, MAX);
+        let mut t = trap(0, None);
+        t.set_pending(vec!["Connor".into()]);
+        // Match clears pending silently; next visitor fires Cue 301 (second in).
+        assert_eq!(call(&t.check(&at("Connor", 10_000.0, &balls))), None);
+        assert!(t.pending_trapped.is_empty());
+        assert_eq!(call(&t.check(&at("Other", 10_000.0, &balls))).as_deref(), Some("Cue 301 Other"));
+
+        // Or clear via remove_pending; subsequent touch fires On.
+        let mut t2 = trap(0, None);
+        t2.set_pending(vec!["Connor".into()]);
+        assert!(t2.remove_pending("connor"));
+        assert!(t2.pending_trapped.is_empty());
+        assert_eq!(call(&t2.check(&at("Connor", 10_000.0, &balls))).as_deref(), Some("On Connor"));
+    }
+
+    #[test]
+    fn pending_names_match_case_insensitively() {
+        let balls = BallStack::from_box(MIN, MAX);
+        let mut t = trap(0, None);
+        t.set_pending(vec!["connor".into()]);
+
+        let c = t.check(&at("Connor", 10_000.0, &balls));
+        assert_eq!(c.call, None);
+        assert!(t.pending_trapped.is_empty());
+        assert_eq!(t.inside, vec!["Connor".to_string()]);
+        assert!(t.has_visitor("CONNOR"));
+    }
+
+    #[test]
+    fn remove_pending_leaves_live_visitors_and_shrunk_untouched() {
+        let balls = BallStack::from_box(MIN, MAX);
+        let mut t = trap(STICKY, Some(0.9));
+        assert!(t.shrunk);
+        assert_eq!(call(&t.check(&at("Other", 10_000.0, &balls))).as_deref(), Some("On Other"));
+        assert!(!t.shrunk);
+
+        t.set_pending(vec!["connor".into(), "Connor".into()]);
+        assert!(t.remove_pending("CONNOR"));
+        assert_eq!(t.pending_trapped, vec!["Connor".to_string()], "removes only first match");
+        assert_eq!(t.inside, vec!["Other".to_string()], "live inside list untouched");
+        assert!(!t.shrunk, "shrunk state untouched");
+
+        assert!(t.remove_pending("Connor"));
+        assert!(t.pending_trapped.is_empty());
+        assert!(!t.remove_pending("Connor"));
+        assert_eq!(t.inside, vec!["Other".to_string()]);
+        assert!(!t.shrunk);
     }
 }

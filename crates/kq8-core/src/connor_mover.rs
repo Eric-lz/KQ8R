@@ -665,6 +665,11 @@ pub struct Mover {
     push_from: [f32; 3],
     /// The balls he collides with (built from his box).
     pub balls: BallStack,
+    /// Whether the mover has a collision shape (`characters.md` rules 8–9,
+    /// Q211). When `false`, every sweep skips both `world.sweep` and
+    /// `terrain_at` (returns no hit); only step 5 (`keepOnGround`) stops
+    /// it at the terrain.
+    pub has_shape: bool,
     /// The water test's result after the last move (water.md).
     pub submerged: bool,
     /// What the water test saw after this update's move, for the liquid
@@ -793,6 +798,7 @@ impl Mover {
             push_ground: false,
             push_from: position,
             balls: BallStack::from_box(CONNOR_BOX.0, CONNOR_BOX.1),
+            has_shape: true,
             submerged: false,
             liquid: None,
             jump_glanced: false,
@@ -823,6 +829,17 @@ impl Mover {
         m
     }
 
+    /// A character's mover when `BOUNDS.KQ` has no box for it
+    /// (`characters.md` rules 8–9, Q211): sweeps skip both building/object
+    /// collisions and the terrain height check, so only step 5
+    /// (`keepOnGround`) can stop it at the terrain.
+    pub fn character_no_shape(position: [f32; 3], use_gravity: bool, kind: u32, steps: (f32, f32), keep_on_ground: i32) -> Self {
+        let mut m = Mover::character(position, use_gravity, [0.0; 3], [0.0; 3], (kind, 0), steps, keep_on_ground);
+        m.has_shape = false;
+        m.balls = BallStack { radius: 0.0, heights: Vec::new() };
+        m
+    }
+
     /// `flyingObject=1` (`character-movement.md` rule 32, Q129; M5 5a-9):
     ///
     /// 1. step up and down 0, gravity off;
@@ -845,7 +862,12 @@ impl Mover {
         let start = self.position;
         let end = add(start, [0.0, 0.0, -FLY_DOWN]);
         let mut what = Vec::new();
-        match nearest(start, world.sweep(&self.balls, start, end), self.terrain_at(world, end)) {
+        let drop_hit = if self.has_shape {
+            nearest(start, world.sweep(&self.balls, start, end), self.terrain_at(world, end))
+        } else {
+            None
+        };
+        match drop_hit {
             Some(h) => what.push(format!("drop cancelled: it would hit {}", h.what)),
             None => {
                 self.position = end;
@@ -859,7 +881,8 @@ impl Mover {
             let up = (p[2] - feet[2]).clamp(0.0, FLY_UP);
             if up > 0.0 {
                 let to = add(feet, [0.0, 0.0, up]);
-                match world.sweep(&self.balls, feet, to) {
+                let raise_hit = if self.has_shape { world.sweep(&self.balls, feet, to) } else { None };
+                match raise_hit {
                     Some(h) => what.push(format!("raise onto {on} cancelled: it would hit {}", h.what)),
                     None => {
                         self.position = to;
@@ -871,9 +894,10 @@ impl Mover {
         (report, Some(what.join("; ")))
     }
 
-    /// The terrain contact at the end of a pass, if the terrain counts.
+    /// The terrain contact at the end of a pass, if the mover has a shape
+    /// and the terrain counts.
     fn terrain_at(&self, world: &dyn MoverWorld, end: [f32; 3]) -> Option<Hit> {
-        if self.terrain_in_passes {
+        if self.has_shape && self.terrain_in_passes {
             terrain_hit(world, end)
         } else {
             None
@@ -1056,7 +1080,12 @@ impl Mover {
         //    the nearer contact wins. Up-pass hits never slide.
         let start = self.position;
         let end = add(start, [0.0, 0.0, self.step_up + wanted[2]]);
-        match nearest(start, world.sweep(&self.balls, start, end), self.terrain_at(world, end)) {
+        let up_hit = if self.has_shape {
+            nearest(start, world.sweep(&self.balls, start, end), self.terrain_at(world, end))
+        } else {
+            None
+        };
+        match up_hit {
             Some(h) => {
                 hits += 1;
                 self.position = h.position;
@@ -1148,7 +1177,12 @@ impl Mover {
         // Not hit: he is in the air. Going down a steep walkable slope that
         // is often for an update or a few; the gravity brings him back
         // before the air count reaches 5 (measured, Q32).
-        if let Some(h) = nearest(start, world.sweep(&self.balls, start, end), self.terrain_at(world, end)) {
+        let down_hit = if self.has_shape {
+            nearest(start, world.sweep(&self.balls, start, end), self.terrain_at(world, end))
+        } else {
+            None
+        };
+        if let Some(h) = down_hit {
             *hits += 1;
             let normal = h.normal;
             report.down_normal = Some(normal);
@@ -1255,7 +1289,15 @@ impl Mover {
         if self.object_slide {
             return self.object_across(world, start, target, pass, hits, report);
         }
+        if !self.has_shape {
+            self.position = target;
+            return "free";
+        }
         let mut outcome = "free";
+        if !self.has_shape {
+            self.position = target;
+            return outcome;
+        }
         // Rule 2.4: the across pass and its slides, not the down pass's.
         let across_pass = pass == "across";
         if pass == "down slide" {
@@ -1378,6 +1420,10 @@ impl Mover {
     /// head-on, nothing is pushed. Returns `free`, `glance` or `3 hits`.
     fn object_across(&mut self, world: &dyn MoverWorld, mut start: [f32; 3], mut target: [f32; 3], pass: &'static str, hits: &mut u32, report: &mut Report) -> &'static str {
         let mut outcome = "free";
+        if !self.has_shape {
+            self.position = target;
+            return outcome;
+        }
         let mut pass = if pass == "down slide" { "slide" } else { pass };
         let mut retries = 0;
         loop {
@@ -2584,5 +2630,44 @@ pub(crate) mod tests {
             m.update([72.0, 0.0, 0.0], &scene);
         }
         assert!(near(m.position[0], 500.0, 0.1), "stuck: {:?}", m.position);
+    }
+
+    #[test]
+    fn no_collision_shape_skips_floors_and_terrain_when_keep_on_ground_is_off() {
+        // characters.md rules 8–9 (Q211): like Snowexit's archon1 (no
+        // BOUNDS.KQ match, gravity on, keepOnGround=0) above a building
+        // floor and terrain; sweeps skip both so it falls into the void.
+        let floor = building(vec![node(0, Leaf(0), Leaf(1))], vec![false, true], vec![([0.0, 0.0, 1.0], -500.0)]);
+        let b = [floor];
+        let scene = Scene::new(&Flat(0.0), &b, &[]);
+        let mut m = Mover::character_no_shape([0.0, 0.0, 525.0], true, 0x42, (STEP, STEP), 0);
+        assert!(!m.has_shape);
+        for _ in 0..30 {
+            let r = m.update([10.0, 0.0, 0.0], &scene);
+            assert!(r.hits.is_empty(), "no sweep hits without a shape: {:?}", r.hits);
+            assert_eq!(r.down, DownResult::None);
+            assert_eq!(r.check, "none");
+        }
+        assert!(m.position[2] < -1000.0, "fell through floor and terrain: {:?}", m.position);
+        assert!((m.position[0] - 300.0).abs() < 0.01, "moved freely across: {:?}", m.position);
+    }
+
+    #[test]
+    fn no_collision_shape_with_keep_on_ground_stops_at_terrain_not_floor() {
+        // characters.md rules 8–9 (Q211): with no collision shape, the
+        // building floor at z=500 is skipped by the sweep, while step 5
+        // (keepOnGround) still stops the character at terrain z=0.
+        let floor = building(vec![node(0, Leaf(0), Leaf(1))], vec![false, true], vec![([0.0, 0.0, 1.0], -500.0)]);
+        let b = [floor];
+        let scene = Scene::new(&Flat(0.0), &b, &[]);
+        let mut m = Mover::character_no_shape([0.0, 0.0, 525.0], true, 0x42, (STEP, STEP), -1);
+        assert!(!m.has_shape);
+        for _ in 0..30 {
+            let r = m.update([0.0; 3], &scene);
+            assert!(r.hits.is_empty(), "no sweep hits without a shape: {:?}", r.hits);
+            assert_eq!(r.down, DownResult::None);
+        }
+        assert_eq!(m.position[2], 0.0, "stopped at terrain, not floor at 500: {:?}", m.position);
+        assert!(m.on_ground);
     }
 }

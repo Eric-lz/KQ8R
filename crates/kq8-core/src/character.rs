@@ -383,14 +383,19 @@ impl Character {
         };
         if first {
             let ground = world.ground(m.position[0], m.position[1]).map_or("none".to_string(), |(h, _)| format!("{h:.0}"));
+            let shape_note = if m.has_shape {
+                String::new()
+            } else {
+                "; NO COLLISION SHAPE (sweep skips terrain and buildings/objects; only keepOnGround stops it, rules 8-9, Q211)".to_string()
+            };
             notes.push(format!(
-                "mover: first update at z {:.0} (floor under it {ground}); gravity {}; steps {:.0}/{:.0}; terrain in the passes {}; buildings {}; keepOnGround {}; plain objects, other characters and Connor are obstacles by its mask {:#x} (character-movement.md rule 33) (rule 8)",
+                "mover: first update at z {:.0} (floor under it {ground}); gravity {}; steps {:.0}/{:.0}; terrain in the passes {}; buildings {}; keepOnGround {}; plain objects, other characters and Connor are obstacles by its mask {:#x} (character-movement.md rule 33) (rule 8){shape_note}",
                 m.position[2],
                 if gravity { "on" } else { "off" },
                 m.step_up,
                 m.step_down,
-                if m.terrain_in_passes { "yes" } else { "no (mask without 0x800)" },
-                if hits_buildings { "yes" } else { "no (mask without 0x8)" },
+                if !m.has_shape { "no (no collision shape)" } else if m.terrain_in_passes { "yes" } else { "no (mask without 0x800)" },
+                if !m.has_shape { "no (no collision shape)" } else if hits_buildings { "yes" } else { "no (mask without 0x8)" },
                 if !m.keep_on_ground { "off" } else if m.keep_on_surface { "the water surface" } else { "the floor" },
                 self.collision_mask
             ));

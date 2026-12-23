@@ -45,24 +45,25 @@ impl DoorState {
         }
     }
 
-    /// Binary `PERS` `KQDoor::state` encoding (`savefile.md` rule 25;
-    /// `1` = Opened, `2` = Closed observed across 735 chunks; `0`/`3` = Opening/Closing).
+    /// Binary `PERS` `KQDoor::state` encoding (`savefile.md` rule 25, `Q208`:
+    /// `1` = Opened, `2` = Closed, `4` = Opening, `5` = Closing; `0` and `3`
+    /// are never door states and fall back to `Closed`).
     pub fn from_pers(v: i32) -> Self {
         match v {
-            0 => DoorState::Opening,
             1 => DoorState::Opened,
             2 => DoorState::Closed,
-            3 => DoorState::Closing,
+            4 => DoorState::Opening,
+            5 => DoorState::Closing,
             _ => DoorState::Closed,
         }
     }
 
     pub fn to_pers(self) -> i32 {
         match self {
-            DoorState::Opening => 0,
             DoorState::Opened => 1,
             DoorState::Closed => 2,
-            DoorState::Closing => 3,
+            DoorState::Opening => 4,
+            DoorState::Closing => 5,
         }
     }
 }
@@ -734,5 +735,21 @@ pub(crate) mod tests {
         // The hinge stays where it is, in the world too.
         let hinge = d.placement().to_world([-634.0, -63.0, 0.0]);
         assert!((hinge[0] - (1000.0 - 634.0)).abs() < 0.05 && (hinge[1] - (2000.0 - 63.0)).abs() < 0.05, "{hinge:?}");
+    }
+
+    #[test]
+    fn pers_state_round_trips_and_rejects_non_states() {
+        for (raw, state) in [
+            (1, DoorState::Opened),
+            (2, DoorState::Closed),
+            (4, DoorState::Opening),
+            (5, DoorState::Closing),
+        ] {
+            assert_eq!(DoorState::from_pers(raw), state);
+            assert_eq!(state.to_pers(), raw);
+        }
+        for invalid in [-1, 0, 3, 6, 99] {
+            assert_eq!(DoorState::from_pers(invalid), DoorState::Closed, "raw {invalid}");
+        }
     }
 }

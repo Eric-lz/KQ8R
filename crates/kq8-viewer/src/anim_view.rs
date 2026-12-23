@@ -480,6 +480,7 @@ pub fn spawn_animated(
                 kq8_core::character::Character::seed_for(&p.name),
             ))
         });
+        let start_shape = a.movements.get(player.current).map(|(_, l, _)| l.shape.as_str());
         // characters.md rule 8 (M4 4d-6b-2): its mover.
         if let (Some(ch), Some(c)) = (character.as_deref_mut(), &a.character) {
             let k = &c.keys;
@@ -501,9 +502,6 @@ pub fn spawn_animated(
                 ch.mandragore_root = Some(kq8_core::mandragore::MandragorRoot::new(k.root_offset, k.rebirth_delay, k.too_close, k.repel_dist));
             }
             if k.class == kq8_data::characters::Class::DragonHead {
-                // Q210: draglhed/dragrhed omit monUseGravity=0 and use colliderMask=0, so leaving
-                // gravity on drops them through icecave's floor; fighting.md 7c anchors them on dragbody.
-                ch.gravity = false;
                 let orig_hp = c.fight.as_ref().map_or(600, |f| f.stats[0]);
                 ch.dragon_head = Some(kq8_core::dragon::DragonHead::new(k.dead_pause, k.bite_rad, k.fire_file.clone(), orig_hp));
             }
@@ -516,7 +514,7 @@ pub fn spawn_animated(
             ch.hits_buildings = k.collider_mask & 0x8 != 0;
             // M4 4d-12-3: what Connor's scene needs to make it solid.
             (ch.collision_type, ch.collision_mask) = (k.collider_type, k.collider_mask);
-            ch.bounds = balls.character_box(&p.name, c.box_type.as_deref());
+            ch.bounds = balls.character_box(&p.name, c.box_type.as_deref(), start_shape);
             // character-movement.md (M5 5a-4): its rules; home = where it
             // was placed; the eye at the top of its box (rule 20).
             let eye = ch.bounds.map_or(1000.0, |(_, max)| max[2]);
@@ -531,34 +529,42 @@ pub fn spawn_animated(
             });
             ai.has_birth = a.movements.iter().any(|(n, _, _)| n.eq_ignore_ascii_case("Birth"));
             ch.ai = Some(ai);
-            if let Some((min, max)) = ch.bounds {
-                let keep = match p.keep_on_ground {
-                    kq8_data::objects::KeepOnGround::Floor => -1,
-                    kq8_data::objects::KeepOnGround::Surface => 1,
-                    kq8_data::objects::KeepOnGround::Off => 0,
-                };
-                let step = kq8_core::connor_mover::STEP;
-                ch.mover = Some(Box::new(kq8_core::connor_mover::Mover::character(
+            let keep = match p.keep_on_ground {
+                kq8_data::objects::KeepOnGround::Floor => -1,
+                kq8_data::objects::KeepOnGround::Surface => 1,
+                kq8_data::objects::KeepOnGround::Off => 0,
+            };
+            let step = kq8_core::connor_mover::STEP;
+            let steps = (k.step_up.unwrap_or(step), k.step_down.unwrap_or(step));
+            ch.mover = Some(Box::new(match ch.bounds {
+                Some((min, max)) => kq8_core::connor_mover::Mover::character(
                     p.position,
                     ch.gravity,
                     min,
                     max,
                     (k.collider_type, k.collider_mask),
-                    (k.step_up.unwrap_or(step), k.step_down.unwrap_or(step)),
+                    steps,
                     keep,
-                )));
-            }
+                ),
+                None => kq8_core::connor_mover::Mover::character_no_shape(
+                    p.position,
+                    ch.gravity,
+                    k.collider_type,
+                    steps,
+                    keep,
+                ),
+            }));
         }
         let mut prepared_test = None;
         if *unused {
             if let Some(c) = &a.character {
-                prepared_test = Some(balls.test_character(p, c.box_type.as_deref()));
+                prepared_test = Some(balls.test_character(p, c.box_type.as_deref(), start_shape));
             }
         }
         if !*unused {
             let test = match &a.character {
                 Some(c) => {
-                    let mut test = balls.test_character(p, c.box_type.as_deref());
+                    let mut test = balls.test_character(p, c.box_type.as_deref(), start_shape);
                     if c.unborn {
                         // Rule 16: groupsAlways plus bit 1 only, no draw
                         // or collider bits (its own again once risen).

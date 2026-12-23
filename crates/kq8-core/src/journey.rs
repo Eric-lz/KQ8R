@@ -90,6 +90,80 @@ pub struct Journey {
     pub vars: Vec<(String, String)>,
 }
 
+/// Decoded `KQConner::worldFlags` 32-bit bitmask (`savefile.md` rule 37, `Q208`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DecodedWorldFlags {
+    pub flags: BTreeMap<String, bool>,
+    pub in_temple4: bool,
+    pub visited: [bool; kq8_data::magic_map::MAP_COUNT],
+    pub teleport_earned: [bool; crate::magic_map::TELEPORT_MARKS],
+    pub sage_gnome: bool,
+}
+
+const WORLD_FLAG_BITS: [(u32, &str); 7] = [
+    (0, "BeenToCastle"),
+    (1, "MetGirlInDC"),
+    (2, "SageGnomeEarnedTeleport"),
+    (19, "SawSwampVision"),
+    (20, "KnowAboutFeather"),
+    (21, "InTemple4"),
+    (30, "UsedElevator"),
+];
+
+/// Decodes `KQConner::worldFlags` (`savefile.md` rule 37, `Q208`).
+pub fn decode_world_flags(raw: i32) -> DecodedWorldFlags {
+    let bits = raw as u32;
+    let mut out = DecodedWorldFlags::default();
+    for (bit, name) in WORLD_FLAG_BITS {
+        if bits & (1u32 << bit) != 0 {
+            out.flags.insert(name.to_string(), true);
+        }
+    }
+    out.sage_gnome = bits & (1u32 << 2) != 0;
+    out.in_temple4 = bits & (1u32 << 21) != 0;
+    for (i, slot) in out.visited.iter_mut().enumerate() {
+        *slot = bits & (1u32 << (3 + i)) != 0;
+    }
+    for (i, slot) in out.teleport_earned.iter_mut().enumerate() {
+        *slot = bits & (1u32 << (22 + i)) != 0;
+    }
+    out
+}
+
+/// Encodes Connor's flags and map marks into `KQConner::worldFlags`
+/// (`savefile.md` rule 37, `Q208`), preserving unused bit 31 from
+/// `raw_world_flags` when present.
+pub fn encode_world_flags(
+    flags: &BTreeMap<String, bool>,
+    in_temple4: bool,
+    map_marks: &crate::magic_map::ConnorMapMarks,
+    raw_world_flags: Option<i32>,
+) -> i32 {
+    let has_flag = |name: &str| flags.iter().any(|(k, &v)| v && k.eq_ignore_ascii_case(name));
+    let mut bits = raw_world_flags.map_or(0u32, |r| (r as u32) & (1u32 << 31));
+    for (bit, name) in WORLD_FLAG_BITS {
+        let on = match bit {
+            2 => has_flag(name) || map_marks.sage_gnome,
+            21 => has_flag(name) || in_temple4,
+            _ => has_flag(name),
+        };
+        if on {
+            bits |= 1u32 << bit;
+        }
+    }
+    for (i, &v) in map_marks.visited.iter().enumerate() {
+        if v {
+            bits |= 1u32 << (3 + i);
+        }
+    }
+    for (i, &v) in map_marks.teleport_earned.iter().enumerate() {
+        if v {
+            bits |= 1u32 << (22 + i);
+        }
+    }
+    bits as i32
+}
+
 /// A variable that stays with world `world` (rule 13): its name starts
 /// with the world's name or with `KQWorld` (not `KQWorld::SaveGameName`).
 pub fn belongs_to_world(name: &str, world: &str) -> bool {
@@ -338,5 +412,60 @@ numItems=2
         assert_eq!((again.stats, &again.items, &again.hand, &again.flags, again.immunities, again.combat_level), (j.stats, &j.items, &j.hand, &j.flags, j.immunities, j.combat_level));
         assert_eq!(again.potions, j.potions);
         assert_eq!(connor_summary(&b.world), connor_summary(&a.world));
+    }
+
+    #[test]
+    fn world_flags_round_trips_all_bits_and_preserves_bit_31() {
+        for bit in 0u32..=30 {
+            let raw = (1u32 << bit) as i32;
+            let decoded = decode_world_flags(raw);
+            let marks = crate::magic_map::ConnorMapMarks {
+                visited: decoded.visited,
+                teleport_earned: decoded.teleport_earned,
+                sage_gnome: decoded.sage_gnome,
+            };
+            let reencoded = encode_world_flags(&decoded.flags, decoded.in_temple4, &marks, None);
+            assert_eq!(reencoded, raw, "bit {bit} failed round-trip");
+            match bit {
+                2 => assert!(decoded.sage_gnome && decoded.flags.get("SageGnomeEarnedTeleport") == Some(&true)),
+                21 => assert!(decoded.in_temple4 && decoded.flags.get("InTemple4") == Some(&true)),
+                _ => {}
+            }
+        }
+        // Bit 31 is unused and preserved only from raw_world_flags.
+        let bit31 = (1u32 << 31) as i32;
+        let d31 = decode_world_flags(bit31);
+        assert!(d31.flags.is_empty() && !d31.in_temple4 && !d31.sage_gnome);
+        assert!(d31.visited.iter().all(|&v| !v));
+        assert!(d31.teleport_earned.iter().all(|&v| !v));
+        let empty_marks = crate::magic_map::ConnorMapMarks::default();
+        assert_eq!(encode_world_flags(&d31.flags, false, &empty_marks, None), 0);
+        assert_eq!(encode_world_flags(&d31.flags, false, &empty_marks, Some(bit31)), bit31);
+
+        // Encoding ORs dedicated booleans even if the flags map doesn't contain the string key.
+        let empty_flags = BTreeMap::new();
+        let mut marks = crate::magic_map::ConnorMapMarks::default();
+        marks.sage_gnome = true;
+        assert_eq!(encode_world_flags(&empty_flags, true, &marks, None), ((1u32 << 2) | (1u32 << 21)) as i32);
+    }
+
+    #[test]
+    fn world_flags_decodes_sage_gnome_and_save18_masks() {
+        let sage = decode_world_flags(0x0400_0084);
+        assert!(sage.sage_gnome);
+        assert_eq!(sage.flags.get("SageGnomeEarnedTeleport"), Some(&true));
+        assert_eq!(sage.flags.len(), 1);
+        assert!(sage.visited[crate::magic_map::BARREN]);
+        assert_eq!(sage.visited.iter().filter(|&&v| v).count(), 1);
+        assert!(sage.teleport_earned[crate::magic_map::BARREN]);
+        assert_eq!(sage.teleport_earned.iter().filter(|&&v| v).count(), 1);
+
+        let save18 = decode_world_flags(0x42_0038);
+        assert!(save18.flags.is_empty());
+        assert!(!save18.in_temple4 && !save18.sage_gnome);
+        let visited_idx: Vec<usize> = save18.visited.iter().enumerate().filter_map(|(i, &v)| v.then_some(i)).collect();
+        let tele_idx: Vec<usize> = save18.teleport_earned.iter().enumerate().filter_map(|(i, &v)| v.then_some(i)).collect();
+        assert_eq!(visited_idx, vec![0, 1, 2, 14]);
+        assert_eq!(tele_idx, vec![0]);
     }
 }

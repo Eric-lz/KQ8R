@@ -144,6 +144,10 @@ impl GameCam {
             first_person: false,
             hold: self.cam.hold,
             offset: [0.0; 3],
+            con_head_height: self.cam.aim_height,
+            cam_height1: self.cam.default_height,
+            cam_height2: self.cam.alt_height,
+            follow_height: self.cam.follow_height,
         }
     }
 
@@ -170,9 +174,13 @@ impl GameCam {
         self.aims = s.following;
         self.cam.range = s.range;
         self.cam.hold = s.hold;
+        self.cam.aim_height = s.con_head_height;
+        self.cam.default_height = s.cam_height1;
+        self.cam.alt_height = s.cam_height2;
+        self.cam.follow_height = s.follow_height;
         self.cam.mode = if s.mode_fixed {
             let dist = connor_base.map_or(s.range.0, |(b, _)| {
-                let aim = Camera::aim_for(b);
+                let aim = self.cam.aim_point(b);
                 ((s.position[0] - aim[0]).powi(2)
                     + (s.position[1] - aim[1]).powi(2)
                     + (s.position[2] - aim[2]).powi(2))
@@ -417,24 +425,37 @@ impl GameCam {
         line
     }
 
-    /// `KQCamera::setHeight <0|1>` (`script-commands.md` rule 12j, Batch 7):
-    /// switches follow height and immediately recomputes follow camera Z.
+    /// `KQCamera::setHeight <0|1>` (`script-commands.md` rule 12j, Q212):
+    /// switches the saved third-person follow height and immediately runs one
+    /// follow-camera update when in third person and following (respecting
+    /// `hold`, and leaving `aim_height` and zoom untouched).
+    ///
+    /// Q212 first-person rule: when first-person camera mode is added later,
+    /// `set_height` updates only the saved third-person follow height and
+    /// leaves the `1,200`-unit first-person eye height untouched until
+    /// returning to third person.
     pub fn set_height(&mut self, use_alt: bool, lookup: Option<&GroundLookup>) -> String {
         let (old, new) = self.cam.set_height(use_alt);
+        let mut updated = "";
         if self.following && !self.cam.hold {
-            if let Some((base, _)) = self.last_connor {
-                let floor = lookup.and_then(|l| kq8_core::connor_mover::GroundLookup::ground(&l.0, self.cam.position[0], self.cam.position[1]).map(|g| g.0));
-                let target_z = floor.map_or(base[2], |g| g.max(base[2])) + new;
-                self.cam.position[2] = target_z;
-                self.current.0[2] = target_z;
-                self.previous.0[2] = target_z;
-            } else {
-                self.cam.position[2] += new - old;
-                self.current.0[2] = self.cam.position[2];
-                self.previous.0[2] = self.cam.position[2];
+            if let Some((connor_base, facing)) = self.last_connor {
+                struct NoGround;
+                impl kq8_core::connor_mover::GroundLookup for NoGround {
+                    fn ground(&self, _: f32, _: f32) -> Option<(f32, [f32; 3])> {
+                        None
+                    }
+                }
+                let base = self.around.unwrap_or(connor_base);
+                let ground: &dyn kq8_core::connor_mover::GroundLookup = match lookup {
+                    Some(l) => &l.0,
+                    None => &NoGround,
+                };
+                self.cam.update_with(Followed { base, facing }, false, &Input::default(), ground, None);
+                self.current = (self.cam.position, self.cam.view_tilt, self.cam.heading);
+                updated = "; ran follow update";
             }
         }
-        let line = format!("follow height {old:.1} -> {new:.1} (use_alt={use_alt}; script-commands.md rule 12j)");
+        let line = format!("follow height {old:.1} -> {new:.1} (use_alt={use_alt}; script-commands.md rule 12j){updated}");
         self.log.detail(format!("camera update {}: {line}", self.updates));
         line
     }

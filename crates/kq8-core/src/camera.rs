@@ -24,6 +24,9 @@ pub const AIM_HEIGHT: f32 = 1400.0;
 /// The camera stays at least this far above the terrain under it and above
 /// the followed object's base.
 pub const MIN_HEIGHT: f32 = 1400.0;
+/// Default alternate follow-camera height (`camHeight2`, Q212, `camera.md`
+/// "Height above the ground" rule 1, `script-commands.md` rule 12j).
+pub const DEFAULT_ALT_HEIGHT: f32 = 2800.0;
 /// Within this of its wanted height the camera jumps to it...
 pub const HEIGHT_SNAP: f32 = 100.0;
 /// ...otherwise, if the aim point moved more than this (|Δx| + |Δy| +
@@ -482,8 +485,11 @@ pub struct Camera {
     pub mode: Mode,
     /// (min, max) distance, set by `KQCamera::setRange`.
     pub range: (f32, f32),
-    /// Active, default (`camHeight`), and alternate (`camHeight2`) follow-camera
-    /// heights (`script-commands.md` rule 12j, Batch 7).
+    /// Aim-point height above the followed object's base (`conHeadHeight`,
+    /// default `1,400`; unchanged by `KQCamera::setHeight`, Q212).
+    pub aim_height: f32,
+    /// Active, default (`camHeight1`, `1,400`), and alternate (`camHeight2`,
+    /// default `2,800`) follow-camera heights (`script-commands.md` rule 12j, Q212).
     pub follow_height: f32,
     pub default_height: f32,
     pub alt_height: f32,
@@ -658,9 +664,10 @@ impl Camera {
             tilt: DEFAULT_TILT,
             mode: Mode::Normal,
             range: DEFAULT_RANGE,
+            aim_height: AIM_HEIGHT,
             follow_height: MIN_HEIGHT,
             default_height: MIN_HEIGHT,
-            alt_height: MIN_HEIGHT,
+            alt_height: DEFAULT_ALT_HEIGHT,
             last_base: None,
             mouse_was_held: false,
             avoid: true,
@@ -705,14 +712,17 @@ impl Camera {
         }
     }
 
-    /// `KQCamera::setHeight2 <height>` (`script-commands.md` rule 12j, Batch 7).
+    /// `KQCamera::setHeight2 <height>` (`script-commands.md` rule 12j, Q212):
+    /// stores `<height>` as `camHeight2` without changing the active follow
+    /// height or moving the camera.
     pub fn set_height2(&mut self, height: f32) {
         self.alt_height = height;
     }
 
-    /// `KQCamera::setHeight <0|1>` (`script-commands.md` rule 12j, Batch 7):
-    /// switches active follow height between `default_height` and `alt_height`
-    /// and returns `(old_height, new_height)`.
+    /// `KQCamera::setHeight <0|1>` (`script-commands.md` rule 12j, Q212):
+    /// switches active follow height between `default_height` (`camHeight1`)
+    /// and `alt_height` (`camHeight2`), leaving `aim_height` and `range`/zoom
+    /// untouched, and returns `(old_height, new_height)`.
     pub fn set_height(&mut self, use_alt: bool) -> (f32, f32) {
         let old = self.follow_height;
         self.follow_height = if use_alt { self.alt_height } else { self.default_height };
@@ -728,9 +738,16 @@ impl Camera {
         self.update_with(Followed { base, facing: 0.0 }, moved, input, ground, None)
     }
 
-    /// The aim point for an object whose base is at `base`.
+    /// The aim point for an object whose base is at `base` using the default
+    /// `AIM_HEIGHT`.
     pub fn aim_for(base: [f32; 3]) -> [f32; 3] {
         [base[0], base[1], base[2] + AIM_HEIGHT]
+    }
+
+    /// The aim point for an object whose base is at `base` using this camera's
+    /// `aim_height` (`conHeadHeight`, Q212).
+    pub fn aim_point(&self, base: [f32; 3]) -> [f32; 3] {
+        [base[0], base[1], base[2] + self.aim_height]
     }
 
     /// Once per game update, before any camera update (camera.md "Connor
@@ -751,7 +768,7 @@ impl Camera {
         self.still += 1;
         if self.still == STILL_UPDATES {
             self.moving = false;
-            self.prev_aim = Some(Self::aim_for(base));
+            self.prev_aim = Some(self.aim_point(base));
             return true;
         }
         false
@@ -767,7 +784,7 @@ impl Camera {
     /// `follow` (and a flight or cut): the previous record of the aim point
     /// becomes the present one, so this update counts as "not moved".
     pub fn not_moved(&mut self, base: [f32; 3]) {
-        self.prev_aim = Some(Self::aim_for(base));
+        self.prev_aim = Some(self.aim_point(base));
     }
 
     /// One camera update, with the obstacle rules (camera.md "Obstacles",
@@ -778,7 +795,8 @@ impl Camera {
         let start = self.position;
         // The direction to the aim point before this update's swing (a
         // drag keeps Connor's angle on screen from here, M3 3o-7).
-        let towards_start = view_angles(sub(Self::aim_for(followed.base), start)).1;
+        let aim = self.aim_point(base);
+        let towards_start = view_angles(sub(aim, start)).1;
         let mut report = Report::default();
         // "Connor is moving": from the update after his first "moved"
         // message until 3 updates have passed without one (`tick`).
@@ -787,7 +805,6 @@ impl Camera {
             self.moving = true;
         }
         report.moving = moving_now;
-        let aim = Self::aim_for(base);
         let (min, max) = self.range;
 
         if input.change_mode {
@@ -1702,5 +1719,56 @@ mod tests {
         assert_eq!(s.step(), ShakeStep::Ended);
         assert_eq!((s.tick, s.cur_x, s.cur_z), (0, 0.0, 0.0));
         assert_eq!(CameraShake::first_person_angles(ShakeStep::Ended), (-0.175, 0.0, 3.14));
+    }
+
+    #[test]
+    fn camera_new_height_defaults() {
+        let c = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+        assert_eq!(c.aim_height, 1400.0);
+        assert_eq!(c.default_height, 1400.0);
+        assert_eq!(c.follow_height, 1400.0);
+        assert_eq!(c.alt_height, 2800.0);
+        assert_eq!(c.alt_height, DEFAULT_ALT_HEIGHT);
+    }
+
+    #[test]
+    fn set_height_switches_follow_height_leaving_aim_and_range_unchanged() {
+        let mut c = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+        let aim_before = Camera::aim_for([100.0, 200.0, 300.0]);
+        let aim_point_before = c.aim_point([100.0, 200.0, 300.0]);
+        let range_before = c.range;
+        assert_eq!(c.set_height(true), (1400.0, 2800.0));
+        assert_eq!(c.follow_height, 2800.0);
+        assert_eq!(c.aim_height, 1400.0);
+        assert_eq!(Camera::aim_for([100.0, 200.0, 300.0]), aim_before);
+        assert_eq!(c.aim_point([100.0, 200.0, 300.0]), aim_point_before);
+        assert_eq!(c.range, range_before);
+        assert_eq!(c.set_height(false), (2800.0, 1400.0));
+        assert_eq!(c.follow_height, 1400.0);
+        assert_eq!(c.aim_height, 1400.0);
+        assert_eq!(Camera::aim_for([100.0, 200.0, 300.0]), aim_before);
+        assert_eq!(c.aim_point([100.0, 200.0, 300.0]), aim_point_before);
+        assert_eq!(c.range, range_before);
+    }
+
+    #[test]
+    fn set_height2_only_updates_alt_height() {
+        let mut c = Camera::new([10.0, 3000.0, 1450.0]);
+        let pos_before = c.position;
+        let follow_before = c.follow_height;
+        c.set_height2(2000.0);
+        assert_eq!(c.alt_height, 2000.0);
+        assert_eq!(c.follow_height, follow_before);
+        assert_eq!(c.position, pos_before);
+    }
+
+    #[test]
+    fn follow_update_after_set_height_uses_alt_height_in_height_rule() {
+        let mut c = Camera::new([0.0, 3000.0, MIN_HEIGHT]);
+        assert_eq!(c.set_height(true), (1400.0, 2800.0));
+        let r = c.update([0.0; 3], &Input::default(), &Flat(0.0));
+        let h = r.height.expect("height rule ran");
+        assert_eq!(h.wanted, DEFAULT_ALT_HEIGHT);
+        assert_eq!(c.position[2], DEFAULT_ALT_HEIGHT);
     }
 }

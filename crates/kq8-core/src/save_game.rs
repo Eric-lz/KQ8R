@@ -36,6 +36,17 @@ pub struct SavedCameraState {
     pub first_person: bool,
     pub hold: bool,
     pub offset: [f32; 3],
+    pub con_head_height: f32,
+    pub cam_height1: f32,
+    pub cam_height2: f32,
+    pub follow_height: f32,
+}
+
+impl SavedCameraState {
+    pub const DEFAULT_CON_HEAD_HEIGHT: f32 = 1400.0;
+    pub const DEFAULT_CAM_HEIGHT1: f32 = 1400.0;
+    pub const DEFAULT_CAM_HEIGHT2: f32 = 2800.0;
+    pub const DEFAULT_FOLLOW_HEIGHT: f32 = 1400.0;
 }
 
 /// Runtime state of a Barren `KQLavaTile` (`tile-puzzle.md` rule 42).
@@ -101,6 +112,8 @@ pub struct KeptWorldSnapshot {
     pub dragon_heads: Vec<SavedDragonHead>,
     pub dragon_cauterize_spoken: bool,
     pub dragon_regrow_spoken: bool,
+    /// Saved/pending visitor names per trap (`KQTrap::trappedObject`, `savefile.md` rule 30, `Q213`).
+    pub trap_visitors: Vec<(String, Vec<String>)>,
 }
 
 /// Complete saved-game snapshot stored in `kq8r_state.txt` inside `save<N>.vol`.
@@ -232,6 +245,22 @@ pub(crate) fn parse_opt_str(s: &str) -> Option<String> {
     s.strip_prefix("S:").map(unesc)
 }
 
+pub(crate) fn format_kw_trap_line(world: &str, trap_name: &str, visitors: &[String]) -> String {
+    let joined: Vec<String> = visitors.iter().map(|v| esc(v)).collect();
+    format!("kw_trap\t{}\t{}\t{}\n", esc(world), esc(trap_name), joined.join(","))
+}
+
+pub(crate) fn parse_kw_trap_visitors(raw: &str) -> Vec<String> {
+    if raw.is_empty() {
+        Vec::new()
+    } else {
+        raw.split(',')
+            .map(unesc)
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+}
+
 pub(crate) fn fmt_f32_slice(vals: &[f32]) -> String {
     vals.iter().map(|v| v.to_bits().to_string()).collect::<Vec<_>>().join(",")
 }
@@ -303,7 +332,7 @@ impl SavedWorldSnapshot {
         }
         if let Some(cam) = &self.camera {
             out.push_str(&format!(
-                "camera\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "camera\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 fmt_f32_slice(&cam.position),
                 cam.heading.to_bits(),
                 cam.view_tilt.to_bits(),
@@ -318,6 +347,10 @@ impl SavedWorldSnapshot {
                 u8::from(cam.hold),
                 fmt_f32_slice(&cam.offset),
                 0u8,
+                cam.con_head_height.to_bits(),
+                cam.cam_height1.to_bits(),
+                cam.cam_height2.to_bits(),
+                cam.follow_height.to_bits(),
             ));
         }
 
@@ -580,6 +613,11 @@ impl SavedWorldSnapshot {
                     u8::from(c.solid),
                 ));
             }
+            for (trap_name, visitors) in &kw.trap_visitors {
+                if !visitors.is_empty() {
+                    out.push_str(&format_kw_trap_line(wname, trap_name, visitors));
+                }
+            }
         }
         out
     }
@@ -677,6 +715,21 @@ impl SavedWorldSnapshot {
                     connor_anim = Some((unesc(f[1]), parse_f32_bits(f[2])?));
                 }
                 "camera" if f.len() >= 14 => {
+                    let (con_head_height, cam_height1, cam_height2, follow_height) = if f.len() >= 19 {
+                        (
+                            parse_f32_bits(f[15])?,
+                            parse_f32_bits(f[16])?,
+                            parse_f32_bits(f[17])?,
+                            parse_f32_bits(f[18])?,
+                        )
+                    } else {
+                        (
+                            SavedCameraState::DEFAULT_CON_HEAD_HEIGHT,
+                            SavedCameraState::DEFAULT_CAM_HEIGHT1,
+                            SavedCameraState::DEFAULT_CAM_HEIGHT2,
+                            SavedCameraState::DEFAULT_FOLLOW_HEIGHT,
+                        )
+                    };
                     camera = Some(SavedCameraState {
                         position: parse_f32_hex_or_dec::<3>(f[1])?,
                         heading: parse_f32_bits(f[2])?,
@@ -690,6 +743,10 @@ impl SavedWorldSnapshot {
                         first_person: parse_bool(f[11]),
                         hold: parse_bool(f[12]),
                         offset: parse_f32_hex_or_dec::<3>(f[13])?,
+                        con_head_height,
+                        cam_height1,
+                        cam_height2,
+                        follow_height,
                     });
                 }
                 "journey" if f.len() >= 19 => {
@@ -1026,6 +1083,16 @@ impl SavedWorldSnapshot {
                             solid: parse_bool(f[7]),
                         });
                 }
+                "kw_trap" if f.len() >= 4 => {
+                    let visitors = parse_kw_trap_visitors(f[3]);
+                    if !visitors.is_empty() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .trap_visitors
+                            .push((unesc(f[2]), visitors));
+                    }
+                }
                 other => return Err(format!("unknown record '{other}' in kq8r_state.txt")),
             }
         }
@@ -1118,6 +1185,7 @@ mod tests {
             loaded: false,
             solid: false,
         });
+        kept.trap_visitors.push(("portalt6".into(), vec!["Connor".into(), "Goblin".into()]));
         let mut kept_worlds = BTreeMap::new();
         kept_worlds.insert("daventry".into(), kept);
 
@@ -1139,6 +1207,10 @@ mod tests {
                 first_person: false,
                 hold: false,
                 offset: [0.0, 0.0, 0.0],
+                con_head_height: 1500.0,
+                cam_height1: 1450.0,
+                cam_height2: 3100.0,
+                follow_height: 3100.0,
             }),
             rope: None,
             rope_climb: None,
@@ -1209,6 +1281,31 @@ mod tests {
         let text = snap.format_kq8r_state();
         let reparsed = SavedWorldSnapshot::parse_kq8r_state(text.as_bytes()).unwrap();
         assert_eq!(reparsed, snap);
+    }
+
+    #[test]
+    fn old_kq8r_camera_line_defaults_heights_cleanly() {
+        let old = format!(
+            "KQ8R_SAVE_V1\nworld\tDaventry\ncamera\t{},{},{}\t{}\t{}\t{}\t{}\t1\tS:Connor\t{}\t{}\t0\t0\t0\t{},{},{}\t0\n",
+            1.0f32.to_bits(),
+            2.0f32.to_bits(),
+            3.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+            1000.0f32.to_bits(),
+            4000.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+        );
+        let parsed = SavedWorldSnapshot::parse_kq8r_state(old.as_bytes()).unwrap();
+        let cam = parsed.camera.unwrap();
+        assert_eq!(cam.con_head_height, 1400.0);
+        assert_eq!(cam.cam_height1, 1400.0);
+        assert_eq!(cam.cam_height2, 2800.0);
+        assert_eq!(cam.follow_height, 1400.0);
     }
 
     #[test]

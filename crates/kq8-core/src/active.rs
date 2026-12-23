@@ -2140,6 +2140,14 @@ impl WorldState {
         for i in 0..self.traps.len() {
             let shrunk_before = self.traps[i].shrunk;
             let c = self.traps[i].check(&v);
+            if !c.notes.is_empty() {
+                let trap_name = self.traps[i].settings.name.clone();
+                let was = std::mem::replace(&mut self.in_trap, true);
+                for note in &c.notes {
+                    self.note(format!("trap {trap_name}: {note} ({why})"));
+                }
+                self.in_trap = was;
+            }
             let Some(args) = c.call else { continue };
             let t = &self.traps[i];
             let trap_name = t.settings.name.clone();
@@ -2186,6 +2194,73 @@ impl WorldState {
 
     pub fn trap_index(&self, name: &str) -> Option<usize> {
         self.traps.iter().position(|t| t.settings.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Exact, case-sensitive lookup of a live `KQTrap` (`script-commands.md`
+    /// rule 12o, `traps.md` rule 8c, Q213).
+    pub fn trap_index_exact(&self, name: &str) -> Option<usize> {
+        self.traps.iter().position(|t| !t.gone && t.settings.name == name)
+    }
+
+    /// Returns `(trap_name, inside_names)` for every live trap with at least
+    /// one visitor currently inside (`traps.md` rule 8c, `savefile.md` rule 30).
+    pub fn kept_trap_visitors(&self) -> Vec<(String, Vec<String>)> {
+        self.traps
+            .iter()
+            .filter(|t| !t.gone && !t.inside.is_empty())
+            .map(|t| (t.settings.name.clone(), t.inside.clone()))
+            .collect()
+    }
+
+    /// Applies saved/pending `trappedObject` visitor lists to live traps,
+    /// matching trap names ignoring ASCII case (`traps.md` rule 8c, Q213).
+    pub fn apply_pending_trap_visitors(&mut self, saved: &[(String, Vec<String>)]) {
+        for (name, visitors) in saved {
+            if let Some(t) = self.traps.iter_mut().find(|t| !t.gone && t.settings.name.eq_ignore_ascii_case(name)) {
+                t.set_pending(visitors.clone());
+            }
+        }
+    }
+
+    /// `KQConner::inTrap <trapName>` (`script-commands.md` rule 12o,
+    /// `traps.md` rule 8c, Q213): exact case-sensitive `KQTrap` lookup;
+    /// checks only the live visitor list (`inside`) for Connor, ignoring
+    /// `pending_trapped` and performing no geometric test.
+    fn connor_in_trap(&mut self, words: &[String], at: &str) -> String {
+        let [_, trap_name] = words else {
+            self.note(format!("{at}: usage: KQConner::inTrap <trapName>; 0"));
+            return "0".into();
+        };
+        let Some(i) = self.trap_index_exact(trap_name) else {
+            self.note(format!("{at}: ERROR KQConner::inTrap: trap '{trap_name}' not found (exact case-sensitive); 0"));
+            return "0".into();
+        };
+        let inside = self.traps[i].has_visitor(CONNOR);
+        let r = if inside { "1" } else { "0" };
+        self.note(format!("{at}: KQConner::inTrap {trap_name}: {r} (live visitor list only; traps.md rule 8c)"));
+        r.into()
+    }
+
+    /// `KQConner::removeFromTrap <trapName>` (`script-commands.md` rule 12o,
+    /// `traps.md` rule 8c, Q213): exact case-sensitive `KQTrap` lookup;
+    /// removes Connor (ignoring ASCII case) only from `pending_trapped`.
+    /// Does not touch `inside`, `shrunk`, or emit `Off`/`Cue 302`. Always
+    /// returns `"0"`.
+    fn connor_remove_from_trap(&mut self, words: &[String], at: &str) -> String {
+        let [_, trap_name] = words else {
+            self.note(format!("{at}: usage: KQConner::removeFromTrap <trapName>; 0"));
+            return "0".into();
+        };
+        let Some(i) = self.trap_index_exact(trap_name) else {
+            self.note(format!("{at}: ERROR KQConner::removeFromTrap: trap '{trap_name}' not found (exact case-sensitive); 0"));
+            return "0".into();
+        };
+        let removed = self.traps[i].remove_pending(CONNOR);
+        let left = self.traps[i].pending_trapped.len();
+        self.note(format!(
+            "{at}: KQConner::removeFromTrap {trap_name}: removed={removed}, pending_left={left} (pending list only; traps.md rule 8c)"
+        ));
+        "0".into()
     }
 
     /// `KQObject::collision <name> <+-bits>`: adds or removes bits of an
@@ -2915,7 +2990,7 @@ impl WorldState {
             return "0".into();
         }
         let use_alt = number_value(&words[1]) != 0.0;
-        self.note(format!("{at}: KQCamera::setHeight {}: {} (script-commands.md rule 12j)", words[1], if use_alt { "camHeight2" } else { "camHeight" }));
+        self.note(format!("{at}: KQCamera::setHeight {}: {} (script-commands.md rule 12j)", words[1], if use_alt { "camHeight2" } else { "camHeight1" }));
         self.requests.push(Request::SetCameraHeight { use_alt, at: at.to_string() });
         "0".into()
     }
@@ -3676,6 +3751,9 @@ impl WorldState {
             .unwrap_or_else(|| flag.clone());
         let on = number_value(v) != 0.0;
         self.connor_flags.insert(key.clone(), on);
+        if key.eq_ignore_ascii_case("SageGnomeEarnedTeleport") {
+            self.map_marks.sage_gnome = on;
+        }
         if !key.eq_ignore_ascii_case("InTemple4") {
             self.note(format!("{at}: setConnorFlag {key} {v}: kept on Connor (world-change.md rule 17)"));
             return "0".into();
@@ -3697,7 +3775,8 @@ impl WorldState {
             self.note(format!("{at}: ERROR getConnorFlag: unknown flag '{flag}'; 0"));
             return "0".into();
         };
-        let set = self.connor_flags.iter().find(|(k, _)| k.eq_ignore_ascii_case(canon)).is_some_and(|(_, &v)| v);
+        let set = self.connor_flags.iter().find(|(k, _)| k.eq_ignore_ascii_case(canon)).is_some_and(|(_, &v)| v)
+            || (canon.eq_ignore_ascii_case("SageGnomeEarnedTeleport") && self.map_marks.sage_gnome);
         let r = u8::from(set);
         self.note(format!("{at}: getConnorFlag {canon}: {r} (script-commands.md rule 10)"));
         r.to_string()
@@ -5280,6 +5359,8 @@ impl ScriptHost for WorldState {
             "KQObject::collision" => Some(self.collision_mask(words, at)),
             "KQConner::setRun" => Some(self.set_run(words, at)),
             "KQConner::setLevel" => Some(self.set_level(words, at)),
+            "KQConner::inTrap" => Some(self.connor_in_trap(words, at)),
+            "KQConner::removeFromTrap" => Some(self.connor_remove_from_trap(words, at)),
             c if c.starts_with("KQConner::setRope") => self.rope_command(words, at),
             "KQConner::getDoMode" => {
                 // pushing.md "Words used here": the hand mode, sword 0, bow
@@ -6695,6 +6776,14 @@ impl Active {
         for i in 0..self.world.traps.len() {
             let shrunk_before = self.world.traps[i].shrunk;
             let c = if placed { self.world.traps[i].stay_check(v) } else { self.world.traps[i].check(v) };
+            if !c.notes.is_empty() {
+                let name = self.world.traps[i].settings.name.clone();
+                let was = std::mem::replace(&mut self.world.in_trap, true);
+                for note in &c.notes {
+                    self.world.note(format!("trap {name}: {note}"));
+                }
+                self.world.in_trap = was;
+            }
             let Some(args) = c.call else { continue };
             let t = &self.world.traps[i];
             let (name, gone) = (t.settings.name.clone(), t.gone);
@@ -14748,5 +14837,101 @@ mod talk_tests {
         assert_eq!(second_loads.len(), 1);
         assert!(!a.world.is_deleted("pyramid"));
         assert_eq!(a.world.came_in_files(), vec!["pyramid.kq".to_string()]);
+    }
+
+    #[test]
+    fn connor_in_trap_and_remove_from_trap_q213() {
+        use crate::collide::BallStack;
+        use crate::trap::{TrapSettings, STICKY};
+        let words = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let make_trap = |name: &str, trap_type: u32, inner: Option<f32>| {
+            Trap::new(TrapSettings {
+                name: name.into(),
+                position: [0.0; 3],
+                min: [-500.0, -500.0, 0.0],
+                max: [500.0, 500.0, 1000.0],
+                script: Some("portal.cs".into()),
+                mask: 4,
+                trap_type,
+                inner_percent: inner,
+                lookup_call: false,
+                spirit_damage: None,
+            })
+        };
+        let mut a = active("", &[]);
+        a.world.sources.insert("portal.cs".into(), b"set P::Called $2 $3\n".to_vec());
+        a.add_traps([
+            make_trap("portalt6", STICKY, Some(0.9)),
+            make_trap("gone_trap", 0, None),
+        ]);
+        a.world.traps[1].gone = true;
+        a.world.traps[0].set_pending(vec!["Connor".into()]);
+
+        // KQConner::inTrap: wrong arg count, missing trap, wrong case, gone trap, pending-only -> "0".
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap a b"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap missing"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap PORTALT6"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap gone_trap"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap portalt6"), "t"), Some("0".into()));
+
+        // KQConner::removeFromTrap: wrong arg count, missing trap, wrong case, gone trap -> "0", pending untouched.
+        assert_eq!(a.world.world_command(&words("KQConner::removeFromTrap"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::removeFromTrap a b"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::removeFromTrap missing"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::removeFromTrap PORTALT6"), "t"), Some("0".into()));
+        assert_eq!(a.world.world_command(&words("KQConner::removeFromTrap gone_trap"), "t"), Some("0".into()));
+        assert_eq!(a.world.traps[0].pending_trapped, vec!["Connor".to_string()]);
+
+        // While Connor is in pending_trapped and another visitor is live inside:
+        // removeFromTrap removes Connor ONLY from pending_trapped without touching inside/shrunk or calling Off/Cue 302.
+        a.world.traps[0].inside.push("Other".into());
+        a.world.traps[0].shrunk = false;
+        assert_eq!(a.world.world_command(&words("KQConner::removeFromTrap portalt6"), "t"), Some("0".into()));
+        assert!(a.world.traps[0].pending_trapped.is_empty());
+        assert_eq!(a.world.traps[0].inside, vec!["Other".to_string()]);
+        assert!(!a.world.traps[0].shrunk);
+        assert!(a.scripts.vars.get("P::Called").is_none());
+        assert!(a.world.calls_out.is_empty());
+
+        // Clearing pending_trapped unblocks normal On entry for Connor (here alone after removing Other).
+        a.world.traps[0].inside.clear();
+        a.world.traps[0].shrunk = true;
+        let balls = BallStack::from_box([-200.0, -200.0, 0.0], [200.0, 200.0, 1300.0]);
+        let v = Visitor {
+            name: CONNOR,
+            collision_type: CONNOR_TYPE,
+            from: [0.0; 3],
+            position: [0.0; 3],
+            min: [-200.0, -200.0, 0.0],
+            max: [200.0, 200.0, 1300.0],
+            balls: &balls,
+        };
+        let calls = a.connor_moved(&v);
+        assert_eq!(calls, vec!["portalt6 On Connor".to_string()]);
+        assert_eq!(a.world.world_command(&words("KQConner::inTrap portalt6"), "t"), Some("1".into()));
+
+        // kept_trap_visitors & apply_pending_trap_visitors round-trip (case-insensitive trap match).
+        let kept = a.world.kept_trap_visitors();
+        assert_eq!(kept, vec![("portalt6".to_string(), vec![CONNOR.to_string()])]);
+        let mut b = active("", &[]);
+        b.add_traps([make_trap("portalt6", 0, None), make_trap("gone_trap", 0, None)]);
+        b.world.traps[1].gone = true;
+        b.world.apply_pending_trap_visitors(&[
+            ("PORTALT6".to_string(), vec![CONNOR.to_string()]),
+            ("gone_trap".to_string(), vec![CONNOR.to_string()]),
+        ]);
+        assert_eq!(b.world.traps[0].pending_trapped, vec![CONNOR.to_string()]);
+        assert!(b.world.traps[1].pending_trapped.is_empty());
+
+        // Q208: SageGnomeEarnedTeleport syncs with map_marks.sage_gnome.
+        assert_eq!(a.world.world_command(&words("setConnorFlag SageGnomeEarnedTeleport 1"), "t"), Some("0".into()));
+        assert!(a.world.map_marks.sage_gnome);
+        assert_eq!(a.world.world_command(&words("getConnorFlag SageGnomeEarnedTeleport"), "t"), Some("1".into()));
+        assert_eq!(a.world.world_command(&words("setConnorFlag SageGnomeEarnedTeleport 0"), "t"), Some("0".into()));
+        assert!(!a.world.map_marks.sage_gnome);
+        assert_eq!(a.world.world_command(&words("getConnorFlag SageGnomeEarnedTeleport"), "t"), Some("0".into()));
+        a.world.map_marks.sage_gnome = true;
+        assert_eq!(a.world.world_command(&words("getConnorFlag SageGnomeEarnedTeleport"), "t"), Some("1".into()));
     }
 }

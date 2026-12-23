@@ -11,8 +11,9 @@
 //! - every monster-list line (`KQMonsterManager`): its type in
 //!   `GAME/Kq/Monstats.mtl`, the type's file in the world, its box.
 //!
-//! Boxes (rule 9): `GAME/patch/BOUNDS.KQ` by the type (monster list) or
-//! `monsterType`, else by the object's name, exact (capitals count).
+//! Boxes (rule 9, Q211): `GAME/patch/BOUNDS.KQ` by the type (monster list)
+//! or `monsterType`, else by the object's name, else by the starting
+//! movement's model filename, exact (capitals count).
 //!
 //! M5 5c-1 (`docs/behaviour/fighting.md` rules 2, 5): each monster-list
 //! line's fight numbers (stats, attack delay, ranged weapon, drops), with
@@ -117,9 +118,10 @@ pub fn run(game: &GameDir) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The box rule 9 finds: by `first` (type or `monsterType`), else by the
-/// object's name; exact.
-fn find_box(bounds: &BoundingBoxes, first: Option<&str>, name: &str) -> String {
+/// The box rule 9 (Q211) finds: by `first` (type or `monsterType`), else
+/// by the object's name, else by `start_shape` (starting movement's model
+/// filename); exact, case-sensitive.
+fn find_box(bounds: &BoundingBoxes, first: Option<&str>, name: &str, start_shape: Option<&str>) -> String {
     let show = |how: &str, key: &str, e: kq8_data::bounds::BoxEntry| {
         format!("box by {how} '{key}': ({:.0}, {:.0}, {:.0}) .. ({:.0}, {:.0}, {:.0})", e.min[0], e.min[1], e.min[2], e.max[0], e.max[1], e.max[2])
     };
@@ -128,10 +130,15 @@ fn find_box(bounds: &BoundingBoxes, first: Option<&str>, name: &str) -> String {
             return show("type", t, e);
         }
     }
-    match bounds.lookup(name) {
-        Some(e) => show("name", name, e),
-        None => format!("NO BOX (type {first:?}, name '{name}')"),
+    if let Some(e) = bounds.lookup(name) {
+        return show("name", name, e);
     }
+    if let Some(sh) = start_shape {
+        if let Some(e) = bounds.lookup(sh) {
+            return show("start shape", sh, e);
+        }
+    }
+    format!("NO BOX (type {first:?}, name '{name}', start shape {start_shape:?})")
 }
 
 fn verify_world(game: &GameDir, world: &World, types: &MonsterTypes, bounds: &BoundingBoxes, items: &kq8_data::items::ItemTypes, log: &mut Log, totals: &mut Totals) {
@@ -214,25 +221,29 @@ fn verify_world(game: &GameDir, world: &World, types: &MonsterTypes, bounds: &Bo
         }
         let curr = s.get("currAnimName");
         let next = s.get("nextAnimName").map(str::trim).filter(|n| !n.is_empty());
-        match list.current(curr) {
-            Ok(c) => log.detail(format!(
-                "  at load: currAnimName {curr:?} nextAnimName {next:?} -> movement {} '{}' ({}{}) loop={} {} {} {} {} {}",
-                c.movement,
-                names.get(c.movement).copied().unwrap_or("?"),
-                if c.fell_back { "movement 0" } else { "as named" },
-                if curr.map(str::trim).unwrap_or("").is_empty() && next.is_some() { "; rule 12.1: the waiting movement starts first, no state" } else { "" },
-                c.shape,
-                c.sequence,
-                c.start,
-                c.speed,
-                u8::from(c.repeat),
-                c.unknown
-            )),
+        let start_shape = match list.current(curr) {
+            Ok(c) => {
+                log.detail(format!(
+                    "  at load: currAnimName {curr:?} nextAnimName {next:?} -> movement {} '{}' ({}{}) loop={} {} {} {} {} {}",
+                    c.movement,
+                    names.get(c.movement).copied().unwrap_or("?"),
+                    if c.fell_back { "movement 0" } else { "as named" },
+                    if curr.map(str::trim).unwrap_or("").is_empty() && next.is_some() { "; rule 12.1: the waiting movement starts first, no state" } else { "" },
+                    c.shape,
+                    c.sequence,
+                    c.start,
+                    c.speed,
+                    u8::from(c.repeat),
+                    c.unknown
+                ));
+                Some(c.shape)
+            }
             Err(e) => {
                 log.detail(format!("  PROBLEM: movement at load: {e}"));
                 problems += 1;
+                None
             }
-        }
+        };
         // The Stop model: frames and textures.
         let stop = list.index("stop").map(|i| &list.movements[i].1);
         let mut stop_textures = Vec::new();
@@ -269,7 +280,7 @@ fn verify_world(game: &GameDir, world: &World, types: &MonsterTypes, bounds: &Bo
                 problems += 1;
             }
         }
-        log.detail(format!("  {}", find_box(bounds, keys.monster_type.as_deref(), &s.name)));
+        log.detail(format!("  {}", find_box(bounds, keys.monster_type.as_deref(), &s.name, start_shape.as_deref())));
     }
     // The monster lists.
     let mut lines = 0;
@@ -309,6 +320,15 @@ fn verify_world(game: &GameDir, world: &World, types: &MonsterTypes, bounds: &Bo
                 Wander::Loop(p) => format!("loop of {} points", p.len()),
                 Wander::Patrol(p) => format!("patrol of {} points", p.len()),
             };
+            let start_shape = found
+                .as_ref()
+                .and_then(|f| f.first())
+                .zip(character.as_ref().and_then(|k| k.anim_file.as_deref()))
+                .and_then(|(s, anm_name)| {
+                    let bytes = world.load(anm_name).or_else(|| game.find(&format!("GAME/Kq/{anm_name}")).and_then(|p| std::fs::read(p).ok()))?;
+                    let list = AnimList::parse(&bytes).ok()?;
+                    list.current(s.get("currAnimName")).ok().map(|c| c.shape)
+                });
             log.detail(format!(
                 "  {} {}: type {}{}{} -> {file_note}; at ({:.0}, {:.0}, {}) heading {}; {wander}; alarm {} birthDelay {}; {}",
                 l.key,
@@ -322,7 +342,7 @@ fn verify_world(game: &GameDir, world: &World, types: &MonsterTypes, bounds: &Bo
                 l.heading,
                 l.alarm_radius.or(t.alarm_radius),
                 l.birth_delay.or(t.birth_delay),
-                find_box(bounds, Some(&t.name), &l.name)
+                find_box(bounds, Some(&t.name), &l.name, start_shape.as_deref())
             ));
             // M5 5a-1 (character-movement.md rules 9, 23, 27): what the
             // movement rules will use.

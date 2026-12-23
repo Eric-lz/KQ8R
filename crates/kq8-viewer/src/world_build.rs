@@ -217,6 +217,8 @@ pub struct KeptWorld {
     pub dragon_heads: Vec<kq8_core::save_game::SavedDragonHead>,
     pub dragon_cauterize_spoken: bool,
     pub dragon_regrow_spoken: bool,
+    /// Saved `KQTrap::trappedObject` visitor lists (`traps.md` rule 8c, Q213).
+    pub trap_visitors: Vec<(String, Vec<String>)>,
 }
 
 impl WorldChange {
@@ -604,8 +606,11 @@ pub fn insert_world(world: &mut World, read: WorldRead, opts: &Options) {
     }
     world.insert_resource(connor_view::FootSounds(std::mem::take(&mut objects.footsounds)));
     // The sound system starts again with each world (world-change.md
-    // rule 7.4: every playing sound stops).
-    if let Some(sound) = GameDir::open(&opts.game).ok().and_then(|g| sound_view::SoundSim::new(&g, &parent, opts.sound, audibles, music)) {
+    // rule 7.4: every playing sound stops). Mute SFX and speech during world
+    // load / save restore until after the first rendered frame (`interface.md`
+    // rule 26a, Q209 a).
+    if let Some(mut sound) = GameDir::open(&opts.game).ok().and_then(|g| sound_view::SoundSim::new(&g, &parent, opts.sound, audibles, music)) {
+        sound.mute_for_world_load();
         world.insert_resource(sound);
     }
     world.insert_resource(light_view::GroundLight::new(ground.light.clone(), ground.other_light.clone(), opts.light, ground.dynamic));
@@ -853,6 +858,7 @@ pub fn world_change_step(world: &mut World) {
                     dragon_heads: sim.active.world.kept_dragon_heads(),
                     dragon_cauterize_spoken: sim.active.world.dragon_cauterize_spoken,
                     dragon_regrow_spoken: sim.active.world.dragon_regrow_spoken,
+                    trap_visitors: sim.active.world.kept_trap_visitors(),
                 })
             }).flatten();
             if let Some(k) = kept {
@@ -1130,6 +1136,7 @@ pub fn world_change_step(world: &mut World) {
                     || !kw.dragon_heads.is_empty()
                     || kw.dragon_cauterize_spoken
                     || kw.dragon_regrow_spoken
+                    || !kw.trap_visitors.is_empty()
                 {
                     if let Some(mut sim) = world.get_resource_mut::<crate::door_view::DoorSim>() {
                         if !kw.lava_tiles.is_empty() {
@@ -1144,6 +1151,9 @@ pub fn world_change_step(world: &mut World) {
                                 kw.dragon_cauterize_spoken,
                                 kw.dragon_regrow_spoken,
                             );
+                        }
+                        if !kw.trap_visitors.is_empty() {
+                            sim.active.world.apply_pending_trap_visitors(&kw.trap_visitors);
                         }
                     }
                 }
@@ -1296,17 +1306,32 @@ fn give_journey(world: &mut World, journey: Option<&Journey>, to: &str, log: &st
 pub struct BeginNow(pub String);
 
 /// The first update of a new world, before the portal arrival and the
-/// doors: runs `world.cs <World> Begin` once (rule 9).
-pub fn begin_step(mut commands: Commands, begin: Option<Res<BeginNow>>, sim: Option<ResMut<crate::door_view::DoorSim>>, shared: Res<Shared>) {
-    let (Some(begin), Some(mut sim)) = (begin, sim) else { return };
-    let updates = sim.active.world.updates;
-    let ran = sim.active.run_script("world.cs", &[begin.0.clone(), "Begin".into()]);
-    shared.log.lock().unwrap().summary(format!(
-        "update {updates}: world.cs {} Begin (world-change.md rule 9): {}",
-        begin.0,
-        if ran { "run" } else { "no world.cs in this world" }
-    ));
-    commands.remove_resource::<BeginNow>();
+/// doors: runs `world.cs <World> Begin` once (rule 9), and restores SFX and
+/// speech after the first rendered frame (`interface.md` rule 26a, Q209 a).
+pub fn begin_step(
+    mut commands: Commands,
+    begin: Option<Res<BeginNow>>,
+    sim: Option<ResMut<crate::door_view::DoorSim>>,
+    mut sound: Option<ResMut<sound_view::SoundSim>>,
+    shared: Res<Shared>,
+) {
+    if let (Some(begin), Some(mut sim)) = (begin, sim) {
+        let updates = sim.active.world.updates;
+        let ran = sim.active.run_script("world.cs", &[begin.0.clone(), "Begin".into()]);
+        shared.log.lock().unwrap().summary(format!(
+            "update {updates}: world.cs {} Begin (world-change.md rule 9): {}",
+            begin.0,
+            if ran { "run" } else { "no world.cs in this world" }
+        ));
+        commands.remove_resource::<BeginNow>();
+    }
+    // Also runs when `BeginNow` is absent (e.g. CLI `--world <World>` without
+    // `--begin`) so audio is never left permanently muted after frame 1.
+    if let Some(sound) = sound.as_deref_mut() {
+        if sound.is_world_load_muted() && sound.frames() >= 1 {
+            sound.restore_after_world_load();
+        }
+    }
 }
 
 /// Takes the world down: despawns every [`WorldEntity`] and removes the

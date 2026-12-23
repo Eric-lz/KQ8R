@@ -5963,13 +5963,18 @@ fn object_colliders(
         let class = p.class.as_deref().unwrap_or("?");
         let what = format!("[{}] class={class} shape={}", p.name, info.shape);
         if let Some(box_type) = &info.character_box {
-            // A character (M4 4d-2): its box by type, else by name
-            // (characters.md rule 9). Clickable with it (doors.md rule
-            // 10); never solid for Connor yet (a ball stack, M5).
+            // A character (M4 4d-2): its box by type, else by name,
+            // else by its starting movement's model filename (characters.md
+            // rule 9, Q211). Clickable with it (doors.md rule 10); never
+            // solid for Connor yet (a ball stack, M5).
             *left_out.entry("character (not solid for Connor yet)").or_default() += 1;
-            let found = box_type.as_deref().and_then(|t| table.lookup(t).map(|e| (e, "type"))).or_else(|| table.lookup(&p.name).map(|e| (e, "name")));
+            let found = box_type
+                .as_deref()
+                .and_then(|t| table.lookup(t).map(|e| (e, "type")))
+                .or_else(|| table.lookup(&p.name).map(|e| (e, "name")))
+                .or_else(|| table.lookup(&info.shape).map(|e| (e, "start shape")));
             let Some((entry, from)) = found else {
-                log.detail(format!("collision: {what}: character with no box (type {box_type:?}, name): can't be clicked"));
+                log.detail(format!("collision: {what}: character with no box (type {box_type:?}, name, start shape '{}'): can't be clicked", info.shape));
                 clickable_without_box += usize::from(info.collider_type & kq8_core::click::CLICKABLE != 0);
                 continue;
             };
