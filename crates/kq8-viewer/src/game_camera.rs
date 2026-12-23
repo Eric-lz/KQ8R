@@ -1072,3 +1072,75 @@ fn onoff(on: bool) -> &'static str {
         "off"
     }
 }
+
+/// Converts a Bevy camera's horizontal forward direction into Connor's game
+/// heading (radians, where `0` faces game `-Y`, `+pi/2` faces `+X`, `pi` faces `+Y`).
+pub fn heading_from_camera_transform(t: &Transform) -> f32 {
+    let fwd = t.rotation * Vec3::NEG_Z;
+    let gx = fwd.x;
+    let gy = -fwd.z;
+    if gx * gx + gy * gy < 1e-6 {
+        0.0
+    } else {
+        gx.atan2(-gy)
+    }
+}
+
+/// Debug key **F5** (ours, not in the original): teleports Connor to the
+/// camera's current position and horizontal facing via `move Connor 0 ...`,
+/// switching back from the free flying camera if it was active.
+pub fn teleport_to_camera(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut choice: ResMut<CameraChoice>,
+    camera: Query<&Transform, With<Camera3d>>,
+    sim: Option<ResMut<crate::door_view::DoorSim>>,
+    connor: Option<Res<ConnorSim>>,
+    shared: Res<Shared>,
+) {
+    if !keys.just_pressed(KeyCode::F5) {
+        return;
+    }
+    let (Some(mut sim), Some(_connor)) = (sim, connor) else { return };
+    let Ok(t) = camera.single() else { return };
+    let p = crate::terrain_view::game_position(t.translation);
+    let h = heading_from_camera_transform(t);
+    let cmd = format!("move Connor 0 {:.1} {:.1} {:.1} 0 0 {:.4}", p[0], p[1], p[2], h);
+    let from_free = !choice.game;
+    if from_free {
+        choice.game = true;
+    }
+    let _ = sim.active.test_command(&cmd, "key F5");
+    shared.log.lock().unwrap().summary(format!(
+        "key F5: teleported Connor to camera ({:.0}, {:.0}, {:.0}) heading {:.3}{}",
+        p[0],
+        p[1],
+        p[2],
+        h,
+        if from_free { " (switched back to game camera)" } else { "" }
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    #[test]
+    fn heading_from_camera_transform_matches_game_axes() {
+        // Looking south (Bevy +Z == game -Y) -> heading 0
+        let south = Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y);
+        assert!(heading_from_camera_transform(&south).abs() < 1e-4);
+
+        // Looking east (Bevy +X == game +X) -> heading +pi/2
+        let east = Transform::IDENTITY.looking_to(Vec3::X, Vec3::Y);
+        assert!((heading_from_camera_transform(&east) - FRAC_PI_2).abs() < 1e-4);
+
+        // Looking west (Bevy -X == game -X) -> heading -pi/2
+        let west = Transform::IDENTITY.looking_to(Vec3::NEG_X, Vec3::Y);
+        assert!((heading_from_camera_transform(&west) + FRAC_PI_2).abs() < 1e-4);
+
+        // Looking north (Bevy -Z == game +Y) -> heading +-pi
+        let north = Transform::IDENTITY.looking_to(Vec3::NEG_Z, Vec3::Y);
+        assert!((heading_from_camera_transform(&north).abs() - PI).abs() < 1e-4);
+    }
+}

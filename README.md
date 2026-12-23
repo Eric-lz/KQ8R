@@ -145,6 +145,7 @@ Follows original game's default keybindings, plus extra debugging keys.
 | --- | --- |
 | F6 | Switch UI between centered (4:3) or widescreen |
 | F | Free flying camera (W/A/S/D, Q/E, right mouse to look) and back |
+| F5 | Teleport Connor to the camera's current position (exiting free camera if active) |
 | H | Show hidden/unused objects (real bounding boxes for traps/triggers, cubes for point markers) |
 | U | Show the ground under the water |
 | F7 | Light of the ground and objects |

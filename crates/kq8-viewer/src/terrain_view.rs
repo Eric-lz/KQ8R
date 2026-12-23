@@ -1005,7 +1005,7 @@ pub fn update_camera_label(
 
 /// Bevy position -> game units: Bevy (x, y, z) -> game (x, -z, y), the
 /// inverse of `to_bevy`.
-fn game_position(bevy: Vec3) -> [f32; 3] {
+pub fn game_position(bevy: Vec3) -> [f32; 3] {
     let p = bevy * UNITS_PER_METRE;
     [p.x, -p.z, p.y]
 }

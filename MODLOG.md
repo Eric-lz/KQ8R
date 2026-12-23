@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add F5 debug key to teleport Connor to camera position (2026-12-23)
+
+- **Changed:** `crates/kq8-viewer/src/game_camera.rs` (added `heading_from_camera_transform`, `teleport_to_camera` system bound to `KeyCode::F5`, and unit test `heading_from_camera_transform_matches_game_axes`), `crates/kq8-viewer/src/terrain_view.rs` (made `game_position` `pub`), `crates/kq8-viewer/src/main.rs` (grouped `(game_camera::camera_input, terrain_view::fly_input, game_camera::teleport_to_camera).chain()` inside the `Update` system chain to stay within Bevy's tuple limit), `README.md`, `MODLOG.md`.
+- **Why:** Let the developer fly anywhere with `F` (free camera) and press `F5` to teleport Connor straight to the camera's current position and horizontal facing (exiting free camera automatically), instead of typing `move Connor` coordinates in the console.
+- **Tested how:** `Select-String` conflict check on `MASK/movekeys.kq` and `MASK/*.sae`; `cargo test --workspace`; `cargo build --release -p kq8-viewer`; live interactive `F` -> fly -> `F5` check by the user (2026-12-23).
+- **Result:** No `F5` conflict found in `MASK/movekeys.kq` or `MASK/*.sae`; all `909` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 699, `kq8-data` 163, `kq8r` 41 incl. `heading_from_camera_transform_matches_game_axes`); release build succeeds with `0` warnings; user confirmed live (2026-12-23).
+- **Still broken / Not tested:** None.
+- **Next:** Continue M6 playthrough checks and polish.
+
 ## Implement answered questions `Q208`–`Q213` (2026-12-23)
 
 - **Changed:** `crates/kq8-data/src/characters.rs` (`Q210`: `Class::DragonHead` defaults `monUseGravity=0` and `colliderType=0x4042`), `crates/kq8-core/src/{door,journey,sound,connor_mover,character,camera,trap,active,save_game,save_import,save_export}.rs` (`Q208` `DoorState` `1/2/4/5`, 32-bit `worldFlags` decode/encode, `SageGnomeEarnedTeleport` sync, `required_weapon_mode=-1`; `Q209` `SoundSystem::mute_for_world_load`/`restore_after_world_load`; `Q211` `Mover::character_no_shape` skipping sweep & terrain in passes while keeping `keepOnGround`; `Q212` `DEFAULT_ALT_HEIGHT=2800.0`, `aim_height`, `SavedCameraState` heights; `Q213` `Trap::pending_trapped` silent rehydration, `KQConner::inTrap`/`removeFromTrap`, `KQTrap::trappedObject` save/load), `crates/kq8-viewer/src/{draw_distance,anim_view,load,sound_view,world_build,gui_view,game_camera,menu_view}.rs`, `crates/kq8-cli/src/character_verify.rs`, `docs/{SCRIPT-COVERAGE,DESIGN,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
