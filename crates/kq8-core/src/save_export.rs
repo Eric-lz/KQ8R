@@ -741,6 +741,11 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
         for c in &kw.came_in {
             out.push_str(&format!("kw_came\t{}\t{}\n", esc(wname), esc(c)));
         }
+        for st in &kw.states {
+            if st.dying && !st.name.is_empty() {
+                out.push_str(&format!("kw_dying\t{}\t{}\n", esc(wname), esc(&st.name)));
+            }
+        }
         for (a, &v) in &kw.alt_lightmaps {
             if !v {
                 out.push_str(&format!(
@@ -1141,6 +1146,18 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                     .or_default()
                     .came_in
                     .push(unesc(f[2]));
+            }
+            "kw_dying" if f.len() >= 3 => {
+                let target = unesc(f[2]);
+                if let Some(kw) = snap.kept_worlds.get_mut(&unesc(f[1])) {
+                    if let Some(st) = kw
+                        .states
+                        .iter_mut()
+                        .find(|s| s.name.eq_ignore_ascii_case(&target))
+                    {
+                        st.dying = true;
+                    }
+                }
             }
             "kw_alt" if f.len() >= 4 => {
                 snap.kept_worlds
@@ -1620,6 +1637,7 @@ mod tests {
                 placement: Placement::at([1.0, 2.0, 3.0]),
                 collision_type: Some(0x28),
                 hidden: Some(true),
+                dying: true,
             }],
             doors: vec![KeptDoorState {
                 name: "Condoor".into(),
@@ -2053,6 +2071,12 @@ mod tests {
         assert_eq!(dv.pending_events, dv_kept.pending_events);
         assert_eq!(dv.gone, dv_kept.gone);
         assert_eq!(dv.came_in, dv_kept.came_in);
+        let hay = dv
+            .states
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case("HayBale"))
+            .expect("HayBale state");
+        assert!(hay.dying, "dying flag must round-trip through save<N>.vol");
         assert_eq!(dv.rusted_rivers, dv_kept.rusted_rivers);
         assert_eq!(dv.alt_lightmaps, dv_kept.alt_lightmaps);
         assert_eq!(dv.corpses, dv_kept.corpses);

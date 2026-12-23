@@ -993,6 +993,9 @@ pub fn spawn_doors(
     for (name, h) in std::mem::take(&mut objects.restored_plain_hidden) {
         active.world.plain_hidden.insert(name, h);
     }
+    for (name, movement, phase) in std::mem::take(&mut objects.restored_dying) {
+        active.world.restore_dying_character(&name, &movement, phase);
+    }
     active.world.seed_came_in(std::mem::take(&mut objects.restored_came_in));
     active.world.projectiles = std::mem::take(&mut objects.projectiles);
     active.world.set_connor_fight(objects.connor_fight.clone());

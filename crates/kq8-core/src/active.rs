@@ -499,6 +499,9 @@ pub struct KeptState {
     pub collision_type: Option<u32>,
     /// Visibility override (`KQObject::setHidden` / `hidden=`).
     pub hidden: Option<bool>,
+    /// True while a character is mid-death-animation (`f.dying.is_some()`),
+    /// so loading restores its dying state and lets its `Die` script finish.
+    pub dying: bool,
 }
 
 /// Saved/kept state of a `KQDoor` (`savefile.md` rule 25, M4 step 4h-2).
@@ -1264,10 +1267,7 @@ impl WorldState {
             }
         }
         for a in &self.anims {
-            let is_dragon_head = a.character.as_deref().is_some_and(|c| c.dragon_head.is_some());
-            let dead = !is_dragon_head
-                && a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
-            if a.gone || dead {
+            if a.gone {
                 out.insert(a.player.name.to_ascii_lowercase());
             }
         }
@@ -1280,19 +1280,23 @@ impl WorldState {
     /// left out (the original keeps every object): they load as on a
     /// first visit.
     pub fn kept_states(&self) -> Vec<KeptState> {
-        let anims = self.anims.iter().filter(|a| !a.gone).map(|a| (&a.player, None, true));
-        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false));
+        let anims = self.anims.iter().filter(|a| !a.gone).map(|a| {
+            let dying = a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
+            (&a.player, None, true, dying)
+        });
+        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false));
         anims
             .chain(objects)
-            .filter(|(p, collision_type, _)| {
+            .filter(|(p, collision_type, _, dying)| {
                 let key = p.name.to_ascii_lowercase();
-                self.prior_kept_states.contains(&key)
+                *dying
+                    || self.prior_kept_states.contains(&key)
                     || self.plain_hidden.contains_key(&key)
                     || self.start_states.get(&key).is_some_and(|(movement, placement, start_type)| {
                         !p.movement_name().eq_ignore_ascii_case(movement) || p.base != *placement || collision_type != start_type
                     })
             })
-            .map(|(p, collision_type, is_anim)| {
+            .map(|(p, collision_type, is_anim, dying)| {
                 let key = p.name.to_ascii_lowercase();
                 let hidden = if is_anim {
                     self.plain_hidden.get(&key).copied()
@@ -1307,9 +1311,47 @@ impl WorldState {
                     placement: p.base,
                     collision_type,
                     hidden,
+                    dying,
                 }
             })
             .collect()
+    }
+
+    /// Restores a character saved mid-death-animation so it finishes its die
+    /// movement and runs its `Die` script (skipping `KQDragonHead`, which uses
+    /// [`Self::restore_dragon_heads`]).
+    pub fn restore_dying_character(&mut self, name: &str, movement: &str, phase: f32) {
+        let Some(i) = self.anims.iter().position(|a| !a.gone && a.player.name.eq_ignore_ascii_case(name)) else {
+            return;
+        };
+        let a = &mut self.anims[i];
+        let Some(c) = a.character.as_deref_mut() else {
+            return;
+        };
+        if c.dragon_head.is_some() {
+            return;
+        }
+        c.state = crate::character::State::Die;
+        c.gravity = false;
+        c.collision_type = 0;
+        c.collision_mask = 0;
+        c.turn_to = None;
+        c.special_hold = false;
+        if let Some(ai) = c.ai.as_mut() {
+            ai.active = false;
+            ai.alarmed = false;
+            ai.hunting = false;
+            ai.on_way_home = false;
+        }
+        if let Some(f) = c.fight.as_mut() {
+            f.stats.0[0] = 0;
+            f.dying = Some(Some(movement.to_string()));
+            f.flinching = None;
+        }
+        a.player.start_at_phase_with_speed(movement, phase, 1.0);
+        a.player.started_this_update = false;
+        let dead_name = a.player.name.clone();
+        self.active_list.retain(|n| !n.eq_ignore_ascii_case(&dead_name));
     }
 
     /// The prepared files a script's `loadKQ` brought into this world
@@ -14137,6 +14179,83 @@ mod talk_tests {
         assert_eq!(lf.placement.position, [100_032.0, 101_700.0, 4_660.0]);
         let le = states.iter().find(|s| s.name == "LucEnd").expect("LucEnd in kept_states");
         assert_eq!(le.hidden, Some(false));
+    }
+
+    #[test]
+    fn dying_character_survives_save_and_runs_die_script_after_restore() {
+        use crate::fight::{Fight, HitKind};
+        use kq8_data::characters::FightSettings;
+        let die_script = "if test $2 == Die\n deleteObject wall\nendif\n";
+        let make_world = || {
+            let mut a = Active::new(
+                Vars::default(),
+                vec![],
+                vec![],
+                ["Connor".to_string(), "wall".to_string()],
+                [("lucfight.cs".to_string(), die_script.as_bytes().to_vec())],
+            );
+            let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, false, 1);
+            ch.fight = Some(Fight::new(FightSettings {
+                type_name: "lucfight".into(),
+                stats: [100, 10, 0, 0, 0],
+                attack_delay: 1.0,
+                ranged_weapon: None,
+                projectile: None,
+                fire: false,
+                drops: Vec::new(),
+                attack_more: None,
+                dead_dts: None,
+                ided_kqs: None,
+                projd_kqs: None,
+                ouch_sound: Some("lu_ouch.aud".into()),
+                normal_react_percent: None,
+                special_react_anim: None,
+                special_react_percent: None,
+                likely_to_flee: None,
+                must_flee: false,
+                shoot_offsets: Vec::new(),
+                from: "test".into(),
+            }));
+            let player = NamedAnimPlayer::new(
+                "Lucfight1",
+                vec![
+                    crate::named_anim::tests::movement("stop", 0.0, 1.0, true, true, vec![]),
+                    crate::named_anim::tests::movement("die", 0.0, 1.0, false, false, vec![]),
+                ],
+                0,
+                Placement::at([100_032.0, 101_700.0, 4_660.0]),
+            );
+            a.world.characters_in_range.insert("lucfight1".into());
+            a.add_anims([AnimObject {
+                player,
+                script: Some("lucfight.cs".into()),
+                gone: false,
+                character: Some(Box::new(ch)),
+                translucency: None,
+                boulder: None,
+                lava_tile: None,
+                push_tile: None,
+            }]);
+            a
+        };
+
+        let mut a = make_world();
+        a.world.character_dies(0, HitKind::Normal, false);
+        a.world.anims[0].player.phase = 0.5;
+        assert!(!a.world.gone_names().iter().any(|n| n.eq_ignore_ascii_case("Lucfight1")));
+        let states = a.world.kept_states();
+        let st = states.iter().find(|s| s.name == "Lucfight1").expect("dying Lucfight1 kept");
+        assert!(st.dying);
+        assert!(st.movement.eq_ignore_ascii_case("die"), "got {}", st.movement);
+
+        let mut b = make_world();
+        b.world.restore_dying_character(&st.name, &st.movement, st.phase);
+        assert!(!b.world.is_deleted("wall"));
+        for _ in 0..25 {
+            b.update();
+        }
+        assert!(b.world.is_deleted("wall"));
+        assert!(b.world.anims[0].gone);
     }
 
     fn lava_tile_anim(name: &str) -> AnimObject {

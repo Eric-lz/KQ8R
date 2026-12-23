@@ -1871,6 +1871,8 @@ pub struct Objects {
     pub restored_kept_names: Vec<String>,
     /// Restored `(lower_name, hidden)` overrides from `arrival.states`.
     pub restored_plain_hidden: Vec<(String, bool)>,
+    /// Restored `(lower_name, movement, phase)` for characters saved mid-death.
+    pub restored_dying: Vec<(String, String, f32)>,
     /// `(file, object_name)` pairs re-loaded from `arrival.came_in`.
     pub restored_came_in: Vec<(String, String)>,
     /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6; script `loadKQ`, T4-5).
@@ -2312,6 +2314,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         extra_item_kinds,
         kept_applied: Vec::new(),
         restored_plain_hidden: Vec::new(),
+        restored_dying: Vec::new(),
         arrival_alt_lightmaps: arrival.as_ref().map(|a| a.alt_lightmaps.clone()).unwrap_or_default(),
         portal_movements,
         rusted_rivers: arrival.as_ref().map(|a| a.rusted_rivers.clone()).unwrap_or_default(),
@@ -2597,6 +2600,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     ));
     placer.log.detail(format!("archive entries unpacked more than once (most first): {:?}", crate::timeline::most_repeated(crate::timeline::Counter::Unpack, 25)));
     let restored_plain_hidden = std::mem::take(&mut placer.restored_plain_hidden);
+    let restored_dying = std::mem::take(&mut placer.restored_dying);
     let mut objects = placer.finish();
     objects.scripts = scripts;
     objects.vars = script.vars;
@@ -2627,6 +2631,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     objects.restored_gone = restored_gone;
     objects.restored_kept_names = kept_applied.into_iter().map(|s| s.to_ascii_lowercase()).collect();
     objects.restored_plain_hidden = restored_plain_hidden;
+    objects.restored_dying = restored_dying;
     objects.restored_came_in = restored_came_in;
     objects.items = items;
     objects.item_shapes = item_shapes;
@@ -2705,6 +2710,7 @@ struct Placer<'a> {
     extra_item_kinds: Vec<String>,
     kept_applied: Vec<String>,
     restored_plain_hidden: Vec<(String, bool)>,
+    restored_dying: Vec<(String, String, f32)>,
     arrival_alt_lightmaps: BTreeMap<String, bool>,
     /// Portals' own lists' movements for the Special state (M6 6e-7).
     portal_movements: Vec<(String, String)>,
@@ -3915,6 +3921,9 @@ impl Placer<'_> {
                 if let Some(h) = k.hidden {
                     p.hidden = h;
                     self.restored_plain_hidden.push((key_lc.clone(), h));
+                }
+                if k.dying {
+                    self.restored_dying.push((key_lc.clone(), k.movement.clone(), k.phase));
                 }
             }
         }
@@ -6156,6 +6165,7 @@ impl Placer<'_> {
             restored_gone: std::collections::BTreeSet::new(),
             restored_kept_names: Vec::new(),
             restored_plain_hidden: Vec::new(),
+            restored_dying: Vec::new(),
             restored_came_in: Vec::new(),
             world_name: String::new(),
         }

@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Preserve mid-death-animation characters across save/load (2026-12-23)
+
+- **Changed:** `crates/kq8-core/src/{active,save_game,save_export,save_import}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `MODLOG.md`.
+- **Why:** Saving in `temple4` while `Lucfight1..3` was playing its falling/death animation (`f.dying.is_some()`) dropped Lucreto from the save because `WorldState::gone_names()` marked still-dying characters as gone before `death_ended` could run `lucfight.cs` (`Die`). Reloading therefore omitted Lucreto while leaving the invisible blocker `wall.kq` in place and the altar unclickable. A follow-up reload test showed Lucreto respawning alive instead of finishing the falling animation because binary `save<N>.vol` exports wrote `kw.states` as `PersObject::KqAnimObject` (which has no `dying` field), so `save_import.rs` restored `dying: false`. Added `kw_dying\t<world>\t<name>` to `kq8r_extra.txt` in `save_export.rs` (`serialize_kq8r_extra` / `apply_kq8r_extra`) so `KeptState::dying` round-trips cleanly without breaking original `Mask.exe` save compatibility.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer` (including `dying_character_survives_save_and_runs_die_script_after_restore` and updated `save_export.rs` round-trip test asserting `HayBale`'s `dying` flag survives export + import); user live playtest in `temple4`.
+- **Result:** All `920` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 710, `kq8-data` 163, `kq8r` 41, including `save_export::tests::exported_save_has_valid_pvol_and_pers_and_round_trips` and `dying_character_survives_save_and_runs_die_script_after_restore`) with `0` warnings; release build succeeds with `0` warnings; user confirmed save/reload during Lucreto's falling animation works live.
+- **Still broken / Not tested:** None reported.
+- **Next:** Ready to continue with remaining `temple4` / game fixes (e.g. Connor's portal death cutscene duration).
+
 ## Persist moved/unhidden characters across save/load (2026-12-23)
 
 - **Changed:** `crates/kq8-core/src/active.rs` (`Active::add_anims`, `WorldState::kept_states`, new unit test `moved_or_unhidden_characters_persist_in_kept_states`), `MODLOG.md`.

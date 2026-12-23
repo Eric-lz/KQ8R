@@ -102,6 +102,7 @@ fn anim_to_kept_state(ao: &KqAnimObject) -> KeptState {
         placement: placement_from_object(&ao.object),
         collision_type: Some(ao.object.collider_type),
         hidden: Some(ao.object.visible.hidden != 0),
+        dying: false,
     }
 }
 
@@ -863,6 +864,7 @@ fn apply_ascii_section(
                 placement,
                 collision_type: col,
                 hidden,
+                dying: false,
             });
         }
     }

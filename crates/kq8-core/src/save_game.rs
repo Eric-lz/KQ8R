@@ -535,8 +535,9 @@ impl SavedWorldSnapshot {
                     Some(false) => "0",
                     None => "-",
                 };
+                let dying_s = if st.dying { "1" } else { "0" };
                 out.push_str(&format!(
-                    "kw_state\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    "kw_state\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     esc(wname),
                     esc(&st.name),
                     esc(&st.movement),
@@ -546,6 +547,7 @@ impl SavedWorldSnapshot {
                     fmt_f32_slice(&rot_flat),
                     col_s,
                     hidden_s,
+                    dying_s,
                 ));
             }
             for d in &kw.doors {
@@ -980,6 +982,7 @@ impl SavedWorldSnapshot {
                         "0" => Some(false),
                         _ => None,
                     });
+                    let dying = f.get(10).is_some_and(|s| *s == "1");
                     kept_worlds.entry(unesc(f[1])).or_default().states.push(KeptState {
                         name: unesc(f[2]),
                         movement: unesc(f[3]),
@@ -988,6 +991,7 @@ impl SavedWorldSnapshot {
                         placement: Placement { rotation, position: pos },
                         collision_type,
                         hidden,
+                        dying,
                     });
                 }
                 "kw_door" if f.len() >= 10 => {
@@ -1155,6 +1159,7 @@ mod tests {
             placement: Placement::at([100.0, 200.0, 300.0]),
             collision_type: Some(0x20),
             hidden: Some(true),
+            dying: true,
         });
         kept.doors.push(KeptDoorState {
             name: "Condoor".into(),
