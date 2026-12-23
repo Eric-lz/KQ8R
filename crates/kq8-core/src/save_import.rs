@@ -101,6 +101,7 @@ fn anim_to_kept_state(ao: &KqAnimObject) -> KeptState {
         waiting: ao.next_anim_name.clone().filter(|s| !s.is_empty()),
         placement: placement_from_object(&ao.object),
         collision_type: Some(ao.object.collider_type),
+        hidden: Some(ao.object.visible.hidden != 0),
     }
 }
 
@@ -852,7 +853,8 @@ fn apply_ascii_section(
         || class.eq_ignore_ascii_case("KQPortal")
         || kq8_data::characters::Class::of(class).is_some()
     {
-        if !movement.is_empty() || phase != 0.0 || pos != [0.0; 3] {
+        let hidden = num("hidden").map(|v| v != 0.0);
+        if !movement.is_empty() || phase != 0.0 || pos != [0.0; 3] || hidden == Some(true) {
             kw.states.push(KeptState {
                 name: s.name.clone(),
                 movement,
@@ -860,6 +862,7 @@ fn apply_ascii_section(
                 waiting,
                 placement,
                 collision_type: col,
+                hidden,
             });
         }
     }

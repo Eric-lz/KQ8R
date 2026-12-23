@@ -990,6 +990,9 @@ pub fn spawn_doors(
     active.world.corpses = std::mem::take(&mut objects.restored_corpses);
     active.world.prior_gone = std::mem::take(&mut objects.restored_gone);
     active.world.prior_kept_states = std::mem::take(&mut objects.restored_kept_names).into_iter().collect();
+    for (name, h) in std::mem::take(&mut objects.restored_plain_hidden) {
+        active.world.plain_hidden.insert(name, h);
+    }
     active.world.seed_came_in(std::mem::take(&mut objects.restored_came_in));
     active.world.projectiles = std::mem::take(&mut objects.projectiles);
     active.world.set_connor_fight(objects.connor_fight.clone());
@@ -1074,6 +1077,9 @@ pub fn spawn_doors(
     // then each trap's (traps.md rule 13).
     active.world.allow_shadows = objects.allow_shadows;
     active.world.allow_shadows_from_world = objects.allow_shadows_explicit.is_some();
+    for (k, n) in &objects.emitter_templates {
+        active.world.emitter_templates.insert(k.clone(), n.clone());
+    }
     active.start();
     for (name, alt) in &objects.arrival_alt_lightmaps {
         if let Some(canonical) = active
@@ -1140,8 +1146,7 @@ pub fn switch_off(c: &mut BoxCollider) {
 /// the camera's update; and deleted objects lose their collision (3f).
 #[allow(clippy::too_many_arguments)]
 pub fn trap_step(
-    sim: Option<ResMut<DoorSim>>,
-    connor: Option<ResMut<ConnorSim>>,
+    (mut commands, sim, connor): (Commands, Option<ResMut<DoorSim>>, Option<ResMut<ConnorSim>>),
     mut camera: Option<ResMut<GameCam>>,
     colliders: Option<ResMut<ObjectColliders>>,
     view: Option<ResMut<ViewBlockerSet>>,
@@ -1167,6 +1172,8 @@ pub fn trap_step(
         mut sound,
         mut footsounds,
         movie,
+        gpu,
+        mut materials,
     ): (
         Res<ButtonInput<MouseButton>>,
         Res<RightAt>,
@@ -1180,6 +1187,8 @@ pub fn trap_step(
         Option<ResMut<crate::sound_view::SoundSim>>,
         Option<ResMut<crate::connor_view::FootSounds>>,
         Option<Res<crate::movie_view::MoviePlayer>>,
+        Option<Res<crate::anim_gpu::AnimGpu>>,
+        ResMut<Assets<ObjectMaterial>>,
     ),
     shared: Res<Shared>,
 ) {
@@ -1753,9 +1762,10 @@ pub fn trap_step(
                 Some(c) => format!("{at}: applied: {}", c.start_shake(seconds, x_max, x_period, z_max, z_period)),
                 None => format!("{at}: KQCamera::shake: no game camera; not applied"),
             },
-            Request::CameraFollow { connor: follow, at } => match camera.as_mut() {
-                Some(c) => format!("{at}: applied: {}", c.follow(follow, connor.mover.position)),
-                None => format!("{at}: KQCamera::follow: no game camera; not applied"),
+            Request::CameraFollow { connor: follow, other, aim_only, at } => match (camera.as_mut(), other) {
+                (Some(c), Some(name)) => format!("{at}: applied: {}", c.follow_other(&name, aim_only)),
+                (Some(c), None) => format!("{at}: applied: {}", c.follow(follow, connor.mover.position)),
+                (None, _) => format!("{at}: KQCamera::follow: no game camera; not applied"),
             },
             Request::CameraAround { point, at } => match camera.as_mut() {
                 Some(c) => format!("{at}: applied: {}", c.around(point)),
@@ -1949,8 +1959,19 @@ pub fn trap_step(
                 format!("{at}: applied: KQPuzzleCommand {cmd} -> [{name}] queued for ground animators")
             }
             Request::SpawnEmitter { file, follow, at } => {
-                emitter_asks.0.push((file.clone(), follow.clone(), at.clone()));
+                emitter_asks.0.push(crate::effects_view::EmitterAsk::Spawn { file: file.clone(), follow: follow.clone(), at: at.clone() });
                 format!("{at}: applied: runtime emitter [{file}] following [{follow}] queued")
+            }
+            Request::StopEmitter { name, at } => {
+                emitter_asks.0.push(crate::effects_view::EmitterAsk::Stop { name: name.clone(), at: at.clone() });
+                format!("{at}: applied: runtime emitter [{name}] stop queued")
+            }
+            Request::ChangeAnmFile { name, file, at } => match anim.as_mut() {
+                Some(a) => {
+                    let msg = a.change_anm_file(&mut commands, &name, &file, &mut sim.active, gpu.as_deref(), &mut materials);
+                    format!("{at}: applied: {msg}")
+                }
+                None => format!("{at}: changeAnmFile {name} {file}: no AnimSim"),
             }
             Request::CollisionType { name, collision_type, at } => {
                 let mut count = 0usize;
@@ -2045,6 +2066,7 @@ pub fn character_gravity(
     buildings: Option<Res<crate::terrain_view::Buildings>>,
     objects: Option<Res<crate::terrain_view::ObjectColliders>>,
     mut solid: ResMut<CharacterColliders>,
+    shared: Res<Shared>,
 ) {
     let (Some(mut sim), Some(lookup)) = (sim, lookup) else { return };
     let b = buildings.as_ref().map_or(&[][..], |b| &b.0[..]);
@@ -2059,6 +2081,8 @@ pub fn character_gravity(
     // tile-puzzle.md rule 39 (B3-2): rock/projectile hits on unsafe KQSwampTiles.
     sim.active.drain_swamp_tile_hits();
     sim.active.world.characters_gravity(&lookup.0, b, o);
+    sim.active.characters_after_gravity();
+    sim.flush_traps(&shared);
     // fighting.md rule 31a (C-2): the line tests of the weapons laid by a
     // death this update, then thrown-items.md (M5 5e-1): thrown items,
     // with the same buildings and objects.
@@ -2096,12 +2120,18 @@ pub fn door_click_input(
     cover: Res<crate::gui_view::GuiCover>,
     shared: Res<Shared>,
     keys: Res<ButtonInput<KeyCode>>,
+    connor: Option<Res<crate::connor_view::ConnorSim>>,
     (objects, lookup): (Option<Res<crate::terrain_view::ObjectColliders>>, Option<Res<crate::terrain_view::GroundLookup>>),
 ) {
     let Some(mut sim) = sim else { return };
     let updates = sim.active.world.updates;
     let due = aim.0.iter().position(|(_, n)| updates >= *n).map(|i| aim.0.remove(i).0);
     if due.is_none() && !buttons.just_pressed(MouseButton::Left) {
+        return;
+    }
+    // handsOff = 1: real mouse clicks are disabled during cutscenes (`anim-scripts.md` rule 21).
+    if due.is_none() && connor.as_deref().is_some_and(|c| c.hands_off) {
+        sim.log.detail(format!("update {updates}: mouse click ignored (handsOff = 1)"));
         return;
     }
     // M4 4c-2: a click on a shown panel is the interface's, not the world's.
@@ -2292,7 +2322,7 @@ pub fn door_click_input(
 /// `.anm` list for Connor's current weapon mode and item.
 pub(crate) fn weapon_list(w: &kq8_core::active::WorldState) -> Option<String> {
     let f = w.connor_fight.as_ref()?;
-    f.anim_list_for(w.weapon_mode, w.weapon_ready.as_deref(), w.first_person)
+    f.anim_list_for_armor(w.weapon_mode, w.weapon_ready.as_deref(), w.first_person, w.has_temple_armor())
 }
 
 /// One update of the doors (15 per second), before Connor's: clicks,
@@ -2445,8 +2475,7 @@ pub fn door_step(
         // 5d fix 11; a conversation's put-away, `conversation.md` rule 7;
         // the `--swing` test): the set follows.
         let list = weapon_list(w);
-        let empty_mismatch = !w.first_person && (w.weapon_ready.is_none() != c.weapon_target.is_none());
-        if w.first_person == c.first_person && (list != c.weapon_target || empty_mismatch) {
+        if w.first_person == c.first_person && !c.weapon_target_matches(&list, w.weapon_mode, w.weapon_ready.as_deref()) {
             let at_once = std::mem::take(&mut w.weapon_swapped);
             let line = c.ready_set(list, w.weapon_mode, w.weapon_ready.clone(), at_once, false, false);
             w.fight_note("Connor", format!("weapon {:?}: {line}", w.weapon_ready));

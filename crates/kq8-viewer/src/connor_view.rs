@@ -789,9 +789,21 @@ pub fn late_set_step(
     let (Some(mut c), Some(sim), Some(light)) = (connor, sim, light) else { return };
     let c = &mut *c;
     let carried: Vec<String> = sim.active.world.items.objects.iter().filter(|o| o.carried_by(kq8_core::talk::CONNOR)).map(|o| o.kind.to_ascii_lowercase()).collect();
+    let mut due_armor: Vec<(&str, &str)> = Vec::new();
+    if sim.active.world.has_temple_armor() {
+        if !c.loaded_sets.contains("conner2.anm") {
+            due_armor.push(("invitem_templearmor", "conner2.anm"));
+        }
+        for (kind, file) in [("invitem_templesword", "contpsd2.anm"), ("invitem_icecrossbow", "conicbw2.anm")] {
+            if carried.iter().any(|k| k == kind) && !c.loaded_sets.contains(file) {
+                due_armor.push((kind, file));
+            }
+        }
+    }
     let carried_fp = if c.first_person { carried_fp_sets(&sim.active.world) } else { Vec::new() };
     let Some(mut late) = c.late.take_if(|l| {
-        l.sets.iter().any(|(k, _)| carried.contains(k))
+        !due_armor.is_empty()
+            || l.sets.iter().any(|(k, _)| carried.contains(k))
             || carried_fp.iter().any(|f| {
                 !c.loaded_sets.contains(&f.to_ascii_lowercase())
                     && l.fp_sets.iter().any(|s| s.eq_ignore_ascii_case(f))
@@ -812,6 +824,13 @@ pub fn late_set_step(
     for (kind, file) in due {
         let _ = load_connor_anm_now(
             &mut commands, c, &late, &file, &format!("weapon set ({kind})"), false,
+            &mut meshes, &mut materials, &mut images, &light, &mut log,
+            gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
+        );
+    }
+    for (kind, file) in due_armor {
+        let _ = load_connor_anm_now(
+            &mut commands, c, &late, file, &format!("temple-armor weapon set ({kind})"), true,
             &mut meshes, &mut materials, &mut images, &light, &mut log,
             gpu.as_deref_mut(), anim_buffers.as_deref(), &mut buffers,
         );
@@ -952,7 +971,7 @@ pub fn first_person_step(
     // Helper: resolve target `.anm` for current weapon mode/item in mode `on`.
     let resolve_target = |w: &kq8_core::active::WorldState, on: bool| -> Option<String> {
         w.connor_fight.as_ref().and_then(|f| {
-            f.anim_list_for(w.weapon_mode, w.weapon_ready.as_deref(), on)
+            f.anim_list_for_armor(w.weapon_mode, w.weapon_ready.as_deref(), on, w.has_temple_armor())
                 .or_else(|| if on && w.weapon_mode == WeaponMode::None { f.fp_list.clone() } else { None })
         })
     };
@@ -1825,6 +1844,14 @@ impl ConnorSim {
     /// new list (rule 8): our movements are looked up by name in the set
     /// in use. Plays only while he stands or moves (or for a script);
     /// otherwise the set switches at once. Returns the line for `fight.log`.
+    /// True when the viewer's target movement list, weapon mode, and ready item
+    /// all match the world state.
+    pub fn weapon_target_matches(&self, list: &Option<String>, mode: WeaponMode, item: Option<&str>) -> bool {
+        self.weapon_target == *list
+            && self.target_mode == mode
+            && self.ready_item.as_deref() == item
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn ready_set(&mut self, list: Option<String>, mode: WeaponMode, item: Option<String>, at_once: bool, shift: bool, script: bool) -> String {
         use kq8_core::connor::SpecialStep;
@@ -1837,10 +1864,14 @@ impl ConnorSim {
         self.weapon_target = list.clone();
         self.target_mode = mode;
         self.ready_item = item.clone();
-        if at_once {
+        let same_weapon = old_mode == mode && old_item == item;
+        if at_once || same_weapon {
             self.pending_set = None;
             self.switch_set(list.clone(), mode);
-            return format!("picked up while another was ready: {list:?} at once, nothing plays (the user's check)");
+            if at_once {
+                return format!("picked up while another was ready: {list:?} at once, nothing plays (the user's check)");
+            }
+            return format!("movement list switched for same mode/item ({old:?} -> {list:?}) at once, nothing plays");
         }
         let named = |file: &str, w: &str| {
             let wanted = kq8_core::connor::special_movement_name(file, w);

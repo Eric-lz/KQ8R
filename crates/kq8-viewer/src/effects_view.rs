@@ -60,8 +60,14 @@ struct Tracker {
 }
 
 /// Runtime emitter spawns requested by `KQDragonHead` fire breath (`fighting.md` 7c, Batch 6).
+/// Runtime emitter commands queued by scripts (`KQDragonHead::fireFile`, `loadKQ`/`deleteObject` on `KQEmitter`).
+pub enum EmitterAsk {
+    Spawn { file: String, follow: String, at: String },
+    Stop { name: String, at: String },
+}
+
 #[derive(Resource, Default)]
-pub struct EmitterAsks(pub Vec<(String, String, String)>);
+pub struct EmitterAsks(pub Vec<EmitterAsk>);
 
 /// What a following emitter follows (emitters.md rule 11).
 #[derive(Debug, Clone)]
@@ -347,7 +353,42 @@ pub fn effects_step(
         return;
     };
     let sim = &mut *sim;
-    for (file, follow, at) in asks.0.drain(..) {
+    for ask in asks.0.drain(..) {
+        let (file, follow, at) = match ask {
+            EmitterAsk::Stop { name, at } => {
+                let mut stopped = 0usize;
+                let mut i = 0;
+                while i < sim.emitters.len() {
+                    if sim.emitters[i].emitter.name.eq_ignore_ascii_case(&name)
+                        && !sim.catchers.iter().any(|c| c.emitter == i)
+                        && !sim.trackers.iter().any(|t| t.emitter == i)
+                    {
+                        let removed = sim.emitters.remove(i);
+                        for e in removed.entities {
+                            commands.entity(e).despawn();
+                        }
+                        for c in &mut sim.catchers {
+                            if c.emitter > i {
+                                c.emitter -= 1;
+                            }
+                        }
+                        for t in &mut sim.trackers {
+                            if t.emitter > i {
+                                t.emitter -= 1;
+                            }
+                        }
+                        stopped += 1;
+                    } else {
+                        i += 1;
+                    }
+                }
+                let line = format!("{at}: stopped runtime emitter [{name}] ({stopped} removed)");
+                shared.log.lock().unwrap().detail(&line);
+                sim.log.detail(line);
+                continue;
+            }
+            EmitterAsk::Spawn { file, follow, at } => (file, follow, at),
+        };
         let key = file.rsplit(['/', '\\']).next().unwrap_or(&file).to_ascii_lowercase();
         let Some(a) = sim.templates.get(&key).cloned() else {
             let line = format!("{at}: emitter {key}: no preloaded template; skipped");
@@ -358,9 +399,22 @@ pub fn effects_step(
         let Some(shape) = a.shape else { continue };
         let s = &a.settings;
         let part = s.follow_mesh_part.clone();
-        let follow_name = s.follow.clone().unwrap_or(follow);
-        let (init_pos, init_angles) = anim_target_pose(door_sim.as_deref(), &follow_name, part.as_deref()).unwrap_or((a.position, [0.0; 3]));
-        let emitter = Emitter::new_following(&a.name, init_pos, init_angles, s.clone(), &mut sim.rng);
+        let follow_name = s.follow.clone().filter(|f| !f.is_empty()).unwrap_or(follow);
+        let target = if follow_name.is_empty() {
+            None
+        } else {
+            Some(Target::AnimMesh { name: follow_name.clone(), part: part.clone() })
+        };
+        let (init_pos, init_angles) = if follow_name.is_empty() {
+            (a.position, [0.0; 3])
+        } else {
+            anim_target_pose(door_sim.as_deref(), &follow_name, part.as_deref()).unwrap_or((a.position, [0.0; 3]))
+        };
+        let emitter = if follow_name.is_empty() {
+            Emitter::new(&a.name, init_pos, s.clone(), &mut sim.rng)
+        } else {
+            Emitter::new_following(&a.name, init_pos, init_angles, s.clone(), &mut sim.rng)
+        };
         let opacity = if a.translucency >= 256.0 { 1.0 } else { (a.translucency / 255.0).clamp(0.0, 1.0) };
         let parts: Vec<(Handle<Mesh>, Handle<ObjectMaterial>)> = sim.built[shape]
             .iter()
@@ -390,7 +444,7 @@ pub fn effects_step(
         sim.log.detail(line);
         sim.emitters.push(DrawnEmitter {
             emitter,
-            target: Some(Target::AnimMesh { name: follow_name, part }),
+            target,
             entities,
             previous,
             materials: mats,

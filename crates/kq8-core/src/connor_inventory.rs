@@ -215,7 +215,7 @@ pub fn receive(w: &mut WorldState, name: &str, lay_at: Option<[f32; 3]>, why: &s
             }
         }
         if o.kind.eq_ignore_ascii_case("INVITEM_TempleArmor") {
-            w.item_note("INVITEM_TempleArmor: Connor's animation set would change (contpsd2.anm, conicbw2.anm); not done");
+            w.item_note("INVITEM_TempleArmor: Connor's animation set switches to contpsd2.anm / conicbw2.anm (inventory.md rule 8, T4-6)");
         }
         return;
     }

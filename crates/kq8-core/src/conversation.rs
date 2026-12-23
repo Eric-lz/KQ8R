@@ -358,7 +358,7 @@ impl Active {
         } else {
             "Connor has not reached his spot: no turn".to_string()
         };
-        self.world.requests.push(Request::CameraFollow { connor: false, at: at.clone() });
+        self.world.requests.push(Request::CameraFollow { connor: false, other: None, aim_only: false, at: at.clone() });
         self.world.requests.push(Request::Move { who: "KQCamera".into(), flags: 0, position: cam.position, turn: cam.turn, at });
         self.world.conversation_note(format!(
             "{partner}: line #{id} camera {n}: {turn}; the camera stops following and cuts to cam{n} ({:.0}, {:.0}, {:.0}), angles ({:.2}, {:.2}, {:.2}) (rule 14)",
@@ -572,10 +572,10 @@ impl Active {
                     "camera to cam0 ({:.0}, {:.0}, {:.0}) looking at ({:.0}, {:.0}, {:.0}) (the partner + 1400, Q126 stand-in), then follows Connor",
                     cam0.position[0], cam0.position[1], cam0.position[2], aim[0], aim[1], aim[2]
                 ));
-                self.world.requests.push(Request::CameraFollow { connor: true, at });
+                self.world.requests.push(Request::CameraFollow { connor: true, other: None, aim_only: false, at });
             }
             None => {
-                self.world.requests.push(Request::CameraFollow { connor: true, at: format!("conversation with {} ends", c.partner) });
+                self.world.requests.push(Request::CameraFollow { connor: true, other: None, aim_only: false, at: format!("conversation with {} ends", c.partner) });
                 notes.push("no cam0: the camera follows Connor".into());
             }
         }

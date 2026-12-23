@@ -1675,10 +1675,10 @@ pub fn menu_step(
     mut sim: Option<ResMut<crate::door_view::DoorSim>>,
     mut connor: Option<ResMut<crate::connor_view::ConnorSim>>,
     mut change: ResMut<WorldChange>,
-    (time, mut keys, buttons, window, frame, mut key_at, mut char_events, mut movie): (
+    (time, mut keys, mut buttons, window, frame, mut key_at, mut char_events, mut movie): (
         Res<Time<Real>>,
         ResMut<ButtonInput<KeyCode>>,
-        Res<ButtonInput<MouseButton>>,
+        ResMut<ButtonInput<MouseButton>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Res<ScreenFrame>,
         Option<ResMut<KeyAt>>,
@@ -1799,6 +1799,7 @@ pub fn menu_step(
 
     let mut actions = std::mem::take(&mut menu.pending_actions);
     let mut sub_actions: Vec<SubmenuAction> = Vec::new();
+    let was_open = menu.state.open;
 
     if menu.screen == MenuScreen::Credits {
         let mut finish_credits = false;
@@ -2936,6 +2937,14 @@ pub fn menu_step(
                 menu.note(line);
             }
         }
+    }
+
+    // Clear the closing click so HUD slots and world clicks do not see it on the same frame.
+    if was_open && !menu.state.open {
+        buttons.clear_just_pressed(MouseButton::Left);
+        buttons.clear_just_pressed(MouseButton::Right);
+        buttons.clear_just_released(MouseButton::Left);
+        buttons.clear_just_released(MouseButton::Right);
     }
 
     // 5. Redraw the 640 x 480 menu image if state or cursor animation frame changed.

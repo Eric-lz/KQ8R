@@ -53,6 +53,7 @@ enum Source {
 
 /// One movement as drawn: its number of frames and whole-object steps
 /// (empty when no frame has one).
+#[derive(Clone)]
 struct DrawnMovement {
     frames: usize,
     steps: Vec<GameTransform>,
@@ -86,6 +87,7 @@ struct Playing {
     /// Its own copies of the materials showing its face texture, the
     /// image of each mouth shape, and the shape drawn (M4 4d-5, rule 25).
     face: Vec<Handle<ObjectMaterial>>,
+    face_name: Option<String>,
     lip_images: Vec<Option<Handle<Image>>>,
     mouth_shown: u16,
     /// Its drawn parts (for `makeTranslucent`, rule 22), the opacity drawn
@@ -131,6 +133,10 @@ struct Recipe {
     slots: (Vec<SlotMovement>, SlotMaterials),
     /// Its materials' original texture names (batch 2 D-6).
     textures: Vec<((usize, i32), String)>,
+    /// Carried lights per movement, `turnOffDynLighting`, and draw-distance template (T4-4).
+    lights: Vec<std::sync::Arc<Vec<Vec<kq8_data::shape::ModelLight>>>>,
+    turn_off_dyn_lighting: bool,
+    distance_test: Option<crate::draw_distance::DistanceTest>,
 }
 
 /// A copy's materials for `Slots::spawn`: (animation, material index).
@@ -139,11 +145,21 @@ type SlotMaterials = Vec<((usize, i32), Handle<ObjectMaterial>)>;
 /// A movement for `Slots::spawn`: its animation's index, model and ball.
 type SlotMovement = (usize, Option<crate::load::FrameShape>, crate::shadow_view::ModelBall);
 
+/// Preloaded alternate `.anm` movement set for `KQMonster::changeAnmFile` (T4-7).
+struct AltAnmSet {
+    core_movements: Vec<kq8_core::door::DoorMovement>,
+    drawn_movements: Vec<DrawnMovement>,
+    slots: (Vec<SlotMovement>, SlotMaterials),
+    textures: Vec<((usize, i32), String)>,
+}
+
 #[derive(Resource)]
 pub struct AnimSim {
     playing: Vec<Playing>,
     /// The unused objects' recipes, by lower-case name (M5 5d-4).
     recipes: std::collections::BTreeMap<String, Recipe>,
+    /// Preloaded `KQMonster::changeAnmFile` sets, by lower-case `.anm` filename (T4-7).
+    alt_anms: std::collections::BTreeMap<String, AltAnmSet>,
     /// The pictures `changeBmp` swaps in, by lower-case name (batch 2 D-6).
     swap_images: std::collections::BTreeMap<String, Handle<Image>>,
     updates: u64,
@@ -246,6 +262,16 @@ impl AnimSim {
             return format!("copy {name}: no recipe for {template}; not drawn");
         };
         let body = commands.spawn((bevy_transform_from(placement.rotation, placement.position), Visibility::default(), crate::terrain_view::ObjectName(name.to_string()))).id();
+        if let Some(c) = crate::scene_lights::CarriedLights::new(r.lights.clone(), bevy_transform_from(placement.rotation, placement.position), r.turn_off_dyn_lighting) {
+            commands.entity(body).insert(c);
+        }
+        let test = r.distance_test.as_ref().map(|t| {
+            let mut c = t.another();
+            c.name = name.to_string();
+            c.hidden = false;
+            commands.entity(body).insert(c.clone());
+            c
+        });
         // Step 4e: drawn the new way too.
         let new_draw = gpu.and_then(|gpu| crate::anim_gpu::Slots::spawn(commands, body, gpu, crate::anim_gpu::List::Objects, r.slots.0.clone(), r.slots.1.clone(), materials, &mut Default::default()));
         let movements: Vec<DrawnMovement> = r.movements.iter().map(|(frames, steps)| DrawnMovement { frames: *frames, steps: steps.clone() }).collect();
@@ -272,8 +298,9 @@ impl AnimSim {
             // and moves with its steps (G-3; the death-hall stones).
             collider: None,
             character: None,
-            test: None,
+            test,
             face: Vec::new(),
+            face_name: None,
             lip_images: Vec::new(),
             mouth_shown: 0,
             parts,
@@ -297,6 +324,82 @@ impl AnimSim {
     /// with its body, to be put on it.
     pub fn take_test(&mut self, name: &str) -> Option<(Entity, crate::draw_distance::DistanceTest)> {
         self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name) && p.test.is_some()).and_then(|p| Some((p.body, p.test.take()?)))
+    }
+
+    /// `KQMonster::changeAnmFile <name> <file>` (T4-7, stand-in pending `Q214`):
+    /// swaps a character's core movements and viewer `Slots` immediately to a
+    /// preloaded `.anm` set, resetting to `stop` (or movement 0).
+    pub fn change_anm_file(
+        &mut self,
+        commands: &mut Commands,
+        name: &str,
+        file: &str,
+        active: &mut kq8_core::active::Active,
+        gpu: Option<&crate::anim_gpu::AnimGpu>,
+        materials: &mut Assets<ObjectMaterial>,
+    ) -> String {
+        let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+        let Some(set) = self.alt_anms.get(&key) else {
+            return format!("changeAnmFile {name} {file}: no preloaded set for {key}");
+        };
+        let Some(i) = active.world.anim_index(name) else {
+            return format!("changeAnmFile {name} {file}: not in world.anims");
+        };
+        let start_name = {
+            let pl = &mut active.world.anims[i].player;
+            pl.movements = set.core_movements.clone();
+            let stop = pl.movements.iter().position(|m| m.name.eq_ignore_ascii_case("stop")).unwrap_or(0);
+            pl.current = stop;
+            pl.current_name = pl.movements.get(stop).map(|m| m.name.clone()).unwrap_or_default();
+            pl.phase = pl.movements.get(stop).map_or(0.0, |m| m.start);
+            pl.speed_override = None;
+            pl.waiting = None;
+            pl.playing = pl.movements.get(stop).is_some_and(|m| m.speed != 0.0);
+            pl.loops_move_base = false;
+            pl.current_name.clone()
+        };
+        let Some(p) = self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name)) else {
+            return format!("changeAnmFile {name} {file}: core updated ({start_name}), no viewer Playing");
+        };
+        if let Some(old_nd) = p.new_draw.take() {
+            commands.entity(old_nd.root()).despawn();
+        }
+        p.new_draw = gpu.and_then(|g| {
+            crate::anim_gpu::Slots::spawn(
+                commands,
+                p.body,
+                g,
+                crate::anim_gpu::List::Objects,
+                set.slots.0.clone(),
+                set.slots.1.clone(),
+                materials,
+                &mut Default::default(),
+            )
+        });
+        p.movements = set.drawn_movements.clone();
+        p.texture_names = set.textures.clone();
+        p.shown = None;
+        p.own.clear();
+        p.bmp_shown = None;
+        p.bmp_saved.clear();
+        p.face = match (&p.new_draw, &p.face_name) {
+            (Some(nd), Some(f)) => set
+                .textures
+                .iter()
+                .filter(|(_, t)| t.eq_ignore_ascii_case(f))
+                .filter_map(|(k, _)| nd.materials.get(k).cloned())
+                .collect(),
+            _ => Vec::new(),
+        };
+        p.mouth_shown = u16::MAX;
+        let line = format!(
+            "changeAnmFile {name} {file}: swapped to {} movement(s), reset to '{start_name}' (stand-in pending Q214)",
+            set.core_movements.len()
+        );
+        if let Some(log) = self.characters.as_mut() {
+            log.detail(format!("update {}: {line}", self.updates));
+        }
+        line
     }
 
     /// `deleteObject` (3f): its collider is no longer moved.
@@ -333,6 +436,7 @@ pub fn spawn_animated(
     main_log: &mut Log,
     gpu: &crate::anim_gpu::AnimGpu,
     swap_looks: &[(String, crate::load::Look)],
+    alt_anm_defs: std::collections::BTreeMap<String, Vec<(String, kq8_data::objects::CurrentLoop, usize)>>,
 ) -> (Vec<AnimObject>, Vec<NamedAnimPlayer>) {
     let mut log = match Log::create("anim") {
         Ok(l) => l,
@@ -557,9 +661,17 @@ pub fn spawn_animated(
         }
         let mut prepared_test = None;
         if *unused {
-            if let Some(c) = &a.character {
-                prepared_test = Some(balls.test_character(p, c.box_type.as_deref(), start_shape));
-            }
+            prepared_test = Some(match &a.character {
+                Some(c) => balls.test_character(p, c.box_type.as_deref(), start_shape),
+                None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
+            });
+        }
+        // The lights it carries (M1 7c), by the movement and frame shown.
+        // Dormant objects (`lightng.kq`) carry them too so they emit as soon
+        // as `bring_in` inserts their `DistanceTest` (T4-4).
+        let lights: Vec<std::sync::Arc<Vec<Vec<kq8_data::shape::ModelLight>>>> = a.movements.iter().map(|(_, _, i)| built[*i].lights.clone()).collect();
+        if let Some(c) = crate::scene_lights::CarriedLights::new(lights.clone(), bevy_transform_from(rotation, p.position), p.turn_off_dyn_lighting) {
+            body.insert(c);
         }
         if !*unused {
             let test = match &a.character {
@@ -610,11 +722,6 @@ pub fn spawn_animated(
                 ));
             }
             body.insert(test);
-            // The lights it carries (M1 7c), by the movement and frame shown.
-            let lights = a.movements.iter().map(|(_, _, i)| built[*i].lights.clone()).collect();
-            if let Some(c) = crate::scene_lights::CarriedLights::new(lights, bevy_transform_from(rotation, p.position), p.turn_off_dyn_lighting) {
-                body.insert(c);
-            }
         }
         let body = body.id();
         // A character's mouth (M4 4d-5, rule 25): its own copy of every
@@ -698,7 +805,13 @@ pub fn spawn_animated(
         // K-3: a KQMonster::add prototype (a character) is copied too.
         let prototype = p.name.ends_with(kq8_core::active::ADD_PROTOTYPE);
         if (*unused || template) && (a.character.is_none() || prototype) {
-            recipes.insert(p.name.to_ascii_lowercase(), Recipe { movements: recipe, script: a.script.clone(), slots: (slot_movements, own), textures: texture_names.clone() });
+            let distance_test = prepared_test.clone().or_else(|| {
+                Some(match &a.character {
+                    Some(c) => balls.test_character(p, c.box_type.as_deref(), start_shape),
+                    None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
+                })
+            });
+            recipes.insert(p.name.to_ascii_lowercase(), Recipe { movements: recipe, script: a.script.clone(), slots: (slot_movements, own), textures: texture_names.clone(), lights, turn_off_dyn_lighting: p.turn_off_dyn_lighting, distance_test });
         }
         // Whole-object steps of the movement shown at load: how far the
         // chained pose goes over the loop.
@@ -782,6 +895,7 @@ pub fn spawn_animated(
             character,
             test: prepared_test,
             face: new_faces,
+            face_name,
             lip_images,
             mouth_shown: 0,
             parts,
@@ -844,7 +958,48 @@ pub fn spawn_animated(
             _ => None,
         })
         .collect();
-    commands.insert_resource(AnimSim { playing, recipes, swap_images, updates: 0, log, characters: clog, fight });
+    let alt_anms: std::collections::BTreeMap<String, AltAnmSet> = alt_anm_defs
+        .into_iter()
+        .map(|(key, defs)| {
+            let core_movements: Vec<DoorMovement> = defs
+                .iter()
+                .map(|(name, l, i)| DoorMovement {
+                    name: name.clone(),
+                    start: l.start,
+                    speed: l.speed,
+                    repeat: l.repeat,
+                    cut_short: l.unknown != 0,
+                    play_time: built[*i].duration,
+                    frame_steps: built[*i].steps.clone(),
+                    first_in_file: built[*i].first_in_file,
+                    frame_parts: built[*i].parts.clone(),
+                    cues: l.cues.iter().map(|(phase, action)| Cue { phase: *phase, action: action.clone() }).collect(),
+                    transitions: l.transitions.clone(),
+                })
+                .collect();
+            let drawn_movements: Vec<DrawnMovement> = defs
+                .iter()
+                .map(|(_, _, i)| DrawnMovement {
+                    frames: built[*i].frames,
+                    steps: if built[*i].moves { built[*i].steps.clone() } else { Vec::new() },
+                })
+                .collect();
+            let slot_movements: Vec<SlotMovement> = defs.iter().map(|(_, _, i)| (*i, built[*i].source.clone(), built[*i].ball)).collect();
+            let mut own = Vec::new();
+            for (_, _, i) in &defs {
+                for (m, h) in &built[*i].materials {
+                    own.push(((*i, *m), h.clone()));
+                }
+            }
+            let textures: Vec<((usize, i32), String)> = dedup_texture_names(
+                defs.iter()
+                    .flat_map(|(_, _, i)| built[*i].textures.iter().filter_map(move |(m, t)| t.as_ref().map(|t| ((*i, *m), t.clone()))))
+                    .collect(),
+            );
+            (key, AltAnmSet { core_movements, drawn_movements, slots: (slot_movements, own), textures })
+        })
+        .collect();
+    commands.insert_resource(AnimSim { playing, recipes, alt_anms, swap_images, updates: 0, log, characters: clog, fight });
     (core, own_players)
 }
 
@@ -1170,6 +1325,9 @@ pub fn anim_draw(
         } else {
             if let Ok(mut c) = carried.get_mut(p.body) {
                 (c.movement, c.frame) = (movement, frame);
+                if moved {
+                    c.placement = bevy_transform_from(base.rotation, base.position);
+                }
             }
             p.shown = Some((movement, frame));
             let join = match (p.new_draw.as_mut(), gpu.as_deref()) {

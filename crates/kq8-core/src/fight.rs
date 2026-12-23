@@ -255,6 +255,32 @@ impl ConnorFight {
             }
         }
     }
+
+    /// Same as [`Self::anim_list_for`], additionally switching third-person
+    /// unarmed -> `conner2.anm`, `TempleSword` -> `contpsd2.anm`, and
+    /// `IceCrossBow` -> `conicbw2.anm` while Connor wears
+    /// `INVITEM_TempleArmor` (`inventory.md` rule 8, T4-6).
+    pub fn anim_list_for_armor(
+        &self,
+        mode: crate::weapons::WeaponMode,
+        item_name: Option<&str>,
+        first_person: bool,
+        temple_armor: bool,
+    ) -> Option<String> {
+        if !first_person && temple_armor && mode == crate::weapons::WeaponMode::None {
+            return Some("conner2.anm".to_string());
+        }
+        let file = self.anim_list_for(mode, item_name, first_person)?;
+        if !first_person && temple_armor {
+            if file.eq_ignore_ascii_case("contpswd.anm") {
+                return Some("contpsd2.anm".to_string());
+            }
+            if file.eq_ignore_ascii_case("conicbow.anm") {
+                return Some("conicbw2.anm".to_string());
+            }
+        }
+        Some(file)
+    }
 }
 
 /// A character's part in the fight (M5 5c).
@@ -963,7 +989,7 @@ impl crate::active::WorldState {
         let is_zero_lucreto = self.anims[j]
             .character
             .as_deref()
-            .is_some_and(|c| c.lucreto.is_some() && (d <= 0 || c.fight.as_ref().is_some_and(|f| f.stats.0[3] >= 100)));
+            .is_some_and(|c| c.lucreto.is_some() && d <= 0);
         if is_zero_lucreto && self.lucreto_zero_hit_taunt(j, from, kind) {
             return;
         }
@@ -2748,5 +2774,30 @@ pub(crate) mod tests {
         assert_eq!(cf.anim_list_for(WeaponMode::Ranged, Some("INVITEM_shortbow"), true).as_deref(), Some("Consbowfp.anm"));
         assert_eq!(cf.anim_list_for(WeaponMode::Hand, None, true), None);
         assert_eq!(cf.anim_list_for(WeaponMode::Hand, Some("INVITEM_Missing"), true), None);
+    }
+
+    #[test]
+    fn anim_list_for_armor_switches_temple_sword_and_ice_crossbow() {
+        use crate::weapons::WeaponMode;
+        let cf = ConnorFight {
+            ouch_sound: DEFAULT_OUCH.into(),
+            min_damage_factor: 1.0,
+            max_damage_factor: 1.0,
+            fp_list: Some("connerFp.anm".into()),
+            short_lists: vec![("TempleSword".into(), "contpswd.anm".into())],
+            short_fp_lists: vec![("TempleSword".into(), "Contmsfp.anm".into())],
+            long_lists: vec![("IceCrossBow".into(), "Conicbow.anm".into())],
+            long_fp_lists: vec![("IceCrossBow".into(), "Coicebfp.anm".into())],
+            shoot_offsets: Vec::new(),
+            start_projectile: None,
+            start_offset: [0.0; 3],
+        };
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::None, None, false, false), None);
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::None, None, false, true).as_deref(), Some("conner2.anm"));
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::None, None, true, true).as_deref(), Some("connerFp.anm"));
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::Hand, Some("INVITEM_TempleSword"), false, false).as_deref(), Some("contpswd.anm"));
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::Hand, Some("INVITEM_TempleSword"), false, true).as_deref(), Some("contpsd2.anm"));
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::Ranged, Some("INVITEM_IceCrossBow"), false, true).as_deref(), Some("conicbw2.anm"));
+        assert_eq!(cf.anim_list_for_armor(WeaponMode::Hand, Some("INVITEM_TempleSword"), true, true).as_deref(), Some("Contmsfp.anm"));
     }
 }

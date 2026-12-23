@@ -2133,7 +2133,7 @@ pub fn gui_draw(
 pub fn pointer_draw(
     gui: Option<ResMut<Gui>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
-    window: Query<(Entity, &Window), With<bevy::window::PrimaryWindow>>,
+    mut window: Query<(Entity, &Window, &mut bevy::window::CursorOptions), With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut shown: Local<Option<(String, u32)>>,
@@ -2141,11 +2141,23 @@ pub fn pointer_draw(
 ) {
     use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage};
     if menu.is_some_and(|m| m.state.open) {
+        if let Ok((_, _, mut cursor_options)) = window.single_mut() {
+            if !cursor_options.visible {
+                cursor_options.visible = true;
+            }
+        }
         *shown = None;
         return;
     }
     let Some(mut gui) = gui else { return };
-    let Ok((entity, _)) = window.single() else { return };
+    let Ok((entity, _, mut cursor_options)) = window.single_mut() else { return };
+    let want_visible = !gui.hands_off;
+    if cursor_options.visible != want_visible {
+        cursor_options.visible = want_visible;
+    }
+    if !want_visible {
+        return;
+    }
     let step = ((frame.0[3] / gui.screen[1] as f32).round() as u32).max(1);
     let wanted = (gui.pointer.clone(), step);
     if shown.as_ref() == Some(&wanted) {

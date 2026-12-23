@@ -4465,3 +4465,28 @@ Goal: implement first-person camera, arm models/skins, shadow suppression, contr
 3. **Step FP-3 (FP animation & skin loading, `crates/kq8-viewer/src/{load,potion_view}.rs`) — Done:** parse `FpAnimList`, `ShortFpAnimList`, `LongFpAnimList`, and `ConnerFpSkinList` (`armcon*.bmp`, `armconfx.bmp`), lazy-load FP `.anm` sets on demand via `LateSets` + `connor_anm_set`, and apply armour/Strength/Invisible looks to `armcon0.bmp` materials.
 4. **Step FP-4 (viewer camera, F2 toggle, arm switching, shadows, leaning & combat, `crates/kq8-viewer`) — Done:** `CameraFirstPerson` (`F2`), `--key f2,N`, `camera_step`/`camera_draw` FP path + logging, disable leaning/banking in FP, `ConnorSim::set_first_person` (re-request current movement at phase 0, fallback to index 0), guard `door_step` weapon-set sync during pending FP/3P toggles, suppress Connor's shadow and mouth swaps in FP, FP combat/aiming rules (no auto-turn on picked melee/ranged/hammer/rock; `attack` not `attackb`; `away` not `away2`), and forced-3P scopes (`Push`, `ThrowRock`, `Tile` teleport, `Rope`/`Climb`, `Talk`, `TowerSkeleton`, fatal fall/`Die`).
 5. **Step FP-5 (verification & docs) — Done:** `cargo test --workspace` (`915` passed, `0` warnings), release build (`0` warnings), headless Daventry (`--key f2,10 --hold 1,0,0,40 --jump 20 --key f2,45`) & Swamp (`setFirstPerson` pair) runs verified in `camera.log`, `connor.log`, and `doors.log`; live eye check pending.
+
+---
+
+### Temple 4 ending-fight & input fixes (Done 2026-12-23, unit/log-verified only)
+
+Fixes for issues found during the user's live `temple4` finale playtest:
+
+1. **Step T4-1 (`handsOff = 1` clicks/cursor & Esc menu click bleed) — Done:**
+   - `door_view::door_click_input`: ignore real mouse clicks while `ConnorSim::hands_off` is true.
+   - `gui_view::pointer_draw`: hide window cursor (`CursorOptions::visible`) while `gui.hands_off && !menu.state.open`, restoring it otherwise.
+   - `menu_view::menu_step`: clear `ButtonInput<MouseButton>` `just_pressed`/`just_released` left/right when closing the menu so clicking "Back to Game" (or resuming/starting/loading) does not click HUD slots or the world underneath on the same frame.
+2. **Step T4-2 (`LucEnd` sword hits triggering 0-damage laugh taunt) — Done:**
+   - `kq8-core/src/fight.rs`: trigger `lucreto_zero_hit_taunt` only on `d <= 0` hits (remove the `protect >= 100` clause), so positive-damage sword hits enter the normal hit handler (0 HP loss from `protect = 100`, while triggering `reactback`).
+3. **Step T4-3 (`KQCamera::follow <object>` for non-Connor objects like `altar`) — Done:**
+   - `kq8-core/src/active.rs` & `kq8-viewer/{door_view,game_camera}.rs`: support `KQCamera::follow <object> [aim_only]` switching `aims = true` (and `places = !aim_only`) so `flyToCamLoc` after `KQCamera::follow altar` turns to face the altar during flight.
+4. **Step T4-4 (`lightng` hiding & dynamic lights, `firelite.kq` runtime dynamic lights) — Done:**
+   - `kq8-viewer/src/{anim_view,draw_distance}.rs`: give dormant non-character animated objects (`lightng.kq`) a `DistanceTest` on `bring_in` and `CarriedLights` so `setHidden` hides them and `scene_lights` emits/stops their lights; update `CarriedLights::placement` when an animated object moves; store `lights`, `turn_off_dyn_lighting`, and `distance_test` in `Recipe` so `spawn_copy` (`firelite.0a..3b`) emits dynamic point lights.
+5. **Step T4-5 (runtime `loadKQ` / `deleteObject` for `KQEmitter`, `lucfire.kq`) — Done:**
+   - `kq8-viewer/src/{load,door_view,effects_view}.rs` & `kq8-core/src/active.rs`: preload script-referenced unused `KQEmitter` files (even with no `locX/locY/locZ`, like `lucfire.kq`), register them in `WorldState`, spawn on `loadKQ`, and stop/despawn via explicit `EmitterAsk::Stop` on `deleteObject` (allowing repeated spawn/delete cycles).
+6. **Step T4-6 (`INVITEM_TempleArmor` animation set switch) — Done:**
+   - `kq8-core/src/{connor_inventory,fight}.rs` & `kq8-viewer/src/{connor_view,door_view}.rs`: when Connor wears `INVITEM_TempleArmor`, switch third-person `TempleSword` -> `contpsd2.anm` and `IceCrossBow` -> `conicbw2.anm` (showing his 3D visor in gameplay) and lazy-load them on demand in `late_set_step`.
+7. **Step T4-7 (`KQMonster::changeAnmFile` + `Q214`) — Done:**
+   - Logged `Q214` in `docs/behaviour/QUESTIONS.md` asking Study Session (A) for exact `changeAnmFile` timing.
+   - Preloaded `.anm` files named by `KQMonster::changeAnmFile` in world scripts (`enter.anm`, `lucendfr.anm`, `piece1/2/3/5.anm`), emitted `Request::ChangeAnmFile`, and swapped the character's core movements and viewer `Playing` slots/face materials immediately (stand-in pending `Q214`).
+8. **Step T4-8 (Verification & docs) — Done:** `916` workspace unit tests pass (`0` warnings); release build succeeds (`0` warnings); headless `temple4` runs A/A2/A3/B/C all `RESULT: PASS`. Live interactive playtest check pending.

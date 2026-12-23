@@ -449,6 +449,9 @@ fn build_ascii_kept_vol(
             st.waiting.as_deref(),
             st.collision_type,
         );
+        if let Some(h) = st.hidden {
+            s.push_str(&format!("hidden={}\r\n", u8::from(h)));
+        }
         let chunk = unique_chunk_name(&mut used, &st.name, ".kq");
         owned.push((chunk, s.into_bytes()));
     }
@@ -1454,7 +1457,7 @@ pub fn export_save_vol(
             }
             let obj = build_kq_object(
                 &st.name,
-                false,
+                st.hidden.unwrap_or(false),
                 &st.placement,
                 st.collision_type.unwrap_or(crate::collide::DEFAULT_TYPE),
                 None,
@@ -1616,6 +1619,7 @@ mod tests {
                 waiting: Some("next".into()),
                 placement: Placement::at([1.0, 2.0, 3.0]),
                 collision_type: Some(0x28),
+                hidden: Some(true),
             }],
             doors: vec![KeptDoorState {
                 name: "Condoor".into(),

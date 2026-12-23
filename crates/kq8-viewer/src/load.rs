@@ -1802,6 +1802,8 @@ pub struct Objects {
     pub animators: Vec<(String, kq8_data::effects::AnimatorSettings)>,
     /// Placed objects whose current movement plays (M3 step 3c).
     pub animated: Vec<AnimatedAssets>,
+    /// `KQMonster::changeAnmFile` sets preloaded from scripts (T4-7, pending `Q214`).
+    pub alt_anms: BTreeMap<String, Vec<(String, kq8_data::objects::CurrentLoop, usize)>>,
     /// Their animations, each (model, loop) once.
     pub object_animations: Vec<Animation>,
     /// The item types and the item objects the start-up scripts made (M3
@@ -1867,10 +1869,14 @@ pub struct Objects {
     pub restored_gone: std::collections::BTreeSet<String>,
     /// Lower-case names of objects whose state came from `arrival.states` / kept doors/chests.
     pub restored_kept_names: Vec<String>,
+    /// Restored `(lower_name, hidden)` overrides from `arrival.states`.
+    pub restored_plain_hidden: Vec<(String, bool)>,
     /// `(file, object_name)` pairs re-loaded from `arrival.came_in`.
     pub restored_came_in: Vec<(String, String)>,
-    /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6).
+    /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6; script `loadKQ`, T4-5).
     pub runtime_emitters: Vec<(String, EmitterAssets)>,
+    /// `(file_key, emitter_name)` pairs kept for `door_view` -> `WorldState::emitter_templates` (T4-5).
+    pub emitter_templates: Vec<(String, String)>,
     /// World stem (`Daventry`, `DeadCity`, ...).
     pub world_name: String,
 }
@@ -2305,6 +2311,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         present_objects: arrival.as_ref().and_then(|a| a.present_objects.clone()),
         extra_item_kinds,
         kept_applied: Vec::new(),
+        restored_plain_hidden: Vec::new(),
         arrival_alt_lightmaps: arrival.as_ref().map(|a| a.alt_lightmaps.clone()).unwrap_or_default(),
         portal_movements,
         rusted_rivers: arrival.as_ref().map(|a| a.rusted_rivers.clone()).unwrap_or_default(),
@@ -2344,6 +2351,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         door_animation_index: BTreeMap::new(),
         emitters: Vec::new(),
         runtime_emitters: Vec::new(),
+        emitter_templates: Vec::new(),
         catchers: Vec::new(),
         traps: Vec::new(),
         river_controls: Vec::new(),
@@ -2419,12 +2427,28 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     // loaded again after the start script, so they are in the world from
     // the start and get their `Init` with the others (rule 15).
     let mut restored_came_in: Vec<(String, String)> = Vec::new();
-    for file in arrival.as_ref().map(|a| a.came_in.as_slice()).unwrap_or_default() {
+    for entry in arrival.as_ref().map(|a| a.came_in.as_slice()).unwrap_or_default() {
+        let parts: Vec<&str> = entry.split_whitespace().collect();
+        let Some(first) = parts.first() else { continue };
+        let file = (*first).to_string();
+        let name = match parts.get(1).copied() {
+            Some(n) if !n.eq_ignore_ascii_case("same") => LoadName::Rename(n.to_string()),
+            _ => LoadName::Keep,
+        };
+        let num = |k: usize| parts.get(k).and_then(|s| s.parse::<f32>().ok());
+        let position = match (num(2), num(3), num(4)) {
+            (Some(x), Some(y), Some(z)) => Some([x, y, z]),
+            _ => None,
+        };
+        let angles = match (num(5), num(6), num(7)) {
+            (Some(rx), Some(ry), Some(rz)) => Some([rx, ry, rz]),
+            _ => None,
+        };
         let load = LoadKq {
             file: file.clone(),
-            name: LoadName::Keep,
-            position: None,
-            angles: None,
+            name,
+            position,
+            angles,
             ignored_numbers: 0,
             from: "kept world (world-change.md rule 14.5)".into(),
             line: 0,
@@ -2432,7 +2456,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         };
         let placed_before = placer.placed.len();
         let located_before: std::collections::BTreeSet<String> = placer.located.keys().cloned().collect();
-        placer.log.summary(format!("world change: kept world: loadKQ {file} again (loaded while playing on an earlier visit; rules 12, 14.5)"));
+        placer.log.summary(format!("world change: kept world: loadKQ {entry} again (loaded while playing on an earlier visit; rules 12, 14.5)"));
         placer.place(&load, None, false, &script.vars);
         let obj_name = placer
             .placed
@@ -2440,7 +2464,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
             .map(|(p, _, _)| p.name.clone())
             .or_else(|| placer.located.keys().find(|k| !located_before.contains(*k)).cloned())
             .unwrap_or_else(|| file.trim_end_matches(".kq").to_string());
-        restored_came_in.push((file.to_ascii_lowercase(), obj_name));
+        restored_came_in.push((entry.clone(), obj_name));
         script.loads.push(load);
     }
     // K-1 (characters.md rule 3): prototypes of the creatures the scripts'
@@ -2572,6 +2596,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         crate::timeline::counters_line()
     ));
     placer.log.detail(format!("archive entries unpacked more than once (most first): {:?}", crate::timeline::most_repeated(crate::timeline::Counter::Unpack, 25)));
+    let restored_plain_hidden = std::mem::take(&mut placer.restored_plain_hidden);
     let mut objects = placer.finish();
     objects.scripts = scripts;
     objects.vars = script.vars;
@@ -2601,6 +2626,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     objects.restored_corpses = restored_corpses;
     objects.restored_gone = restored_gone;
     objects.restored_kept_names = kept_applied.into_iter().map(|s| s.to_ascii_lowercase()).collect();
+    objects.restored_plain_hidden = restored_plain_hidden;
     objects.restored_came_in = restored_came_in;
     objects.items = items;
     objects.item_shapes = item_shapes;
@@ -2678,6 +2704,7 @@ struct Placer<'a> {
     present_objects: Option<std::collections::BTreeSet<String>>,
     extra_item_kinds: Vec<String>,
     kept_applied: Vec<String>,
+    restored_plain_hidden: Vec<(String, bool)>,
     arrival_alt_lightmaps: BTreeMap<String, bool>,
     /// Portals' own lists' movements for the Special state (M6 6e-7).
     portal_movements: Vec<(String, String)>,
@@ -2718,6 +2745,7 @@ struct Placer<'a> {
     door_animation_index: BTreeMap<String, usize>,
     emitters: Vec<EmitterAssets>,
     runtime_emitters: Vec<(String, EmitterAssets)>,
+    emitter_templates: Vec<(String, String)>,
     catchers: Vec<(String, kq8_data::effects::CatcherSettings)>,
     traps: Vec<kq8_core::trap::TrapSettings>,
     river_controls: Vec<kq8_core::active::RiverControl>,
@@ -3884,6 +3912,10 @@ impl Placer<'_> {
                     &k.placement,
                     k.collision_type,
                 );
+                if let Some(h) = k.hidden {
+                    p.hidden = h;
+                    self.restored_plain_hidden.push((key_lc.clone(), h));
+                }
             }
         }
         let s = &file[0];
@@ -4102,6 +4134,15 @@ impl Placer<'_> {
             let script = s.get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
             self.dormant.push((base.to_ascii_lowercase(), p.name.clone(), script));
             self.log.summary(format!("dormant {label}[{}]: prepared for a script's loadKQ (M3 3k-4)", p.name));
+        }
+        // T4-5: a `KQEmitter` loaded by a script while playing (`altar.cs`: `lucfire.kq`,
+        // which has no locX/locY/locZ because it follows `Lucreto`'s `Box01`).
+        if unused
+            && self.load_targets.contains(&base.to_ascii_lowercase())
+            && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQEmitter"))
+        {
+            self.load_runtime_emitter(&base);
+            return;
         }
         // A trap a script loads while playing (`ax.cs`'s `henchtp.kq`): its
         // box built as at the start (`objects.md` rule 6), switched off
@@ -5176,6 +5217,7 @@ impl Placer<'_> {
         });
         let name = s.name.clone();
         self.log.summary(format!("emitter template {key}: preloaded [{name}] shape {:?} follow {:?}", settings.shape, settings.follow));
+        self.emitter_templates.push((key.clone(), name.clone()));
         self.runtime_emitters.push((
             key,
             EmitterAssets {
@@ -5267,6 +5309,69 @@ impl Placer<'_> {
             r
         });
         palette.clone()
+    }
+
+    /// Preloads `.anm` files referenced by `KQMonster::changeAnmFile <who> <file>`
+    /// across world scripts (T4-7, stand-in pending `Q214`).
+    fn load_alt_anms(&mut self) -> BTreeMap<String, Vec<(String, kq8_data::objects::CurrentLoop, usize)>> {
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        for (_, text) in &self.all_scripts {
+            for raw_line in text.lines() {
+                let line = raw_line.split('#').next().unwrap_or("");
+                for stmt in line.split(';') {
+                    let mut words = stmt.split_whitespace();
+                    let Some(cmd) = words.next() else { continue };
+                    if !cmd.eq_ignore_ascii_case("KQMonster::changeAnmFile") {
+                        continue;
+                    }
+                    let Some(_who) = words.next() else { continue };
+                    let Some(file) = words.next() else { continue };
+                    let file = file.trim_matches('"').trim_matches('\'');
+                    let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+                    if key.ends_with(".anm") {
+                        files.entry(key).or_insert_with(|| file.to_string());
+                    }
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (key, file) in files {
+            let sections = read_set(self.game, self.world, &file);
+            let Some(list_name) = sections.first().map(|s| s.name.clone()) else {
+                self.log.summary(format!("changeAnmFile: {file}: not found or empty"));
+                continue;
+            };
+            let mut stub = kq8_data::kq_text::Section::default();
+            stub.name = "__change_anm__".to_string();
+            stub.entries.push(("animLoops".to_string(), list_name));
+            let mut combined = Vec::with_capacity(sections.len() + 1);
+            combined.push(stub);
+            combined.extend(sections);
+            let listed = match kq8_data::objects::movement_loops(&combined, &combined[0]) {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                Err(e) => {
+                    self.log.summary(format!("changeAnmFile: {file}: {e}"));
+                    continue;
+                }
+            };
+            let mut movements = Vec::with_capacity(listed.len());
+            let mut ok = true;
+            for (name, l) in listed {
+                match self.movement_animation(&format!("changeAnmFile:{file}"), &name, &l, None) {
+                    Some(index) => movements.push((name, l, index)),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && !movements.is_empty() {
+                self.log.summary(format!("changeAnmFile: preloaded {file} ({} movement(s))", movements.len()));
+                out.insert(key, movements);
+            }
+        }
+        out
     }
 
     /// The object just placed plays its movement (M3 step 3c): its loop's
@@ -5743,6 +5848,7 @@ impl Placer<'_> {
     }
 
     fn finish(mut self) -> Objects {
+        let alt_anms = self.load_alt_anms();
         let swap_looks = self.swap_looks();
         let log = self.log;
         // Check from the numbers: lowest point of each placed model vs ground.
@@ -6005,6 +6111,7 @@ impl Placer<'_> {
             },
             emitters,
             runtime_emitters: self.runtime_emitters,
+            emitter_templates: self.emitter_templates,
             catchers: self.catchers,
             traps,
             conv_infos: self.conv_infos,
@@ -6019,6 +6126,7 @@ impl Placer<'_> {
             point_lights: self.point_lights,
             animators: self.animators,
             animated: self.animated,
+            alt_anms,
             object_animations: self.object_animations,
             pack: None,
             items: Default::default(),
@@ -6047,6 +6155,7 @@ impl Placer<'_> {
             restored_corpses: Vec::new(),
             restored_gone: std::collections::BTreeSet::new(),
             restored_kept_names: Vec::new(),
+            restored_plain_hidden: Vec::new(),
             restored_came_in: Vec::new(),
             world_name: String::new(),
         }

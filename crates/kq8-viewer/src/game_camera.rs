@@ -424,6 +424,21 @@ impl GameCam {
         )
     }
 
+    /// `KQCamera::follow <other> [1]` (`camera.md` "Camera flights and cuts"):
+    /// switches `aims` on (and `places` unless `aim_only`), keeping `following`
+    /// off so a subsequent `flyToCamLoc` aims at the flight target.
+    pub fn follow_other(&mut self, name: &str, aim_only: bool) -> String {
+        self.following = false;
+        self.places = !aim_only;
+        self.aims = true;
+        let line = format!(
+            "follow {name}: places {}, aims on (camera.md flights & cuts)",
+            if self.places { "on" } else { "off" }
+        );
+        self.log.detail(format!("camera update {}: {line}", self.updates));
+        line
+    }
+
     /// `ropeandhook.md` rules 18, 20 (M6 6a-3): the camera stops following
     /// and goes to `spot`, looking straight at `aim` (no roll).
     pub fn look_from(&mut self, spot: [f32; 3], aim: [f32; 3]) -> String {

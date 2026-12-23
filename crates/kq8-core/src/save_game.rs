@@ -530,8 +530,13 @@ impl SavedWorldSnapshot {
             for st in &kw.states {
                 let rot_flat: Vec<f32> = st.placement.rotation.iter().flatten().copied().collect();
                 let col_s = st.collision_type.map_or_else(|| "-".into(), |c| c.to_string());
+                let hidden_s = match st.hidden {
+                    Some(true) => "1",
+                    Some(false) => "0",
+                    None => "-",
+                };
                 out.push_str(&format!(
-                    "kw_state\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    "kw_state\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     esc(wname),
                     esc(&st.name),
                     esc(&st.movement),
@@ -540,6 +545,7 @@ impl SavedWorldSnapshot {
                     fmt_f32_slice(&st.placement.position),
                     fmt_f32_slice(&rot_flat),
                     col_s,
+                    hidden_s,
                 ));
             }
             for d in &kw.doors {
@@ -969,6 +975,11 @@ impl SavedWorldSnapshot {
                         [rot_flat[6], rot_flat[7], rot_flat[8]],
                     ];
                     let collision_type = if f[8] == "-" { None } else { f[8].parse().ok() };
+                    let hidden = f.get(9).and_then(|s| match *s {
+                        "1" => Some(true),
+                        "0" => Some(false),
+                        _ => None,
+                    });
                     kept_worlds.entry(unesc(f[1])).or_default().states.push(KeptState {
                         name: unesc(f[2]),
                         movement: unesc(f[3]),
@@ -976,6 +987,7 @@ impl SavedWorldSnapshot {
                         waiting: parse_opt_str(f[5]),
                         placement: Placement { rotation, position: pos },
                         collision_type,
+                        hidden,
                     });
                 }
                 "kw_door" if f.len() >= 10 => {
@@ -1142,6 +1154,7 @@ mod tests {
             waiting: Some("idle".into()),
             placement: Placement::at([100.0, 200.0, 300.0]),
             collision_type: Some(0x20),
+            hidden: Some(true),
         });
         kept.doors.push(KeptDoorState {
             name: "Condoor".into(),

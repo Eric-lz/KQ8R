@@ -214,9 +214,11 @@ pub enum Request {
     /// `move <who> <flags> x y z rx ry rz` (`objects.md` "(d)") for
     /// Connor, the camera or a plain placed object: the caller moves it.
     Move { who: String, flags: u32, position: [f32; 3], turn: [f32; 3], at: String },
-    /// `KQCamera::follow Connor|none` (`camera.md` rule 1): `true` =
-    /// follow Connor, `false` = stay where it is.
-    CameraFollow { connor: bool, at: String },
+    /// `KQCamera::follow Connor|none|<object> [1]` (`camera.md` rule 1,
+    /// "Camera flights and cuts"): `connor = true` follows Connor;
+    /// `other = Some(name)` enables `aims` (and `places` unless `aim_only`);
+    /// `none` turns both off.
+    CameraFollow { connor: bool, other: Option<String>, aim_only: bool, at: String },
     /// The player swings and zooms the camera around `point` instead of
     /// Connor (`conversation.md` rule 14, the right button; M4 4e-5);
     /// `None`: around Connor again. `KQCamera::follow` ends it too.
@@ -272,8 +274,13 @@ pub enum Request {
     SetGroupsActive3D { name: String, far: bool, flags: u32, at: String },
     /// `KQPuzzleCommand <cmd>` to a `KQTerrainAnimator` (`emitters.md` `"KQPuzzleCommand"`).
     GroundAnimPuzzle { name: String, cmd: i32, at: String },
-    /// `KQDragonHead` fire breath (`fighting.md` 7c): spawn a following `fireFile` emitter.
+    /// `KQDragonHead` fire breath (`fighting.md` 7c) or runtime `loadKQ` of a `KQEmitter` (`lucfire.kq`).
     SpawnEmitter { file: String, follow: String, at: String },
+    /// Stops and despawns a running runtime `KQEmitter` (`deleteObject lucfire`, T4-5).
+    StopEmitter { name: String, at: String },
+    /// `KQMonster::changeAnmFile <name> <file>` (`characters.md` rule 22,
+    /// stand-in pending `Q214`): swap a character's `.anm` movement list.
+    ChangeAnmFile { name: String, file: String, at: String },
     /// `KQPushTile` collider update (`pushing.md` 13b/13e, Batch 7): updates collider_type in viewer.
     CollisionType { name: String, collision_type: u32, at: String },
     /// `KQObject::setFootStepSound <obj> <int>` (`script-commands.md` rule 12i, Batch 7).
@@ -490,6 +497,8 @@ pub struct KeptState {
     /// Scripted objects only (`objects`); animated objects' collision
     /// type is not tracked.
     pub collision_type: Option<u32>,
+    /// Visibility override (`KQObject::setHidden` / `hidden=`).
+    pub hidden: Option<bool>,
 }
 
 /// Saved/kept state of a `KQDoor` (`savefile.md` rule 25, M4 step 4h-2).
@@ -849,7 +858,7 @@ pub struct WorldState {
     pub prior_gone: BTreeSet<String>,
     /// `KQObject::setHidden` on other placed objects (3k-2), by
     /// lower-case name: overrides their file's `hidden=`.
-    pub(crate) plain_hidden: BTreeMap<String, bool>,
+    pub plain_hidden: BTreeMap<String, bool>,
     /// Objects prepared for a script's `loadKQ` (3k-4): lower-case file
     /// name → the object's name and script.
     dormant: BTreeMap<String, (String, Option<String>)>,
@@ -858,6 +867,8 @@ pub struct WorldState {
     /// returns them to `dormant` for subsequent `loadKQ` calls (`shpyrmid.cs`
     /// placing/picking up `pyramid.kq`).
     loaded_dormant: BTreeMap<String, (String, String, Option<String>)>,
+    /// Preloaded runtime `KQEmitter` files (`lucfire.kq` -> `"lucfire"`, T4-5).
+    pub emitter_templates: BTreeMap<String, String>,
     /// K-2: the `KQMonster::add` prototypes, by the lower-case live name:
     /// the prototype's name.
     add_prototypes: BTreeMap<String, String>,
@@ -1184,6 +1195,9 @@ pub struct WorldState {
     /// (for the traps) and landings (for their `Die` script).
     pub rock_moves: Vec<(String, [f32; 3], [f32; 3])>,
     pub rock_landings: Vec<(String, [f32; 3], Option<String>)>,
+    /// Moving characters' sweeps this update for `KQTrap` checks (`traps.md`
+    /// rule 4): `(name, collision_type, from, to, min, max)`.
+    pub(crate) character_trap_moves: Vec<(String, u32, [f32; 3], [f32; 3], [f32; 3], [f32; 3])>,
     /// Where Connor was at the last update (his speed for the aim, rule
     /// 36).
     pub connor_was: Option<[f32; 3]>,
@@ -1266,24 +1280,34 @@ impl WorldState {
     /// left out (the original keeps every object): they load as on a
     /// first visit.
     pub fn kept_states(&self) -> Vec<KeptState> {
-        let anims = self.anims.iter().filter(|a| !a.gone && a.character.is_none()).map(|a| (&a.player, None));
-        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type)));
+        let anims = self.anims.iter().filter(|a| !a.gone).map(|a| (&a.player, None, true));
+        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false));
         anims
             .chain(objects)
-            .filter(|(p, collision_type)| {
+            .filter(|(p, collision_type, _)| {
                 let key = p.name.to_ascii_lowercase();
                 self.prior_kept_states.contains(&key)
+                    || self.plain_hidden.contains_key(&key)
                     || self.start_states.get(&key).is_some_and(|(movement, placement, start_type)| {
                         !p.movement_name().eq_ignore_ascii_case(movement) || p.base != *placement || collision_type != start_type
                     })
             })
-            .map(|(p, collision_type)| KeptState {
-                name: p.name.clone(),
-                movement: p.movement_name().to_string(),
-                phase: p.phase,
-                waiting: p.waiting.clone(),
-                placement: p.base,
-                collision_type,
+            .map(|(p, collision_type, is_anim)| {
+                let key = p.name.to_ascii_lowercase();
+                let hidden = if is_anim {
+                    self.plain_hidden.get(&key).copied()
+                } else {
+                    self.objects.iter().find(|o| !o.gone && o.player.name.eq_ignore_ascii_case(&p.name)).map(|o| o.hidden)
+                };
+                KeptState {
+                    name: p.name.clone(),
+                    movement: p.movement_name().to_string(),
+                    phase: p.phase,
+                    waiting: p.waiting.clone(),
+                    placement: p.base,
+                    collision_type,
+                    hidden,
+                }
             })
             .collect()
     }
@@ -1302,7 +1326,8 @@ impl WorldState {
     /// kept world or saved game so re-saving preserves `came_in`.
     pub fn seed_came_in(&mut self, pairs: impl IntoIterator<Item = (String, String)>) {
         for (file, name) in pairs {
-            self.came_in.push((file.to_ascii_lowercase(), name));
+            let entry = if file.contains(char::is_whitespace) { file } else { file.to_ascii_lowercase() };
+            self.came_in.push((entry, name));
         }
     }
 
@@ -1718,7 +1743,11 @@ impl WorldState {
             }
             let a = &mut self.anims[i];
             let Some(c) = a.character.as_deref_mut() else { continue };
+            let from = a.player.base.position;
+            let stepped = c.walk.step != [0.0; 3];
+            let trap_info = (!c.unborn).then_some((c.collision_type, c.bounds));
             let notes = c.gravity_step(&mut a.player, &world, now);
+            let to = a.player.base.position;
             let name = a.player.name.clone();
             let at = a.player.placement();
             if let Some(k) = self.clickables.iter_mut().find(|k| k.name.eq_ignore_ascii_case(&name)) {
@@ -1726,6 +1755,11 @@ impl WorldState {
             }
             for n in notes {
                 self.character_note(&name, n);
+            }
+            if (to != from || stepped) && self.characters_solid.contains(&name.to_ascii_lowercase()) {
+                if let Some((ctype, Some((min, max)))) = trap_info {
+                    self.character_trap_moves.push((name, ctype, from, to, min, max));
+                }
             }
         }
         self.update_character_colliders();
@@ -2835,24 +2869,25 @@ impl WorldState {
         "0".into()
     }
 
-    /// `KQCamera::follow <name>` (`camera.md` rule 1): Connor, or `none`
-    /// (the camera stays where it is). Following another object is not
-    /// done (logged; no Daventry script does it while playing).
+    /// `KQCamera::follow <name> [aim_only]` (`camera.md` rule 1, "Camera flights and cuts").
     fn camera_follow(&mut self, words: &[String], at: &str) -> String {
         let Some(who) = words.get(1) else {
-            self.note(format!("{at}: usage: KQCamera::follow <object|none>"));
+            self.note(format!("{at}: usage: KQCamera::follow <object|none> [aim_only]"));
             return "1".into();
         };
-        let connor = if who.eq_ignore_ascii_case("Connor") {
-            true
-        } else if who.eq_ignore_ascii_case("none") {
-            false
-        } else {
-            self.note(format!("{at}: KQCamera::follow {who}: following another object is not done; nothing"));
-            return "1".into();
-        };
-        self.note(format!("{at}: KQCamera::follow {who}: {}", if connor { "the camera follows Connor" } else { "the camera stays where it is (camera.md rule 1)" }));
-        self.requests.push(Request::CameraFollow { connor, at: at.to_string() });
+        let aim_only = words.get(2).is_some_and(|s| s == "1" || s.eq_ignore_ascii_case("true"));
+        if who.eq_ignore_ascii_case("Connor") {
+            self.note(format!("{at}: KQCamera::follow Connor: the camera follows Connor{}", if aim_only { " (aim only)" } else { "" }));
+            self.requests.push(Request::CameraFollow { connor: true, other: None, aim_only, at: at.to_string() });
+            return "0".into();
+        }
+        if who.eq_ignore_ascii_case("none") {
+            self.note(format!("{at}: KQCamera::follow none: the camera stays where it is (camera.md rule 1)"));
+            self.requests.push(Request::CameraFollow { connor: false, other: None, aim_only: false, at: at.to_string() });
+            return "0".into();
+        }
+        self.note(format!("{at}: KQCamera::follow {who}: aims enabled{} (camera.md flights & cuts)", if aim_only { " (aim only)" } else { " (places & aims)" }));
+        self.requests.push(Request::CameraFollow { connor: false, other: Some(who.clone()), aim_only, at: at.to_string() });
         "0".into()
     }
 
@@ -2864,6 +2899,14 @@ impl WorldState {
 
     pub fn is_first_person_locked(&self) -> bool {
         self.first_person_locked || self.rope_first_person_lock
+    }
+
+    /// Whether Connor carries `INVITEM_TempleArmor` (`inventory.md` rule 8, T4-6).
+    pub fn has_temple_armor(&self) -> bool {
+        self.items
+            .objects
+            .iter()
+            .any(|o| o.carried_by(crate::talk::CONNOR) && o.kind.eq_ignore_ascii_case("INVITEM_TempleArmor"))
     }
 
     pub fn set_first_person_state(&mut self, on: bool) {
@@ -3248,6 +3291,13 @@ impl WorldState {
             return "1".into();
         };
         let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+        // T4-5: runtime `loadKQ` of a preloaded `KQEmitter` (`lucfire.kq`).
+        if let Some(emitter_name) = self.emitter_templates.get(&key).cloned() {
+            self.deleted.remove(&emitter_name.to_ascii_lowercase());
+            self.note(format!("{at}: loadKQ {file}: runtime emitter [{emitter_name}] spawned (T4-5)"));
+            self.requests.push(Request::SpawnEmitter { file: key, follow: String::new(), at: at.to_string() });
+            return "0".into();
+        }
         // M5 5d-2: a name or a place on the line, or no prepared copy: a
         // new copy of its template.
         if words.len() > 2 || !self.dormant.contains_key(&key) {
@@ -3576,16 +3626,16 @@ impl WorldState {
         };
         let mut player = match form {
             Form::Shape { anim_pos, time_scale, cyclic, interruptable, .. } => {
-                let mut p = template_player.unwrap_or_else(|| fallback(crate::named_anim::STOP_NAME, anim_pos, time_scale, cyclic, interruptable));
+                let mut p = template_player.unwrap_or_else(|| fallback(&key, anim_pos, time_scale, cyclic, interruptable));
                 if let Some(m) = p.movements.first_mut() {
-                    m.name = crate::named_anim::STOP_NAME.to_string();
+                    m.name = key.clone();
                     m.start = anim_pos;
                     m.speed = time_scale;
                     m.repeat = cyclic;
                     m.cut_short = interruptable;
                 }
                 p.current = 0;
-                p.current_name = crate::named_anim::STOP_NAME.to_string();
+                p.current_name = key.clone();
                 p.phase = anim_pos;
                 p.playing = time_scale != 0.0;
                 p.cut_short = interruptable;
@@ -3706,6 +3756,10 @@ impl WorldState {
             TemplateKind::Still { bounds: None, .. } => "still, no box",
         };
         if set_object_name {
+            let a = angles_of(&placement.rotation);
+            let p = placement.position;
+            let spec = format!("{key} {name} {} {} {} {} {} {}", p[0], p[1], p[2], a[0], a[1], a[2]);
+            self.came_in.push((spec, name.to_string()));
             self.vars_out.push(("ObjectName".into(), name.to_string()));
         }
         let p = placement.position;
@@ -4647,7 +4701,15 @@ impl WorldState {
                 c.no_turn = !on;
                 format!("setCanTurn {}: noTurn now {} (used from 4d-4)", u8::from(on), u8::from(c.no_turn))
             }
-            "KQMonster::changeAnmFile" => format!("changeAnmFile {value}: not done (not traced far, open question 4)"),
+            "KQMonster::changeAnmFile" => {
+                let name = self.anims[i].player.name.clone();
+                self.requests.push(Request::ChangeAnmFile {
+                    name: name.clone(),
+                    file: value.to_string(),
+                    at: at.to_string(),
+                });
+                format!("changeAnmFile {value}: queued immediate swap (stand-in pending Q214)")
+            }
             other => {
                 c.gravity = on;
                 format!("{other} {}: gravity {} (used from 4d-6)", u8::from(on), if on { "on" } else { "off" })
@@ -4816,6 +4878,12 @@ impl WorldState {
         // An animated object stops playing; the rest as for its kind.
         if let Some(i) = self.anim_index(name) {
             self.anims[i].gone = true;
+        }
+        // T4-5: runtime `KQEmitter` (`deleteObject lucfire`) can be spawned again later.
+        if self.emitter_templates.values().any(|n| same(n)) {
+            self.note(format!("{at}: deleteObject {name}: runtime emitter stopped (T4-5)"));
+            self.requests.push(Request::StopEmitter { name: name.to_string(), at: at.to_string() });
+            return true;
         }
         let what = if let Some(i) = self.items.index(name) {
             if self.items.objects[i].place == Place::Gone {
@@ -5806,6 +5874,7 @@ impl Active {
                 plain_hidden: BTreeMap::new(),
                 dormant: BTreeMap::new(),
                 loaded_dormant: BTreeMap::new(),
+                emitter_templates: BTreeMap::new(),
                 add_prototypes: BTreeMap::new(),
                 came_in: Vec::new(),
                 start_states: BTreeMap::new(),
@@ -5886,6 +5955,7 @@ impl Active {
                 dead_bolt_pos: None,
                 rock_moves: Vec::new(),
                 rock_landings: Vec::new(),
+                character_trap_moves: Vec::new(),
                 connor_was: None,
                 conv_infos: Vec::new(),
                 conversation: None,
@@ -6187,6 +6257,18 @@ impl Active {
                 self.world.fight_note("Connor", format!("{name}: {call} (traps.md 8a, ranged-weapons.md 8d)"));
             }
             self.flush_calls();
+        }
+    }
+
+    /// `traps.md` rule 4: checks moving characters against `KQTrap` boxes
+    /// after `characters_gravity`.
+    pub fn characters_after_gravity(&mut self) {
+        for (name, collision_type, from, to, min, max) in std::mem::take(&mut self.world.character_trap_moves) {
+            let balls = crate::collide::BallStack::from_box(min, max);
+            let v = Visitor { name: &name, collision_type, from, position: to, min, max, balls: &balls };
+            for call in self.traps_check(&v, false) {
+                self.world.character_note(&name, format!("trap: {call} (traps.md rule 4)"));
+            }
         }
     }
 
@@ -6696,7 +6778,7 @@ impl Active {
     pub fn add_anims(&mut self, anims: impl IntoIterator<Item = AnimObject>) {
         for a in anims {
             self.world.known.insert(a.player.name.to_ascii_lowercase());
-            if a.character.is_none() {
+            {
                 let p = &a.player;
                 self.world.start_states.insert(p.name.to_ascii_lowercase(), (p.movement_name().to_string(), p.base, None));
             }
@@ -13090,6 +13172,105 @@ mod talk_tests {
     }
 
     #[test]
+    fn load_anim_shape_reports_filename_on_cue_300_and_moving_character_triggers_trap() {
+        use crate::trap::TrapSettings;
+        let vortrap_cs = "if test $2 == On\n set V::on $3\n if test $3 == Connor\n  loadAnim csuck1 c_suck1.kqs 0 1 0 0 0 0 0\n  setDeleteWhenDone csuck1 1\n  getEndLoop csuck1 $1 1\n endif\nelse if test $2 == Cue\n if test $3 == 300\n  set V::ended $5\n endif\nendif\nendif\n";
+        let mut a = Active::new(
+            Vars::default(),
+            vec![],
+            vec![],
+            ["Connor".to_string()],
+            [("vortrap.cs".to_string(), vortrap_cs.as_bytes().to_vec())],
+        );
+        let trap_s = TrapSettings {
+            name: "vortexTrap".into(),
+            position: [0.0, 0.0, 0.0],
+            min: [-500.0, -500.0, -500.0],
+            max: [500.0, 500.0, 500.0],
+            script: Some("vortrap.cs".into()),
+            mask: 6,
+            trap_type: 0,
+            inner_percent: None,
+            lookup_call: false,
+            spirit_damage: None,
+        };
+        a.add_traps([Trap::new(trap_s)]);
+
+        // 1. Connor enters vortexTrap -> spawns csuck1 (c_suck1.kqs) -> Cue 300 receives "c_suck1.kqs" and deletes csuck1.
+        let balls = crate::collide::BallStack::from_box([-200.0, -200.0, 0.0], [200.0, 200.0, 1300.0]);
+        let v = Visitor { name: "Connor", collision_type: CONNOR_TYPE, from: [0.0; 3], position: [0.0; 3], min: [-200.0, -200.0, 0.0], max: [200.0, 200.0, 1300.0], balls: &balls };
+        let calls = a.connor_moved(&v);
+        assert!(calls.iter().any(|c| c == "vortexTrap On Connor"), "{calls:?}");
+        assert_eq!(a.scripts.vars.get("V::on"), Some("Connor"));
+        let cidx = a.world.anims.iter().position(|o| o.player.name == "csuck1").expect("csuck1 spawned");
+        assert_eq!(a.world.anims[cidx].player.current_name, "c_suck1.kqs");
+        for _ in 0..25 {
+            a.update();
+        }
+        assert_eq!(a.scripts.vars.get("V::ended"), Some("c_suck1.kqs"));
+        assert!(a.world.anims[cidx].gone && a.world.is_deleted("csuck1"));
+
+        // 2. Moving character (LucEnd, type 0x4042) sweeping into a mask-6 trap fires On LucEnd.
+        let mut b = Active::new(
+            Vars::default(),
+            vec![],
+            vec![],
+            ["Connor".to_string()],
+            [("vortrap.cs".to_string(), vortrap_cs.as_bytes().to_vec())],
+        );
+        b.add_traps([Trap::new(TrapSettings {
+            name: "vortexTrap".into(),
+            position: [0.0, 0.0, 0.0],
+            min: [-500.0, -500.0, -500.0],
+            max: [500.0, 500.0, 500.0],
+            script: Some("vortrap.cs".into()),
+            mask: 6,
+            trap_type: 0,
+            inner_percent: None,
+            lookup_call: false,
+            spirit_damage: None,
+        })]);
+        let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 0);
+        ch.collision_type = 0x4042;
+        ch.collision_mask = 0x281f;
+        ch.bounds = Some(([-330.0, -380.0, 0.0], [430.0, 310.0, 1570.0]));
+        ch.mover = Some(Box::new(crate::connor_mover::Mover::character([0.0, 1000.0, 0.0], true, [-330.0, -380.0, 0.0], [430.0, 310.0, 1570.0], (0x4042, 0x281f), (325.0, 325.0), -1)));
+        ch.in_range = true;
+        ch.state = crate::character::State::Wait;
+        ch.walk.step = [0.0, -800.0, 0.0];
+        let p = NamedAnimPlayer::new(
+            "LucEnd",
+            vec![crate::door::DoorMovement {
+                name: "stop".into(),
+                start: 0.0,
+                speed: 1.0,
+                repeat: true,
+                cut_short: true,
+                play_time: 1.0,
+                frame_steps: vec![crate::door::identity(); 15],
+                first_in_file: true,
+                frame_parts: Vec::new(),
+                cues: Vec::new(),
+                transitions: Vec::new(),
+            }],
+            0,
+            Placement::at([0.0, 1000.0, 0.0]),
+        );
+        b.world.known.insert("lucend".into());
+        b.world.characters_solid.insert("lucend".into());
+        b.world.anims.push(AnimObject { player: p, script: None, gone: false, character: Some(Box::new(ch)), translucency: None, boulder: None, lava_tile: None, push_tile: None });
+        struct Flat;
+        impl crate::connor_mover::GroundLookup for Flat {
+            fn ground(&self, _x: f32, _y: f32) -> Option<(f32, [f32; 3])> {
+                Some((0.0, [0.0, 0.0, 1.0]))
+            }
+        }
+        b.world.characters_gravity(&Flat, &[], &[]);
+        b.characters_after_gravity();
+        assert_eq!(b.scripts.vars.get("V::on"), Some("LucEnd"));
+    }
+
+    #[test]
     fn camera_shake_parses_six_words_and_checks_usage() {
         let mut a = active("", &[]);
         let w = &mut a.world;
@@ -13881,6 +14062,83 @@ mod talk_tests {
         assert!(a.world.came_in_files().is_empty());
     }
 
+    #[test]
+    fn load_kq_copy_saves_spec_and_plain_hidden_persists_in_kept_states() {
+        let mut a = active("", &[]);
+        let tpl_player = crate::named_anim::tests::still_then_open("altrfire");
+        a.world.set_templates([(
+            "altrfire.kq".to_string(),
+            Template {
+                name: "altrfire".into(),
+                script: None,
+                placement: Placement::at([0.0; 3]),
+                kind: TemplateKind::Anim(Box::new(tpl_player)),
+                dithered: 0,
+                class: "KQAnimObject".into(),
+            },
+        )]);
+        assert_eq!(a.test_command("loadKQ altrfire.kq altrfr.0 97300 95800 5950 0 0 1.57", "t").as_deref(), Some("0"));
+        let came = a.world.came_in_files();
+        assert_eq!(came.len(), 1);
+        assert!(came[0].starts_with("altrfire.kq altrfr.0 97300 95800 5950 "), "{came:?}");
+        assert_eq!(a.test_command("deleteObject altrfr.0", "t").as_deref(), Some("0"));
+        assert!(a.world.came_in_files().is_empty());
+
+        let lightng = crate::named_anim::tests::still_then_open("lightng");
+        a.add_anims([AnimObject {
+            player: lightng,
+            script: None,
+            gone: false,
+            character: None,
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        }]);
+        assert_eq!(a.test_command("KQObject::setHidden lightng 1", "t").as_deref(), Some("0"));
+        let states = a.world.kept_states();
+        let st = states.iter().find(|s| s.name == "lightng").expect("lightng in kept_states");
+        assert_eq!(st.hidden, Some(true));
+    }
+
+    #[test]
+    fn moved_or_unhidden_characters_persist_in_kept_states() {
+        let mut a = active("", &[]);
+        let mk_char = |name: &str, pos: [f32; 3]| AnimObject {
+            player: NamedAnimPlayer::new(
+                name,
+                vec![crate::named_anim::tests::movement("stop", 0.0, 1.0, true, true, vec![])],
+                0,
+                Placement::at(pos),
+            ),
+            script: None,
+            gone: false,
+            character: Some(Box::new(crate::character::Character::new(false, 0x20, 0.0, false, false, false, 1))),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        };
+        a.add_anims([
+            mk_char("IdleChar", [0.0, 0.0, 0.0]),
+            mk_char("Lucfight1", [100_000.0, 95_000.0, 9_400.0]),
+            mk_char("LucEnd", [100_000.0, 97_000.0, 9_400.0]),
+        ]);
+
+        // Untouched characters are omitted from kept_states.
+        assert!(a.world.kept_states().is_empty());
+
+        assert_eq!(a.test_command("move Lucfight1 0 100032 101700 4660 0 0 0", "t").as_deref(), Some("0"));
+        assert_eq!(a.test_command("KQObject::setHidden LucEnd 0", "t").as_deref(), Some("0"));
+
+        let states = a.world.kept_states();
+        assert!(states.iter().all(|s| s.name != "IdleChar"));
+        let lf = states.iter().find(|s| s.name == "Lucfight1").expect("Lucfight1 in kept_states");
+        assert_eq!(lf.placement.position, [100_032.0, 101_700.0, 4_660.0]);
+        let le = states.iter().find(|s| s.name == "LucEnd").expect("LucEnd in kept_states");
+        assert_eq!(le.hidden, Some(false));
+    }
+
     fn lava_tile_anim(name: &str) -> AnimObject {
         let mut names = vec!["stop", "up", "stopup", "down", "stop1", "up1", "stopup1", "down1"];
         let movements = names
@@ -14595,11 +14853,16 @@ mod talk_tests {
 
         a.world.monsters.push(Monster { name: "LucEnd".into(), position: [100_000.0, 97_000.0, 9_400.0], script: None, goodbye: None, welcome_back: None });
         a.world.monsters.push(Monster { name: "LucEndFar".into(), position: [100_000.0, 97_000.0, 9_400.0], script: None, goodbye: None, welcome_back: None });
-        // 0-damage hit -> 7000 0 0 51 1 taunt (even if Protect=100 zeroes positive d).
-        a.world.hit_character(0, "Connor", 50, crate::fight::HitKind::Normal);
+        // 0-damage hit -> 7000 0 0 51 1 taunt (e.g. ProjImmune ranged hit).
+        a.world.hit_character(0, "Connor", 0, crate::fight::HitKind::Normal);
         assert!(a.world.talk.log.iter().any(|l| l.contains("LucEnd") && l.contains("7000") && l.contains("51")), "{:?}", a.world.talk.log);
         assert!(a.world.fight_log.iter().any(|l| l.contains("7000 0 0 51 1 taunt")), "{:?}", a.world.fight_log);
         assert_eq!(a.world.anims[0].character.as_ref().unwrap().ai.as_ref().unwrap().hit_count, 0);
+
+        // Positive-damage hit (even with Protect=100) uses normal hit handling (reactback, no taunt).
+        a.world.fight_log.clear();
+        a.world.hit_character(0, "Connor", 50, crate::fight::HitKind::Normal);
+        assert!(!a.world.fight_log.iter().any(|l| l.contains("7000 0 0 51 1 taunt")), "{:?}", a.world.fight_log);
 
         // Before moveTime (5.0 s): even when Connor is > 2000 units away, stays Wait without swapping.
         a.world.connor_at = Some([105_000.0, 97_000.0, 9_400.0]);
