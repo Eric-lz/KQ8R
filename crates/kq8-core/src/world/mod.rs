@@ -404,6 +404,9 @@ pub struct WorldState {
     /// Where the camera is, set by the caller before scripts run (U-2:
     /// the tower skeleton's greeting remembers it).
     pub camera_at: Option<[f32; 3]>,
+    /// The camera's angles (`[tilt, roll, heading]`, matching `move
+    /// KQCamera`'s `rx ry rz` convention, `camera.md`).
+    pub camera_angles: [f32; 3],
     /// U-7: when Connor's last `poison<n>.aud` played (game time).
     pub poison_sound_at: f64,
     /// U-9c (`ranged-weapons.md` 8a): the aim a rock click on an
@@ -1039,6 +1042,7 @@ impl Active {
                 connor_can_turn: false,
                 connor_at: None,
                 camera_at: None,
+                camera_angles: [0.0; 3],
                 poison_sound_at: f64::NEG_INFINITY,
                 rock_aim: None,
                 connor_heading: 0.0,

@@ -1554,7 +1554,7 @@ pub fn shadow_draw(
 /// Deduplicates `((shape_index, material_id), texture_name)` entries while
 /// keeping first-seen order so multiple movements referencing the same `.kqs`
 /// file do not save/overwrite the same `ObjectMaterial` more than once.
-fn dedup_texture_names(entries: Vec<((usize, i32), String)>) -> Vec<((usize, i32), String)> {
+pub(crate) fn dedup_texture_names(entries: Vec<((usize, i32), String)>) -> Vec<((usize, i32), String)> {
     let mut out: Vec<((usize, i32), String)> = Vec::with_capacity(entries.len());
     for (key, name) in entries {
         if !out.iter().any(|(k, _)| *k == key) {

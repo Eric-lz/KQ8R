@@ -4623,6 +4623,13 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 | `KQDoor` initial `state=` key in `.kq` files (`HSwitch1.kq` `state=1`) parsed via `DoorState::from_pers` when no saved `kept_doors` override exists | `docs/behaviour/savefile.md` rule 25 (`Q208`); `MASK/data/DeadCity/kq.vol:HSwitch1.kq` | headless `DeadCity` run (`HSwitch1` first click: `state opened -> closing`, `playsound switch.aud`, `state closed`) |
 | Runtime-spawned still copies with `useGravity=1` (`sclfthr.kq`) run a `Mover::character(...)` (`WorldState::still_movers`) each 1/15 s update, dropping onto and riding moving object colliders (`scalelt`/`scalert`) while syncing `Clickable`, `Transform`, and `ObjectColliders` | `docs/behaviour/connor-physics.md` "Other characters on the same mover" & `.kq` keys (`useGravity`, `stepUpAmount`, `stepDownAmount`, `keepOnGround`) | unit test `world::talk_tests::still_gravity_copy_sclfthr_lands_on_and_rides_moving_scale_dish`; headless `DeadCity` run (`NoName30` `z: 3760 -> 3273.5 -> 3030.8`) |
 
+## Barren bridge gong puzzle fixes (2026-12-24) — `kq8-core` `world/{mod,commands,tests}.rs`; `kq8-viewer` `{anim_view,door_view,game_camera}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| `getLoc KQCamera` (and `place_of("KQCamera")`) populates `$KQObject::locOnly` / `$KQObject::loc` from `WorldState::camera_at` and `WorldState::camera_angles` (`[tilt, roll, heading]`); `move KQCamera` updates both immediately within the same script run, and `door_view` syncs them from `GameCam::position`/`angles` before scripts and after camera requests | `docs/behaviour/objects.md` "Script variables, `getLoc` and `move`" rule 1; `docs/behaviour/camera.md` "`move KQCamera`"; `MASK/data/Barren/kq.vol:{gsetup,dockup}.cs` | unit test `world::tests::get_loc_kqcamera_reads_and_updates_camera_pose`; headless `Barren` `gong4` run (`gsetup.cs line 22` & `dockup.cs line 3` returned `185715 233860 7049.8 (turn -0.200 0.000 0.100)`, `follow Connor` at `distance_to_aim = 4998.9`) |
+| `KQObject::changeBmp` applied to scripted `ActiveObject`s, doors, and chests in `door_view.rs` (`BuiltDoorAnim::textures`, `DrawnDoor::{texture_names,bmp_shown,bmp_saved}`, `apply_bmp_swap`, reusing `AnimSim::swap_image` and `dedup_texture_names`) | `docs/behaviour/characters.md` rule 4a; `MASK/data/Barren/kq.vol:gong1..7.cs` | headless `Barren` `gong4` run (`doors.log`: `update 117: gong4: changeBmp: gong1.bmp -> gongred.bmp on 2 material(s)` and `update 147: gong4: changeBmp: its own textures again`) |
+
 
 
 

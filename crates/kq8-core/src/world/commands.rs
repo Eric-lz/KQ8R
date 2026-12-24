@@ -1539,6 +1539,19 @@ impl WorldState {
             self.note(format!("{at}: getLoc without a name; nothing"));
             return "1".into();
         };
+        if who.eq_ignore_ascii_case("KQCamera") {
+            let Some(pos) = self.camera_at else {
+                self.note(format!("{at}: getLoc {who}: no camera position; variables unchanged"));
+                return "1".into();
+            };
+            let a = self.camera_angles;
+            let f = |v: &[f32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
+            let only = f(&pos);
+            self.vars_out.push(("KQObject::loc".into(), format!("{only} {}", f(&a))));
+            self.vars_out.push(("KQObject::locOnly".into(), only.clone()));
+            self.note(format!("{at}: getLoc {who}: {only} (turn {:.3} {:.3} {:.3})", a[0], a[1], a[2]));
+            return "0".into();
+        }
         let Some(b) = self.place_of(who) else {
             self.note(format!("{at}: getLoc {who}: no such object; variables unchanged"));
             return "1".into();
@@ -1615,6 +1628,9 @@ impl WorldState {
 
     /// Where an object stands, for `getLoc` and `tossItems`.
     pub fn place_of(&self, who: &str) -> Option<Placement> {
+        if who.eq_ignore_ascii_case("KQCamera") {
+            return self.camera_at.map(Placement::at);
+        }
         if let Some((bolt_name, pos)) = &self.dead_bolt_pos {
             if bolt_name.eq_ignore_ascii_case(who) {
                 return Some(Placement::at(*pos));
@@ -1768,6 +1784,20 @@ impl WorldState {
             }
             None => String::new(),
         };
+        if who.eq_ignore_ascii_case("KQCamera") {
+            let old_pos = self.camera_at.unwrap_or([0.0; 3]);
+            self.camera_at = Some(if flags & 1 != 0 {
+                std::array::from_fn(|k| old_pos[k] + position[k])
+            } else {
+                position
+            });
+            let old_ang = self.camera_angles;
+            self.camera_angles = if flags & 2 != 0 {
+                std::array::from_fn(|k| old_ang[k] + turn[k])
+            } else {
+                turn
+            };
+        }
         self.note(format!("{at}: move {who} {flags} {position:?} {turn:?}: handed to the viewer{click_box}"));
         self.requests.push(Request::Move { who, flags, position, turn, at: at.to_string() });
         "0".into()

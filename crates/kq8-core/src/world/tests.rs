@@ -2797,6 +2797,38 @@ fn change_bmp_keeps_the_last_pair_and_normal_drops_it() {
 }
 
 #[test]
+fn get_loc_kqcamera_reads_and_updates_camera_pose() {
+    // Barren gong bridge puzzle (`gsetup.cs` line 22 & `dockup.cs` line 3):
+    // `getLoc KQCamera` must populate `$KQObject::loc` / `locOnly` with the
+    // camera's current position and angles, and `move KQCamera` must keep
+    // them in sync within the same script run.
+    let gsetup = b"getLoc KQCamera\nset Barren::Gong::CamHold $KQObject::loc\n";
+    let dockup = b"move KQCamera 0 185090 244300 7015 -0.2 0 -3.14\nmove KQCamera 3 10 -20 5 0.3 0 0\ngetLoc KQCamera\n";
+    let mut a = Active::new(
+        Vars::default(),
+        vec![],
+        vec![],
+        ["Connor".into()],
+        [("gsetup.cs".into(), gsetup.to_vec()), ("dockup.cs".into(), dockup.to_vec())],
+    );
+    a.world.camera_at = Some([185715.0, 233860.0, 7025.0]);
+    a.world.camera_angles = [-0.2, 0.0, 0.1];
+
+    assert!(a.run_script("gsetup.cs", &[]));
+    assert_eq!(a.scripts.vars.get("KQObject::locOnly"), Some("185715 233860 7025"));
+    assert_eq!(a.scripts.vars.get("KQObject::loc"), Some("185715 233860 7025 -0.2 0 0.1"));
+    assert_eq!(a.scripts.vars.get("Barren::Gong::CamHold"), Some("185715 233860 7025 -0.2 0 0.1"));
+    assert_eq!(a.world.place_of("KQCamera").map(|p| p.position), Some([185715.0, 233860.0, 7025.0]));
+
+    // Move absolutely, then relatively, then read back.
+    assert!(a.run_script("dockup.cs", &[]));
+    assert_eq!(a.scripts.vars.get("KQObject::locOnly"), Some("185100 244280 7020"));
+    let loc: Vec<f32> = a.scripts.vars.get("KQObject::loc").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
+    assert_eq!(loc.len(), 6);
+    assert!((loc[3] - 0.1).abs() < 1e-4 && loc[4].abs() < 1e-4 && (loc[5] + 3.14).abs() < 1e-4, "{loc:?}");
+}
+
+#[test]
 fn swamp_tile_reveal_gas_puffs_and_touch_damage_follow_rules_37_to_40() {
     use crate::swamp_tile::{SwampTile, DEFAULT_DAM_FACTOR};
     let mut a = Active::new(

@@ -60,11 +60,23 @@ struct DrawnDoor {
     slots: Option<crate::anim_gpu::Slots>,
     /// Smooth animation (S-5): its place between the last two updates.
     glide: crate::smooth_view::Glide,
+    /// Each `(shape, material)` slot's original texture basename (`characters.md` rule 4a).
+    texture_names: Vec<((usize, i32), String)>,
+    /// The `changeBmp` swap currently applied.
+    bmp_shown: Option<Vec<(String, String)>>,
+    /// Original textures saved before a `changeBmp` swap.
+    bmp_saved: Vec<(Handle<ObjectMaterial>, Option<Handle<Image>>)>,
 }
 
 /// One door animation built: its ball, its number of frames, its
-/// materials by index and its model (step 4).
-type BuiltDoorAnim = (crate::shadow_view::ModelBall, usize, Vec<(i32, Handle<ObjectMaterial>)>, Option<crate::load::FrameShape>);
+/// materials by index, its model (step 4), and original texture basenames.
+struct BuiltDoorAnim {
+    ball: crate::shadow_view::ModelBall,
+    frames: usize,
+    materials: Vec<(i32, Handle<ObjectMaterial>)>,
+    source: Option<crate::load::FrameShape>,
+    textures: Vec<(i32, Option<String>)>,
+}
 
 #[derive(Resource)]
 pub struct DoorSim {
@@ -473,17 +485,36 @@ fn spawn_body(
     // Step 4c: drawn the new way too.
     let own: Vec<((usize, i32), Handle<ObjectMaterial>)> = animations
         .iter()
-        .flat_map(|a| built[*a].2.iter().map(move |(m, h)| ((*a, *m), h.clone())))
+        .flat_map(|a| built[*a].materials.iter().map(move |(m, h)| ((*a, *m), h.clone())))
         .map(|(k, h)| (k, crate::object_light::for_object(materials, &h, 1.0, haze.0, haze.1)))
         .collect();
-    let movements = animations.iter().map(|a| (*a, built[*a].3.clone(), built[*a].0)).collect();
+    let texture_names = crate::anim_view::dedup_texture_names(
+        animations
+            .iter()
+            .flat_map(|a| {
+                built[*a]
+                    .textures
+                    .iter()
+                    .filter_map(move |(m, n)| Some(((*a, *m), n.clone()?)))
+            })
+            .collect(),
+    );
+    let movements = animations.iter().map(|a| (*a, built[*a].source.clone(), built[*a].ball)).collect();
     let slots = crate::anim_gpu::Slots::spawn(commands, body, gpu, crate::anim_gpu::List::Doors, movements, own, materials, &mut Default::default());
     // The lights it carries (M1 7c), by movement and frame.
     if let Some(c) = crate::scene_lights::CarriedLights::new(animations.iter().map(|a| lights[*a].clone()).collect(), transform, dyn_off) {
         commands.entity(body).insert(c);
     }
-    let frames = animations.iter().map(|a| built[*a].1).collect();
-    DrawnDoor { body, frames, slots, glide: Default::default() }
+    let frames = animations.iter().map(|a| built[*a].frames).collect();
+    DrawnDoor {
+        body,
+        frames,
+        slots,
+        glide: Default::default(),
+        texture_names,
+        bmp_shown: None,
+        bmp_saved: Vec::new(),
+    }
 }
 
 /// Builds the doors from the loaded objects: their entities, their game
@@ -522,10 +553,18 @@ pub fn spawn_doors(
         .map(|anim| {
             let ball = crate::shadow_view::ModelBall::of(anim.ball);
             let source = anim.source.clone();
+            let textures = anim
+                .looks
+                .iter()
+                .map(|(m, look, _)| match look {
+                    crate::load::Look::Texture { name, .. } => (*m, Some(name.rsplit(['/', '\\']).next().unwrap_or(name).to_string())),
+                    _ => (*m, None),
+                })
+                .collect();
             let looks: Vec<(i32, Handle<ObjectMaterial>, crate::load::Shading)> =
                 anim.looks.into_iter().map(|(m, look, l)| (m, materials.add(object_material(look, l, light, images)), l)).collect();
             let by_index: Vec<(i32, Handle<ObjectMaterial>)> = looks.iter().map(|(m, h, _)| (*m, h.clone())).collect();
-            (ball, anim.frame_count, by_index, source)
+            BuiltDoorAnim { ball, frames: anim.frame_count, materials: by_index, source, textures }
         })
         .collect();
     let attack_dist = objects.attack_dist.unwrap_or_else(|| {
@@ -676,7 +715,7 @@ pub fn spawn_doors(
         if let Some(state) = d.initial_door_state {
             door = door.with_state(state);
         }
-        let DrawnDoor { body, frames, slots, .. } =
+        let spawned_door =
             spawn_body(commands, &door.placement(), &animations, &built, materials, (p.haze_solid, p.haze_multiplier), balls.test_shape(p, &d.shape), &anim_lights, p.turn_off_dyn_lighting, gpu, &p.name);
         let active = ActiveDoor {
             door,
@@ -739,7 +778,7 @@ pub fn spawn_doors(
             main_log.summary(format!("doors: [{}] does not collide with Connor (no box, or type and mask)", p.name));
             None
         });
-        drawn.push(DrawnDoor { body, frames, slots, glide: Default::default() });
+        drawn.push(spawned_door);
         active_doors.push(active);
     }
     let test_item = item;
@@ -1259,6 +1298,7 @@ pub fn trap_step(
     // ended in its last update (Cue 201 to Connor).
     if let Some(c) = camera.as_mut() {
         sim.active.world.camera_at = Some(c.position());
+        sim.active.world.camera_angles = c.angles();
         for _ in 0..c.take_flights_ended() {
             sim.active.world.camera_flight_ended();
         }
@@ -2084,7 +2124,84 @@ pub fn trap_step(
             log.detail(line);
         }
     }
+    if let Some(c) = camera.as_deref() {
+        sim.active.world.camera_at = Some(c.position());
+        sim.active.world.camera_angles = c.angles();
+    }
+    if let Some(anim) = anim.as_deref() {
+        let updates = sim.active.world.updates;
+        let swaps = &sim.active.world.bmp_swaps;
+        for (obj, d) in sim.active.world.objects.iter().zip(sim.object_drawn.iter_mut()) {
+            let wanted = swaps.get(&obj.player.name.to_ascii_lowercase()).cloned();
+            apply_bmp_swap(d, &obj.player.name, wanted, anim, &mut materials, &mut sim.log, updates);
+        }
+        for (door, d) in sim.active.world.doors.iter().zip(sim.drawn.iter_mut()) {
+            let wanted = swaps.get(&door.door.name.to_ascii_lowercase()).cloned();
+            apply_bmp_swap(d, &door.door.name, wanted, anim, &mut materials, &mut sim.log, updates);
+        }
+        for (chest, d) in sim.active.world.chests.iter().zip(sim.chest_drawn.iter_mut()) {
+            let wanted = swaps.get(&chest.chest.name.to_ascii_lowercase()).cloned();
+            apply_bmp_swap(d, &chest.chest.name, wanted, anim, &mut materials, &mut sim.log, updates);
+        }
+    }
     sim.flush_rope(&shared);
+}
+
+/// Applies `KQObject::changeBmp` to a door, chest, or scripted object
+/// (`characters.md` rule 4a), mirroring `anim_view.rs`.
+fn apply_bmp_swap(
+    d: &mut DrawnDoor,
+    name: &str,
+    wanted: Option<Vec<(String, String)>>,
+    anim: &crate::anim_view::AnimSim,
+    materials: &mut Assets<ObjectMaterial>,
+    log: &mut Log,
+    updates: u64,
+) {
+    if wanted == d.bmp_shown {
+        return;
+    }
+    for (h, image) in d.bmp_saved.drain(..) {
+        if let Some(mut m) = materials.get_mut(&h) {
+            m.texture = image;
+        }
+    }
+    let what = match (&wanted, &d.slots) {
+        (None, _) => "its own textures again".to_string(),
+        (Some(_), None) => "not drawn: its animations are not packed".to_string(),
+        (Some(pairs), Some(slots)) => {
+            let mut summaries = Vec::new();
+            for (old, new) in pairs {
+                let image = anim.swap_image(&new.to_ascii_lowercase()).cloned();
+                let mut changed = 0;
+                for (k, original) in d.texture_names.iter().filter(|(_, t)| t.eq_ignore_ascii_case(old)) {
+                    let Some(h) = slots.materials.get(k) else { continue };
+                    if new.eq_ignore_ascii_case(original) {
+                        continue;
+                    }
+                    let Some(image) = image.clone() else { continue };
+                    if let Some(mut m) = materials.get_mut(h) {
+                        if !d.bmp_saved.iter().any(|(saved, _)| saved == h) {
+                            d.bmp_saved.push((h.clone(), m.texture.clone()));
+                        }
+                        m.texture = Some(image);
+                        changed += 1;
+                    }
+                }
+                let note = if new.eq_ignore_ascii_case(old) {
+                    "; the same name: its own picture".to_string()
+                } else if image.is_none() {
+                    format!("; {new} was not read at load: unchanged")
+                } else {
+                    String::new()
+                };
+                summaries.push(format!("{old} -> {new} on {changed} material(s){note}"));
+            }
+            summaries.join("; ")
+        }
+    };
+    log.detail(format!("update {updates}: {name}: changeBmp: {what} (characters.md rule 4a)"));
+    d.bmp_shown = wanted;
 }
 
 /// The clickable buildings' BSP for the click line (3g-2): the same line

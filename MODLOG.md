@@ -3,6 +3,25 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Barren bridge gong puzzle colours and cutscene/return camera (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/world/{mod,commands,tests}.rs`, `crates/kq8-viewer/src/{anim_view,door_view,game_camera}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Fixed three bugs reported in the Barren bridge gong puzzle (`gong1`–`gong7`):
+  1. **Gongs not lighting up with their colour on hit:** `gong1.cs`–`gong7.cs` call `KQObject::changeBmp $1 gong1.bmp <color>.bmp` (and `normal` 2 s later). `load.rs::swap_looks` already preloaded all 7 colour bitmaps, and `commands.rs` recorded them in `WorldState::bmp_swaps`, but `gong1`–`gong7` are scripted `ActiveObject`s drawn by `door_view.rs`, which never applied `bmp_swaps`. Extended `BuiltDoorAnim` (now a struct storing `textures`) and `DrawnDoor` (`texture_names`, `bmp_shown`, `bmp_saved`), reused `AnimSim::swap_image` and `dedup_texture_names`, and added `apply_bmp_swap` in `door_step` for `objects`, `doors`, and `chests` (`characters.md` rule 4a).
+  2. **Glitchy cutscene camera teleporting away and aiming at nowhere:** `gsetup.cs` line 22 (`getLoc KQCamera` → `Barren::Gong::CamHold`) and `dockup.cs` line 3 (`getLoc KQCamera` → `Barren::Gong::CamUp`) failed because `commands.rs::get_loc` / `place_of` did not recognize `KQCamera`. `$KQObject::loc` kept stale coordinates (`NoName32` from `Battleax.cs` or `razetta` from `gsetup.cs` line 33), teleporting the camera away on `gsetup.cs` line 32 and `dockup.cs` line 116. Added `WorldState::camera_angles`, `KQCamera` support in `get_loc`, `place_of`, and `move_command`, `GameCam::angles()`, and pose sync before scripts and after camera requests in `door_view.rs` (`objects.md` rule 1, `camera.md`).
+  3. **Post-gong camera ending up inside Connor:** Caused by the same `getLoc KQCamera` failure in `dockup.cs` line 3 leaving `Barren::Gong::CamUp` set to `razetta` `(185198, 253973, 6050, 0, 0, 0)` (in front of Connor, below his aim point) right before `KQCamera::follow Connor`.
+- **Tested how:**
+  - `cargo test -p kq8-core get_loc_kqcamera`
+  - `cargo test -p kq8-core change_bmp`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Barren test (`.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --command "move Connor 0 185075 237350 5750 0 0 3.14",1 --hold 1,0,0,5,25 --command "KQConner::setDoMode 1",42 --aim-point 185198,255973,7250,80 --frames 4500`).
+- **Result:** Both targeted unit tests pass (`get_loc_kqcamera_reads_and_updates_camera_pose`, `change_bmp_keeps_the_last_pair_and_normal_drops_it`); release build succeeds in `1m 18s` with `0` warnings. Headless Barren logs confirm:
+  - `doors.log`: `update 117: gong4: changeBmp: gong1.bmp -> gongred.bmp on 2 material(s)` and `update 147: gong4: changeBmp: its own textures again`.
+  - `doors.log`: `update 124: gsetup.cs line 22: getLoc KQCamera: 185715 233860 7049.8 (turn -0.200 0.000 0.100)` and `update 146: dockup.cs line 3: getLoc KQCamera: 185715 233860 7049.8 (turn -0.200 0.000 0.100)`.
+  - `camera.log`: `gsetup.cs line 32` returns to `(185715, 233860, 7050)` tilt `-0.200` heading `0.100`; `dockup.cs line 116–117` returns there and `follow Connor` settles cleanly at `(185551.6, 235622.4, 7015.0)` (`distance_to_aim = 4998.9`, no pull-in).
+- **Still broken / Not tested:** Live interactive playtest in Barren across all 7 gongs (and wrong-gong fallbacks / Clarity reveal) is **not tested** yet.
+- **Next:** User live playtest of the Barren bridge gong puzzle.
+
 ## Record M7 brainstorming notes (`docs/M7-IDEAS.md`) (2026-12-24)
 
 - **Changed:** Created `docs/M7-IDEAS.md`; updated `MODLOG.md`.

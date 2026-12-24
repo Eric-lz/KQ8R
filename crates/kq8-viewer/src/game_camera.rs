@@ -130,6 +130,12 @@ impl GameCam {
         self.cam.position
     }
 
+    /// The camera's angles after the last update (`[tilt, roll, heading]`,
+    /// matching `move KQCamera`'s `rx ry rz` convention, `camera.md`).
+    pub fn angles(&self) -> [f32; 3] {
+        [self.cam.view_tilt, self.view.roll, self.cam.heading]
+    }
+
     /// Whether the camera is currently in first-person mode (`first-person.md`).
     pub fn is_first_person(&self) -> bool {
         self.cam.is_first_person()
