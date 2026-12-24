@@ -3,6 +3,21 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Daventry/CastleD/DeadCity/Swamp/Gnome entries in `docs/MAIN-QUEST-CHECKLIST.md` (2026-12-24)
+
+- **Changed:** Updated `docs/MAIN-QUEST-CHECKLIST.md` and `MODLOG.md`.
+- **Why:** Corrected portal/progression errors caught during user review and confirmed against `MASK/data/<World>/kq.vol`:
+  - `CastleD` is a sub-map inside Daventry reached via `portal1` behind the waterfall (after pushing `bricks`), holding `Ashes` for the Wizard's `RingOfLight` ritual, while `sdwtrap1`/`davgate4` leads to `DeadCity` (`world=deadcity.kq`).
+  - `Daventry/Uglybeast` (`UniHorn`/`DarkPyramid`) is optional because `CrystalPyramid` starts on the Gnome altar (`Gnome::Crystal::Pyramid = Crystal`).
+  - `CastleD/cdlght1`+`keepkeys` / `Daventry/KeepDoor`, `DeadCity/cchstld` (not `Ladle`), and `DeadCity/skstatbs`+`scale` (optional blood-pool puzzle) are removed as optional.
+  - `DeadCity` reordered to playable sequence: 3.1 `Scary2`/`laserctr`, 3.2 `azrieltp`, 3.3 `Skelking`+`lever1`, 3.4 `portaa10` (`world=swamp.kq`).
+  - `Swamp` 4.3 notes `fienchst` drops `Ladle` (needed for 4.5 `kettle`), and 4.5 drops the `UniHorn` requirement.
+  - Updated `Status tags:` to include `[x]` (verified live) and `[!]` (failed / needs fix); total is now **46** checkpoints.
+- **Tested how:** Documentation only (no code changed). Verified portals, items, and worldvars against `MASK/data/<World>/kq.vol`.
+- **Result:** Updated `docs/MAIN-QUEST-CHECKLIST.md`. Individual launch commands remain **not tested** live.
+- **Still broken / Not tested:** Live walkthrough of the 46 checkpoints.
+- **Next:** User review/testing of `docs/MAIN-QUEST-CHECKLIST.md`.
+
 ## Revise mandatory main-quest checklist via backwards trace (`docs/MAIN-QUEST-CHECKLIST.md`) (2026-12-24)
 
 - **Changed:** Replaced `docs/MAIN-QUEST-CHECKLIST.md`; updated `MODLOG.md`.

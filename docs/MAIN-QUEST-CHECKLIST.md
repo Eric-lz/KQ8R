@@ -2,13 +2,17 @@
 
 A world-by-world checklist of **only the strictly mandatory** cutscenes, puzzles, boss gates, and world portals required to complete *King's Quest: Mask of Eternity* from start to finish, verified by tracing dependencies backwards from `temple4/altar.cs` back to `Daventry`.
 
-There are **50 mandatory checkpoints** total (counted across all 12 world sections below). All coordinates, item names, and required flags were read from the scripts and `.kq` files in `MASK/data/<World>/kq.vol`; individual launch commands are **not tested** live.
+There are **46 mandatory checkpoints** total (counted across all 12 world sections below). All coordinates, item names, and required flags were read from the scripts and `.kq` files in `MASK/data/<World>/kq.vol`; individual launch commands are **not tested** live.
 
 ### Removed as proven optional
 
-The following 7 items from the first pass are **not** required to finish the game:
-- `CastleD/mirror1` — Lucreto's Magic Mirror speech (optional cutscene; does not block `KeepKey`).
-- `DeadCity/boat02` — River of Death boatman (optional dialogue/shortcut; does not gate `ltddoor2`/`ltddoor5` or `portaltp`).
+The following items from earlier passes are **not** required to finish the game:
+- `Daventry/Uglybeast` (`UniHorn` / `DarkPyramid`) — optional lore cutscene; `CrystalPyramid` already starts on the Gnome altar.
+- `CastleD/cdlght1` + `keepkeys` / `Daventry/KeepDoor` — optional Keep gate shortcut.
+- `CastleD/mirror1` — Lucreto's Magic Mirror speech (optional cutscene; does not block `Ashes`).
+- `DeadCity/cchstld` — only drops a potion/coins, not `Ladle` (`Ladle` comes from `Swamp/FIENCHST.KQ`).
+- `DeadCity/skstatbs` + `DeadCity/scale` — optional `GoodSkull`/`Feather`/Scales blood-pool puzzle.
+- `DeadCity/boat02` — River of Death boatman (optional dialogue/shortcut; does not gate `ltddoor2`/`ltddoor5` or `portaa10`).
 - `Gnome/sagegnm` — Sage Gnome conversation (optional teleport/lore dialogue; does not block `CrystalPyramid` or `poolport`).
 - `IceWorld/lrdjail1` — Freeing the Gryphon King (only gives `BlueAdamant` for the optional Electric Chair).
 - `IceWorld/elchair` — Electric Chair / lightning machine (only grants a stats/XP bonus: `+100` health, `+10` short damage, `+5` long damage, `+25,000` XP).
@@ -26,138 +30,112 @@ The following 7 items from the first pass are **not** required to finish the gam
   - **`F5`** — teleport Connor to the free camera (`F` toggles free camera)
   - **`F10`** — open the visual Debug Menu to grant any item or unlock the Magic Map
   - **`~`** — open the script console
-- Status tags: `[ ]` = needs live test, `[~]` = recently fixed/verified in `STATUS.md` / `MODLOG.md` (re-check optional).
+- Status tags: `[ ]` = needs live test, `[~]` = recently fixed/verified in `STATUS.md` / `MODLOG.md` (re-check optional), `[x]` = manually verified live and working, `[!]` = failed / needs fix.
 
 ---
 
-## 1. Daventry (9)
+## 1. Daventry (8)
 
-- **[ ] 1.1 Opening intro cutscene** (`Daventry` `--begin`)
+- **[x] 1.1 Opening intro cutscene** (`Daventry` `--begin`)
   - *Required for:* Starting `Piece1A` (needed for 1.2 → `Piece1` → 12.1 `temple4/altar`).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --begin
   ```
   *Check:* Intro finishes without hanging; control returns with `Piece1A`.
 
-- **[ ] 1.2 Wizard first meeting & Magic Map cutscene** (`Wizard`)
+- **[x] 1.2 Wizard first meeting & Magic Map cutscene** (`Wizard`)
   - *Required for:* Converts `Piece1A` into `Piece1` + `Mask1` (needed for 12.1 `temple4/altar`) and grants the Magic Map.
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --at 193200,198300,-1.57
   ```
   *Check:* Talk to Wizard → `Piece1A` becomes `Piece1`/`Mask1`, Magic Map cutscene plays, control returns.
 
-- **[ ] 1.3 Watermill tree & Rope-and-Hook** (`milltree` → `ropenhok`)
+- **[x] 1.3 Watermill tree & Rope-and-Hook** (`milltree` → `ropenhok`)
   - *Required for:* `RopeAndHook` (needed for rope climbs throughout the game).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --at 188500,236500,0 --command "give SmallAx 1",1
   ```
   *Check:* Chop tree with axe → wheel stops → climb wheel (`186960, 228016`) and grab `RopeAndHook`.
 
-- **[ ] 1.4 Church urn & Shadow Monster first encounter** (`urn1` → `sdwtrap1`)
-  - *Required for:* Sets `Daventry::ShadowMonster::metConnor = 1`, which unlocks the Wizard's spell list (`metConnor = 2`) for 1.6.
+- **[x] 1.4 Church urn & Shadow Monster first encounter** (`urn1` → `sdwtrap1`)
+  - *Required for:* Sets `Daventry::ShadowMonster::metConnor = 1`, which unlocks the Wizard's spell list (`metConnor = 2`) for 1.7.
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --command "move Connor 0 215500 185200 8362 0 0 1.57",2
   ```
   *Check:* Push `urn1` → secret passage opens → enter Shadow portal (`235000, 183000`) → Shadow Monster scene returns Connor to Daventry.
 
-- **[ ] 1.5 Hero's Tomb door & coffin lid** (`tombdor2` → `coffnlid`)
-  - *Required for:* `RingOfDeadHero` (needed for 1.6 Wizard ritual).
+- **[ ] 1.5 Push bricks to block waterfall & enter Castle Daventry portal** (`bricks` → `portal1` → `CastleD`)
+  - *Required for:* Blocking the waterfall reveals `portal1` (`world=Castled.kq`), leading to `CastleD` (2.1 `Ashes` for 1.7).
+  ```powershell
+  .\target\release\kq8r.exe --world Daventry --skip-menu --command "move Connor 0 156652 303600 15000 0 0 1.57",2
+  ```
+  *Check:* Push `bricks` atop the castle → waterfall stops → enter `portal1` (`158281, 310618, 9742`) → loads `CastleD`.
+
+- **[x] 1.6 Hero's Tomb door & coffin lid** (`tombdor2` → `coffnlid`)
+  - *Required for:* `RingOfDeadHero` (needed for 1.7 Wizard ritual).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --command "move Connor 0 225800 308500 19880 0 0 0",2 --command "give SmallAx 1",1
   ```
   *Check:* Break `tombdor2` with axe → push `coffnlid` → take `RingOfDeadHero`.
 
-- **[ ] 1.6 Wizard's Ring of Light ritual cutscene** (`Wizard`)
-  - *Required for:* `RingOfLight` (needed for 1.7 to enter `CastleD`).
+- **[x] 1.7 Wizard's Ring of Light ritual cutscene** (`Wizard`)
+  - *Required for:* `RingOfLight` (needed for 1.8 to enter `DeadCity`).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --at 193200,198300,-1.57 --command "set Daventry::Wizard::metConnor 2",1 --command "give RingOfDeadHero 1",1 --command "give Candle 1",1 --command "give Ashes 1",1
   ```
-  *Check:* Give all three items to Wizard → ritual cutscene plays → receive `RingOfLight`, control returns.
+  *Check:* Give all three items (`RingOfDeadHero`, `Candle`, and `Ashes` from `CastleD`) to Wizard → ritual cutscene plays → receive `RingOfLight`, control returns.
 
-- **[ ] 1.7 Banish Shadow Monster → enter Castle Daventry** (`sdwtrap1` → `CastleD`)
-  - *Required for:* Entering `CastleD` (needed for 2.1 `KeepKey`).
+- **[ ] 1.8 Banish Shadow Monster → enter Dimension of Death** (`sdwtrap1` / `davgate4` → `DeadCity`)
+  - *Required for:* Entering `DeadCity` (`world=deadcity.kq`, the second main world; needed for 3.1–3.4 → `Swamp`).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --at 233500,183000,1.57 --command "give RingOfLight 1",1
   ```
-  *Check:* Step into portal with `RingOfLight` → loads `CastleD`.
-
-- **[ ] 1.8 Unlock Keep gate & enter Death Portal** (`KeepDoor` → `portal1` → `DeadCity`)
-  - *Required for:* Entering `DeadCity` (needed for 3.1 `Ladle` and 3.7 `Swamp` portal).
-  ```powershell
-  .\target\release\kq8r.exe --world Daventry --skip-menu --command "move Connor 0 217415 279500 19163 0 0 0",2 --command "give KeepKey 1",1
-  ```
-  *Check:* Use `KeepKey` on gate → gate opens & teleport earned → enter `portal1` (`158281, 310618, 9742`) → loads `DeadCity`.
-
-- **[ ] 1.9 *(Return after Swamp)* Ugly Beast → Unicorn cutscene** (`Uglybeast` → `Unicorn`)
-  - *Required for:* `DarkPyramid` (needed for 5.3 Gnome altar → `CrystalPyramid` → 8.1 `Snowexit`).
-  ```powershell
-  .\target\release\kq8r.exe --world Daventry --skip-menu --command "move Connor 0 260512 299939 18616 0 0 1.05",2 --command "give UniHorn 1",1
-  ```
-  *Check:* Use `UniHorn` on `Uglybeast` → transforms into Unicorn → gives `DarkPyramid`, control returns.
+  *Check:* Step into portal (`davgate4` at `236410, 183119, 8326`) with `RingOfLight` → loads `DeadCity`.
 
 ---
 
 ## 2. Castle Daventry (`CastleD`) (1)
 
-- **[ ] 2.1 Fireplace secret door & Keep Key** (`cdlght1` → `firedor` → `keepkeys`)
-  - *Required for:* `KeepKey` (needed for 1.8 to open Daventry's Keep gate to `DeadCity`).
+*Note: `CastleD` is a smaller sub-map inside Daventry reached via `portal1` behind the waterfall (1.5).*
+
+- **[ ] 2.1 Collect Ashes** (`CastleD/worldinv.cs`)
+  - *Required for:* `Ashes` (needed for 1.7 Wizard ritual → `RingOfLight` → 1.8 `DeadCity`).
   ```powershell
-  .\target\release\kq8r.exe --world CastleD --skip-menu --command "move Connor 0 14400 102479 1000 0 0 -1.57",2
+  .\target\release\kq8r.exe --world CastleD --skip-menu --command "move Connor 0 26545 96500 150 0 0 3.14",2
   ```
-  *Check:* Click candlestick → `firedor` opens → pick up `KeepKey`.
+  *Check:* Pick up `Ashes` (`26213, 94506, 117`).
 
 ---
 
-## 3. Dimension of Death (`DeadCity`) (7)
+## 3. Dimension of Death (`DeadCity`) (4)
 
-- **[ ] 3.1 Ladle chest** (`cchstld`)
-  - *Required for:* `Ladle` (needed for 4.5 Swamp `kettle` → `Snail` spawns `swpgate5` to `Gnome`).
-  ```powershell
-  .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 161852 121800 3775 0 0 0",2 --god
-  ```
-  *Check:* Open `cchstld` → receive `Ladle`.
-
-- **[ ] 3.2 Skeleton King boss & drawbridge lever** (`Skelking` → `lever1`)
-  - *Required for:* `lever1` lowers the drawbridge to the `GoodSkull` / `skstatbs` area (3.3). `lever1.cs` requires `Skelking` to be dead first and accepts `AzrielHammer` or close click.
-  ```powershell
-  .\target\release\kq8r.exe --world DeadCity --skip-menu --at 123016,180800,0 --command "give BroadSword 1",1 --command "give ChainMailSuit 1",1 --command "give AzrielHammer 1",1 --god
-  ```
-  *Check:* Kill `Skelking` → hit/pull `lever1` (`119325, 203159, 1243`) → drawbridge lowers.
-
-- **[ ] 3.3 Good Skull statue → Feather** (`skstatbs`)
-  - *Required for:* `Feather` (needed for 3.6 Scales of Justice).
-  ```powershell
-  .\target\release\kq8r.exe --world DeadCity --skip-menu --at 217250,203200,0 --command "give GoodSkull 1",1
-  ```
-  *Check:* Use `GoodSkull` on statue → statue animates and `Feather` can be collected.
-
-- **[ ] 3.4 Laser / Tiki Reflector Paddle puzzle** (`Scary2` / `laserctr` → `ltddoor2`/`rtddoor2`)
-  - *Required for:* `LASERCTR.CS` explodes the barrier and opens `ltddoor2`/`rtddoor2`, gating access toward the exit portal (`portaltp`).
+- **[ ] 3.1 Laser / Tiki Reflector Paddle puzzle** (`Scary2` / `laserctr` → `ltddoor2`/`rtddoor2`)
+  - *Required for:* First puzzle after entering `DeadCity`; `LASERCTR.CS` explodes the barrier and opens `ltddoor2`/`rtddoor2`, gating access further into the world.
   ```powershell
   .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 175006 56900 1177 0 0 0",2 --command "give Paddle 1",1 --god
   ```
   *Check:* Place `Paddle` on the Tiki reflector (`Scary2` at `175006, 58451, 1177`; `dpaddle` is at `172291, 74689, 2114`) → laser hits `laserctr` (`182192, 62460, 2477`) → lasers shut off and `ltddoor2`/`rtddoor2` open.
 
-- **[ ] 3.5 Azriel encounter & doors** (`azrieltp`)
-  - *Required for:* Opens `ltddoor5`/`rtddoor5` in the Dimension of Death progression path.
+- **[ ] 3.2 Azriel encounter & doors** (`azrieltp`)
+  - *Required for:* Follows 3.1; opens `ltddoor5`/`rtddoor5` in the Dimension of Death progression path.
   ```powershell
   .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 237333 138500 6500 0 0 0",2 --command "set DeadCity::Azriel::TrapOn true",1
   ```
   *Check:* Walk into trap → Azriel cutscene plays → `ltddoor5`/`rtddoor5` open, control returns.
 
-- **[~] 3.6 Scales of Justice puzzle** (`scale`, recently confirmed live in DC-1..DC-8)
-  - *Required for:* Sets `DeadCity::Scales::Complete = true` (completes the `HEART` / Scales trial).
+- **[ ] 3.3 Skeleton King boss & drawbridge lever** (`Skelking` → `lever1`)
+  - *Required for:* Final gate in `DeadCity`; `lever1` lowers the bridge to the Swamp portal (`portaa10`, 3.4). `lever1.cs` requires `Skelking` to be dead first and accepts `AzrielHammer` or close click.
   ```powershell
-  .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 217450 49140 5310 0 0 1.57",2 --command "give Feather 1",1
+  .\target\release\kq8r.exe --world DeadCity --skip-menu --at 123016,180800,0 --command "give BroadSword 1",1 --command "give ChainMailSuit 1",1 --command "give AzrielHammer 1",1 --god
   ```
-  *Check:* Place `Feather` on dish → step onto opposite dish → scales balance and set `DeadCity::Scales::Complete = true`.
+  *Check:* Kill `Skelking` → hit/pull `lever1` (`119325, 203159, 1243`) → bridge to `portaa10` lowers.
 
-- **[ ] 3.7 Exit portal** (`portaltp` → `Swamp`)
-  - *Required for:* Entering `Swamp` (needed for 4.1 `Piece2` and 4.5 `UniHorn` / `swpgate5`).
+- **[ ] 3.4 Exit portal to Swamp** (`portaa10` → `Swamp`)
+  - *Required for:* Entering `Swamp` (`world=swamp.kq`; needed for 4.1 `Piece2` and 4.6 `swpgate5` → `Gnome`).
   ```powershell
-  .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 182200 42200 864 0 0 0",2
+  .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 122949 208500 841 0 0 0",2
   ```
-  *Check:* Step into portal → loads `Swamp`.
+  *Check:* Step into `portaa10` (`122949, 210367, 841`) → loads `Swamp`.
 
 ---
 
@@ -177,12 +155,12 @@ The following 7 items from the first pass are **not** required to finish the gam
   ```
   *Check:* Use `hmhand` on `Rtswdoor` → doors open, Connor enters tile puzzle mode and can cross without softlocking.
 
-- **[ ] 4.3 Pull chains, lever door & Fiend lever** (`pulchain` → `levrdor.01` → `fienlevr` → `ShortBow`)
-  - *Required for:* `ShortBow` (needed by `SWITCH01.CS` in 4.4 to open `keepgate`).
+- **[ ] 4.3 Pull chains, lever door & Fiend lever / chest** (`pulchain` → `levrdor.01` → `fienlevr` / `fienchst`)
+  - *Required for:* `Ladle` (from `FIENCHST.KQ`, needed for 4.5 `kettle`) and `ShortBow` (needed by `SWITCH01.CS` in 4.4 to open `keepgate`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --command "move Connor 0 40800 92755 16545 0 0 -1.57",2
   ```
-  *Check:* Pull both chains (`pulchin.01/02`) → `levrdor.01` opens → pull `fienlvr.01` (`42338, 100959, 17930`) → obtain `ShortBow`.
+  *Check:* Pull both chains (`pulchin.01/02`) → `levrdor.01` opens → pull `fienlvr.01` (`42338, 100959, 17930`) → collect `Ladle` (from `fienchst`) and `ShortBow`.
 
 - **[ ] 4.4 Swamp Witch boss & Keep Gate switch** (`Swmpwich` + `switch01` → `keepgate`)
   - *Required for:* `SWITCH01.CS` requires `Swmpwich` dead and `ShortBow` in inventory to open `keepgate`, granting access to the cauldron / portal courtyard (`kettle`, `swpgate5`).
@@ -191,12 +169,12 @@ The following 7 items from the first pass are **not** required to finish the gam
   ```
   *Check:* Kill `Swmpwich` (`159699, 19929`) → shoot `switch01` (`159585, 31408, 6300`) with `ShortBow` → `keepgate` (`159632, 24700, 6380`) opens.
 
-- **[ ] 4.5 Witch's poison cauldron cutscene & Unicorn Horn** (`kettle` → `Snail` + `UniHorn`)
-  - *Required for:* `Snail.cs` loads `swpgate5.kq` (4.6 exit to `Gnome`); nearby `UniHorn` (`166700, 29811, 7435`) is needed for 1.9 (`DarkPyramid`).
+- **[ ] 4.5 Witch's poison cauldron cutscene** (`kettle` → `Snail`)
+  - *Required for:* `Snail.cs` loads `swpgate5.kq` (4.6 exit to `Gnome`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --at 165484,29728,3.14 --command "give Ladle 1",1 --god
   ```
-  *Check:* Use `Ladle` on `kettle` → Lucreto/Witch & Snail cutscenes play, `swpgate5` spawns, control returns; grab `UniHorn`.
+  *Check:* Use `Ladle` (from 4.3 `fienchst`) on `kettle` → Lucreto/Witch & Snail cutscenes play, `swpgate5` spawns, and control returns.
 
 - **[ ] 4.6 Exit portal** (`swpgate5` → `Gnome`)
   - *Required for:* Entering `Gnome` (needed for 5.2 `BlackDiamond`, 5.3 `CrystalPyramid`, and 5.4 `poolport`).
@@ -223,12 +201,12 @@ The following 7 items from the first pass are **not** required to finish the gam
   ```
   *Check:* Use `ShardFuse` (from `gem.cs`) on `fusebox` → lights turn on → defeat `Dragon` and collect `BlackDiamond`.
 
-- **[ ] 5.3 Crystal Altar vision cutscene** (`gcplode1` + `gcpsw`)
-  - *Required for:* `CrystalPyramid` (needed for 8.1 `Snowexit/shpyrmid` → `temple1`).
+- **[ ] 5.3 Pick up Crystal Pyramid from altar** (`gcplode1`)
+  - *Required for:* `CrystalPyramid` (needed for 8.1 `Snowexit/shpyrmid` → `temple1`). Starts already placed on the altar (`Gnome::Crystal::Pyramid = Crystal`); `DarkPyramid` is not required.
   ```powershell
-  .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 99844 150800 15000 0 0 0",2 --command "give LodeStone 1",1 --command "give DarkPyramid 1",1
+  .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 99844 150800 15000 0 0 0",2
   ```
-  *Check:* Place `LodeStone` and `DarkPyramid` on altar → flip switch → Lucreto/Hector vision cutscene plays → take `CrystalPyramid`.
+  *Check:* Pick up `CrystalPyramid` from `gcplode1`.
 
 - **[ ] 5.4 Pool Portal** (`poolport` → `Barren`)
   - *Required for:* Entering `Barren` (needed for 6.5 `Piece3` & `DragonKey`, and 6.6 `IceWorld`).
