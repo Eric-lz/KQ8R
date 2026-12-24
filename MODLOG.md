@@ -6,7 +6,7 @@ Format: date and title, then Changed / Why / Tested how / Result / Still broken 
 ## Record M7 brainstorming notes (`docs/M7-IDEAS.md`) (2026-12-24)
 
 - **Changed:** Created `docs/M7-IDEAS.md`; updated `MODLOG.md`.
-- **Why:** Capture early design ideas for M7 (Classic 1998 vs. Enhanced KQ8R menu using KQ8's own art/fonts and preset switcher, plus feasibility and trade-offs for optional ray tracing / path tracing) for reference when M7 starts.
+- **Why:** Capture early design ideas for M7 (Classic 1998 vs. Enhanced KQ8R menu using KQ8's own art/fonts and preset switcher, optional ray tracing / path tracing, and rebuilt modern third-person/first-person cameras and WASD+Space controls) for reference when M7 starts.
 - **Tested how:** Documentation only (no code changed).
 - **Result:** `docs/M7-IDEAS.md` written and covered by `.gitignore`'s `!/docs/*.md` whitelist.
 - **Still broken / Not tested:** N/A (notes only).

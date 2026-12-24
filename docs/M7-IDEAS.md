@@ -58,3 +58,31 @@ A small launcher window before the game starts (like *OpenMW* or *GZDoom*).
 - **Moving geometry (BVH updates):** Hardware ray tracing relies on a GPU spatial index of triangles (**BVH**, *Bounding Volume Hierarchy*). Moving characters, doors, and animated objects need their BVH updated each frame — very manageable given KQ8's low triangle count, but requires dedicated plumbing.
 - **Denoising (hardest part of real-time path tracing):** Shooting only a few rays per pixel each frame produces grainy noise; turning that into a smooth 60+ FPS image requires a real-time denoiser (such as SVGF or NVIDIA NRD).
 - **Hardware compatibility:** Real-time hardware ray/path tracing requires an RT-capable GPU (RTX / RX 6000+ / Intel Arc), so it must always remain an optional mode alongside the classic 1998 renderer.
+
+---
+
+## 3. Modern Cameras & Controls (Rebuilt From Scratch)
+
+### The goal
+When Enhanced Controls/Camera are enabled (while keeping the original 1998 controls/camera intact for Classic mode), replace KQ8's 1998 movement and camera behaviour with modern third-person and first-person controls built from scratch.
+
+### Planned behaviour
+- **Movement (`W A S D` + `Space`):**
+  - Move Connor with `W`, `A`, `S`, `D` and jump with `Space` (plus a modern walk/run toggle or hold key like `Shift`).
+  - Keep KQ8's underlying collision, step-up, and jump distances compatible with the world's puzzles, traps, and platforming so nothing breaks.
+- **Modern Third-Person Camera:**
+  - **Free orbit around Connor:** Mouse controls camera yaw (left/right) and pitch (up/down) smoothly around Connor, eliminating the original's awkward side-to-side swing.
+  - **Camera-relative movement:** Pressing `W`/`A`/`S`/`D` moves Connor relative to where the camera is facing, and Connor turns smoothly into his movement direction (so his existing `walk`/`run` animations look natural without needing new strafe animations).
+  - **Proper wall collision (spring-arm / sphere-cast):** Instead of the original camera snagging on walls and getting stuck, pull the camera smoothly inward along a sphere-cast toward Connor whenever geometry is in the way, and ease it back out when clear.
+- **Modern First-Person Camera (FPS style):**
+  - Full mouse look (yaw + pitch).
+  - `W`/`A`/`S`/`D` with true side-strafing (`A`/`D` strafe left/right rather than turning) and `Space` to jump.
+  - Since Connor's body isn't drawn in first-person (only weapon arms), true strafing works cleanly with the existing assets.
+
+### KQ8-specific design decisions to settle before building
+- **Mouse look vs. clicking objects and HUD:** Because KQ8 has point-and-click adventure elements (doors, signs, chests, NPCs, inventory slots), we'll need to choose how cursor vs. mouse-look works:
+  - *Option A (FPS/modern RPG style):* Mouse is locked to look around with a center crosshair; pressing an Interact key (e.g. `E` or Left Click) interacts with what the crosshair points at; holding/toggling a key (e.g. `Tab` or `Alt`) frees the cursor for the inventory bars.
+  - *Option B (Hybrid):* In third-person, hold Right Mouse Button to orbit (free cursor otherwise), or toggle free-look; in first-person, locked crosshair + Interact key.
+- **Hand-offs with scripted game states:** Cutscenes (`handsOff`, `flyToCamLoc`), climbing ropes, pushing blocks, swimming/paddling, and ranged weapon aiming should smoothly hand control to/from the modern camera without snapping or fighting the player.
+- **HUD toggle key:** Since `Space` becomes Jump in modern controls, the original `Space` HUD hide/show shortcut will need a new keybinding (e.g. `H` or `Tab`) in modern mode.
+
