@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Record M7 brainstorming notes (`docs/M7-IDEAS.md`) (2026-12-24)
+
+- **Changed:** Created `docs/M7-IDEAS.md`; updated `MODLOG.md`.
+- **Why:** Capture early design ideas for M7 (Classic 1998 vs. Enhanced KQ8R menu using KQ8's own art/fonts and preset switcher, plus feasibility and trade-offs for optional ray tracing / path tracing) for reference when M7 starts.
+- **Tested how:** Documentation only (no code changed).
+- **Result:** `docs/M7-IDEAS.md` written and covered by `.gitignore`'s `!/docs/*.md` whitelist.
+- **Still broken / Not tested:** N/A (notes only).
+- **Next:** Continue answering user questions or resume M6/M7 work when ready.
+
 ## Fix `HSwitch1` initial door state and `sclfthr.kq` gravity on Scales (`DC-7`–`DC-8`) (2026-12-24)
 
 - **Changed:** `crates/kq8-core/src/world/{types,mod,spawn,commands,update,tests,talk_tests}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `docs/{DESIGN,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
