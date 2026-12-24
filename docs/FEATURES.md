@@ -898,6 +898,14 @@ Checked in the logs and unit tests only, **not played by hand**.
 - **Spirit zones:** a passing spirit drains 20 % of Connor's maximum
   health if he is in its zone; a zone is safe once the spirit has gone
   (our fix of a likely original bug, the user's choice).
+- **Wandering Spirits (`spirit1`–`spirit4`, `spiritW`, `Q217`):**
+  breaking a `boxsmsp` crate wakes the four shapeless spirits from
+  `Unborn` without joining the active monster list; they glide through
+  walls and terrain at constant height toward Dead City's corners and
+  zap Connor (`Normal`, raw damage `20` × combat level, `1.0 s`
+  cooldown) while in sight and within `750` units (`sptrap01`/`sptrap02`
+  wake them onto the active list without zapping; confirmed live by
+  the user 2026-12-24).
 - **Touching objects** (`ConnorCollision`): an object can react when
   Connor walks or falls into it, once per touch (Daventry's waterfall
   remark, Dead City's heart).

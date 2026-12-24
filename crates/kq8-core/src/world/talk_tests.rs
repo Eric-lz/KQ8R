@@ -1737,6 +1737,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
             from: "test".into(),
         };
         let mut c = Character::new(false, k.flags, 0.0, false, true, false, 11);
+        c.bounds = Some(([-140.0, -470.0, 0.0], [250.0, 450.0, 2170.0]));
         c.ai = Some(crate::character_ai::Ai::new(ai, pos, 1000.0, false));
         c.fight = Some(crate::fight::Fight::new(fs));
         c.dragon_head = Some(DragonHead::new(3.0, 3000.0, Some(fire.into()), 600));
@@ -1751,6 +1752,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
         Placement::at([182_334.0, 490_176.0, 30_902.0]),
     );
     let mut body_c = Character::new(false, 0x20, 0.0, false, true, false, 1);
+    body_c.bounds = Some(([-40.0, -520.0, 0.0], [1340.0, 2210.0, 1130.0]));
     let body_fs = FightSettings {
         type_name: "dragonbody".into(),
         stats: [300, 25, 0, 100, 50_000],
@@ -2711,4 +2713,149 @@ fn firetrap_template_and_standing_still_liquid_damage() {
     let poison_still = crate::water::LiquidSample { flags: kq8_data::envinfo::POISON, surface: 6500.0, feet: 5950.0, moved: false };
     a.connor_liquid(poison_still);
     assert!(a.world.connor_stats.unwrap().stats.0[0] < hp_after_leave, "standing still in deep poison must hurt");
+}
+
+struct SpiritFlatGround;
+impl crate::connor_mover::GroundLookup for SpiritFlatGround {
+    fn ground(&self, _x: f32, _y: f32) -> Option<(f32, [f32; 3])> {
+        Some((500.0, [0.0, 0.0, 1.0]))
+    }
+}
+
+fn test_spirit(name: &str, home: [f32; 3], pos: [f32; 3]) -> AnimObject {
+    use crate::character::Character;
+    use crate::fight::Fight;
+    use crate::named_anim::tests::movement;
+    use crate::named_anim::NamedAnimPlayer;
+    let ms = vec![
+        movement("attack", 0.0, 2.667, false, false, vec![]),
+        movement("birth", 0.0, 1.333, false, false, vec![]),
+        movement("stop", 0.0, 2.667, true, true, vec![]),
+        movement("walk", 0.0, 2.667, true, true, vec![]),
+    ];
+    let base = crate::collide::Placement { rotation: crate::door::identity().m, position: pos };
+    let mut player = NamedAnimPlayer::new(name, ms, 2, base);
+    player.movements[3].frame_steps = vec![kq8_data::shape::Transform { m: crate::door::identity().m, p: [0.0, 120.0, 0.0], flags: 0 }];
+    // monUseGravity=0, has_birth=true, shapeless (bounds = None).
+    let mut c = Character::new(false, 0x10, 0.0, true, false, false, 7);
+    c.unborn = true;
+    c.collision_mask = 0;
+    let kq = kq8_data::kq_text::parse(b"[Spirit]\nclassType=KQMonster\nanimFile=spirit.anm\n");
+    let mut s = kq8_data::characters::AiSettings::from_keys(&kq8_data::characters::CharacterKeys::from_section(&kq[0]).unwrap());
+    s.alarm_radius = 30_000.0;
+    s.home_radius = 3_000.0;
+    s.chase_radius = 6_000.0;
+    s.attack_dist = 750.0;
+    s.wanders = true;
+    s.wander = kq8_data::characters::Wander::Patrol(vec![[0.0, 0.0, -1.0], [100_000.0, 0.0, -1.0]]);
+    c.ai = Some(crate::character_ai::Ai::new(s, home, 1000.0, false));
+    c.fight = Some(Fight::new(crate::fight::tests::settings([1000, 20, 20, 100, 0], 1.0)));
+    AnimObject { player, script: None, gone: false, character: Some(Box::new(c)), translucency: Some(125.0), boulder: None, lava_tile: None, push_tile: None }
+}
+
+#[test]
+fn wandering_spirit_go_home_wakes_unborn_flies_and_zaps_connor() {
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.world.connor_stats = Some(crate::stats::ConnorStats {
+        stats: Stats([100, 10, 0, 0, 0]),
+        level: 10,
+    });
+    a.world.connor_at = Some([1000.0, 1000.0, 500.0]);
+    a.add_anims([test_spirit("spirit1", [10_000.0, 1000.0, 500.0], [1000.0, 1000.0, 500.0])]);
+    a.world.characters_in_range.insert("spirit1".into());
+    a.world.max_monsters = 6;
+
+    // First update puts it in Birth (hidden).
+    a.update();
+    a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    assert_eq!(a.world.anims[0].character.as_ref().unwrap().state, crate::character::State::Birth);
+    assert!(a.world.anims[0].character.as_ref().unwrap().unborn);
+
+    // KQMonster::goHome wakes a shapeless Unborn spirit without joining active_list.
+    assert_eq!(a.world.world_command(&["KQMonster::goHome".into(), "spirit1".into()], "t").as_deref(), Some("0"));
+    assert!(a.world.active_list.is_empty(), "goHome must not join active_list");
+
+    // Next update rises into Wait (birth, unhidden, gravity still off), then enters Move (walk waiting for birth).
+    a.update();
+    a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    {
+        let c = a.world.anims[0].character.as_ref().unwrap();
+        assert!(!c.unborn);
+        assert!(!c.gravity, "monUseGravity=0 must stay off after rising");
+        assert_eq!(c.state, crate::character::State::Move);
+        assert_eq!(a.world.anims[0].player.movement_name(), "birth");
+        assert!(!c.ai.as_ref().unwrap().active);
+    }
+
+    // Run until sight check passes and within 750 units: first zap fires immediately.
+    let hp_before = a.world.connor_stats.unwrap().stats.0[0];
+    while a.world.updates < 16 {
+        a.update();
+        a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    }
+    let hp_after_zap = a.world.connor_stats.unwrap().stats.0[0];
+    assert!(hp_after_zap < hp_before, "expected spirit zap: {hp_before} -> {hp_after_zap}");
+    assert!(a.world.fight_log.iter().any(|l| l.contains("spirit zap on Connor") && l.contains("Normal damage 20")));
+    assert!(a.world.fight_log.iter().any(|l| l.contains("hit by Terrain (spirit1)")));
+
+    // Within 1.0 s cooldown: no second zap yet.
+    let zap_count_before = a.world.fight_log.iter().filter(|l| l.contains("spirit zap on Connor")).count();
+    a.update();
+    a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    assert_eq!(a.world.fight_log.iter().filter(|l| l.contains("spirit zap on Connor")).count(), zap_count_before);
+
+    // After 1.0 s cooldown (15 more updates), still in sight and < 750: zaps again.
+    while a.world.updates < 33 {
+        a.update();
+        a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    }
+    assert!(a.world.fight_log.iter().filter(|l| l.contains("spirit zap on Connor")).count() >= zap_count_before + 1);
+
+    // Move Connor far away (>= 750): no new zap.
+    a.world.connor_at = Some([5000.0, 1000.0, 500.0]);
+    let zap_count_far = a.world.fight_log.iter().filter(|l| l.contains("spirit zap on Connor")).count();
+    while a.world.updates < 55 {
+        a.update();
+        a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    }
+    assert_eq!(a.world.fight_log.iter().filter(|l| l.contains("spirit zap on Connor")).count(), zap_count_far);
+}
+
+#[test]
+fn wandering_spirit_sptrap_wakes_active_no_zap_and_off_range_returns_unborn() {
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.world.connor_stats = Some(crate::stats::ConnorStats {
+        stats: Stats([100, 10, 0, 0, 0]),
+        level: 10,
+    });
+    a.world.connor_at = Some([1000.0, 1000.0, 500.0]);
+    a.add_anims([test_spirit("spirit4", [50_000.0, 50_000.0, 500.0], [1000.0, 1000.0, 500.0])]);
+    a.world.characters_in_range.insert("spirit4".into());
+    a.world.max_monsters = 6;
+
+    // First update -> Birth; sight check on update 15 wakes it onto active_list without alarming or zapping.
+    while a.world.updates < 20 {
+        a.update();
+        a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    }
+    {
+        let c = a.world.anims[0].character.as_ref().unwrap();
+        assert!(!c.unborn);
+        assert!(c.ai.as_ref().unwrap().active);
+        assert!(!c.ai.as_ref().unwrap().alarmed);
+        assert_eq!(c.state, crate::character::State::Wait);
+    }
+    assert_eq!(a.world.connor_stats.unwrap().stats.0[0], 100, "active spirit without goHome must not zap");
+
+    // Going off-range while active and going home returns it to Unborn at home (leaving go_home unchanged).
+    a.world.anims[0].character.as_deref_mut().unwrap().ai.as_mut().unwrap().go_home = true;
+    a.world.anims[0].character.as_deref_mut().unwrap().ai.as_mut().unwrap().on_way_home = true;
+    a.world.characters_in_range.clear();
+    a.world.characters_ai(&SpiritFlatGround, &[], &[]);
+    let c = a.world.anims[0].character.as_ref().unwrap();
+    assert_eq!(c.state, crate::character::State::Birth);
+    assert!(c.unborn);
+    assert_eq!(a.world.anims[0].player.base.position, [50_000.0, 50_000.0, 500.0]);
+    assert!(c.ai.as_ref().unwrap().go_home, "mustGoHome stays set after off-range return to Unborn");
+    assert!(!c.ai.as_ref().unwrap().on_way_home);
 }

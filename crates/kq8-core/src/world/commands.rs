@@ -2117,6 +2117,9 @@ impl WorldState {
             }
             other => {
                 c.gravity = on;
+                if other == "KQMonster::setMonUseGravity" {
+                    c.mon_use_gravity = on;
+                }
                 format!("{other} {}: gravity {} (used from 4d-6)", u8::from(on), if on { "on" } else { "off" })
             }
         };

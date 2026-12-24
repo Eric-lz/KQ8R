@@ -3,6 +3,30 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement Dead City Wandering Spirits (`Q217`) (2026-12-23)
+
+- **Changed:** `crates/kq8-core/src/{character,character_ai}.rs`, `crates/kq8-core/src/world/{commands,talk_tests}.rs`, `crates/kq8-viewer/src/draw_distance.rs`, `docs/{provenance/README,FEATURES}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Implemented Dead City's Wandering Spirits (`spirit1`–`spirit4`, `spiritW`) from Session A's `docs/behaviour/wandering-spirits.md` (`Q217`):
+  1. **Shapeless helpers & gravity preservation (`character.rs`, `world/commands.rs`):** Added `Character::is_shapeless()` (`bounds.is_none()`) and `mon_use_gravity` (updated by `KQMonster::setMonUseGravity`, used in `rise()` so `monUseGravity=0` spirits stay weightless while zombies still enable gravity).
+  2. **Culling sphere fallback (`draw_distance.rs`):** Changed shapeless character fallback sphere in `Balls::test_character` from radius `100` to center `(0, 0, 0)`, radius `1.0` (`wandering-spirits.md` rule 2).
+  3. **Wake-up, `goHome`, `sptrap`, zap, and off-range return (`character_ai.rs`):**
+     - `KQMonster::goHome` on a shapeless character runs `start_up` if needed, invokes the shapeless alarm path (schedules `Wait` after `birthDelay` if in `Birth`, sets no target, does not join `active_list`), sets `go_home` + `on_way_home`, and turns/steers toward home (`goHome 0` only clears `go_home`).
+     - `alarm()` handles shapeless characters without setting `alarmed` or targeting Connor.
+     - `rise()` skips the Connor-overlap wait when shapeless, restores `c.gravity = c.mon_use_gravity`, and keeps heading toward home when `on_way_home`.
+     - `characters_ai()` skips joining `active_list` while `on_way_home || (shapeless && go_home)`.
+     - `alarm_rules()` lets inactive shapeless characters run the going-home branch: in `Move`, when `sees && d < attack_dist` and `f.due(now)`, zaps Connor with `HitKind::Normal`, raw damage `f.stats.0[1]` (`20` × combat level), `must_react = false`, `terrain = false`, attacker `"Terrain (<name>)"` (`by_character = false`), and `attack_delay` (`1.0 s`) cooldown without stopping or playing `attack`. Active shapeless characters without `go_home`/`on_way_home` stay in `Wait` looping `stop` while seeing Connor within `alarm_radius`, and patrol once sight is lost (`wander()`).
+     - `lose_active()` returns active going-home shapeless characters to `State::Birth` (`unborn = true`) at home while preserving `go_home`.
+  4. **Unit tests (`world/talk_tests.rs`):** Added `wandering_spirit_go_home_wakes_unborn_flies_and_zaps_connor` and `wandering_spirit_sptrap_wakes_active_no_zap_and_off_range_returns_unborn`; also added real `BOUNDS.KQ` boxes to `batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon`'s test helper (it had omitted `c.bounds`, making the test dragon heads accidentally shapeless).
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; headless `DeadCity` runs:
+  - Run 1 (`crate.02` at `(168307, 84340)` killed via `sendEvent 0 crate.02 KQStatsChangeRequestEvent -100 0 0 0 0` at update 10, `900` frames).
+  - Run 2 (`sptrap01` at `(135840, 47311, 889)` entered with `--hold 1,0,0,30` from `(135840, 45500)`).
+  - User live interactive playtest in `DeadCity` (2026-12-24).
+- **Result:** All `925` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 715, `kq8-data` 163, `kq8r` 41) with `0` warnings; release build succeeds with `0` warnings; user confirmed Dead City Wandering Spirits work live (2026-12-24). Headless `DeadCity` logs confirm:
+  - Run 1: `spirit1`–`spirit4` all start with `radius 1` and `NO COLLISION SHAPE`, wake via `boxsmspx.cs` `KQMonster::goHome` without joining `active_list`, play `birth` with `gravity off`, enter `Move` (`walk` waiting for `birth`), zap Connor at updates `30` and `45` (`1.0 s` cooldown, `Normal damage 20`, `hit by Terrain (spirit1..4)`, killing Connor at update `45`), then fly straight toward their home corners at constant `z = 864` at `1,702` units/s (`spirit1` heading `-2.907` toward `(128000, 255000)`, `spirit4` heading `0.800` toward `(255000, 0)`).
+  - Run 2: `sptrap01` teleports `spirit4` to `(131840, 51311, 889)` (`5,657` units away), enters `Birth` with no zap (terrain blocked the line of sight in the headless spot).
+- **Still broken / Not tested:** None reported.
+- **Next:** Ready for remaining open items (`Q214`, `Q215`, or M6 polish).
+
 ## Study session A: Dead City Wandering Spirits (`Q217`) (2026-12-23)
 
 - **Changed:** Created `docs/behaviour/wandering-spirits.md`; updated `docs/behaviour/QUESTIONS.md` (`Q217` marked answered), `STATUS.md`, and untracked scratch notes in `re/scratch/q217_wandering_spirits.md`. No Rust code written.

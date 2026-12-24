@@ -242,9 +242,10 @@ impl WorldState {
             }
             let a = &mut self.anims[i];
             let c = a.character.as_deref_mut().unwrap();
+            let shapeless = c.is_shapeless();
             let ai = c.ai.as_mut().unwrap();
             ai.unseen = if ai.sees { 0 } else { ai.unseen.saturating_add(1) };
-            let wants_in = !ai.active && ai.sees && state == crate::character::State::Wait;
+            let wants_in = !ai.active && ai.sees && state == crate::character::State::Wait && !ai.on_way_home && !(shapeless && ai.go_home);
             // Rule 30: from Birth only when he is within its alarm radius.
             let rises = c.mandragore_root.is_none()
                 && !ai.active
@@ -373,15 +374,26 @@ impl WorldState {
     /// after the stuck escape it takes the next point (rule 7).
     fn wander(&mut self, i: usize, now: f64) {
         use crate::character::State;
+        let connor = self.connor_reported();
         let a = &mut self.anims[i];
         let name = a.player.name.clone();
         let Some(c) = a.character.as_deref_mut() else { return };
+        let shapeless = c.is_shapeless();
         let Some(ai) = c.ai.as_ref() else { return };
         if !ai.active || !ai.settings.wanders || ai.wander_done || ai.on_way_home || ai.hunting || ai.engaged(now) {
             return;
         }
-        let mut lines = Vec::new();
         let pos = a.player.base.position;
+        // Rule 12 / wandering-spirits.md rule 7: a shapeless character in Wait
+        // with `goHome` set (or seeing Connor within its alarm radius) stays in
+        // Wait instead of wandering; once sight is lost it patrols without zapping.
+        if c.state == State::Wait && shapeless {
+            let sees_in_alarm = ai.sees && connor.is_some_and(|at| distance(at, pos) < ai.settings.alarm_radius);
+            if ai.go_home || sees_in_alarm {
+                return;
+            }
+        }
+        let mut lines = Vec::new();
         if ai.route.is_none() {
             let ai = c.ai.take().unwrap();
             let (route, kind) = ai.make_route(pos, &mut || c.random());
@@ -470,6 +482,7 @@ impl WorldState {
         let a = &mut self.anims[i];
         let name = a.player.name.clone();
         let Some(c) = a.character.as_deref_mut() else { return };
+        let shapeless = c.is_shapeless();
         let Some(ai) = c.ai.as_mut() else { return };
         ai.active = false;
         ai.alarmed = false;
@@ -482,6 +495,7 @@ impl WorldState {
             far.map_or("not known".to_string(), |d| format!("{d:.0}")),
             if ai.on_way_home { "; it was on its way home" } else { "" }
         );
+        let was_on_way_home = ai.on_way_home;
         if home_now {
             let mut home = ai.home;
             if home[2] == -1.0 || home[2] == -2.0 {
@@ -498,6 +512,13 @@ impl WorldState {
                 c.unborn = true;
                 ai.rise_at = None;
                 line.push_str("; its list has hide: back underground (Birth, not drawn, not solid)");
+            } else if shapeless && was_on_way_home {
+                // wandering-spirits.md rule 10: active shapeless character going home
+                // returns to Unborn at home (leaving `go_home` unchanged).
+                c.state = crate::character::State::Birth;
+                c.unborn = true;
+                ai.rise_at = None;
+                line.push_str("; shapeless going home: back to Unborn (hidden) at home (wandering-spirits.md rule 10)");
             }
         }
         if c.state == crate::character::State::Move {
@@ -599,13 +620,14 @@ impl WorldState {
         let a = &self.anims[i];
         let Some(c) = a.character.as_deref() else { return };
         let Some(ai) = c.ai.as_ref() else { return };
-        if !ai.active {
+        if !ai.active && !(c.is_shapeless() && (ai.on_way_home || ai.go_home)) {
             return;
         }
         let (pos, state) = (a.player.base.position, c.state);
         let d = distance(pos, connor);
         let s = ai.settings.clone();
         let (sees, home, go_home) = (ai.sees, ai.home, ai.go_home);
+        let shapeless = c.is_shapeless();
         // Rules 27, 28: the home distance is 3D (Q133).
         let home_d = distance(pos, home);
         // Rule 30 (Q134): nothing underground or while sinking; a zombie
@@ -631,6 +653,39 @@ impl WorldState {
             return;
         }
         if !ai.alarmed {
+            // wandering-spirits.md rules 6–8: shapeless character in the
+            // going-home branch (`goingHome` or `mustGoHome`) zaps Connor in
+            // Move when in sight and strictly within `attackDist`.
+            if shapeless && (ai.on_way_home || ai.go_home) {
+                let mut zap = None;
+                if state == State::Move && sees && d < s.attack_dist {
+                    let a = &mut self.anims[i];
+                    let name = a.player.name.clone();
+                    if let Some(f) = a.character.as_deref_mut().and_then(|c| c.fight.as_mut()) {
+                        if f.due(now) {
+                            let raw_damage = f.stats.0[1];
+                            let delay = f64::from(f.settings.attack_delay);
+                            f.attack_time = now + delay;
+                            zap = Some((name, raw_damage, delay));
+                        }
+                    }
+                }
+                if let Some((name, raw_damage, delay)) = zap {
+                    self.character_note(&name, format!("zap Connor: {d:.0} away (< {:.0}), Normal damage {raw_damage}, next at {:.2} (wandering-spirits.md rule 8)", s.attack_dist, now + delay));
+                    self.fight_note(&name, format!("spirit zap on Connor: {d:.0} away (< {:.0}), Normal damage {raw_damage}, mustReact=0, next attack at {:.2} (wandering-spirits.md rule 8)", s.attack_dist, now + delay));
+                    self.hit_connor_with(&format!("Terrain ({name})"), raw_damage, crate::fight::HitKind::Normal, false);
+                }
+                if self.anims[i].character.as_deref().and_then(|c| c.ai.as_ref()).is_some_and(|ai| ai.on_way_home) {
+                    self.way_home(i, now);
+                }
+                return;
+            }
+            if shapeless && sees && d < s.alarm_radius {
+                // wandering-spirits.md rule 7: active shapeless character without
+                // `goHome`/`on_way_home` stays in Wait looping `stop` while seeing Connor.
+                self.alarm(i, &format!("shapeless character sees Connor {d:.0} away within alarm radius {} (wandering-spirits.md rule 7)", s.alarm_radius), false, now);
+                return;
+            }
             // Rule 28: only while moving; case 2 needs it to see him too.
             let retake = ai.on_way_home && state == State::Move && !go_home && s.alarm_radius > 0.0 && sees && (d <= s.attack_dist || (home_d <= s.home_radius && d < s.alarm_radius));
             let alarm = !ai.on_way_home && !go_home && s.alarm_radius > 0.0 && sees && d < s.alarm_radius && ai.fidget.is_none() && matches!(state, State::Wait | State::Move);
@@ -811,6 +866,20 @@ impl WorldState {
         let a = &mut self.anims[i];
         let name = a.player.name.clone();
         let Some(c) = a.character.as_deref_mut() else { return };
+        if c.is_shapeless() {
+            // wandering-spirits.md rules 4, 7: a shapeless character's alarm
+            // handler sets no target and leaves the active list alone; if in
+            // Unborn (`Birth`) it schedules `Wait` after `birthDelay`.
+            let birth_delay = f64::from(c.birth_delay.max(0.0));
+            let is_birth = c.state == crate::character::State::Birth;
+            let Some(ai) = c.ai.as_mut() else { return };
+            ai.react_at = 0.0;
+            if is_birth {
+                ai.rise_at = Some(now + birth_delay);
+                self.character_note(&name, format!("shapeless alarm ({why}): Wait scheduled in {birth_delay} s (birthDelay), no target (wandering-spirits.md rules 4, 7)"));
+            }
+            return;
+        }
         let is_tree = c.mandragore_tree.is_some();
         let delay = if is_tree { 0.0 } else { f64::from(c.random()) };
         let Some(ai) = c.ai.as_mut() else { return };
@@ -992,12 +1061,66 @@ impl WorldState {
         let now = self.now();
         let name = self.anims[i].player.name.clone();
         let moving = self.anims[i].character.as_deref().is_some_and(|c| c.state == crate::character::State::Move);
-        let Some(ai) = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()) else {
+        let has_ai = self.anims[i].character.as_deref().is_some_and(|c| c.ai.is_some());
+        if !has_ai {
             self.note(format!("{at}: {}: no movement rules; nothing", words.join(" ")));
             return "1".into();
-        };
+        }
+        let shapeless = self.anims[i].character.as_deref().is_some_and(|c| c.is_shapeless());
         let line = match (cmd.as_str(), value) {
+            ("KQMonster::goHome", v) if v.is_none_or(|v| v != 0.0) && shapeless => {
+                // wandering-spirits.md rule 4: run start-up if needed, call
+                // shapeless alarm (schedules Wait if Birth, no target, not added
+                // to active_list), set `go_home` + `on_way_home`, and steer home.
+                let mut extra = Vec::new();
+                let a = &mut self.anims[i];
+                let c = a.character.as_deref_mut().unwrap();
+                if let Some(st) = c.start_up(&mut a.player, now, "KQMonster::goHome") {
+                    extra.push(st);
+                }
+                let is_birth = c.state == crate::character::State::Birth;
+                let birth_delay = f64::from(c.birth_delay.max(0.0));
+                let pos = a.player.base.position;
+                let ai = c.ai.as_mut().unwrap();
+                ai.react_at = 0.0;
+                if is_birth {
+                    ai.rise_at = Some(now + birth_delay);
+                }
+                ai.go_home = true;
+                ai.alarmed = false;
+                ai.on_way_home = true;
+                let home = ai.home;
+                let at_home = (pos[0] - home[0]).abs() <= HOME_REACHED && (pos[1] - home[1]).abs() <= HOME_REACHED;
+                if at_home {
+                    ai.on_way_home = false;
+                    ai.hit_count = 0;
+                    if !is_birth {
+                        let w = c.set_state(&mut a.player, "Wait", &[], now);
+                        extra.push(format!("already at home ({:.0}, {:.0}): {w}", home[0], home[1]));
+                    } else {
+                        extra.push(format!("already at home ({:.0}, {:.0}), wakes in {birth_delay} s", home[0], home[1]));
+                    }
+                } else {
+                    let turn = c.ask_turn([home[0], home[1]]);
+                    c.walk.steer = Some([home[0], home[1]]);
+                    extra.push(format!(
+                        "shapeless goHome: home ({:.0}, {:.0}, {:.0}), {turn}{}",
+                        home[0],
+                        home[1],
+                        home[2],
+                        if is_birth { format!("; Birth -> Wait in {birth_delay} s") } else { String::new() }
+                    ));
+                }
+                for l in extra {
+                    self.character_note(&name, format!("{at}: KQMonster::goHome: {l} (wandering-spirits.md rule 4)"));
+                }
+                if !at_home && self.anims[i].character.as_deref().is_some_and(|c| c.state == crate::character::State::Wait) {
+                    self.way_home(i, now);
+                }
+                return "0".into();
+            }
             ("KQMonster::goHome", v) if v.is_none_or(|v| v != 0.0) => {
+                let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
                 ai.go_home = true;
                 let was = ai.alarmed;
                 self.character_note(&name, format!("{at}: KQMonster::goHome: walks home, not alarmed until goHome 0 (rule 29)"));
@@ -1011,18 +1134,22 @@ impl WorldState {
                 return "0".into();
             }
             ("KQMonster::goHome", _) => {
+                let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
                 ai.go_home = false;
                 "goHome 0: it can be alarmed again (rule 29)".to_string()
             }
             ("KQMonster::setAlarmRadius", Some(v)) => {
+                let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
                 ai.settings.alarm_radius = v;
                 format!("alarm radius {v} (rule 23)")
             }
             ("KQMonster::setChaseRadius", Some(v)) => {
+                let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
                 ai.settings.chase_radius = v;
                 format!("chase radius {v} (rule 27)")
             }
             ("KQMonster::setHomeRadius", Some(v)) => {
+                let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
                 ai.settings.home_radius = v;
                 format!("home radius {v} (rule 27)")
             }
@@ -1072,22 +1199,27 @@ impl WorldState {
         if now + 1e-6 < t || c.state != crate::character::State::Birth || !(c.unborn || c.pre_birth) {
             return;
         }
+        let shapeless = c.is_shapeless();
         let pos = a.player.base.position;
         let ball = c.bounds.map_or(0.0, |(min, max)| crate::collide::BallStack::from_box(min, max).radius);
         let d = connor.map_or(f32::MAX, |at| flat_distance(at, pos));
-        if d <= ball + CONNOR_BALL {
+        if !shapeless && d <= ball + CONNOR_BALL {
             return;
         }
+        let on_way_home = c.ai.as_ref().is_some_and(|ai| ai.on_way_home);
         c.ai.as_mut().unwrap().rise_at = None;
         c.unborn = false;
-        c.gravity = true;
+        c.gravity = c.mon_use_gravity;
         let w = c.set_state(&mut a.player, "Wait", &[], now);
         let st = a.player.start("birth");
-        if let Some(at) = connor {
-            c.ask_turn([at[0], at[1]]);
+        if !shapeless && !on_way_home {
+            if let Some(at) = connor {
+                c.ask_turn([at[0], at[1]]);
+            }
         }
         let birth = if st.unknown { "no 'birth' in its list (movement 0)" } else { "'birth' starts at once" };
-        self.character_note(&name, format!("rises (rule 30): Connor {d:.0} away (more than {:.0}); {w}; {birth}; drawn and solid, gravity on, turns toward him", ball + CONNOR_BALL));
+        let gravity_text = if c.gravity { "on" } else { "off" };
+        self.character_note(&name, format!("rises ({}): Connor {d:.0} away; {w}; {birth}; drawn{}, gravity {gravity_text}{}", if shapeless { "wandering-spirits.md rule 5" } else { "rule 30" }, if shapeless { "" } else { " and solid" }, if !shapeless && !on_way_home { ", turns toward him" } else { "" }));
     }
 }
 

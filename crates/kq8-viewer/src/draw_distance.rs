@@ -227,7 +227,8 @@ impl ShapeBalls {
     /// The test for a character (`characters.md` rule 9, Q211): its box by
     /// `box_type` (the monster list's type, else `monsterType`), else by
     /// its name, else by its starting movement's model filename (exact,
-    /// case-sensitive); else radius 100.
+    /// case-sensitive); else sphere center (0,0,0), radius 1.0
+    /// (`wandering-spirits.md` rule 2).
     pub fn test_character(&self, placement: &Placement, box_type: Option<&str>, start_shape: Option<&str>) -> DistanceTest {
         let mut test = if let Some(b) = box_type.and_then(|t| self.bounds(t)) {
             DistanceTest::new(placement, Some(b), "BOUNDS.KQ by the character's type")
@@ -236,7 +237,7 @@ impl ShapeBalls {
         } else if let Some(b) = start_shape.and_then(|s| self.bounds(s)) {
             DistanceTest::new(placement, Some(b), "BOUNDS.KQ by the character's start shape")
         } else {
-            DistanceTest::new(placement, None, "character without a box: radius 100")
+            DistanceTest::new(placement, Some(([0.0; 3], 1.0)), "character without a box: radius 1")
         };
         test.character = true;
         test.animated = true;
@@ -616,7 +617,7 @@ item3=HeroName -150 -150 0 150 150 1500\n",
         // Q211: Snowexit's archon1 misses all three exact lookups.
         assert_eq!(balls.character_box("archon1", Some("archon"), Some("arc1stop.kqs")), None);
         let t_miss = balls.test_character(&placement("archon1"), Some("archon"), Some("arc1stop.kqs"));
-        assert_eq!((t_miss.radius, t_miss.ball_from), (NO_SHAPE_RADIUS, "character without a box: radius 100"));
+        assert_eq!((t_miss.radius, t_miss.ball_from), (1.0, "character without a box: radius 1"));
 
         // Exact capitalized name matches.
         assert_eq!(

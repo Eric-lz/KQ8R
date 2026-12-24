@@ -138,6 +138,9 @@ pub struct Character {
     pub walk_slope: Option<f32>,
     /// Gravity on (rule 8; used from 4d-6).
     pub gravity: bool,
+    /// `monUseGravity` default/setting (`wandering-spirits.md` rule 5):
+    /// kept so rising from `Unborn` preserves `monUseGravity=0`.
+    pub mon_use_gravity: bool,
     pub state: State,
     /// Near or far now (rule 11), set by the caller before each update.
     pub in_range: bool,
@@ -297,6 +300,7 @@ impl Character {
             no_turn,
             walk_slope: None,
             gravity,
+            mon_use_gravity: gravity,
             state: State::None,
             in_range: false,
             first_update: None,
@@ -323,6 +327,12 @@ impl Character {
             fight: None,
             unborn: false,
         }
+    }
+
+    /// `true` when all exact `BOUNDS.KQ` lookups missed (`characters.md` rule 9,
+    /// `wandering-spirits.md` rules 1–2).
+    pub fn is_shapeless(&self) -> bool {
+        self.bounds.is_none()
     }
 
     /// A random number 0..1 from its own draws (M5: random wander points,
