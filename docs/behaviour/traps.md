@@ -19,10 +19,17 @@ never blocks anything.
 ### What a trap is made of (data)
 
 1. Keys a trap reads (all optional except the box): `loc` (`locX/Y/Z`),
-   `BBMinX/Y/Z`, `BBMaxX/Y/Z` (the box, in the trap's own space, i.e.
-   added to `loc`, never turned), `script`, `colliderMask`, `trapType`,
-   `innerPercent`. Unknown to traps and ignored: `keepOnGround` (22
-   Daventry traps have it; a trap is never moved onto the ground by it).
+   `BBMinX/Y/Z`, `BBMaxX/Y/Z` (the box, in the trap's own local space),
+   `script`, `colliderMask`, `trapType`, `innerPercent`. The `.kq` file
+   does not read `dirX/dirY/dirZ`, so a trap placed from `.kq` alone
+   starts unrotated; however, when a script places a trap with `loadKQ`
+   and angles (9 words) or turns it with `move`, both its position and
+   its rotation are stored in its transform and rotate the box for both
+   swept entry and static-overlap leave tests (corrected 2026-12-23,
+   Q216; see "Staying" and "Do not reproduce" for the original's bug in
+   the quick centre check). Unknown to traps and ignored: `keepOnGround`
+   (22 Daventry traps have it; a trap is never moved onto the ground by
+   it).
 2. `locZ = -1` means "on the floor grid" (the ground under water,
    `water.md`): the z is replaced by the floor height at the trap's x, y
    when the trap enters the world. Only −1; a −2 is not special for traps.
@@ -109,18 +116,29 @@ never blocks anything.
    **"Touches" (traced 2026-10-13):** found by the same swept test as
    walls (`connor-physics.md` "Collision shape"), using the visitor's own
    shape: for Connor, items and other ball stacks, each ball's path is
-   tested against the trap's box widened by the ball's radius; for a box
-   object, its box. It is tested **along the whole move**, so a fast
-   move that passes right through a thin trap in one update still
-   enters it (and the next move's stay test, rule 7, then finds him
-   outside: `Off`). A visitor whose shape **starts inside** the box also
-   counts as touching, at its next move.
-7. **Staying.** Every time an object inside moves, the trap checks
-   whether it is still inside: first, is the **centre of the object's
-   box** (its position plus the middle of its `BOUNDS.KQ` box) inside the
-   trap's box (both corners included)? If yes, still inside. If not, is
-   the object's collision shape still touching the trap's box? If yes,
-   still inside. Only when both fail has it **left**.
+   tested against the trap's box (in the trap's rotated local space,
+   widened by the ball's radius); for a box object, its box. It is
+   tested **along the whole intended move before solid-wall pull-back**,
+   so a fast move that passes right through a thin trap in one update
+   still enters it, and a trap co-located with a solid wall (such as
+   `temple4`'s `firetrap.0..3` and `altrfr.0..3`, `temple4-flames.md`)
+   still fires `On` even when the solid wall stops the visitor 25 units
+   short. A visitor whose shape **starts inside** the box also counts as
+   touching, at its next move.
+7. **Staying.** Whenever a visitor inside commits a move whose position
+   changed by at least **0.1 units** or whose orientation changed by at
+   least **0.0001 radians**, its mover sends a "moved" notice to the
+   watching traps. (A blocked push that ends with zero net displacement
+   and zero turn does **not** send the notice, so the visitor remains
+   inside until it moves or turns — see `temple4-flames.md`.) On that
+   notice, the trap checks whether the visitor is still inside: first,
+   is the **centre of the object's box** (its position plus the middle
+   of its `BOUNDS.KQ` box) inside the trap's box (both corners
+   included)? If yes, still inside. If not, is the object's collision
+   shape still touching the trap's box (tested in the trap's rotated
+   local space)? If yes, still inside. Only when both fail has it
+   **left**. (Bug in the original: the quick centre-in-box check forgets
+   to rotate the trap's box; see "Do not reproduce".)
 8. **Leaving.** The object is taken off the list. If the list is now
    empty, the script runs with `$2` = `Off`, `$3` = the object's name.
    Otherwise `$2` = `Cue`, `$3` = `302`, `$4` = the name. While the world
@@ -324,9 +342,17 @@ Connor when a spirit is passing. Extra key: `damage` (a fraction; data
 
 ## Do not reproduce
 
-- Nothing found. Keep the asymmetric enter/leave test (touch to enter,
-  centre-outside-and-not-touching to leave); it is what makes a trap feel
-  forgiving at its edge.
+- Nothing wrong with the asymmetric enter/leave test itself — keep it
+  (touch to enter, centre-outside-and-not-touching to leave); it is what
+  makes a trap feel forgiving at its edge.
+- **Unrotated centre-in-box bug in the stay/leave fast-path** (traced
+  2026-12-23, Q216). When checking whether a visitor is still inside a
+  rotated trap, the original adds `trap.loc` directly to `BBMin..BBMax`
+  without rotating the box (only the fallback overlap check applies the
+  trap's rotation). On `temple4`'s `firetrap.0..3` (`dirZ = 1.57`), this
+  creates a phantom unrotated rectangle sticking sideways into the arena
+  where Connor keeps burning far from the flame. Transform the visitor's
+  box centre into the trap's rotated local space instead.
 
 ## How to check
 

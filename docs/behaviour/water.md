@@ -244,8 +244,14 @@ game works out a damage number for the square's flags:
      15 down in an extra move; then he is hit;
    - otherwise any object that is **deep** (liquid and surface at least
      250 above its feet) or on fire.
-   An object standing still is never hurt (the test runs only after a
-   move).
+   An object that ticks every update (Connor and active near animated
+   objects/characters) runs the move handler and this liquid/fire damage
+   test unconditionally on every 1/15 s update, even when standing still
+   with zero displacement — so standing still in Swamp poison water,
+   Dead City lava/poison, or while `lightOnFire` is set continues to
+   hurt Connor (corrected 2026-12-23, Q216; replaces the earlier "never
+   hurt while standing still" line). Only non-ticking static objects
+   skip it.
 7. **The hit**: an ordinary attack event from the terrain: kind **Fire**
    (2) if the flags include `fire`, else **Ice** (3) if they include
    `ice`, else Normal (0); damage as above; not "must react". It goes
