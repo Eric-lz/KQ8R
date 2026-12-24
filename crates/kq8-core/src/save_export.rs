@@ -835,6 +835,9 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
                 out.push_str(&format_kw_trap_line(wname, trap_name, visitors));
             }
         }
+        for (trap_name, mask) in &kw.trap_masks {
+            out.push_str(&format!("kw_trap_mask\t{}\t{}\t{mask}\n", esc(wname), esc(trap_name)));
+        }
     }
 
     let _ = (fmt_f32_slice, parse_f32_hex_or_dec::<3>);
@@ -873,6 +876,7 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
     let mut replaced_lava_tiles = BTreeSet::new();
     let mut replaced_dragon_heads = BTreeSet::new();
     let mut replaced_traps = BTreeSet::new();
+    let mut replaced_trap_masks = BTreeSet::new();
 
     for raw in lines {
         if raw.trim().is_empty() {
@@ -1281,6 +1285,16 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                 let visitors = parse_kw_trap_visitors(f[3]);
                 if !visitors.is_empty() {
                     kw.trap_visitors.push((unesc(f[2]), visitors));
+                }
+            }
+            "kw_trap_mask" if f.len() >= 4 => {
+                let wname = unesc(f[1]);
+                let kw = snap.kept_worlds.entry(wname.clone()).or_default();
+                if replaced_trap_masks.insert(wname.to_ascii_lowercase()) {
+                    kw.trap_masks.clear();
+                }
+                if let Ok(mask) = f[3].parse::<u32>() {
+                    kw.trap_masks.push((unesc(f[2]), mask));
                 }
             }
             _ => {}
@@ -1730,6 +1744,7 @@ mod tests {
             dragon_cauterize_spoken: true,
             dragon_regrow_spoken: false,
             trap_visitors: vec![("portalt6".into(), vec!["Connor".into()])],
+            trap_masks: vec![("portrap2".into(), 4)],
         };
         let mut sw_kept = KeptWorldSnapshot {
             vars: vec![("Swamp::Gate::Open".into(), "1".into())],
@@ -2085,6 +2100,7 @@ mod tests {
         assert_eq!(dv.dragon_cauterize_spoken, dv_kept.dragon_cauterize_spoken);
         assert_eq!(dv.dragon_regrow_spoken, dv_kept.dragon_regrow_spoken);
         assert_eq!(dv.trap_visitors, dv_kept.trap_visitors);
+        assert_eq!(dv.trap_masks, dv_kept.trap_masks);
 
         let sw = imported.kept_worlds.get("swamp").expect("swamp kept");
         assert_eq!(sw.doors, sw_kept.doors);

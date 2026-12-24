@@ -325,7 +325,7 @@ impl WorldState {
         let angles = [num(3), num(4), num(5)];
         let placement = Placement { rotation: kq8_data::objects::rotation(angles), position };
         let template_player = self.templates.get(&key).and_then(|t| match &t.kind {
-            TemplateKind::Anim(p) => Some((**p).clone()),
+            TemplateKind::Anim { player: p, .. } => Some((**p).clone()),
             TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
         let fallback = |mov_name: &str, start: f32, speed: f32, repeat: bool, cut_short: bool| {
@@ -399,7 +399,7 @@ impl WorldState {
         let placement = Placement::at(pos);
         let key = crate::swamp_tile::GAS_FILE;
         let template_player = self.templates.get(key).and_then(|t| match &t.kind {
-            TemplateKind::Anim(p) => Some((**p).clone()),
+            TemplateKind::Anim { player: p, .. } => Some((**p).clone()),
             TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
         let mut player = template_player.unwrap_or_else(|| {
@@ -466,18 +466,43 @@ impl WorldState {
         }
         self.known.insert(lower);
         let what = match &t.kind {
-            TemplateKind::Anim(p) => {
+            TemplateKind::Anim { player: p, click } => {
                 let mut player = (**p).clone();
                 player.name = name.to_string();
                 player.base = placement;
                 self.anims.push(AnimObject { player, script: t.script.clone(), gone: false, character: None, translucency: None, boulder: None, lava_tile: None, push_tile: None });
-                "animated"
+                if let Some(tc) = click {
+                    let mut c = Clickable::plain(name, &t.class, tc.bounds.0, tc.bounds.1, placement, tc.collision_type);
+                    c.script = t.script.clone();
+                    c.accepts_inventory = tc.accepts_inventory.clone();
+                    c.accept_all_items = tc.accept_all_items;
+                    c.too_far_away_action = tc.too_far_away_action;
+                    c.do_not_point_at = tc.do_not_point_at;
+                    self.clickables.push(c);
+                    "animated, with its box"
+                } else {
+                    "animated"
+                }
             }
-            TemplateKind::Still { bounds: Some((min, max)), collision_type } => {
+            TemplateKind::Still { bounds: Some((min, max)), collision_type, gravity } => {
                 let mut c = Clickable::plain(name, &t.class, *min, *max, placement, *collision_type);
                 c.script = t.script.clone();
                 self.clickables.push(c);
-                "still, with its box"
+                if let Some(g) = gravity {
+                    let mover = crate::connor_mover::Mover::character(
+                        placement.position,
+                        true,
+                        *min,
+                        *max,
+                        (*collision_type, g.collision_mask),
+                        (g.step_up, g.step_down),
+                        g.keep_on_ground,
+                    );
+                    self.still_movers.push((name.to_string(), g.collision_mask, Box::new(mover)));
+                    "still, with its box and gravity"
+                } else {
+                    "still, with its box"
+                }
             }
             TemplateKind::Still { bounds: None, .. } => "still, no box",
             TemplateKind::Trap(ts) => {
@@ -548,6 +573,7 @@ impl WorldState {
         if let Some(i) = self.anim_index(name) {
             self.anims[i].gone = true;
         }
+        self.still_movers.retain(|(n, _, _)| !same(n));
         // T4-5: runtime `KQEmitter` (`deleteObject lucfire`) can be spawned again later.
         if self.emitter_templates.values().any(|n| same(n)) {
             self.note(format!("{at}: deleteObject {name}: runtime emitter stopped (T4-5)"));

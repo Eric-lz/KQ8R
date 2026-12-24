@@ -219,6 +219,8 @@ pub struct KeptWorld {
     pub dragon_regrow_spoken: bool,
     /// Saved `KQTrap::trappedObject` visitor lists (`traps.md` rule 8c, Q213).
     pub trap_visitors: Vec<(String, Vec<String>)>,
+    /// Saved `KQTrap::colliderMask` overrides (`savefile.md` rule 30).
+    pub trap_masks: Vec<(String, u32)>,
 }
 
 impl WorldChange {
@@ -859,6 +861,7 @@ pub fn world_change_step(world: &mut World) {
                     dragon_cauterize_spoken: sim.active.world.dragon_cauterize_spoken,
                     dragon_regrow_spoken: sim.active.world.dragon_regrow_spoken,
                     trap_visitors: sim.active.world.kept_trap_visitors(),
+                    trap_masks: sim.active.world.kept_trap_masks(),
                 })
             }).flatten();
             if let Some(k) = kept {
@@ -1137,6 +1140,7 @@ pub fn world_change_step(world: &mut World) {
                     || kw.dragon_cauterize_spoken
                     || kw.dragon_regrow_spoken
                     || !kw.trap_visitors.is_empty()
+                    || !kw.trap_masks.is_empty()
                 {
                     if let Some(mut sim) = world.get_resource_mut::<crate::door_view::DoorSim>() {
                         if !kw.lava_tiles.is_empty() {
@@ -1151,6 +1155,9 @@ pub fn world_change_step(world: &mut World) {
                                 kw.dragon_cauterize_spoken,
                                 kw.dragon_regrow_spoken,
                             );
+                        }
+                        if !kw.trap_masks.is_empty() {
+                            sim.active.world.apply_trap_masks(&kw.trap_masks);
                         }
                         if !kw.trap_visitors.is_empty() {
                             sim.active.world.apply_pending_trap_visitors(&kw.trap_visitors);

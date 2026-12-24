@@ -2626,6 +2626,7 @@ pub fn menu_step(
                                 dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
                                 dragon_regrow_spoken: kw.dragon_regrow_spoken,
                                 trap_visitors: kw.trap_visitors.clone(),
+                                trap_masks: kw.trap_masks.clone(),
                             },
                         )
                     })
@@ -2655,6 +2656,7 @@ pub fn menu_step(
                                 dragon_cauterize_spoken: s.active.world.dragon_cauterize_spoken,
                                 dragon_regrow_spoken: s.active.world.dragon_regrow_spoken,
                                 trap_visitors: s.active.world.kept_trap_visitors(),
+                                trap_masks: s.active.world.kept_trap_masks(),
                             },
                         );
                     }
@@ -2811,6 +2813,7 @@ pub fn menu_step(
                                         dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
                                         dragon_regrow_spoken: kw.dragon_regrow_spoken,
                                         trap_visitors: kw.trap_visitors,
+                                        trap_masks: kw.trap_masks,
                                     },
                                 )
                             })

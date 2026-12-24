@@ -152,6 +152,37 @@ impl WorldState {
         self.character_colliders = now;
     }
 
+    /// Steps runtime-spawned still copies with `useGravity=1` (e.g. Dead City's
+    /// `sclfthr.kq` riding `scalelt`/`scalert`, `connor-physics.md` "Other
+    /// characters on the same mover"). Returns `(name, new_position)` for each
+    /// copy whose position changed so the viewer updates its transform & collider.
+    pub fn still_movers_gravity(
+        &mut self,
+        ground: &dyn crate::connor_mover::GroundLookup,
+        buildings: &[crate::collide::BuildingCollider],
+        objects: &[crate::collide::BoxCollider],
+    ) -> Vec<(String, [f32; 3])> {
+        let mut moved = Vec::new();
+        for (name, mask, mover) in &mut self.still_movers {
+            let m = *mask;
+            let obstacle = |o: &crate::collide::BoxCollider| {
+                !o.name.eq_ignore_ascii_case(name) && (m & o.kind.collision_type & crate::character::OWN_TOUCH_OBSTACLES != 0)
+            };
+            let objs: Vec<_> = objects.iter().filter(|o| obstacle(o)).cloned().collect();
+            let hits_buildings = m & 0x8 != 0;
+            let scene = crate::connor_mover::Scene::new(ground, if hits_buildings { buildings } else { &[] }, &objs);
+            let before = mover.position;
+            let _ = mover.update([0.0, 0.0, 0.0], &scene);
+            if mover.position != before {
+                if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(name)) {
+                    c.placement.position = mover.position;
+                }
+                moved.push((name.clone(), mover.position));
+            }
+        }
+        moved
+    }
+
     /// Removes a deleted or picked-up visitor from every trap (`traps.md` rules 8a–8b).
     /// Queues any resulting `Off` or `Cue 302` script call onto `calls_out`.
     pub(crate) fn trap_visitor_deleted(&mut self, name: &str, why: &str) -> Vec<String> {
@@ -1056,6 +1087,14 @@ impl Active {
                 continue;
             }
             let a = self.world.objects[i].player.advance(dt);
+            if self.world.objects[i].player.loops_move_base {
+                if let Some(own) = a.travel.filter(|_| a.started.is_none() || a.finished.is_some()) {
+                    let r = self.world.objects[i].player.base.rotation;
+                    for j in 0..3 {
+                        self.world.objects[i].player.base.position[j] += (0..3).map(|k| own[k] * r[k][j]).sum::<f32>();
+                    }
+                }
+            }
             let p = &self.world.objects[i].player;
             let name = p.name.clone();
             if a.from != a.to {

@@ -1937,6 +1937,11 @@ pub struct TemplateAssets {
     pub bounds: Option<([f32; 3], [f32; 3])>,
     pub collider_type: u32,
     pub collider_mask: u32,
+    pub accepts_inventory: Option<String>,
+    pub accept_all_items: bool,
+    pub too_far_away_action: i64,
+    pub do_not_point_at: bool,
+    pub gravity: Option<kq8_core::world::StillGravity>,
     /// Animated (in `Objects::animated`): 5d-4.
     pub animated: bool,
 }
@@ -2044,6 +2049,8 @@ struct CollisionInfo {
     /// A character (M4 4d-2): the name its box is looked up by first
     /// (characters.md rule 9); `Some(None)` = by its name only.
     character_box: Option<Option<String>>,
+    /// `useGravity=1` on a non-character object (e.g. Dead City's `sclfthr.kq`).
+    gravity: Option<kq8_core::world::StillGravity>,
 }
 
 /// `colliderType` / `colliderMask` from an object's section: a whole
@@ -3272,6 +3279,7 @@ impl Placer<'_> {
                 footsound_type: None,
                 ball_stack: false,
                 character_box: None,
+                gravity: None,
             });
             self.animated.push(AnimatedAssets {
                 placed: placed_idx,
@@ -4535,6 +4543,19 @@ impl Placer<'_> {
             footsound_type: number("footsoundType").map(|v| v as i64),
             ball_stack: number("collisionShape").is_some_and(|v| v == 1.0),
             character_box: character.as_ref().map(|c| c.box_type.clone()),
+            gravity: number("useGravity").filter(|&v| v != 0.0).map(|_| {
+                let keep_on_ground = match p.keep_on_ground {
+                    kq8_data::objects::KeepOnGround::Floor => -1,
+                    kq8_data::objects::KeepOnGround::Surface => 1,
+                    kq8_data::objects::KeepOnGround::Off => 0,
+                };
+                kq8_core::world::StillGravity {
+                    collision_mask: collider_mask,
+                    keep_on_ground,
+                    step_up: number("stepUpAmount").map_or(kq8_core::connor_mover::STEP, |v| v as f32),
+                    step_down: number("stepDownAmount").map_or(kq8_core::connor_mover::STEP, |v| v as f32),
+                }
+            }),
         });
         let flags = p.flags.clone();
         // F-6: a file the start-up scripts load with no place of its own
@@ -4545,8 +4566,10 @@ impl Placer<'_> {
         if !unused && ["locX", "locY", "locZ"].iter().all(|k| file[0].get(k).is_none()) && !self.used_no_place.iter().any(|(f, _)| *f == base_lc) {
             self.used_no_place.push((base_lc, self.placed.len()));
         }
-        // M5 5d-3: a file a script loads, with no place of its own.
-        if unused && no_place && self.load_targets.contains(&base.to_ascii_lowercase()) && !self.template_files.iter().any(|(f, _)| f.eq_ignore_ascii_case(base)) {
+        // M5 5d-3: a file a script loads while playing (`loadKQ <file> <name> ...`),
+        // even if it has default coordinates in the `.kq` file (e.g. Dead City's
+        // `sclfthr.kq`, loaded via `loadKQ sclfthr.kq @ $KQObject::loc`).
+        if unused && self.load_targets.contains(&base.to_ascii_lowercase()) && !self.template_files.iter().any(|(f, _)| f.eq_ignore_ascii_case(base)) {
             self.template_files.push((base.to_ascii_lowercase(), self.placed.len()));
             self.log.summary(format!("template {label}[{}]: kept for a script's loadKQ while playing (M5 5d-3)", p.name));
         }
@@ -4949,7 +4972,14 @@ impl Placer<'_> {
         });
         let key_lc = p.name.to_ascii_lowercase();
         let is_chest = chest.is_some();
-        let initial_door_state = (!is_chest).then(|| self.kept_doors.get(&key_lc).map(|d| d.state)).flatten();
+        let file_door_state = (!is_chest)
+            .then(|| s.number("state").and_then(Result::ok))
+            .flatten()
+            .map(|v| kq8_core::door::DoorState::from_pers(v as i32));
+        let initial_door_state = (!is_chest)
+            .then(|| self.kept_doors.get(&key_lc).map(|d| d.state))
+            .flatten()
+            .or(file_door_state);
         let initial_chest = is_chest.then(|| self.kept_chests.get(&key_lc)).flatten();
         let initial_chest_state = initial_chest.map(|c| (c.state, c.remembered.clone()));
         let initial_chest_hidden = initial_chest.map(|c| c.hidden);
@@ -4999,14 +5029,19 @@ impl Placer<'_> {
     /// An emitter (M3 step 3b-1; docs/behaviour/emitters.md): its keys and
     /// its particle model, loaded once like any object model.
     fn place_trap(&mut self, label: &str, s: &kq8_data::kq_text::Section, mut p: kq8_data::objects::Placement) {
-        if p.position[2] == -1.0 {
-            let [x, y, _] = p.position;
-            match self.terrain.ground_at(kq8_data::terrain::Level::Floor, x, y) {
+        if p.position[2] == -1.0 || p.position[2] == -2.0 {
+            let [x, y, z] = p.position;
+            let (level, kind) = if z == -1.0 {
+                (kq8_data::terrain::Level::Floor, "floor grid")
+            } else {
+                (kq8_data::terrain::Level::Surface, "surface")
+            };
+            match self.terrain.ground_at(level, x, y) {
                 Some(g) => {
-                    self.log.detail(format!("trap [{}]: locZ -1 -> floor grid height {:.0}", p.name, g.height));
+                    self.log.detail(format!("trap [{}]: locZ {z:.0} -> {kind} height {:.0}", p.name, g.height));
                     p.position[2] = g.height;
                 }
-                None => self.log.detail(format!("trap [{}]: locZ -1 outside the floor grid; kept as -1", p.name)),
+                None => self.log.detail(format!("trap [{}]: locZ {z:.0} outside the {kind}; kept as {z:.0}", p.name)),
             }
         }
         let (mut settings, problem) = trap_settings_from_section(s, &p);
@@ -6018,7 +6053,21 @@ impl Placer<'_> {
                     info.collider_type,
                     info.collider_mask
                 ));
-                TemplateAssets { file: file.clone(), placed: *k, name: p.name.clone(), script: info.script.clone(), bounds, collider_type: info.collider_type, collider_mask: info.collider_mask, animated }
+                TemplateAssets {
+                    file: file.clone(),
+                    placed: *k,
+                    name: p.name.clone(),
+                    script: info.script.clone(),
+                    bounds,
+                    collider_type: info.collider_type,
+                    collider_mask: info.collider_mask,
+                    accepts_inventory: info.accepts_inventory.clone(),
+                    accept_all_items: info.accept_all_items,
+                    too_far_away_action: info.too_far_away_action,
+                    do_not_point_at: info.do_not_point_at,
+                    gravity: info.gravity.clone(),
+                    animated,
+                }
             })
             .collect();
         let not_blocking: Vec<String> = buildings

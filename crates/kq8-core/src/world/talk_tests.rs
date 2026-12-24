@@ -369,7 +369,7 @@ fn load_anim_spawns_kq_anim_once_for_shape_and_anm_forms() {
         name: "tpl".into(),
         script: None,
         placement: Placement::at([0.0; 3]),
-        kind: TemplateKind::Anim(Box::new(template_player)),
+        kind: TemplateKind::Anim { player: Box::new(template_player), click: None },
         dithered: 0,
         class: "KQAnimOnce".into(),
     })]);
@@ -1285,7 +1285,7 @@ fn load_kq_copy_saves_spec_and_plain_hidden_persists_in_kept_states() {
             name: "altrfire".into(),
             script: None,
             placement: Placement::at([0.0; 3]),
-            kind: TemplateKind::Anim(Box::new(tpl_player)),
+            kind: TemplateKind::Anim { player: Box::new(tpl_player), click: None },
             dithered: 0,
             class: "KQAnimObject".into(),
         },
@@ -1814,7 +1814,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
         placement: Placement::at([182_974.0, 490_884.0, 30_902.0]),
         script: Some("dragwall.cs".into()),
         dithered: 0,
-        kind: TemplateKind::Still { bounds: Some(([-100.0; 3], [100.0; 3])), collision_type: 33 },
+        kind: TemplateKind::Still { bounds: Some(([-100.0; 3], [100.0; 3])), collision_type: 33, gravity: None },
     });
     a.world.connor_stats = Some(crate::stats::ConnorStats { stats: crate::stats::Stats([10, 10, 0, 0, 100]), level: 1 });
     let map_keys = kq8_data::magic_map::MapKeys {
@@ -2858,4 +2858,404 @@ fn wandering_spirit_sptrap_wakes_active_no_zap_and_off_range_returns_unborn() {
     assert_eq!(a.world.anims[0].player.base.position, [50_000.0, 50_000.0, 500.0]);
     assert!(c.ai.as_ref().unwrap().go_home, "mustGoHome stays set after off-range return to Unborn");
     assert!(!c.ai.as_ref().unwrap().on_way_home);
+}
+
+#[test]
+fn animated_template_feather_moves_click_box_and_becomes_clickable_after_endloop() {
+    let feather_cs = "\
+if test $2 == ConnorAction
+    deleteObject $1
+    give INVITEM_Crystal 1
+else if test $2 == EndLoop
+    if test $3 == fall
+        KQObject::collisionType $1 32
+    endif
+endif
+endif
+";
+    let mut a = Active::new(
+        Vars::default(),
+        vec![],
+        vec![],
+        ["Connor".to_string()],
+        [("feather.cs".into(), feather_cs.as_bytes().to_vec())],
+    );
+    a.world.items = crate::item::Items::new(crate::item::tests::types(), []);
+    let stop = crate::door::DoorMovement {
+        name: "stop".into(),
+        start: 0.0,
+        speed: 0.0,
+        repeat: false,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![crate::door::identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let fall = crate::door::DoorMovement {
+        name: "fall".into(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: false,
+        cut_short: true,
+        play_time: 0.2,
+        frame_steps: vec![crate::door::identity(); 4],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let player = NamedAnimPlayer::new("feather", vec![stop, fall], 0, Placement::at([0.0; 3]));
+    a.world.set_templates([(
+        "feather.kq".to_string(),
+        Template {
+            name: "feather".into(),
+            script: Some("feather.cs".into()),
+            placement: Placement::at([0.0; 3]),
+            kind: TemplateKind::Anim {
+                player: Box::new(player),
+                click: Some(TemplateClick {
+                    bounds: ([-280.0, 430.0, 0.0], [270.0, 610.0, 50.0]),
+                    collision_type: 1,
+                    accepts_inventory: None,
+                    accept_all_items: false,
+                    too_far_away_action: 0,
+                    do_not_point_at: false,
+                }),
+            },
+            dithered: 0,
+            class: "KQAnimObject".into(),
+        },
+    )]);
+
+    assert_eq!(a.test_command("loadKQ feather.kq feather 217250 204900 1000 0 0 0", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("move feather 3 0 -100 0 0 0 3.14", "t").as_deref(), Some("0"));
+
+    // Clickable box was spawned and moved/rotated with the animated object, and starts non-clickable (type 1).
+    let c = a.world.clickables.iter().find(|c| c.name == "feather").expect("feather clickable registered");
+    assert_eq!(c.collision_type, 1);
+    assert!((c.placement.position[1] - 204_800.0).abs() < 1.0, "moved y: {:?}", c.placement.position);
+    assert!(c.placement.rotation[1][1] < -0.99, "rotated by pi: {:?}", c.placement.rotation);
+
+    // Trigger fall animation and advance until EndLoop runs `KQObject::collisionType feather 32`.
+    assert_eq!(a.test_command("sendEvent 0 feather KQAnimPlayEvent fall", "t").as_deref(), Some("0"));
+    for _ in 0..8 {
+        a.update();
+    }
+    let c = a.world.clickables.iter().find(|c| c.name == "feather").unwrap();
+    assert_eq!(c.collision_type & crate::click::CLICKABLE, crate::click::CLICKABLE, "feather must be clickable after fall EndLoop");
+
+    // Clicking feather runs feather.cs -> deletes feather and gives INVITEM_Feather.
+    a.click("feather", [217_250.0, 204_200.0, 1000.0], 2350.0, None);
+    assert!(a.world.clickables.iter().find(|c| c.name == "feather").unwrap().gone);
+    assert!(a.world.anims.iter().find(|o| o.player.name == "feather").unwrap().gone);
+    assert_eq!(a.world.items.find("Connor", "INVITEM_Crystal").is_some(), true);
+}
+
+#[test]
+fn scale_dish_play_once_root_motion_accumulates_to_level_on_balance() {
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    let make_mov = |name: &str, speed: f32, cut_short: bool, dz_per_frame: f32| {
+        let mut steps = vec![crate::door::identity(); 11];
+        for s in steps.iter_mut().skip(1) {
+            s.p = [0.0, 0.0, dz_per_frame];
+        }
+        crate::door::DoorMovement {
+            name: name.into(),
+            start: 0.0,
+            speed,
+            repeat: false,
+            cut_short,
+            play_time: 0.5,
+            frame_steps: steps,
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        }
+    };
+    let mut player = NamedAnimPlayer::new(
+        "scalelt",
+        vec![
+            make_mov("stop", 0.0, true, 0.0),
+            make_mov("leftonly", 1.0, false, -35.0),
+            make_mov("rightbalance", 1.0, false, 35.0),
+        ],
+        0,
+        Placement::at([220_450.0, 49_140.0, 5310.0]),
+    );
+    assert!(player.has_play_once_only_root_motion());
+    player.loops_move_base = true;
+    a.world.known.insert("scalelt".into());
+    a.world.objects.push(ActiveObject {
+        player,
+        script: None,
+        bounds: None,
+        collision_type: 33,
+        collision_mask: 4,
+        accepts_inventory: None,
+        accept_all_items: false,
+        too_far_away_action: 0,
+        do_not_point_at: true,
+        hidden: false,
+        gone: false,
+        delete_when_done: false,
+    });
+
+    // Tilt left: moves down by 10 * -35 = -350 (5310 -> 4960).
+    assert_eq!(a.test_command("sendEvent 0 scalelt KQAnimPlayEvent leftonly", "t").as_deref(), Some("0"));
+    for _ in 0..15 {
+        a.update();
+    }
+    let z_tilted = a.world.objects[0].player.base.position[2];
+    assert!((z_tilted - 4960.0).abs() < 0.01, "expected 4960 after leftonly, got {z_tilted}");
+
+    // Balance from right: moves up by 10 * +35 = +350 (4960 -> 5310, level).
+    assert_eq!(a.test_command("sendEvent 0 scalelt KQAnimPlayEvent rightbalance", "t").as_deref(), Some("0"));
+    for _ in 0..15 {
+        a.update();
+    }
+    let z_balanced = a.world.objects[0].player.base.position[2];
+    assert!((z_balanced - 5310.0).abs() < 0.01, "expected 5310 after rightbalance, got {z_balanced}");
+    assert!((a.world.objects[0].player.placement().position[2] - 5310.0).abs() < 0.01);
+}
+
+#[test]
+fn pressure_plate_rock_and_portal_trap_mask_survive_save_reload_and_pickup_releases_plate() {
+    use crate::trap::TrapSettings;
+    let triptrp2_cs = "\
+if test $2 == On
+    KQObject::collision portrap2 +4
+    set Plate::State down
+else if test $2 == Off
+    KQObject::collision portrap2 -4
+    set Plate::State up
+endif
+endif
+";
+    let make_world = || {
+        let mut a = Active::new(
+            Vars::default(),
+            vec![],
+            vec![],
+            ["Connor".to_string()],
+            [("triptrp2.cs".into(), triptrp2_cs.as_bytes().to_vec())],
+        );
+        a.world.items = crate::item::Items::new(
+            crate::item::tests::types(),
+            [("crystl.kqs".into(), [-50.0, -50.0, 0.0], [50.0, 50.0, 100.0])],
+        );
+        a.add_traps([
+            Trap::new(TrapSettings {
+                name: "triptrp2".into(),
+                position: [113_992.0, 95_925.0, 25.0],
+                rotation: crate::trap::IDENTITY_ROTATION,
+                min: [-250.0, -250.0, 25.0],
+                max: [250.0, 250.0, 500.0],
+                script: Some("triptrp2.cs".into()),
+                mask: 519,
+                trap_type: 0,
+                inner_percent: None,
+                lookup_call: false,
+                spirit_damage: None,
+            }),
+            Trap::new(TrapSettings {
+                name: "portrap2".into(),
+                position: [61_253.0, 92_402.0, 1609.0],
+                rotation: crate::trap::IDENTITY_ROTATION,
+                min: [0.0, -1000.0, 0.0],
+                max: [250.0, 1000.0, 2000.0],
+                script: None,
+                mask: 0,
+                trap_type: 0,
+                inner_percent: None,
+                lookup_call: false,
+                spirit_damage: None,
+            }),
+        ]);
+        a
+    };
+
+    // 1. Drop an item onto triptrp2 -> On fires, portrap2 mask becomes 4.
+    let mut a = make_world();
+    assert_eq!(a.command_event("KQMonster::inventory world Crystal 1 113992 95925 60 0 0 0", "t").as_deref(), Some("0"));
+    a.update();
+    assert_eq!(a.scripts.vars.get("Plate::State"), Some("down"));
+    assert_eq!(a.world.traps[1].settings.mask, 4, "portrap2 mask enabled by triptrp2 On");
+    let rock_name = a.world.world_items()[0].name.clone();
+    assert_eq!(a.world.traps[0].inside, vec![rock_name.clone()]);
+
+    // 2. Capture save state.
+    let saved_items = a.world.world_items();
+    let saved_masks = a.world.kept_trap_masks();
+    let saved_visitors = a.world.kept_trap_visitors();
+    assert_eq!(saved_masks, vec![("portrap2".into(), 4)]);
+    assert_eq!(saved_visitors, vec![("triptrp2".into(), vec![rock_name.clone()])]);
+
+    // 3. Reload into a fresh world (portrap2 starts with mask 0, triptrp2 starts empty).
+    let mut b = make_world();
+    for item in saved_items {
+        b.world.known.insert(item.name.to_ascii_lowercase());
+        b.world.items.objects.push(item);
+    }
+    b.world.apply_trap_masks(&saved_masks);
+    b.world.apply_pending_trap_visitors(&saved_visitors);
+
+    // Portal trap mask is restored immediately; rock silently rehydrated into inside (no duplicate On).
+    assert_eq!(b.world.traps[1].settings.mask, 4, "portrap2 mask must survive reload");
+    assert!(b.world.traps[0].pending_trapped.is_empty(), "rock must be rehydrated out of pending_trapped");
+    assert_eq!(b.world.traps[0].inside, vec![rock_name.clone()], "rock must be in live inside list");
+    assert_eq!(b.scripts.vars.get("Plate::State"), None, "silent rehydration must not re-fire On");
+
+    // 4. Pick up the rock -> triptrp2 Off fires, portrap2 mask returns to 0, plate rises.
+    b.click(&rock_name, [113_992.0, 95_500.0, 60.0], 2350.0, None);
+    b.update();
+    assert!(b.world.traps[0].inside.is_empty(), "triptrp2 inside list empty after pickup");
+    assert_eq!(b.scripts.vars.get("Plate::State"), Some("up"), "picking up rock must fire triptrp2 Off");
+    assert_eq!(b.world.traps[1].settings.mask, 0, "triptrp2 Off must clear portrap2 mask");
+}
+
+#[test]
+fn girltrap_fires_cue_302_and_frees_girl_when_bumper_overlaps_and_box_pushed_out() {
+    use crate::trap::TrapSettings;
+    let girltrap_cs = "\
+if test $2 == Cue
+    if test $3 == 302
+        if test $4 == girlbx.02
+            checkDistance girltrap girlbx.02 3200
+            if test $Console::Return == 0
+                set DeadCity::Girl::free 1
+            endif
+        endif
+    endif
+endif
+";
+    let mut a = Active::new(
+        Vars::default(),
+        vec![],
+        vec![],
+        ["Connor".to_string()],
+        [("girltrap.cs".into(), girltrap_cs.as_bytes().to_vec())],
+    );
+    a.add_traps([Trap::new(TrapSettings {
+        name: "girltrap".into(),
+        position: [66_000.0, 66_500.0, 864.0],
+        rotation: crate::trap::IDENTITY_ROTATION,
+        min: [0.0, -1000.0, 0.0],
+        max: [3000.0, 1000.0, 1000.0],
+        script: Some("girltrap.cs".into()),
+        mask: 1,
+        trap_type: 0,
+        inner_percent: None,
+        lookup_call: false,
+        spirit_damage: None,
+    })]);
+
+    // Static bumper enters the collision world overlapping girltrap (traps.md rule 8b).
+    let bump_min = [-1000.0, -250.0, 0.0];
+    let bump_max = [1000.0, 250.0, 2500.0];
+    let bump_balls = crate::collide::BallStack::from_box(bump_min, bump_max);
+    a.object_moved(&crate::trap::Visitor {
+        name: "girlbump.01",
+        collision_type: 1,
+        from: [66_703.0, 65_300.0, 900.0],
+        position: [66_703.0, 65_300.0, 900.0],
+        min: bump_min,
+        max: bump_max,
+        balls: &bump_balls,
+    });
+
+    // girlbx.02 enters girltrap (overlapping).
+    let bx_min = [-900.0, -460.0, 0.0];
+    let bx_max = [880.0, 450.0, 1790.0];
+    let bx_balls = crate::collide::BallStack::from_box(bx_min, bx_max);
+    a.object_moved(&crate::trap::Visitor {
+        name: "girlbx.02",
+        collision_type: 0x1101,
+        from: [66_339.0, 66_605.0, 889.0],
+        position: [66_339.0, 66_605.0, 889.0],
+        min: bx_min,
+        max: bx_max,
+        balls: &bx_balls,
+    });
+    assert_eq!(a.world.traps[0].inside, vec!["girlbump.01", "girlbx.02"]);
+
+    // Pushing girlbx.02 past 3200 units fires Cue 302 (since girlbump.01 stays inside) and frees the girl.
+    let pushed_to = [69_935.0, 66_363.0, 889.0];
+    a.world.pushed_places.insert("girlbx.02".into(), Placement::at(pushed_to));
+    a.object_moved(&crate::trap::Visitor {
+        name: "girlbx.02",
+        collision_type: 0x1101,
+        from: [69_900.0, 66_363.0, 889.0],
+        position: pushed_to,
+        min: bx_min,
+        max: bx_max,
+        balls: &bx_balls,
+    });
+    assert_eq!(a.world.traps[0].inside, vec!["girlbump.01"]);
+    assert_eq!(a.scripts.vars.get("DeadCity::Girl::free"), Some("1"));
+}
+
+#[test]
+fn still_gravity_copy_sclfthr_lands_on_and_rides_moving_scale_dish() {
+    use crate::collide::{BoxCollider, ColliderKind};
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.world.set_templates([(
+        "sclfthr.kq".to_string(),
+        Template {
+            name: "sclfthr".into(),
+            script: None,
+            placement: Placement::at([0.0; 3]),
+            kind: TemplateKind::Still {
+                bounds: Some(([-130.0, -410.0, 0.0], [140.0, -290.0, 40.0])),
+                collision_type: 33,
+                gravity: Some(StillGravity {
+                    collision_mask: 5,
+                    keep_on_ground: 1,
+                    step_up: 300.0,
+                    step_down: 300.0,
+                }),
+            },
+            dithered: 0,
+            class: "KQAnimObject".into(),
+        },
+    )]);
+
+    // Spawn sclfthr above the dish at z = 3760 (dish top at z = 3355).
+    assert_eq!(a.test_command("loadKQ sclfthr.kq @ 220450 49140 5310 0 0 -1.57", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("move NoName0 3 0 -2350 -1550", "t").as_deref(), Some("0"));
+
+    let make_dish = |z: f32| BoxCollider {
+        name: "scalert".into(),
+        min: [-500.0, -500.0, -100.0],
+        max: [500.0, 500.0, 0.0],
+        placement: Placement::at([220_450.0, 46_790.0, z]),
+        kind: ColliderKind { collision_type: 33, collision_mask: 4, ball_stack: false, keep_on_ground: false },
+    };
+
+    // Gravity drops sclfthr onto the dish at z = 3355.
+    let dish = [make_dish(3355.0)];
+    for _ in 0..20 {
+        a.world.still_movers_gravity(&SpiritFlatGround, &[], &dish);
+    }
+    let z_landed = a.world.still_movers[0].2.position[2];
+    assert!((z_landed - 3380.0).abs() < 30.0, "expected sclfthr resting on dish (~3380), got {z_landed}");
+
+    // Dish falls by 200 units -> sclfthr follows down.
+    let dish_low = [make_dish(3155.0)];
+    for _ in 0..10 {
+        a.world.still_movers_gravity(&SpiritFlatGround, &[], &dish_low);
+    }
+    let z_low = a.world.still_movers[0].2.position[2];
+    assert!((z_low - 3180.0).abs() < 30.0, "expected sclfthr to fall with dish (~3180), got {z_low}");
+
+    // Dish rises by 200 units -> step_up (300) lifts sclfthr back up.
+    for _ in 0..10 {
+        a.world.still_movers_gravity(&SpiritFlatGround, &[], &dish);
+    }
+    let z_risen = a.world.still_movers[0].2.position[2];
+    assert!((z_risen - 3380.0).abs() < 30.0, "expected sclfthr to rise with dish (~3380), got {z_risen}");
+    assert!((a.world.clickables[0].placement.position[2] - z_risen).abs() < 0.01);
 }

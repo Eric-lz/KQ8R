@@ -1639,8 +1639,12 @@ impl WorldState {
         } else if let Some(p) = self.items.get(who).and_then(|o| o.placement()) {
             Some(p)
         } else {
-            // A box object (a barrel; M5 5c fix 5).
-            self.clickables.iter().find(|c| !c.gone && c.name.eq_ignore_ascii_case(who)).map(|c| c.placement)
+            // A box object (a barrel; M5 5c fix 5), or a pushed non-clickable box (`girlbx.02`).
+            self.clickables
+                .iter()
+                .find(|c| !c.gone && c.name.eq_ignore_ascii_case(who))
+                .map(|c| c.placement)
+                .or_else(|| self.pushed_places.get(&who.to_ascii_lowercase()).copied())
         }
     }
 
@@ -1700,10 +1704,10 @@ impl WorldState {
             } else {
                 false
             };
+            if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&who)) {
+                c.placement = new;
+            }
             if is_boulder && new.position != old {
-                if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&who)) {
-                    c.placement = new;
-                }
                 self.requests.push(Request::Move { who, flags, position, turn, at: at.to_string() });
             }
             return "0".into();
@@ -1756,6 +1760,10 @@ impl WorldState {
             Some(c) => {
                 c.placement = moved_placement(c.placement, flags, position, turn).0;
                 let p = c.placement.position;
+                if let Some((_, _, mover)) = self.still_movers.iter_mut().find(|(n, _, _)| n.eq_ignore_ascii_case(&who)) {
+                    mover.position = p;
+                    mover.fall_timer = 0.0;
+                }
                 format!("; its click box now at ({:.0}, {:.0}, {:.0})", p[0], p[1], p[2])
             }
             None => String::new(),

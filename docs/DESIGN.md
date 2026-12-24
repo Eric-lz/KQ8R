@@ -4509,3 +4509,50 @@ Pure move-only refactor with zero game logic changes: split the 15,555-line `cra
 - `tests.rs` (`3,874` lines) & `talk_tests.rs` (`2,706` lines): unit tests moved verbatim.
 
 Verified: `cargo test --workspace` (`922` passed, `0` warnings) and `cargo build --release -p kq8-viewer -p kq8-cli` (`0` warnings).
+
+---
+
+### Dead City puzzle & save/load bugfixes (Done 2026-12-24, unit/log-verified only)
+
+Fixes for three bugs reported during live play in Dead City, each implemented and verified one step at a time:
+
+1. **Step DC-1 (Hall of Respite `feather.kq` unclickable after drop) — Done:**
+   - **Cause:** `TemplateKind::Anim` in `kq8-core/src/world/types.rs` / `spawn.rs` and `kq8-viewer/src/door_view.rs` discarded `TemplateAssets`'s `BOUNDS.KQ` box, `colliderType`, `acceptsInventory`, and `doNotPointAt`, so runtime `loadKQ feather.kq feather ...` created only an `AnimObject` with no `Clickable`. Consequently `move feather 3 ...` did not move a click box, `feather.cs`'s `KQObject::collisionType $1 32` on `EndLoop fall` logged `"object kind not tracked yet"` and did nothing, and clicking the feather hit only the ground.
+   - **Fix:** Added `TemplateClick` to `TemplateKind::Anim`, registered a `Clickable` alongside the `AnimObject` in `spawn_prepared_copy` when `bounds` is present (`objects.md` rule 4, `clicking.md`), and updated any matching `Clickable`'s placement whenever `move` moves an `AnimObject` in `world/commands.rs` (not only `KQBoulder`).
+   - **Verified:** Unit test `animated_template_feather_moves_click_box_and_becomes_clickable_after_endloop` + headless Dead City run (`skstat.cs` Cue 3/4 -> `feather` spawned with box `[-280, 430, 0]..[270, 610, 50]` -> `EndLoop fall` -> `collisionType feather +32: 0x1 -> 0x21 (clickable false -> true)`).
+
+2. **Step DC-2 (Scales of Justice `scalelt` / `scalert` dishes out of sync with `scale`) — Done:**
+   - **Cause:** `loops_move_base` was only enabled for characters and `KQLavaTile` (`world.anims`), whereas `scalelt` and `scalert` are scripted `ActiveObject`s (`world.objects`) whose movements (`sclfldsh.kqs`, `scrcldsh.kqs`, etc.) use play-once whole-object root motion (`objects.md` "Loops that move the whole object" rule 1 & "Animated objects" rule 5). With `loops_move_base = false`, `leftonly` only offset the drawing without moving `base.position`, so switching to `rightbalance` started from `base.position` (level) and overshot past level to the opposite tilt.
+   - **Fix:** Added `NamedAnimPlayer::has_play_once_only_root_motion()` (play-once non-zero `frame_steps` translation and no repeating translation loops, keeping `I-2` death-hall stones and rolling rocks drift-free), enabled `loops_move_base` in both `door_view.rs` (`ActiveObject`) and `anim_view.rs` (`AnimObject` + `sync_base_collider`), and applied `a.travel` to `base.position` in `world/update.rs`'s `self.world.objects` loop.
+   - **Verified:** Unit test `scale_dish_play_once_root_motion_accumulates_to_level_on_balance` + headless Dead City run at `(217450, 49140)` (`leftonly`: `scalelt` `z = 4960.60`, `scalert` `z = 5662.95`; `rightbalance`: `scalelt` `z = 5310.0015`, `scalert` `z = 5310.0`).
+
+3. **Step DC-3 (Dead City pressure plates `trip2`–`trip5` and portals `portrap2`–`portrap5` broken after save & reload) — Done:**
+   - **Cause (A):** `KQObject::collision portrap2 +4` mutates `KQTrap::settings.mask`, which was never persisted in `KeptWorldSnapshot` / `save_game.rs` / `save_export.rs` / `save_import.rs` (`savefile.md` rule 30), so reloaded portal traps reverted to `colliderMask = 0` and ignored Connor while the moved visual swirls `portaa2`–`portaa5` stayed visible.
+   - **Cause (B):** `apply_pending_trap_visitors` put saved rock `NoName<n>` visitors into `Trap::pending_trapped` (`traps.md` rule 8c), but stationary restored `WorldInventory` items never moved after reload and never ran a placement overlap test (`traps.md` rule 8b), so they stayed stuck in `pending_trapped` instead of rehydrating into `Trap::inside`. Picking up a rock therefore never fired `Off` on `triptrp2`–`triptrp5`.
+   - **Fix:** (A) Tracked `initial_mask` on `Trap`, saved/restored changed `trap_masks: Vec<(String, u32)>` (`kw_trap_mask`) across `KeptWorld`, `KeptWorldSnapshot`, `save_game.rs`, `save_export.rs`, `save_import.rs` (importing `KqTrap::collider_mask` from original `PERS` saves too), `world_build.rs`, and `menu_view.rs`. (B) In `WorldState::apply_pending_trap_visitors`, immediately ran silent overlap rehydration (`t.check(&v)`) for restored in-world items against traps whose `pending_trapped` contains that item's name, moving them into `t.inside` without firing `On`/`Cue 301`.
+   - **Verified:** Unit tests `pressure_plate_rock_and_portal_trap_mask_survive_save_reload_and_pickup_releases_plate` plus `save_game` / `save_export` round-trip tests (`928` workspace unit tests pass, `0` warnings).
+
+4. **Step DC-4 (Scale feather `sclfthr.kq` invisible when placed on scale) — Done:**
+   - **Cause:** `sclfthr.kq` is unused at start-up and loaded by `scale.cs`/`scalelt.cs`/`scalert.cs` via `loadKQ sclfthr.kq @ $KQObject::loc`, which requires a template in `WorldState::templates` (`words.len() > 2`). `load.rs` only added an unused `load_targets` file to `template_files` when `no_place == true` (no `locX/locY/locZ`), skipping `sclfthr.kq` because it has default coordinates (`220449, 46796, 3455`).
+   - **Fix:** In `kq8-viewer/src/load.rs`, registered any `unused` file in `self.load_targets` in `self.template_files` regardless of `no_place` (plain 1-arg `loadKQ foo.kq` still prefers `self.dormant` in `world/spawn.rs`).
+   - **Verified:** Headless Dead City run (`loadKQ sclfthr.kq @ 220450 49140 5310 0 0 -1.57` -> `copy NoName30 of sclfthr.kq drawn at (220450, 49140, 5310), 1 part(s)`).
+
+5. **Step DC-5 (Dead City ground flames `coaltrap.01..13` don't hurt Connor) — Done:**
+   - **Cause:** `newworld.cs` places `coaltrap.01..13` with `z = -2` (surface height), but `load.rs::place_trap` only snapped `z == -1.0` (floor grid) and left `z = -2.0` underground.
+   - **Fix:** In `kq8-viewer/src/load.rs::place_trap`, snapped `z == -2.0` to `terrain.ground_at(Level::Surface, x, y)` (`objects.md` "Height" rule 1).
+   - **Verified:** Headless Dead City run walking onto `coaltrap.01` at `(118527, 80633)` -> `locZ -2 -> surface height 864`, fires `On Connor` -> `KQObject::lightOnFire Connor 1` -> `liquid damage ... flags 0x244 ... damage 1, kind Fire`.
+
+6. **Step DC-6 (Freeing the girl — `girltrap` never fires `Cue 302 girlbx.02`) — Done:**
+   - **Cause:** `girltrap.cs` waits for `Cue 302 girlbx.02` (leaving while another visitor remains inside). `girlbump.01` and `girlbump.02` (`colliderType = 0x1`) overlap `girltrap` (`mask = 0x1`) alongside `girlbx.02`, and per `traps.md` rule 8b (`Q202 b`) any collider entering the collision world immediately tests overlap against matching active traps. Because rule 8b was only wired for dropped `WorldInventory` items and not for static `BoxCollider`s in `draw_distance::apply_collider_switches`, `girlbump.01`/`girlbump.02` never entered `girltrap.inside`, so pushing `girlbx.02` out fired `Off` instead of `Cue 302`. Also `place_of` did not track pushed non-clickable box positions for `checkDistance girltrap girlbx.02 3200`.
+   - **Fix:** In `kq8-viewer/src/draw_distance.rs::apply_collider_switches`, tested restored `BoxCollider`s (`on == true`) and initially-active colliders once on the first pass against traps via `Active::object_moved` (`traps.md` rule 8b); tracked pushed non-clickable box placements in `WorldState::pushed_places` for `place_of` / `checkDistance`.
+   - **Verified:** Unit test `girltrap_fires_cue_302_and_frees_girl_when_bumper_overlaps_and_box_pushed_out` + headless Dead City run at `(66000, 66500)` (`girltrap` `inside now: [girlbump.01, girlbump.02, girlbx.02]`).
+
+7. **Step DC-7 (`HSwitch1` first click does not move or play sound) — Done:**
+   - **Cause:** `HSwitch1.kq` (`classType=KQDoor`) starts open with `currAnimName=opened` and `state=1` (`DoorState::Opened`, `savefile.md` rule 25, `Q208`), so `HSwitch1.cs` sends `KQDoorEvent 2` (close) on the first click. `load.rs` only set `initial_door_state` from saved games (`kept_doors`) and ignored `state=` in the `.kq` file, so `HSwitch1` initialized as `DoorState::Closed` and ignored `KQDoorEvent 2` on the first click.
+   - **Fix:** In `kq8-viewer/src/load.rs`, read `s.number("state")` via `DoorState::from_pers` as a fallback when `kept_doors` has no saved override.
+   - **Verified:** Headless Dead City run clicking `HSwitch1` (`update 10: KQDoorEvent 2 to HSwitch1: state opened -> closing`, `update 13: playsound switch.aud`, `update 16: state closed`).
+
+8. **Step DC-8 (Scale feather `sclfthr.kq` hangs in mid-air instead of riding the dish) — Done:**
+   - **Cause:** `sclfthr.kq` sets `useGravity=1`, `keepOnGround=1`, `stepUpAmount=300`, `stepDownAmount=300`, `colliderMask=5`, `collisionShape=1` so the engine's `Mover` drops it onto the dish and rides it up/down as the dish collider moves. Because `sclfthr.kq` was spawned as a static `TemplateKind::Still` with no `Mover`, it stayed frozen at its initial `move` height.
+   - **Fix:** Carried optional `StillGravity` (`collision_mask`, `keep_on_ground`, `step_up`, `step_down`) on `TemplateKind::Still` when `useGravity != 0`, created a `Mover::character(...)` in `WorldState::still_movers` on spawn (updated on `move`, removed on `deleteObject`), and stepped `still_movers` every 1/15 s update in `door_view::character_gravity` (updating `Clickable` placement, Bevy `Transform`, and `ObjectColliders`).
+   - **Verified:** Unit test `still_gravity_copy_sclfthr_lands_on_and_rides_moving_scale_dish` + headless Dead City run (`NoName30` spawns at `z = 3760`, lands on `scalert` at `z = 3273.5`, and rides down with `scalert` to `z = 3030.8`).

@@ -542,12 +542,36 @@ pub struct Template {
     pub class: String,
 }
 
+/// Optional click/collision-box metadata carried by an animated `loadKQ`
+/// template (such as Dead City's `feather.kq` and `sclfthr.kq`;
+/// `objects.md` rule 4, `clicking.md`).
+#[derive(Debug, Clone)]
+pub struct TemplateClick {
+    pub bounds: ([f32; 3], [f32; 3]),
+    pub collision_type: u32,
+    pub accepts_inventory: Option<String>,
+    pub accept_all_items: bool,
+    pub too_far_away_action: i64,
+    pub do_not_point_at: bool,
+}
+
+/// Optional gravity/mover settings for a runtime `loadKQ` still template with
+/// `useGravity=1` (e.g. Dead City's `sclfthr.kq` riding `scalelt`/`scalert`).
+#[derive(Debug, Clone)]
+pub struct StillGravity {
+    pub collision_mask: u32,
+    pub keep_on_ground: i32,
+    pub step_up: f32,
+    pub step_down: f32,
+}
+
 #[derive(Debug, Clone)]
 pub enum TemplateKind {
-    /// An animated object (`KQAnimOnce`, `KQAnimObject`): its player.
-    Anim(Box<NamedAnimPlayer>),
-    /// A still model: its `BOUNDS.KQ` box, if any, and collision type.
-    Still { bounds: Option<([f32; 3], [f32; 3])>, collision_type: u32 },
+    /// An animated object (`KQAnimOnce`, `KQAnimObject`): its player and
+    /// optional click/collision box metadata.
+    Anim { player: Box<NamedAnimPlayer>, click: Option<TemplateClick> },
+    /// A still model: its `BOUNDS.KQ` box, if any, collision type, and optional gravity mover.
+    Still { bounds: Option<([f32; 3], [f32; 3])>, collision_type: u32, gravity: Option<StillGravity> },
     /// A trigger box (`KQTrap`) loaded at runtime (`temple4`'s `firetrap.0..3`).
     Trap(Box<crate::trap::TrapSettings>),
 }

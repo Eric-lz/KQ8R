@@ -1289,8 +1289,8 @@ fn load_kq_while_playing_makes_new_copies_by_the_name_and_place_rules() {
     let player = crate::named_anim::tests::still_then_open("barrelsm");
     let at = Placement::at([0.0; 3]);
     a.world.set_templates([
-        ("BURST.KQ".to_string(), Template { name: "barrelsm".into(), script: None, placement: at, kind: TemplateKind::Anim(Box::new(player)), dithered: 2, class: "KQAnimOnce".into() }),
-        ("wreck.kq".to_string(), Template { name: "barelded".into(), script: None, placement: Placement::at([7.0, 8.0, 9.0]), kind: TemplateKind::Still { bounds: Some(([-1.0; 3], [1.0; 3])), collision_type: 0x41 }, dithered: 0, class: "KQObject".into() }),
+        ("BURST.KQ".to_string(), Template { name: "barrelsm".into(), script: None, placement: at, kind: TemplateKind::Anim { player: Box::new(player), click: None }, dithered: 2, class: "KQAnimOnce".into() }),
+        ("wreck.kq".to_string(), Template { name: "barelded".into(), script: None, placement: Placement::at([7.0, 8.0, 9.0]), kind: TemplateKind::Still { bounds: Some(([-1.0; 3], [1.0; 3])), collision_type: 0x41, gravity: None }, dithered: 0, class: "KQObject".into() }),
     ]);
     a.click("basket1", [0.0, -1000.0, 0.0], 2350.0, None);
     let log = a.take_log().join("\n");
@@ -3364,8 +3364,8 @@ fn setup_weeper_world(connor_health: i64, connor_protection: i64) -> Active {
     let suck1 = crate::named_anim::tests::still_then_open("lifesuck");
     let suck2 = crate::named_anim::tests::still_then_open("lifesuc2");
     a.world.set_templates([
-        ("lifesuck.kq".to_string(), Template { name: "lifesuck".into(), script: None, placement: Placement::at([0.0; 3]), kind: TemplateKind::Anim(Box::new(suck1)), dithered: 0, class: "KQAnimObject".into() }),
-        ("lifesuk2.kq".to_string(), Template { name: "lifesuc2".into(), script: None, placement: Placement::at([0.0; 3]), kind: TemplateKind::Anim(Box::new(suck2)), dithered: 0, class: "KQAnimObject".into() }),
+        ("lifesuck.kq".to_string(), Template { name: "lifesuck".into(), script: None, placement: Placement::at([0.0; 3]), kind: TemplateKind::Anim { player: Box::new(suck1), click: None }, dithered: 0, class: "KQAnimObject".into() }),
+        ("lifesuk2.kq".to_string(), Template { name: "lifesuc2".into(), script: None, placement: Placement::at([0.0; 3]), kind: TemplateKind::Anim { player: Box::new(suck2), click: None }, dithered: 0, class: "KQAnimObject".into() }),
     ]);
     a.world.connor_at = Some([0.0, -2500.0, 100.0]);
     a.set_connor_stats(ConnorStats { stats: Stats([connor_health, 10, 5, connor_protection, 0]), level: 3 });

@@ -2729,6 +2729,10 @@ pub fn push_apply(
             boxes += 1;
         }
         if let (Some(new_pos), Some(doors)) = (at, doors.as_deref_mut()) {
+            doors.active.world.pushed_places.insert(
+                name.to_ascii_lowercase(),
+                kq8_core::collide::Placement::at(new_pos),
+            );
             doors.active.boulder_pushed(
                 &name,
                 new_pos,

@@ -391,12 +391,85 @@ impl WorldState {
             .collect()
     }
 
+    /// Returns `(trap_name, collider_mask)` for every live trap whose
+    /// `colliderMask` differs from its initial `.kq` value (e.g. modified by
+    /// `KQObject::collision portrap2 +4`, `savefile.md` rule 30).
+    pub fn kept_trap_masks(&self) -> Vec<(String, u32)> {
+        self.traps
+            .iter()
+            .filter(|t| !t.gone && t.settings.mask != t.initial_mask)
+            .map(|t| (t.settings.name.clone(), t.settings.mask))
+            .collect()
+    }
+
+    /// Applies saved `KQTrap::colliderMask` overrides to live traps, matching
+    /// trap names ignoring ASCII case (`savefile.md` rule 30).
+    pub fn apply_trap_masks(&mut self, saved: &[(String, u32)]) {
+        for (name, mask) in saved {
+            if let Some(t) = self.traps.iter_mut().find(|t| !t.gone && t.settings.name.eq_ignore_ascii_case(name)) {
+                let old = t.settings.mask;
+                t.settings.mask = *mask;
+                if old != *mask {
+                    let tname = t.settings.name.clone();
+                    self.note(format!("restore: trap {tname} colliderMask {old:#x} -> {mask:#x} (savefile.md rule 30)"));
+                }
+            }
+        }
+    }
+
     /// Applies saved/pending `trappedObject` visitor lists to live traps,
-    /// matching trap names ignoring ASCII case (`traps.md` rule 8c, Q213).
+    /// matching trap names ignoring ASCII case (`traps.md` rule 8c, Q213),
+    /// and immediately runs silent overlap rehydration for stationary restored
+    /// in-world items (`traps.md` rules 8b–8c) so picking them up later fires `Off`.
     pub fn apply_pending_trap_visitors(&mut self, saved: &[(String, Vec<String>)]) {
         for (name, visitors) in saved {
             if let Some(t) = self.traps.iter_mut().find(|t| !t.gone && t.settings.name.eq_ignore_ascii_case(name)) {
                 t.set_pending(visitors.clone());
+            }
+        }
+        // Stationary WorldInventory items (e.g. rocks on Dead City pressure plates)
+        // never move after reload; test them once against traps that have them in
+        // `pending_trapped` so they silently rehydrate into `inside` (no On/Cue 301).
+        let world_items: Vec<_> = self
+            .items
+            .objects
+            .iter()
+            .filter(|o| o.in_world() && !o.hidden)
+            .cloned()
+            .collect();
+        for o in &world_items {
+            let Place::World { position, .. } = o.place else { continue };
+            let (min, max) = self.items.click_box(o).unwrap_or(([0.0; 3], [0.0; 3]));
+            let balls = if min == max {
+                crate::collide::BallStack { radius: 0.0, heights: vec![0.0] }
+            } else {
+                crate::collide::BallStack::from_box(min, max)
+            };
+            let v = Visitor {
+                name: &o.name,
+                collision_type: crate::item::ITEM_TYPE,
+                from: position,
+                position,
+                min,
+                max,
+                balls: &balls,
+            };
+            for i in 0..self.traps.len() {
+                if self.traps[i].gone
+                    || !self.traps[i]
+                        .pending_trapped
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(&o.name))
+                {
+                    continue;
+                }
+                let c = self.traps[i].check(&v);
+                if !c.notes.is_empty() {
+                    let trap_name = self.traps[i].settings.name.clone();
+                    for note in &c.notes {
+                        self.note(format!("restore: trap {trap_name}: {note}"));
+                    }
+                }
             }
         }
     }

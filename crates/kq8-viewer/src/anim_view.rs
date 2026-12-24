@@ -548,8 +548,11 @@ pub fn spawn_animated(
         if a.random {
             player = player.with_random_start(&mut rng);
         }
-        // character-movement.md rule 1 (M5 5a-2) and tile-puzzle.md rule 42 (KQLavaTile).
-        player.loops_move_base = a.character.is_some() || a.lava_tile;
+        let loops_move_base = a.character.is_some() || a.lava_tile || player.has_play_once_only_root_motion();
+        player.loops_move_base = loops_move_base;
+        if loops_move_base && a.character.is_none() && !a.lava_tile {
+            log.detail(format!("[{}] play-once root motion accumulates on base (objects.md rule 1)", p.name));
+        }
         // Q164: its walk and run speeds by `objects.md` "Loops" rule 6a.
         if a.character.is_some() {
             let speeds: Vec<String> = player
@@ -890,7 +893,7 @@ pub fn spawn_animated(
             body,
             shown: None,
             tracked,
-            sync_base_collider: a.boulder || a.lava_tile || a.push_tile.is_some(),
+            sync_base_collider: a.boulder || a.lava_tile || a.push_tile.is_some() || loops_move_base,
             collider: None,
             character,
             test: prepared_test,

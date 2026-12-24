@@ -726,6 +726,7 @@ fn record_trap_visitors(t: &kq8_data::save_pers::KqTrap, kw: &mut KeptWorldSnaps
     if name.is_empty() {
         return;
     }
+    kw.trap_masks.push((name.to_string(), t.collider_mask));
     let visitors: Vec<String> = t
         .trapped_object
         .iter()

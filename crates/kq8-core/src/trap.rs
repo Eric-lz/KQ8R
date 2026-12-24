@@ -86,6 +86,9 @@ pub struct TrapSettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trap {
     pub settings: TrapSettings,
+    /// Original `colliderMask` when the trap entered the world, so delta saves
+    /// persist masks modified by `KQObject::collision` (`savefile.md` rule 30).
+    pub initial_mask: u32,
     /// Who is inside now, in the order they came in.
     pub inside: Vec<String>,
     /// The box is shrunk to `innerPercent` (sticky traps with nobody in).
@@ -161,8 +164,10 @@ impl Trap {
     /// The trap as it enters the world: sticky ones start shrunk (rule 10).
     pub fn new(settings: TrapSettings) -> Self {
         let shrunk = settings.trap_type & STICKY != 0 && settings.inner_percent.is_some();
+        let initial_mask = settings.mask;
         Trap {
             settings,
+            initial_mask,
             inside: Vec::new(),
             shrunk,
             gone: false,

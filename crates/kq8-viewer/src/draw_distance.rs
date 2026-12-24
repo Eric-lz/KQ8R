@@ -116,7 +116,7 @@ pub struct ColliderSwitches(pub Vec<(String, bool, Activity, f32)>);
 /// slots in `ObjectColliders` with the boxes as they were, and their view
 /// boxes, to put back.
 #[derive(Resource, Default)]
-pub struct SwitchedOut(HashMap<String, Saved>);
+pub struct SwitchedOut(HashMap<String, Saved>, bool);
 
 /// One switched-out object's boxes: (slot, box) in `ObjectColliders`, and
 /// its view boxes.
@@ -546,6 +546,24 @@ pub fn apply_collider_switches(
             if let Some(c) = colliders.as_mut() {
                 for (i, b) in &boxes {
                     c.0[*i] = b.clone();
+                    // traps.md rule 8b (Q202 b): a collider entering the collision
+                    // world immediately tests overlap against matching active traps
+                    // (e.g. Dead City's `girlbump.01`/`girlbump.02`/`girlbx.02` in `girltrap`).
+                    if b.min != b.max && b.kind.collision_type != 0 {
+                        if let Some(s) = sim.as_mut() {
+                            let balls = kq8_core::collide::BallStack::from_box(b.min, b.max);
+                            let v = kq8_core::trap::Visitor {
+                                name: &b.name,
+                                collision_type: b.kind.collision_type,
+                                from: b.placement.position,
+                                position: b.placement.position,
+                                min: b.min,
+                                max: b.max,
+                                balls: &balls,
+                            };
+                            s.active.object_moved(&v);
+                        }
+                    }
                 }
             }
             let n = views.len();
@@ -577,6 +595,29 @@ pub fn apply_collider_switches(
             if on { "back" } else { "out" },
             if sim.is_some() { ", clicks follow" } else { "" }
         ));
+    }
+    // traps.md rule 8b (Q202 b): after the first draw-distance pass switches
+    // distant colliders out, test all remaining initially-active colliders once
+    // against traps so objects starting Near inside a trap enter it immediately.
+    if !out.1 {
+        out.1 = true;
+        if let (Some(c), Some(s)) = (colliders.as_deref(), sim.as_mut()) {
+            for b in &c.0 {
+                if b.min != b.max && b.kind.collision_type != 0 {
+                    let balls = kq8_core::collide::BallStack::from_box(b.min, b.max);
+                    let v = kq8_core::trap::Visitor {
+                        name: &b.name,
+                        collision_type: b.kind.collision_type,
+                        from: b.placement.position,
+                        position: b.placement.position,
+                        min: b.min,
+                        max: b.max,
+                        balls: &balls,
+                    };
+                    s.active.object_moved(&v);
+                }
+            }
+        }
     }
     let mut log = shared.log.lock().unwrap();
     for l in lines {

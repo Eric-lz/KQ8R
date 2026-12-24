@@ -167,6 +167,12 @@ pub struct WorldState {
     /// Current terrain `hazeDistance` (default `20,000`), tracked for `KQHazer` activation and ramps.
     pub current_haze_distance: f32,
     pub clickables: Vec<Clickable>,
+    /// Current placements of pushed non-clickable boxes (e.g. Dead City's
+    /// `girlbx.02`), so `checkDistance` / `getLoc` see their moved position.
+    pub pushed_places: BTreeMap<String, Placement>,
+    /// Runtime-spawned still copies with `useGravity=1` (e.g. Dead City's
+    /// `sclfthr.kq` riding `scalelt`/`scalert`): `(name, collision_mask, mover)`.
+    pub still_movers: Vec<(String, u32, Box<crate::connor_mover::Mover>)>,
     /// The buildings, in the caller's order (3g-2).
     pub buildings: Vec<ActiveBuilding>,
     /// Every loaded object's name, lower case (for "unknown object").
@@ -940,6 +946,8 @@ impl Active {
                 hazers: Vec::new(),
                 current_haze_distance: crate::hazer::DEFAULT_HAZE_DISTANCE,
                 clickables,
+                pushed_places: BTreeMap::new(),
+                still_movers: Vec::new(),
                 buildings: Vec::new(),
                 known,
                 sources,

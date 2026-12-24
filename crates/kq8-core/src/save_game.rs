@@ -115,6 +115,8 @@ pub struct KeptWorldSnapshot {
     pub dragon_regrow_spoken: bool,
     /// Saved/pending visitor names per trap (`KQTrap::trappedObject`, `savefile.md` rule 30, `Q213`).
     pub trap_visitors: Vec<(String, Vec<String>)>,
+    /// Saved `KQTrap::colliderMask` overrides (`savefile.md` rule 30).
+    pub trap_masks: Vec<(String, u32)>,
 }
 
 /// Complete saved-game snapshot stored in `kq8r_state.txt` inside `save<N>.vol`.
@@ -628,6 +630,9 @@ impl SavedWorldSnapshot {
                     out.push_str(&format_kw_trap_line(wname, trap_name, visitors));
                 }
             }
+            for (trap_name, mask) in &kw.trap_masks {
+                out.push_str(&format!("kw_trap_mask\t{}\t{}\t{mask}\n", esc(wname), esc(trap_name)));
+            }
         }
         out
     }
@@ -1112,6 +1117,15 @@ impl SavedWorldSnapshot {
                             .push((unesc(f[2]), visitors));
                     }
                 }
+                "kw_trap_mask" if f.len() >= 4 => {
+                    if let Ok(mask) = f[3].parse::<u32>() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .trap_masks
+                            .push((unesc(f[2]), mask));
+                    }
+                }
                 other => return Err(format!("unknown record '{other}' in kq8r_state.txt")),
             }
         }
@@ -1207,6 +1221,7 @@ mod tests {
             solid: false,
         });
         kept.trap_visitors.push(("portalt6".into(), vec!["Connor".into(), "Goblin".into()]));
+        kept.trap_masks.push(("portrap2".into(), 4));
         let mut kept_worlds = BTreeMap::new();
         kept_worlds.insert("daventry".into(), kept);
 

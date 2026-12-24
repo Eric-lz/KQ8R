@@ -138,7 +138,7 @@ impl WorldState {
         let lower = name.to_ascii_lowercase();
         let key = dragon_cut_file(head_name);
         let template_player = self.templates.get(key).and_then(|t| match &t.kind {
-            TemplateKind::Anim(p) => Some(p.as_ref().clone()),
+            TemplateKind::Anim { player: p, .. } => Some(p.as_ref().clone()),
             TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
         let mut player = template_player.unwrap_or_else(|| {

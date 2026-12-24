@@ -599,6 +599,20 @@ impl NamedAnimPlayer {
         let w = chain(&base, &t);
         Placement { rotation: w.m, position: w.p }
     }
+
+    /// True when this object's moving loops are play-once whole-object
+    /// translations (no repeating translation loops), so its frame steps
+    /// accumulate on `base` (`objects.md` "Loops that move the whole object"
+    /// rule 1; e.g. Dead City's `scalelt`/`scalert`).
+    pub fn has_play_once_only_root_motion(&self) -> bool {
+        let has_once = self.movements.iter().any(|m| {
+            !m.repeat && m.speed != 0.0 && m.frame_steps.iter().skip(1).any(|s| s.p != [0.0; 3])
+        });
+        let has_repeat = self.movements.iter().any(|m| {
+            m.repeat && m.speed != 0.0 && m.frame_steps.iter().skip(1).any(|s| s.p != [0.0; 3])
+        });
+        has_once && !has_repeat
+    }
 }
 
 /// Smooth animation (S-4, ours): for a phase (pushed on, so it may be past

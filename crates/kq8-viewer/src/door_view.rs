@@ -576,7 +576,7 @@ pub fn spawn_doors(
         let names = (d.anim_names.0.as_deref(), d.anim_names.1.as_deref());
         if d.object {
             // A scripted object (3e-5).
-            let player = if d.from_kept {
+            let mut player = if d.from_kept {
                 NamedAnimPlayer::new(&p.name, movements, d.current, base)
                     .with_names_at_load(names.0, names.1)
                     .with_anim_pos(d.anim_pos)
@@ -586,6 +586,10 @@ pub fn spawn_doors(
                     .with_stop_names(names.0, names.1)
                     .with_anim_pos(d.anim_pos)
             };
+            if player.has_play_once_only_root_motion() {
+                player.loops_move_base = true;
+                main_log.detail(format!("objects: [{}] play-once root motion accumulates on base (objects.md rule 1)", p.name));
+            }
             let o = ActiveObject {
                 player,
                 script: d.script.clone(),
@@ -840,9 +844,19 @@ pub fn spawn_doors(
                     .iter()
                     .find(|o| o.name.eq_ignore_ascii_case(&t.name))
                     .or_else(|| active.world.anims.iter().map(|a| &a.player).find(|o| o.name.eq_ignore_ascii_case(&t.name)))?;
-                kq8_core::world::TemplateKind::Anim(Box::new(player.clone()))
+                let click = t.bounds.filter(|_| t.collider_type != 0 || t.collider_mask != 0 || t.script.is_some()).map(|bounds| {
+                    kq8_core::world::TemplateClick {
+                        bounds,
+                        collision_type: t.collider_type,
+                        accepts_inventory: t.accepts_inventory.clone(),
+                        accept_all_items: t.accept_all_items,
+                        too_far_away_action: t.too_far_away_action,
+                        do_not_point_at: t.do_not_point_at,
+                    }
+                });
+                kq8_core::world::TemplateKind::Anim { player: Box::new(player.clone()), click }
             } else {
-                kq8_core::world::TemplateKind::Still { bounds: t.bounds, collision_type: t.collider_type }
+                kq8_core::world::TemplateKind::Still { bounds: t.bounds, collision_type: t.collider_type, gravity: t.gravity.clone() }
             };
             Some((t.file.clone(), kq8_core::world::Template { name: t.name.clone(), script: t.script.clone(), placement, kind, dithered: p.dithered, class: p.class.clone().unwrap_or_else(|| "KQObject".into()) }))
         })
@@ -860,7 +874,7 @@ pub fn spawn_doors(
             },
         ));
     }
-    let animated = templates.iter().filter(|(_, t)| matches!(t.kind, kq8_core::world::TemplateKind::Anim(_))).count();
+    let animated = templates.iter().filter(|(_, t)| matches!(t.kind, kq8_core::world::TemplateKind::Anim { .. })).count();
     main_log.summary(format!("templates: {} for loadKQ while playing ({animated} animated; M5 5d-3, 5d-4)", templates.len()));
     active.world.set_templates(templates);
     // Stats (3i-6, anim-scripts.md rule 19): doors without a line have
@@ -2099,14 +2113,15 @@ pub fn character_gravity(
     sim: Option<ResMut<DoorSim>>,
     lookup: Option<Res<crate::terrain_view::GroundLookup>>,
     buildings: Option<Res<crate::terrain_view::Buildings>>,
-    objects: Option<Res<crate::terrain_view::ObjectColliders>>,
+    mut objects: Option<ResMut<crate::terrain_view::ObjectColliders>>,
+    mut drawn: Query<(&crate::terrain_view::ObjectName, &mut Transform)>,
     mut solid: ResMut<CharacterColliders>,
     shared: Res<Shared>,
 ) {
     let (Some(mut sim), Some(lookup)) = (sim, lookup) else { return };
     let b = buildings.as_ref().map_or(&[][..], |b| &b.0[..]);
     // M5 5a-3: their own moves meet objects, each other and Connor too.
-    let o = objects.as_ref().map_or(&[][..], |o| &o.0[..]);
+    let o = objects.as_deref().map_or(&[][..], |o| &o.0[..]);
     // M5 5a-4: sight and the active list, then the movers.
     sim.active.world.characters_ai(&lookup.0, b, o);
     // U-9b: the thrown rocks' moves to the traps, their landings.
@@ -2123,6 +2138,21 @@ pub fn character_gravity(
     // with the same buildings and objects.
     sim.active.world.laid_checks_step(&lookup.0, b, o);
     sim.active.world.flights_step(&lookup.0, b, o);
+    // DC-8: runtime-spawned still copies with `useGravity=1` (e.g. Dead City's
+    // `sclfthr.kq` riding `scalelt`/`scalert`).
+    let still_moved = sim.active.world.still_movers_gravity(&lookup.0, b, o);
+    for (name, pos) in still_moved {
+        let bevy_pos = Vec3::from(crate::to_bevy(pos, [0.0; 3]));
+        for (oname, mut t) in drawn.iter_mut().filter(|(n, _)| n.0.eq_ignore_ascii_case(&name)) {
+            let _ = oname;
+            t.translation = bevy_pos;
+        }
+        if let Some(objs) = objects.as_deref_mut() {
+            for c in objs.0.iter_mut().filter(|c| c.name.eq_ignore_ascii_case(&name)) {
+                c.placement.position = pos;
+            }
+        }
+    }
     // M4 4d-12-3: the characters solid for Connor where they stand now,
     // for his scene; his hits on them since the last update to the log.
     solid.list = sim.active.world.character_colliders.clone();

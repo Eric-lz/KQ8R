@@ -3,6 +3,56 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix `HSwitch1` initial door state and `sclfthr.kq` gravity on Scales (`DC-7`–`DC-8`) (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/world/{types,mod,spawn,commands,update,tests,talk_tests}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `docs/{DESIGN,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Fixed two more Dead City bugs reported after the user confirmed `DC-5` (burning coals) and `DC-6` (freeing the girl) live (2026-12-24):
+  1. **`DC-7` — `HSwitch1` first click didn't move or play sound:** `HSwitch1.kq` (`KQDoor`) starts open with `currAnimName=opened` and `state=1` (`DoorState::Opened`, `savefile.md` rule 25, `Q208`), so `HSwitch1.cs` sends `KQDoorEvent 2` (close) on the first click. `load.rs` only set `initial_door_state` from saved `kept_doors` and ignored `state=` in the `.kq` file, leaving `HSwitch1` in `Closed` so `KQDoorEvent 2` was ignored. Added `s.number("state")` via `DoorState::from_pers` as a fallback in `load.rs`.
+  2. **`DC-8` — Scale feather (`sclfthr.kq`) hung in mid-air instead of riding the dish:** `sclfthr.kq` sets `useGravity=1`, `keepOnGround=1`, `stepUpAmount=300`, `stepDownAmount=300`, `colliderMask=5`, `collisionShape=1` so the engine's `Mover` drops it onto the dish and rides it up/down as `scalelt`/`scalert` moves. Added `StillGravity` on `TemplateKind::Still`, `WorldState::still_movers` (created on spawn, updated on `move`, removed on `deleteObject`), and `WorldState::still_movers_gravity` stepped in `door_view::character_gravity` (updating `Clickable`, Bevy `Transform`, and `ObjectColliders`).
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; two headless Dead City runs:
+  - Run 1 (`--at 160854,104500,0 --click HSwitch1,10`, `400` frames).
+  - Run 2 (`--at 217450,49140,1.57 --item INVITEM_Feather --click scalert,5`, `1,200` frames).
+- **Result:** All `930` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 720, `kq8-data` 163, `kq8r` 41, including `still_gravity_copy_sclfthr_lands_on_and_rides_moving_scale_dish`) with `0` warnings; release build succeeds with `0` warnings. Headless Dead City logs confirm:
+  - Run 1 (`DC-7`): `HSwitch1` first click transitions `state opened -> closing`, fires `playsound switch.aud`, and finishes in `state closed`.
+  - Run 2 (`DC-8`): `sclfthr` (`NoName30`) spawns at `z = 3760`, drops onto `scalert` (`z = 3273.5` at update 10), and rides down with `scalert` to `z = 3030.8` at update 35.
+- **Still broken / Not tested:** Live interactive playtest in Dead City for `DC-7` and `DC-8` is **not tested** yet.
+- **Next:** User live playtest of `HSwitch1` first click and `sclfthr` riding the scale dish.
+
+## Fix Dead City scale feather visibility, coal flames, and freeing the girl (`DC-4`–`DC-6`) (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/world/{mod,commands,talk_tests}.rs`, `crates/kq8-viewer/src/{load,connor_view,draw_distance}.rs`, `docs/{DESIGN,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Fixed three more Dead City bugs reported after the user confirmed `DC-1`–`DC-3` live (2026-12-24):
+  1. **`DC-4` — Placed feather (`sclfthr.kq`) invisible on the scale:** `load.rs` only added unused `load_targets` files to `template_files` when `no_place == true`, skipping `sclfthr.kq` (which has default coordinates `220449, 46796, 3455`) so `loadKQ sclfthr.kq @ $KQObject::loc` found no template and drew nothing. Removed the `no_place` gate for `template_files` (plain 1-arg `loadKQ` still prefers `dormant`).
+  2. **`DC-5` — Ground flames (`coaltrap.01..13`) don't hurt Connor:** `newworld.cs` places `coaltrap.01..13` with `z = -2` (surface height), but `load.rs::place_trap` only snapped `z == -1.0`, leaving all 12 traps underground at `z = -2`. Added `z == -2.0` -> `Level::Surface` snapping in `place_trap` (`objects.md` "Height" rule 1).
+  3. **`DC-6` — Pushing `girlbx.02` never triggers freeing the girl (`girltrap.cs` `Cue 302`):** `girltrap.cs` checks `Cue 302 girlbx.02` (leaving while another visitor remains inside), relying on `girlbump.01`/`girlbump.02` (`colliderType = 0x1`) overlapping `girltrap` (`mask = 0x1`). Wired `traps.md` rule 8b (`Q202 b`) for static `BoxCollider`s entering the collision world in `draw_distance::apply_collider_switches` (both `on == true` and an initial active-collider pass on `SwitchedOut`), and tracked pushed non-clickable box positions in `WorldState::pushed_places` so `checkDistance girltrap girlbx.02 3200` resolves `girlbx.02`.
+  - Also investigated `triph101`–`108` (arrow traps): verified `skultrap.h101` launches `PRarrow.kq` normally on `KQCueEvent 500`; in the stock game data (`DeadCity/kq/worldvar.cs` & `HSwitch1.kq`), `DeadCity::Halltrap1::SwitchOn` starts `false` (`HSwitch1` starts `opened`/off) and turns on when flipping `HSwitch1`.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; three headless Dead City runs:
+  - Run 1 (`--at 118527,79500,0` with `loadKQ sclfthr.kq @ 220450 49140 5310 0 0 -1.57` and `sendEvent 0 skultrap.h101 KQCueEvent 500`, `800` frames).
+  - Run 2 (`--at 118527,79600,3.14 --hold 1,0,0,25` walking onto `coaltrap.01`, `800` frames).
+  - Run 3 (`--at 66000,66500,0` near `girltrap`, `150` frames).
+- **Result:** All `929` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 719, `kq8-data` 163, `kq8r` 41, including `girltrap_fires_cue_302_and_frees_girl_when_bumper_overlaps_and_box_pushed_out`) with `0` warnings; release build succeeds with `0` warnings. Headless Dead City logs confirm:
+  - Run 1 (`DC-4` + `skultrap.h101`): `copy NoName30 of sclfthr.kq drawn at (220450, 49140, 5310), 1 part(s)`; `skultrap.h101` fires `PRarrow.kq` (`bolt1` travelling `5,200` units westward).
+  - Run 2 (`DC-5`): `coaltrap.01` snapped `locZ -2 -> surface height 864` and dealt `liquid damage ... flags 0x244 ... damage 1, kind Fire`.
+  - Run 3 (`DC-6`): `girltrap` starts with `inside now: [girlbump.01, girlbump.02, girlbx.02]`.
+- **Still broken / Not tested:** Live interactive playtest in Dead City for `DC-4`–`DC-6` is **not tested** yet.
+- **Next:** User live playtest in Dead City (placing feather on scale, stepping in ground flames, pushing `girlbx.02` to free the girl, and optionally flipping `HSwitch1` to test `triph101`–`108`).
+
+## Fix Dead City feather pickup, Scales dish sync, and pressure-plate/portal save-reload (`DC-1`–`DC-3`) (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/{named_anim,trap,save_game,save_export,save_import,dragon}.rs`, `crates/kq8-core/src/world/{types,spawn,commands,update,save_state,tests,talk_tests}.rs`, `crates/kq8-viewer/src/{load,door_view,anim_view,world_build,menu_view}.rs`, `docs/{DESIGN,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Fixed three bugs reported during live play in Dead City:
+  1. **`DC-1` — Hall of Respite `feather.kq` unclickable after drop:** `TemplateKind::Anim` dropped `TemplateAssets`'s `BOUNDS.KQ` box and click keys, so `loadKQ feather.kq feather ...` spawned only an `AnimObject` with no `Clickable` (and `move` only synced click boxes for `KQBoulder`). Added `TemplateClick` to `TemplateKind::Anim`, registered a `Clickable` in `spawn_prepared_copy` when `bounds` is present (`objects.md` rule 4, `clicking.md`), and synced any matching `Clickable` on `move` of an `AnimObject` so `feather.cs`'s `KQObject::collisionType $1 32` on `EndLoop fall` makes the feather clickable and pickable.
+  2. **`DC-2` — Scales of Justice `scalelt` / `scalert` dishes out of sync with `scale`:** `scalelt` and `scalert` are scripted `ActiveObject`s (`world.objects`) using play-once whole-object root motion (`sclfldsh.kqs`, `scrcldsh.kqs`, etc., `objects.md` "Loops that move the whole object" rule 1), but `loops_move_base` was only enabled for characters and `KQLavaTile` (`world.anims`). Added `NamedAnimPlayer::has_play_once_only_root_motion()`, enabled `loops_move_base` on play-once-only translating `ActiveObject`s (`door_view.rs`) and `AnimObject`s (`anim_view.rs`, plus `sync_base_collider`), and applied `a.travel` to `base.position` in `world/update.rs`'s `self.world.objects` loop (keeping repeating-only loops like death-hall stones and rolling rocks drift-free for `I-2`).
+  3. **`DC-3` — Pressure plates (`trip2`–`trip5`) and portals (`portrap2`–`portrap5`) broken after save & reload:** (a) `KQTrap::settings.mask` (modified by `KQObject::collision portrap2 +4`) was never persisted, so reloaded portal traps reverted to `colliderMask = 0`; added `Trap::initial_mask` and `trap_masks` (`kw_trap_mask`) across `KeptWorld`, `KeptWorldSnapshot`, `save_game.rs`, `save_export.rs`, `save_import.rs` (importing `KqTrap::collider_mask` from original `PERS` saves too), `world_build.rs`, and `menu_view.rs` (`savefile.md` rule 30). (b) Saved rock `NoName<n>` visitors were placed into `Trap::pending_trapped`, but stationary restored `WorldInventory` items never moved after reload so they never rehydrated into `Trap::inside`; `WorldState::apply_pending_trap_visitors` now immediately runs silent overlap rehydration (`t.check(&v)`) for restored in-world items matching `pending_trapped` (`traps.md` rules 8b–8c), so picking up a rock fires `Off` and raises the plate.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; two headless Dead City runs:
+  - Run 1 (`--world DeadCity --at 217250,204000,0` triggering `skstat.cs` Cue 3/4, `2,500` frames).
+  - Run 2 (`--world DeadCity --at 217450,49140,1.57` running `leftonly` then `rightbalance` on `scalelt`/`scalert`, `2,000` frames).
+- **Result:** All `928` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 718, `kq8-data` 163, `kq8r` 41, including 3 new Dead City regression tests) with `0` warnings; release build succeeds with `0` warnings. Headless Dead City logs confirm:
+  - Run 1 (`DC-1`): `feather` spawns `(animated, with its box)` `[-280, 430, 0]..[270, 610, 50]`, moves to `(217250, 204800, 866)`, stays non-clickable (`type 0x1`) during `fall`, and at `update 95` `EndLoop fall` runs `collisionType feather +32: 0x1 -> 0x21 (clickable false -> true)`.
+  - Run 2 (`DC-2`): `scalelt` and `scalert` both log `play-once root motion accumulates on base`; after `leftonly` (`update 40`): `scalelt` `z = 4960.60`, `scalert` `z = 5662.95`; after `rightbalance` (`update 80`): `scalelt` `z = 5310.0015`, `scalert` `z = 5310.0` (exact level).
+- **Still broken / Not tested:** Live interactive playtest in Dead City for all three fixes is **not tested** yet.
+- **Next:** User live playtest in Dead City (Hall of Respite feather pickup, Scales puzzle completion, and rock-on-plate save/reload + portal entry + rock pickup).
+
 ## Implement Dead City Wandering Spirits (`Q217`) (2026-12-23)
 
 - **Changed:** `crates/kq8-core/src/{character,character_ai}.rs`, `crates/kq8-core/src/world/{commands,talk_tests}.rs`, `crates/kq8-viewer/src/draw_distance.rs`, `docs/{provenance/README,FEATURES}.md`, `STATUS.md`, `MODLOG.md`.
