@@ -395,6 +395,7 @@ fn load_anim_shape_reports_filename_on_cue_300_and_moving_character_triggers_tra
     let trap_s = TrapSettings {
         name: "vortexTrap".into(),
         position: [0.0, 0.0, 0.0],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-500.0, -500.0, -500.0],
         max: [500.0, 500.0, 500.0],
         script: Some("vortrap.cs".into()),
@@ -431,6 +432,7 @@ fn load_anim_shape_reports_filename_on_cue_300_and_moving_character_triggers_tra
     b.add_traps([Trap::new(TrapSettings {
         name: "vortexTrap".into(),
         position: [0.0, 0.0, 0.0],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-500.0, -500.0, -500.0],
         max: [500.0, 500.0, 500.0],
         script: Some("vortrap.cs".into()),
@@ -1030,6 +1032,7 @@ fn pushed_object_triggers_mask_1_trap() {
     a.add_traps([Trap::new(TrapSettings {
         name: "Bouldtrp".into(),
         position: [100_000.0, 91_250.0, 20_700.0],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-750.0, -750.0, 750.0],
         max: [750.0, 750.0, 750.0],
         script: Some("bouldtrp.cs".into()),
@@ -2522,6 +2525,7 @@ fn connor_in_trap_and_remove_from_trap_q213() {
         Trap::new(TrapSettings {
             name: name.into(),
             position: [0.0; 3],
+            rotation: crate::trap::IDENTITY_ROTATION,
             min: [-500.0, -500.0, 0.0],
             max: [500.0, 500.0, 1000.0],
             script: Some("portal.cs".into()),
@@ -2621,6 +2625,7 @@ fn firetrap_template_and_standing_still_liquid_damage() {
     let ts = crate::trap::TrapSettings {
         name: "firetrap".into(),
         position: [0.0; 3],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-2080.0, -340.0, 0.0],
         max: [2020.0, 250.0, 4410.0],
         script: Some("firetrap.cs".into()),
@@ -2642,29 +2647,42 @@ fn firetrap_template_and_standing_still_liquid_damage() {
         },
     )]);
 
-    // 1. loadKQ spawns live rotated KQTrap and records it in came_in.
+    // 1. loadKQ spawns live rotated KQTrap (keeping local min/max + 3x3 rotation) and records it in came_in.
     assert_eq!(a.world.world_command(&words("loadKQ firetrap.kq firetrap.0 97300 95800 5950 0 0 1.57"), "t"), Some("0".into()));
     assert_eq!(a.world.traps.len(), 1);
     assert_eq!(a.world.traps[0].settings.name, "firetrap.0");
-    assert!((a.world.traps[0].settings.max[0] - 342.0).abs() < 3.0);
+    assert_eq!(a.world.traps[0].settings.min, [-2080.0, -340.0, 0.0]);
+    assert_eq!(a.world.traps[0].settings.max, [2020.0, 250.0, 4410.0]);
+    assert!((a.world.traps[0].current_box().1[0] - (97300.0 + 342.0)).abs() < 3.0);
     assert_eq!(a.world.came_in.len(), 1);
     assert!(a.world.came_in[0].0.starts_with("firetrap.kq firetrap.0 97300 95800 5950"));
 
-    // 2. Connor walks into firetrap.0 -> firetrap.cs On Connor -> on_fire contains "connor".
+    // 2. Intended across-pass sweep enters firetrap.0 even when altrfr.0's 25-unit pull-back stops Connor at X=97865.
     let balls = BallStack::from_box([-200.0, -200.0, 0.0], [200.0, 200.0, 1300.0]);
-    let enter = Visitor {
-        name: CONNOR,
-        collision_type: CONNOR_TYPE,
-        from: [98000.0, 95800.0, 5950.0],
-        position: [97300.0, 95800.0, 5950.0],
-        min: [-200.0, -200.0, 0.0],
-        max: [200.0, 200.0, 1300.0],
-        balls: &balls,
-    };
-    a.connor_moved(&enter);
+    a.connor_step_traps(
+        [97973.0, 95800.0, 5950.0],
+        [97865.0, 95800.0, 5950.0],
+        Some(([97973.0, 95800.0, 5950.0], [97765.0, 95800.0, 5950.0])),
+        true,
+        CONNOR,
+        [-200.0, -200.0, 0.0],
+        [200.0, 200.0, 1300.0],
+        &balls,
+    );
     assert!(a.world.on_fire.contains("connor"));
 
-    // 3. Standing still on a dry floor while on fire deals Fire damage via PoisonTime and plays poison<n>.aud.
+    // 3. Standing still / pushing against altrfr.0 (committed_move = false) keeps Connor burning and deals Fire damage.
+    a.connor_step_traps(
+        [97865.0, 95800.0, 5950.0],
+        [97865.0, 95800.0, 5950.0],
+        Some(([97865.0, 95800.0, 5950.0], [97657.0, 95800.0, 5950.0])),
+        false,
+        CONNOR,
+        [-200.0, -200.0, 0.0],
+        [200.0, 200.0, 1300.0],
+        &balls,
+    );
+    assert!(a.world.on_fire.contains("connor"));
     let before = a.world.connor_stats.unwrap().stats.0[0];
     let dry_still = crate::water::LiquidSample { flags: 0, surface: 5950.0, feet: 5950.0, moved: false };
     a.connor_liquid(dry_still);
@@ -2673,27 +2691,17 @@ fn firetrap_template_and_standing_still_liquid_damage() {
     assert!(a.world.log.iter().any(|l| l.contains("kind Fire")), "expected Fire hit log");
     assert!(a.world.log.iter().any(|l| l.contains("KQSound::play poison")), "expected poison sound log");
 
-    // 4. Leaving firetrap.0 (sweep starting outside clears `staying`) clears on_fire and dry floor stops hurting.
-    let leave_step1 = Visitor {
-        name: CONNOR,
-        collision_type: CONNOR_TYPE,
-        from: [97300.0, 95800.0, 5950.0],
-        position: [99000.0, 95800.0, 5950.0],
-        min: [-200.0, -200.0, 0.0],
-        max: [200.0, 200.0, 1300.0],
-        balls: &balls,
-    };
-    a.connor_moved(&leave_step1);
-    let leave_step2 = Visitor {
-        name: CONNOR,
-        collision_type: CONNOR_TYPE,
-        from: [99000.0, 95800.0, 5950.0],
-        position: [99500.0, 95800.0, 5950.0],
-        min: [-200.0, -200.0, 0.0],
-        max: [200.0, 200.0, 1300.0],
-        balls: &balls,
-    };
-    a.connor_moved(&leave_step2);
+    // 4. Backing away or turning (committed_move = true outside the rotated box) clears on_fire and dry floor stops hurting.
+    a.connor_step_traps(
+        [97865.0, 95800.0, 5950.0],
+        [97920.0, 95800.0, 5950.0],
+        Some(([97865.0, 95800.0, 5950.0], [97920.0, 95800.0, 5950.0])),
+        true,
+        CONNOR,
+        [-200.0, -200.0, 0.0],
+        [200.0, 200.0, 1300.0],
+        &balls,
+    );
     assert!(!a.world.on_fire.contains("connor"));
     let hp_after_leave = a.world.connor_stats.unwrap().stats.0[0];
     a.connor_liquid(dry_still);

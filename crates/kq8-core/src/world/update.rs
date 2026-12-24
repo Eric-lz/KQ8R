@@ -673,68 +673,145 @@ impl Active {
         calls
     }
 
+    /// One Connor update against all traps (`temple4-flames.md` rules 8–9,
+    /// `traps.md` rules 6–7, Q216):
+    /// - Visitors not yet inside test entry on `intended` (full across-pass
+    ///   sweep before solid-wall pull-back), falling back to the committed
+    ///   move if `committed_move` is true.
+    /// - Visitors already inside only run the stay/leave check when
+    ///   `committed_move` is true (position delta ≥ `0.1` or heading delta
+    ///   ≥ `0.0001` rad).
+    #[allow(clippy::too_many_arguments)]
+    pub fn connor_step_traps(
+        &mut self,
+        committed_from: [f32; 3],
+        committed_to: [f32; 3],
+        intended: Option<([f32; 3], [f32; 3])>,
+        committed_move: bool,
+        name: &str,
+        min: [f32; 3],
+        max: [f32; 3],
+        balls: &crate::collide::BallStack,
+    ) -> Vec<String> {
+        let mut calls = Vec::new();
+        for i in 0..self.world.traps.len() {
+            let shrunk_before = self.world.traps[i].shrunk;
+            let was_inside = self.world.traps[i].has_visitor(name);
+            let (check, pos, via_intended) = if !was_inside {
+                if let Some((ifrom, ito)) = intended {
+                    let iv = Visitor { name, collision_type: crate::collide::CONNOR_TYPE, from: ifrom, position: ito, min, max, balls };
+                    let c = self.world.traps[i].enter_check(&iv);
+                    if self.world.traps[i].has_visitor(name) || !c.notes.is_empty() || !committed_move {
+                        (Some(c), ito, true)
+                    } else {
+                        let cv = Visitor { name, collision_type: crate::collide::CONNOR_TYPE, from: committed_from, position: committed_to, min, max, balls };
+                        (Some(self.world.traps[i].enter_check(&cv)), committed_to, false)
+                    }
+                } else if committed_move {
+                    let cv = Visitor { name, collision_type: crate::collide::CONNOR_TYPE, from: committed_from, position: committed_to, min, max, balls };
+                    (Some(self.world.traps[i].enter_check(&cv)), committed_to, false)
+                } else {
+                    (None, committed_to, false)
+                }
+            } else if committed_move {
+                let cv = Visitor { name, collision_type: crate::collide::CONNOR_TYPE, from: committed_from, position: committed_to, min, max, balls };
+                (Some(self.world.traps[i].stay_check(&cv)), committed_to, false)
+            } else {
+                (None, committed_to, false)
+            };
+            if let Some(c) = check {
+                self.finish_trap_check(i, shrunk_before, c, name, pos, false, via_intended, &mut calls);
+            }
+        }
+        if committed_move {
+            self.world.hazers_check(committed_to, "moved");
+        }
+        calls
+    }
+
     pub(super) fn traps_check(&mut self, v: &Visitor, placed: bool) -> Vec<String> {
         let mut calls = Vec::new();
         for i in 0..self.world.traps.len() {
             let shrunk_before = self.world.traps[i].shrunk;
             let c = if placed { self.world.traps[i].stay_check(v) } else { self.world.traps[i].check(v) };
-            if !c.notes.is_empty() {
-                let name = self.world.traps[i].settings.name.clone();
-                let was = std::mem::replace(&mut self.world.in_trap, true);
-                for note in &c.notes {
-                    self.world.note(format!("trap {name}: {note}"));
-                }
-                self.world.in_trap = was;
-            }
-            let Some(args) = c.call else { continue };
-            let t = &self.world.traps[i];
-            let (name, gone) = (t.settings.name.clone(), t.gone);
-            let change = match (shrunk_before, t.shrunk) {
-                (true, false) => "; grows to full",
-                (false, true) => "; shrinks again",
-                _ => "",
-            };
-            let line = format!(
-                "trap {name}: {}{} at ({:.0}, {:.0}, {:.0}): touching {}, box centre inside {}, {} box ({:.0}, {:.0}, {:.0})..({:.0}, {:.0}, {:.0}){change}; inside now: [{}]",
-                args.join(" "),
-                if placed { " (stay test right after a script's move, rule 5)" } else { "" },
-                v.position[0],
-                v.position[1],
-                v.position[2],
-                c.touching,
-                c.centre_inside,
-                if shrunk_before { "inner (shrunk)" } else { "full" },
-                c.min[0],
-                c.min[1],
-                c.min[2],
-                c.max[0],
-                c.max[1],
-                c.max[2],
-                t.inside.join(", ")
-            );
+            self.finish_trap_check(i, shrunk_before, c, v.name, v.position, placed, false, &mut calls);
+        }
+        calls
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_trap_check(
+        &mut self,
+        i: usize,
+        shrunk_before: bool,
+        c: crate::trap::Check,
+        visitor_name: &str,
+        pos: [f32; 3],
+        placed: bool,
+        via_intended: bool,
+        calls: &mut Vec<String>,
+    ) {
+        if !c.notes.is_empty() {
+            let name = self.world.traps[i].settings.name.clone();
             let was = std::mem::replace(&mut self.world.in_trap, true);
-            self.world.note(line);
-            if gone {
-                self.world.note(format!("trap {name}: one-shot, deleted after its On (rule 11)"));
+            for note in &c.notes {
+                self.world.note(format!("trap {name}: {note}"));
             }
             self.world.in_trap = was;
-            calls.push(format!("{name} {}", args.join(" ")));
-            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            self.call_trap(i, &refs);
-            // traps.md "Spirit traps" (D-9b): Connor coming in first while
-            // a spirit is passing.
-            let t = &self.world.traps[i];
-            if let (Some(damage), Some("On")) = (t.settings.spirit_damage, args.first().map(String::as_str)) {
-                if v.name.eq_ignore_ascii_case(CONNOR) {
-                    if t.spirit_here {
-                        self.world.spirit_drain(&name, damage, "Connor came in while a spirit is passing");
-                    } else {
-                        self.trap_note(format!("spirit trap {name}: Connor came in, no spirit passing: nothing"));
-                    }
+        }
+        let Some(args) = c.call else { return };
+        let t = &self.world.traps[i];
+        let (name, gone) = (t.settings.name.clone(), t.gone);
+        let change = match (shrunk_before, t.shrunk) {
+            (true, false) => "; grows to full",
+            (false, true) => "; shrinks again",
+            _ => "",
+        };
+        let tag = if placed {
+            " (stay test right after a script's move, rule 5)"
+        } else if via_intended {
+            " (intended across-pass sweep before pull-back, Q216)"
+        } else {
+            ""
+        };
+        let line = format!(
+            "trap {name}: {}{tag} at ({:.0}, {:.0}, {:.0}): touching {}, box centre inside {}, {} box ({:.0}, {:.0}, {:.0})..({:.0}, {:.0}, {:.0}){change}; inside now: [{}]",
+            args.join(" "),
+            pos[0],
+            pos[1],
+            pos[2],
+            c.touching,
+            c.centre_inside,
+            if shrunk_before { "inner (shrunk)" } else { "full" },
+            c.min[0],
+            c.min[1],
+            c.min[2],
+            c.max[0],
+            c.max[1],
+            c.max[2],
+            t.inside.join(", ")
+        );
+        let was = std::mem::replace(&mut self.world.in_trap, true);
+        self.world.note(line);
+        if gone {
+            self.world.note(format!("trap {name}: one-shot, deleted after its On (rule 11)"));
+        }
+        self.world.in_trap = was;
+        calls.push(format!("{name} {}", args.join(" ")));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.call_trap(i, &refs);
+        // traps.md "Spirit traps" (D-9b): Connor coming in first while
+        // a spirit is passing.
+        let t = &self.world.traps[i];
+        if let (Some(damage), Some("On")) = (t.settings.spirit_damage, args.first().map(String::as_str)) {
+            if visitor_name.eq_ignore_ascii_case(CONNOR) {
+                if t.spirit_here {
+                    self.world.spirit_drain(&name, damage, "Connor came in while a spirit is passing");
+                } else {
+                    self.trap_note(format!("spirit trap {name}: Connor came in, no spirit passing: nothing"));
                 }
             }
         }
-        calls
     }
 
     fn trap_note(&mut self, line: String) {

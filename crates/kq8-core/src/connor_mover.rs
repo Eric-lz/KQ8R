@@ -675,6 +675,9 @@ pub struct Mover {
     /// What the water test saw after this update's move, for the liquid
     /// damage (U-7); taken by the caller.
     pub liquid: Option<crate::water::LiquidSample>,
+    /// Full intended horizontal across-pass sweep `(start, target)` before
+    /// solid-wall pull-back (`temple4-flames.md` rule 8, `traps.md` rule 6, Q216).
+    pub intended_sweep: Option<([f32; 3], [f32; 3])>,
     /// This jump has had a glancing steep hit already (for the log).
     pub jump_glanced: bool,
     /// Collision type bit 4 (Connor's): the Fall state and "steep ground
@@ -801,6 +804,7 @@ impl Mover {
             has_shape: true,
             submerged: false,
             liquid: None,
+            intended_sweep: None,
             jump_glanced: false,
             falls: true,
             terrain_in_passes: true,
@@ -1035,10 +1039,12 @@ impl Mover {
         wanted: impl FnOnce(&Mover, Option<FallEvent>) -> W,
     ) -> Report {
         let mut report = Report { check: "none", across: "none", ..Default::default() };
+        self.intended_sweep = None;
         if self.state == State::Dead {
             report.ground = world.ground(self.position[0], self.position[1]);
             return report;
         }
+        let started_at = self.position;
         let before_z = self.position[2];
         self.push_from = self.position;
         report.began_on_ground = self.on_ground;
@@ -1100,6 +1106,12 @@ impl Mover {
         }
 
         // 3. Across pass: buildings only, the terrain is not tested (Q26).
+        // Record the full intended horizontal sweep at Connor's floor height
+        // so co-located traps (e.g. temple4's firetrap.0..3 + altrfr.0..3)
+        // see entry before solid-wall pull-back (temple4-flames.md rule 8).
+        if wanted[0] != 0.0 || wanted[1] != 0.0 {
+            self.intended_sweep = Some((started_at, [started_at[0] + wanted[0], started_at[1] + wanted[1], started_at[2]]));
+        }
         let start = self.position;
         let target = [start[0] + wanted[0], start[1] + wanted[1], start[2]];
         report.across = self.across(world, start, target, head_on_allowed, "across", &mut hits, &mut report);

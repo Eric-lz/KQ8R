@@ -290,6 +290,7 @@ fn with_trap(script: &'static str) -> Active {
     a.add_traps([Trap::new(TrapSettings {
         name: "clifTrap".into(),
         position: [0.0; 3],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-500.0, -500.0, 0.0],
         max: [500.0, 500.0, 1000.0],
         script: Some("trap.cs".into()),
@@ -404,7 +405,7 @@ fn a_trap_loaded_while_playing_works_only_from_its_load_kq() {
     // `henchtp.kq` when Connor takes the axe; its box counts from then.
     use crate::trap::TrapSettings;
     let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], [("trap.cs".to_string(), TRAP.as_bytes().to_vec())]);
-    let settings = TrapSettings { name: "Henchtp".into(), position: [0.0; 3], min: [-500.0, -500.0, 0.0], max: [500.0, 500.0, 500.0], script: Some("trap.cs".into()), mask: 4, trap_type: 0, inner_percent: None, lookup_call: false, spirit_damage: None };
+    let settings = TrapSettings { name: "Henchtp".into(), position: [0.0; 3], rotation: crate::trap::IDENTITY_ROTATION, min: [-500.0, -500.0, 0.0], max: [500.0, 500.0, 500.0], script: Some("trap.cs".into()), mask: 4, trap_type: 0, inner_percent: None, lookup_call: false, spirit_damage: None };
     a.add_traps([Trap { gone: true, ..Trap::new(settings) }]);
     a.set_dormant([("henchtp.kq".to_string(), "Henchtp".to_string(), Some("trap.cs".to_string()))]);
     a.start();
@@ -484,6 +485,7 @@ fn a_spirit_trap_drains_connor_only_while_a_spirit_passes() {
     a.add_traps([Trap::new(TrapSettings {
         name: "spirtp1".into(),
         position: [0.0; 3],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-250.0, -400.0, 0.0],
         max: [250.0, 400.0, 3000.0],
         script: None,
@@ -533,6 +535,7 @@ fn a_thrown_rock_flies_its_arc_and_keeps_a_plate_down() {
     a.add_traps([Trap::new(TrapSettings {
         name: "triptrp2".into(),
         position: [0.0, 2000.0, 0.0],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-250.0, -250.0, 0.0],
         max: [250.0, 250.0, 475.0],
         script: None,
@@ -589,6 +592,7 @@ fn picking_up_thrown_rock_raises_plate_on_merge_and_non_merge_and_no_drop_sends_
         a.add_traps([Trap::new(TrapSettings {
             name: "triptrp1".into(),
             position: [0.0, 2000.0, 0.0],
+            rotation: crate::trap::IDENTITY_ROTATION,
             min: [-250.0, -250.0, 0.0],
             max: [250.0, 250.0, 475.0],
             script: Some("triptrp1.cs".into()),
@@ -709,6 +713,7 @@ fn a_trap_with_lookup_call_gets_lookup_after_init_through_the_queue() {
     let settings = |name: &str, lookup_call: bool| TrapSettings {
         name: name.into(),
         position: [0.0; 3],
+        rotation: crate::trap::IDENTITY_ROTATION,
         min: [-500.0, -500.0, 0.0],
         max: [500.0, 500.0, 1000.0],
         script: Some("trap.cs".into()),

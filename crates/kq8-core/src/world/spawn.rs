@@ -484,9 +484,7 @@ impl WorldState {
                 let mut settings = (**ts).clone();
                 settings.name = name.to_string();
                 settings.position = placement.position;
-                let (min, max) = crate::trap::rotate_bounds(settings.min, settings.max, &placement.rotation);
-                settings.min = min;
-                settings.max = max;
+                settings.rotation = placement.rotation;
                 self.traps.push(crate::trap::Trap::new(settings));
                 "trap"
             }

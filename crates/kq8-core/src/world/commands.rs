@@ -1727,6 +1727,23 @@ impl WorldState {
             }
             return "0".into();
         }
+        if let Some(i) = self.trap_index(&who) {
+            let old = Placement { rotation: self.traps[i].settings.rotation, position: self.traps[i].settings.position };
+            let (new, note) = moved_placement(old, flags, position, turn);
+            self.traps[i].settings.position = new.position;
+            self.traps[i].settings.rotation = new.rotation;
+            self.note(format!(
+                "{at}: move {who} {flags}: trap ({:.0}, {:.0}, {:.0}) -> ({:.0}, {:.0}, {:.0}){}",
+                old.position[0],
+                old.position[1],
+                old.position[2],
+                new.position[0],
+                new.position[1],
+                new.position[2],
+                note.map_or(String::new(), |n| format!("; {n}"))
+            ));
+            return "0".into();
+        }
         let known = who.eq_ignore_ascii_case("Connor") || who.eq_ignore_ascii_case("KQCamera") || self.known.contains(&who.to_ascii_lowercase());
         if !known {
             self.note(format!("{at}: move: unknown object '{who}'; not moved"));

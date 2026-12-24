@@ -98,8 +98,9 @@ pub struct DoorSim {
     pub log: Log,
     /// `traps.log`; `None` if it could not be made.
     trap_log: Option<Log>,
-    /// Where the traps last checked Connor.
+    /// Where the traps last checked Connor (position and heading).
     connor_checked_at: Option<[f32; 3]>,
+    connor_checked_heading: Option<f32>,
     /// `items.log`; `None` if it could not be made.
     item_log: Option<Log>,
     /// `rope.log` (M6 6a).
@@ -1113,7 +1114,7 @@ pub fn spawn_doors(
             });
         }
     }
-    let mut sim = DoorSim { active, spawns: Vec::new(), char_spawns: Vec::new(), drawn, collider, attack_dist, pending: Vec::new(), world_clicks: Vec::new(), swing_clicks: Vec::new(), shot_clicks: Vec::new(), click_states: Default::default(), log, trap_log, connor_checked_at: None, item_log, talk_log, conversation_log, chest_drawn, chest_collider, object_drawn, object_collider, rope_log: Log::create("rope").ok(), rope_clicks: Vec::new(), rope_asked: None, rock_clicks: Vec::new() };
+    let mut sim = DoorSim { active, spawns: Vec::new(), char_spawns: Vec::new(), drawn, collider, attack_dist, pending: Vec::new(), world_clicks: Vec::new(), swing_clicks: Vec::new(), shot_clicks: Vec::new(), click_states: Default::default(), log, trap_log, connor_checked_at: None, connor_checked_heading: None, item_log, talk_log, conversation_log, chest_drawn, chest_collider, object_drawn, object_collider, rope_log: Log::create("rope").ok(), rope_clicks: Vec::new(), rope_asked: None, rock_clicks: Vec::new() };
     for line in sim.active.take_log() {
         sim.log.detail(line);
     }
@@ -1255,20 +1256,37 @@ pub fn trap_step(
     sim.active.world.connor_move_key = connor.intent.forward != 0;
     sim.active.world.connor_back_key = connor.intent.forward == -1;
     let position = connor.mover.position;
-    if sim.connor_checked_at != Some(position) {
-        // His move since the last check (traps.md rule 6: swept).
-        let from = sim.connor_checked_at.replace(position).unwrap_or(position);
+    let heading = connor.walker.heading;
+    let intended = connor.mover.intended_sweep.take();
+    let prev_pos = sim.connor_checked_at.unwrap_or(position);
+    let prev_heading = sim.connor_checked_heading.unwrap_or(heading);
+    let dx = position[0] - prev_pos[0];
+    let dy = position[1] - prev_pos[1];
+    let dz = position[2] - prev_pos[2];
+    let disp = (dx * dx + dy * dy + dz * dz).sqrt();
+    let heading_delta = (heading - prev_heading).abs();
+    let committed_move = sim.connor_checked_at.is_none()
+        || disp >= kq8_core::trap::COMMIT_MOVE_EPS
+        || heading_delta >= kq8_core::trap::COMMIT_TURN_EPS;
+    if committed_move {
+        sim.connor_checked_at = Some(position);
+        sim.connor_checked_heading = Some(heading);
+    }
+    if intended.is_some() || committed_move {
+        // Entry uses the full intended across-pass sweep before solid-wall
+        // pull-back; stay/leave only runs when committed displacement ≥ 0.1
+        // or heading delta ≥ 0.0001 rad (temple4-flames.md rules 8–9, Q216).
         let (min, max) = kq8_core::connor_mover::CONNOR_BOX;
-        let v = Visitor {
-            name: &connor.placement.name,
-            collision_type: kq8_core::collide::CONNOR_TYPE,
-            from,
+        sim.active.connor_step_traps(
+            prev_pos,
             position,
+            intended,
+            committed_move,
+            &connor.placement.name,
             min,
             max,
-            balls: &connor.mover.balls,
-        };
-        sim.active.connor_moved(&v);
+            &connor.mover.balls,
+        );
     }
     // anim-scripts.md rule 16 (Q167; C-3): `Inv <item>` in his Special
     // list: real items laid where his last frame holds them.
@@ -1733,6 +1751,7 @@ pub fn trap_step(
                 // here (a).
                 let p = connor.mover.position;
                 sim.connor_checked_at = Some(p);
+                sim.connor_checked_heading = Some(connor.walker.heading);
                 let (min, max) = kq8_core::connor_mover::CONNOR_BOX;
                 let v = Visitor { name: &connor.placement.name, collision_type: kq8_core::collide::CONNOR_TYPE, from: p, position: p, min, max, balls: &connor.mover.balls };
                 let calls = sim.active.connor_placed(&v);

@@ -44,12 +44,28 @@ pub const STICKY: u32 = 2;
 pub const CUE_ENTER: &str = "301";
 pub const CUE_LEAVE: &str = "302";
 
+/// Identity 3×3 rotation matrix (default for unrotated `.kq` traps).
+pub const IDENTITY_ROTATION: [[f32; 3]; 3] = [
+    [1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, 0.0, 1.0],
+];
+/// Minimum committed position change (units) for a mover to notify watching
+/// traps (`temple4-flames.md` rule 9, `traps.md` rule 7, Q216).
+pub const COMMIT_MOVE_EPS: f32 = 0.1;
+/// Minimum committed heading change (radians) for a mover to notify watching
+/// traps (`temple4-flames.md` rule 9, `traps.md` rule 7, Q216).
+pub const COMMIT_TURN_EPS: f32 = 0.0001;
+
 /// A trap as read from its `.kq` section.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrapSettings {
     pub name: String,
     /// `loc`, with a `locZ` of −1 already replaced by the floor height.
     pub position: [f32; 3],
+    /// Full 3×3 rotation matrix (`loadKQ` with angles or script `move`;
+    /// `traps.md` rule 1, `temple4-flames.md` rules 5–7, Q216).
+    pub rotation: [[f32; 3]; 3],
     /// `BBMinX/Y/Z`, `BBMaxX/Y/Z` (missing ones 0), in the trap's own space.
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -179,19 +195,21 @@ impl Trap {
         }
     }
 
-    /// The box in use now, world space.
+    /// The world-aligned bounding box in use now (for logging / diagnostics).
     pub fn current_box(&self) -> ([f32; 3], [f32; 3]) {
         let s = &self.settings;
         let k = if self.shrunk { s.inner_percent.unwrap_or(1.0) } else { 1.0 };
+        let (lo, hi) = rotate_bounds(s.min.map(|m| m * k), s.max.map(|m| m * k), &s.rotation);
         let p = s.position;
-        (std::array::from_fn(|i| p[i] + s.min[i] * k), std::array::from_fn(|i| p[i] + s.max[i] * k))
+        (std::array::from_fn(|i| p[i] + lo[i]), std::array::from_fn(|i| p[i] + hi[i]))
     }
 
-    /// The full (never shrunk) box, world space.
+    /// The full (never shrunk) world-aligned bounding box.
     pub fn full_box(&self) -> ([f32; 3], [f32; 3]) {
         let s = &self.settings;
+        let (lo, hi) = rotate_bounds(s.min, s.max, &s.rotation);
         let p = s.position;
-        (std::array::from_fn(|i| p[i] + s.min[i]), std::array::from_fn(|i| p[i] + s.max[i]))
+        (std::array::from_fn(|i| p[i] + lo[i]), std::array::from_fn(|i| p[i] + hi[i]))
     }
 
     /// Whether this trap sees an object of that type: its mask has a bit
@@ -202,29 +220,43 @@ impl Trap {
 
     /// `v` has moved: does it come in, stay, or leave (rules 6–11)?
     pub fn check(&mut self, v: &Visitor) -> Check {
-        self.check_with(v, true)
+        self.check_with(v, true, true)
+    }
+
+    /// Entry-only swept test (e.g. Connor's intended across-pass sweep before
+    /// solid-wall pull-back; `temple4-flames.md` rule 8, Q216).
+    pub fn enter_check(&mut self, v: &Visitor) -> Check {
+        self.check_with(v, true, false)
     }
 
     /// `v` was put at a new spot by a script's `move` (rule 5 "Placed by a
-    /// script", Q102): only the stay test of rule 7 for one already
-    /// inside; nothing comes in (that waits for its next ordinary move).
+    /// script", Q102) or committed a move while already inside: only the stay
+    /// test of rule 7; nothing comes in.
     pub fn stay_check(&mut self, v: &Visitor) -> Check {
-        self.check_with(v, false)
+        self.check_with(v, false, true)
     }
 
-    fn check_with(&mut self, v: &Visitor, may_enter: bool) -> Check {
+    fn check_with(&mut self, v: &Visitor, may_enter: bool, may_leave: bool) -> Check {
+        let s = &self.settings;
+        let k = if self.shrunk { s.inner_percent.unwrap_or(1.0) } else { 1.0 };
+        let local_min = s.min.map(|m| m * k);
+        let local_max = s.max.map(|m| m * k);
         let (min, max) = self.current_box();
+        let placement = crate::collide::Placement { rotation: s.rotation, position: s.position };
         let counts = !self.gone && self.counts(v.collision_type);
-        // Rule 6: each ball's path against the box widened by its radius.
+        // Rules 6–7 & temple4-flames.md rule 7 (Q216): transform visitor balls
+        // and box centre into the trap's rotated local space (avoiding the
+        // original's unrotated centre-in-box bug).
         let r = v.balls.radius;
-        let (wide_min, wide_max) = (min.map(|m| m - r), max.map(|m| m + r));
+        let (wide_min, wide_max) = (local_min.map(|m| m - r), local_max.map(|m| m + r));
         let touching = v.balls.heights.iter().any(|h| {
-            let a = [v.from[0], v.from[1], v.from[2] + h];
-            let b = [v.position[0], v.position[1], v.position[2] + h];
+            let a = placement.to_own([v.from[0], v.from[1], v.from[2] + h]);
+            let b = placement.to_own([v.position[0], v.position[1], v.position[2] + h]);
             segment_meets_box(a, b, wide_min, wide_max)
         });
         let centre: [f32; 3] = std::array::from_fn(|i| v.position[i] + (v.min[i] + v.max[i]) / 2.0);
-        let centre_inside = (0..3).all(|i| centre[i] >= min[i] && centre[i] <= max[i]);
+        let local_centre = placement.to_own(centre);
+        let centre_inside = (0..3).all(|i| local_centre[i] >= local_min[i] && local_centre[i] <= local_max[i]);
         let mut out = Check { counts, touching, centre_inside, min, max, call: None, notes: Vec::new() };
         let was_inside = self.inside.iter().any(|n| n.eq_ignore_ascii_case(v.name));
         // Only coming in needs the mask (rule 16); a deleted trap does nothing.
@@ -263,7 +295,7 @@ impl Trap {
                     self.gone = true;
                 }
             }
-        } else if was_inside && !centre_inside && !touching {
+        } else if may_leave && was_inside && !centre_inside && !touching {
             self.inside.retain(|n| !n.eq_ignore_ascii_case(v.name));
             out.call = Some(if self.inside.is_empty() {
                 vec!["Off".into(), v.name.into()]
@@ -336,6 +368,7 @@ mod tests {
         Trap::new(TrapSettings {
             name: "walktp1".into(),
             position: [10_000.0, 20_000.0, 500.0],
+            rotation: IDENTITY_ROTATION,
             min: [-300.0, -300.0, 0.0],
             max: [300.0, 300.0, 1000.0],
             script: Some("walk_la.cs".into()),
@@ -631,5 +664,48 @@ mod tests {
         assert!((hi[1] - 2020.0).abs() < 3.0, "hi.y={}", hi[1]);
         assert_eq!(lo[2], 0.0);
         assert_eq!(hi[2], 4410.0);
+    }
+
+    #[test]
+    fn rotated_trap_tests_entry_and_centre_in_local_space() {
+        let balls = BallStack::from_box(MIN, MAX);
+        let mut t = Trap::new(TrapSettings {
+            name: "firetrap.0".into(),
+            position: [97_300.0, 95_800.0, 5_950.0],
+            rotation: kq8_data::objects::rotation([0.0, 0.0, 1.57]),
+            min: [-2080.0, -340.0, 0.0],
+            max: [2020.0, 250.0, 4410.0],
+            script: Some("firetrap.cs".into()),
+            mask: 4,
+            trap_type: 0,
+            inner_percent: None,
+            lookup_call: false,
+            spirit_damage: None,
+        });
+        // Intended sweep from X=97973 into X=97765 enters the rotated trap even before pull-back.
+        let sweep = Visitor {
+            name: "Connor",
+            collision_type: CONNOR_TYPE,
+            from: [97_973.0, 95_800.0, 5_950.0],
+            position: [97_765.0, 95_800.0, 5_950.0],
+            min: MIN,
+            max: MAX,
+            balls: &balls,
+        };
+        assert_eq!(call(&t.enter_check(&sweep)).as_deref(), Some("On Connor"));
+        // Position X=98500, Y=95800 lies in the original's buggy unrotated X band (+1200 from trap),
+        // but is well outside the rotated local box (X width ~[-252..+342]). Must leave!
+        let outside = Visitor {
+            name: "Connor",
+            collision_type: CONNOR_TYPE,
+            from: [98_500.0, 95_800.0, 5_950.0],
+            position: [98_500.0, 95_800.0, 5_950.0],
+            min: MIN,
+            max: MAX,
+            balls: &balls,
+        };
+        let leave = t.stay_check(&outside);
+        assert!(!leave.centre_inside, "rotated centre check must reject phantom unrotated X band");
+        assert_eq!(call(&leave).as_deref(), Some("Off Connor"));
     }
 }

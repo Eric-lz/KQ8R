@@ -5013,14 +5013,12 @@ impl Placer<'_> {
         if let Some(problem) = problem {
             self.log.detail(format!("trap [{}]: {problem}", p.name));
         }
-        let (min, max) = kq8_core::trap::rotate_bounds(settings.min, settings.max, &kq8_data::objects::rotation(p.angles));
-        settings.min = min;
-        settings.max = max;
+        settings.rotation = kq8_data::objects::rotation(p.angles);
+        let bounds = kq8_core::trap::rotate_bounds(settings.min, settings.max, &settings.rotation);
         self.log.detail(format!(
-            "trap {label}[{}] at ({:.0}, {:.0}, {:.0}): box {:?}..{:?}, mask {:#x}, trapType {}, innerPercent {:?}, lookupCall {}, spirit damage {:?}, script {:?}",
-            p.name, p.position[0], p.position[1], p.position[2], settings.min, settings.max, settings.mask, settings.trap_type, settings.inner_percent, settings.lookup_call, settings.spirit_damage, settings.script
+            "trap {label}[{}] at ({:.0}, {:.0}, {:.0}) angles ({:.3}, {:.3}, {:.3}): local box {:?}..{:?}, mask {:#x}, trapType {}, innerPercent {:?}, lookupCall {}, spirit damage {:?}, script {:?}",
+            p.name, p.position[0], p.position[1], p.position[2], p.angles[0], p.angles[1], p.angles[2], settings.min, settings.max, settings.mask, settings.trap_type, settings.inner_percent, settings.lookup_call, settings.spirit_damage, settings.script
         ));
-        let bounds = (settings.min, settings.max);
         let script = settings.script.clone();
         self.traps.push(settings);
         self.located.insert(p.name.to_ascii_lowercase(), Located { position: p.position, angles: p.angles, drawn: Drawn::Nothing });
@@ -6185,6 +6183,7 @@ fn trap_settings_from_section(
     let settings = kq8_core::trap::TrapSettings {
         name: p.name.clone(),
         position: p.position,
+        rotation: kq8_core::trap::IDENTITY_ROTATION,
         min: [num("BBMinX").unwrap_or(0.0), num("BBMinY").unwrap_or(0.0), num("BBMinZ").unwrap_or(0.0)],
         max: [num("BBMaxX").unwrap_or(0.0), num("BBMaxY").unwrap_or(0.0), num("BBMaxZ").unwrap_or(0.0)],
         script: s.get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),

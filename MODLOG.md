@@ -3,6 +3,20 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement Session A's `Q216` fixes for `temple4` altar flames (2026-12-23)
+
+- **Changed:** `crates/kq8-core/src/{trap,connor_mover}.rs`, `crates/kq8-core/src/world/{spawn,commands,update,talk_tests,tests}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `MODLOG.md`.
+- **Why:** Implemented Session A's `Q216` answers (`docs/behaviour/temple4-flames.md`, `traps.md` rules 1/6/7, `water.md` rule 6):
+  1. **True rotated `KQTrap` local-space testing:** Added `rotation: [[f32; 3]; 3]` (`IDENTITY_ROTATION` default) on `TrapSettings` instead of baking rotated AABB corners into `min`/`max`. Both swept ball entry and the quick centre-in-box check transform visitor coordinates into the trap's rotated local space (`Placement::to_own`), avoiding the original's unrotated centre-in-box bug (`temple4-flames.md` "Do not reproduce"). Added `move <trap>` support in `world/commands.rs` (position + rotation).
+  2. **Intended across-pass sweep before pull-back:** Captured `Mover::intended_sweep` in `connor_mover.rs` right before the across pass (using Connor's floor height `started_at`) and added `Active::connor_step_traps` in `world/update.rs` so non-visitors test entry against the full intended sweep before solid-wall `altrfr.0..3`'s 25-unit pull-back.
+  3. **Commit-threshold stay/leave checks:** Added `COMMIT_MOVE_EPS = 0.1` units and `COMMIT_TURN_EPS = 0.0001` rad in `trap.rs` and tracked `connor_checked_heading` in `door_view.rs` so already-inside visitors only run `stay_check` when committed displacement ≥ `0.1` or heading delta ≥ `0.0001`.
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer`; two scripted `temple4` runs (`.\target\release\kq8r.exe --world temple4 --skip-menu --sound off ...` running into and walking up against `altrfr.0` / `firetrap.0`); user live interactive playtest in `temple4`.
+- **Result:** All `923` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 713, `kq8-data` 163, `kq8r` 41, including new `trap::tests::rotated_trap_tests_entry_and_centre_in_local_space` and updated `world::talk_tests::firetrap_template_and_standing_still_liquid_damage`) with `0` warnings; release build succeeds with `0` warnings; user confirmed `temple4` flame damage works live. Scripted `temple4` logs confirm:
+  - Run 1 (running into `altrfr.0` from `X = 98500`): `firetrap.0: On Connor (intended across-pass sweep before pull-back, Q216)` -> `KQObject::lightOnFire Connor 1` -> `liquid damage ... flags 0x241 ... KQWorld::PoisonTime = 5; level 43 ... damage 5, kind Fire` + `poison1.aud`.
+  - Run 2 (walking against `altrfr.0` from `X = 97865`, `heading = -1.57`): repeated `On Connor` + `lightOnFire Connor 1` + `liquid damage ... kind Fire` on updates 20, 22, 24, 26, 28, 30. Note: because `altrfr.0` has `dirZ = 1.57` (a `0.4°` glance against `-1.57`), `stopwalkstop` slid `0.7` units along `Y` on update 30 (`>= 0.1`), which cleared `firetrap.0` (`Off Connor`, `lightOnFire 0`) once Connor came to a stop (expected without the original's buggy unrotated centre band).
+- **Still broken / Not tested:** None reported.
+- **Next:** Ready for remaining open items (e.g., `Q214`, `Q215`, or Connor's portal death cutscene duration).
+
 ## Study session A: `temple4` flames, rotated `KQTrap`, standing-still liquid/fire damage (`Q216`) (2026-12-23)
 
 - **Changed:** Created `docs/behaviour/temple4-flames.md`; updated `docs/behaviour/water.md` ("Liquid damage" rule 6), `docs/behaviour/traps.md` (rules 1, 6, 7, "Do not reproduce"), `docs/behaviour/QUESTIONS.md` (`Q216` marked answered), `STATUS.md`, and untracked scratch notes in `re/scratch/q216_temple4_flames.md`. No Rust code written.
