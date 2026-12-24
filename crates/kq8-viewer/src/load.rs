@@ -1789,6 +1789,8 @@ pub struct Objects {
     /// The files a script may load while playing as new copies (M5 5d-3):
     /// read and built at the start like an unused object, hidden.
     pub templates: Vec<TemplateAssets>,
+    /// `KQTrap` templates loaded by scripts at runtime (`temple4`'s `firetrap.kq`).
+    pub trap_templates: Vec<(String, kq8_core::trap::TrapSettings)>,
     /// The world's music object (`KQMusic`, `music.kq`; M3 step 3h-5,
     /// sound.md rule 57), if a start-up script loads one.
     pub music: Option<kq8_core::music::Music>,
@@ -2324,6 +2326,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         load_targets,
         dormant: Vec::new(),
         dormant_traps: Vec::new(),
+        trap_templates: Vec::new(),
         con_collision: Vec::new(),
         template_files: Vec::new(),
         used_no_place: Vec::new(),
@@ -2768,6 +2771,7 @@ struct Placer<'a> {
     load_targets: std::collections::BTreeSet<String>,
     dormant: Vec<(String, String, Option<String>)>,
     dormant_traps: Vec<String>,
+    trap_templates: Vec<(String, kq8_core::trap::TrapSettings)>,
     con_collision: Vec<String>,
     /// (file, index into `placed`) of each template (M5 5d-3).
     template_files: Vec<(String, usize)>,
@@ -4161,6 +4165,15 @@ impl Placer<'_> {
             self.place_trap(&label, s, p);
             return;
         }
+        if unused && no_place && self.load_targets.contains(&base.to_ascii_lowercase()) && is_trap {
+            let (settings, problem) = trap_settings_from_section(s, &p);
+            if let Some(problem) = problem {
+                self.log.detail(format!("trap template [{}]: {problem}", p.name));
+            }
+            self.log.summary(format!("template trap {label}[{}]: prepared for a script's loadKQ", p.name));
+            self.trap_templates.push((base.to_ascii_lowercase(), settings));
+            return;
+        }
         if (!unused || dormant) && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQAudibleObject")) {
             self.place_audible(&label, s, p);
             if dormant {
@@ -4986,7 +4999,6 @@ impl Placer<'_> {
     /// An emitter (M3 step 3b-1; docs/behaviour/emitters.md): its keys and
     /// its particle model, loaded once like any object model.
     fn place_trap(&mut self, label: &str, s: &kq8_data::kq_text::Section, mut p: kq8_data::objects::Placement) {
-        let num = |key: &str| s.get(key).and_then(|v| v.trim().parse::<f32>().ok());
         if p.position[2] == -1.0 {
             let [x, y, _] = p.position;
             match self.terrain.ground_at(kq8_data::terrain::Level::Floor, x, y) {
@@ -4997,26 +5009,16 @@ impl Placer<'_> {
                 None => self.log.detail(format!("trap [{}]: locZ -1 outside the floor grid; kept as -1", p.name)),
             }
         }
-        let (mask, problem) = collider_value(s, "colliderMask", 0);
+        let (mut settings, problem) = trap_settings_from_section(s, &p);
         if let Some(problem) = problem {
             self.log.detail(format!("trap [{}]: {problem}", p.name));
         }
-        let trap_type = s.get("trapType").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
-        let settings = kq8_core::trap::TrapSettings {
-            name: p.name.clone(),
-            position: p.position,
-            min: [num("BBMinX").unwrap_or(0.0), num("BBMinY").unwrap_or(0.0), num("BBMinZ").unwrap_or(0.0)],
-            max: [num("BBMaxX").unwrap_or(0.0), num("BBMaxY").unwrap_or(0.0), num("BBMaxZ").unwrap_or(0.0)],
-            script: s.get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
-            mask,
-            trap_type,
-            inner_percent: num("innerPercent"),
-            lookup_call: num("lookupCall").is_some_and(|v| v != 0.0),
-            spirit_damage: p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQSpiriTrap")).then(|| num("damage").unwrap_or(0.0)),
-        };
+        let (min, max) = kq8_core::trap::rotate_bounds(settings.min, settings.max, &kq8_data::objects::rotation(p.angles));
+        settings.min = min;
+        settings.max = max;
         self.log.detail(format!(
-            "trap {label}[{}] at ({:.0}, {:.0}, {:.0}): box {:?}..{:?}, mask {mask:#x}, trapType {trap_type}, innerPercent {:?}, lookupCall {}, spirit damage {:?}, script {:?}",
-            p.name, p.position[0], p.position[1], p.position[2], settings.min, settings.max, settings.inner_percent, settings.lookup_call, settings.spirit_damage, settings.script
+            "trap {label}[{}] at ({:.0}, {:.0}, {:.0}): box {:?}..{:?}, mask {:#x}, trapType {}, innerPercent {:?}, lookupCall {}, spirit damage {:?}, script {:?}",
+            p.name, p.position[0], p.position[1], p.position[2], settings.min, settings.max, settings.mask, settings.trap_type, settings.inner_percent, settings.lookup_call, settings.spirit_damage, settings.script
         ));
         let bounds = (settings.min, settings.max);
         let script = settings.script.clone();
@@ -6130,6 +6132,7 @@ impl Placer<'_> {
             con_collision: self.con_collision,
             added: self.added,
             templates,
+            trap_templates: self.trap_templates,
             music: self.music,
             footsounds,
             point_lights: self.point_lights,
@@ -6170,6 +6173,32 @@ impl Placer<'_> {
             world_name: String::new(),
         }
     }
+}
+
+fn trap_settings_from_section(
+    s: &kq8_data::kq_text::Section,
+    p: &kq8_data::objects::Placement,
+) -> (kq8_core::trap::TrapSettings, Option<String>) {
+    let num = |key: &str| s.get(key).and_then(|v| v.trim().parse::<f32>().ok());
+    let (mask, problem) = collider_value(s, "colliderMask", 0);
+    let trap_type = s.get("trapType").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+    let settings = kq8_core::trap::TrapSettings {
+        name: p.name.clone(),
+        position: p.position,
+        min: [num("BBMinX").unwrap_or(0.0), num("BBMinY").unwrap_or(0.0), num("BBMinZ").unwrap_or(0.0)],
+        max: [num("BBMaxX").unwrap_or(0.0), num("BBMaxY").unwrap_or(0.0), num("BBMaxZ").unwrap_or(0.0)],
+        script: s.get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
+        mask,
+        trap_type,
+        inner_percent: num("innerPercent"),
+        lookup_call: num("lookupCall").is_some_and(|v| v != 0.0),
+        spirit_damage: p
+            .class
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("KQSpiriTrap"))
+            .then(|| num("damage").unwrap_or(0.0)),
+    };
+    (settings, problem)
 }
 
 /// The object colliders (M2 step 2d-5; connor-physics.md "Collision

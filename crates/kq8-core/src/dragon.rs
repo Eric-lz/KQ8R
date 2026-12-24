@@ -139,7 +139,7 @@ impl WorldState {
         let key = dragon_cut_file(head_name);
         let template_player = self.templates.get(key).and_then(|t| match &t.kind {
             TemplateKind::Anim(p) => Some(p.as_ref().clone()),
-            TemplateKind::Still { .. } => None,
+            TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
         let mut player = template_player.unwrap_or_else(|| {
             let mut p = NamedAnimPlayer::new(

@@ -826,7 +826,7 @@ pub fn spawn_doors(
     active.set_add_prototypes(std::mem::take(&mut objects.added));
     // M5 5d-3, 5d-4: the templates for new copies: still ones, and
     // animated ones with their player as built (at the start).
-    let templates: Vec<(String, kq8_core::active::Template)> = objects
+    let mut templates: Vec<(String, kq8_core::active::Template)> = objects
         .templates
         .iter()
         .filter_map(|t| {
@@ -846,6 +846,19 @@ pub fn spawn_doors(
             Some((t.file.clone(), kq8_core::active::Template { name: t.name.clone(), script: t.script.clone(), placement, kind, dithered: p.dithered, class: p.class.clone().unwrap_or_else(|| "KQObject".into()) }))
         })
         .collect();
+    for (file, settings) in &objects.trap_templates {
+        templates.push((
+            file.clone(),
+            kq8_core::active::Template {
+                name: settings.name.clone(),
+                script: settings.script.clone(),
+                placement: kq8_core::collide::Placement::at(settings.position),
+                kind: kq8_core::active::TemplateKind::Trap(Box::new(settings.clone())),
+                dithered: 0,
+                class: "KQTrap".into(),
+            },
+        ));
+    }
     let animated = templates.iter().filter(|(_, t)| matches!(t.kind, kq8_core::active::TemplateKind::Anim(_))).count();
     main_log.summary(format!("templates: {} for loadKQ while playing ({animated} animated; M5 5d-3, 5d-4)", templates.len()));
     active.world.set_templates(templates);

@@ -117,6 +117,30 @@ pub struct Check {
     pub notes: Vec<String>,
 }
 
+/// Rotates an axis-aligned box `(min, max)` by a `Placement` rotation matrix
+/// and returns the enclosing world-aligned box (stand-in pending `Q216` for
+/// rotated traps such as `temple4`'s `firetrap.0..3` at `dirZ = 1.57`).
+pub fn rotate_bounds(min: [f32; 3], max: [f32; 3], rotation: &[[f32; 3]; 3]) -> ([f32; 3], [f32; 3]) {
+    let p = crate::collide::Placement { rotation: *rotation, position: [0.0; 3] };
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for ix in 0..2 {
+        let x = if ix == 0 { min[0] } else { max[0] };
+        for iy in 0..2 {
+            let y = if iy == 0 { min[1] } else { max[1] };
+            for iz in 0..2 {
+                let z = if iz == 0 { min[2] } else { max[2] };
+                let w = p.direction_to_world([x, y, z]);
+                for k in 0..3 {
+                    lo[k] = lo[k].min(w[k]);
+                    hi[k] = hi[k].max(w[k]);
+                }
+            }
+        }
+    }
+    (lo, hi)
+}
+
 impl Trap {
     /// The trap as it enters the world: sticky ones start shrunk (rule 10).
     pub fn new(settings: TrapSettings) -> Self {
@@ -590,5 +614,22 @@ mod tests {
         assert!(!t.remove_pending("Connor"));
         assert_eq!(t.inside, vec!["Other".to_string()]);
         assert!(!t.shrunk);
+    }
+
+    #[test]
+    fn rotate_bounds_preserves_identity_and_rotates_firetrap_by_dir_z() {
+        let min = [-2080.0, -340.0, 0.0];
+        let max = [2020.0, 250.0, 4410.0];
+        let id = kq8_data::objects::rotation([0.0, 0.0, 0.0]);
+        assert_eq!(rotate_bounds(min, max, &id), (min, max));
+
+        let rz = kq8_data::objects::rotation([0.0, 0.0, 1.57]);
+        let (lo, hi) = rotate_bounds(min, max, &rz);
+        assert!((lo[0] - (-252.0)).abs() < 3.0, "lo.x={}", lo[0]);
+        assert!((hi[0] - 342.0).abs() < 3.0, "hi.x={}", hi[0]);
+        assert!((lo[1] - (-2080.0)).abs() < 3.0, "lo.y={}", lo[1]);
+        assert!((hi[1] - 2020.0).abs() < 3.0, "hi.y={}", hi[1]);
+        assert_eq!(lo[2], 0.0);
+        assert_eq!(hi[2], 4410.0);
     }
 }

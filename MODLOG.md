@@ -3,6 +3,17 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix flame damage (`firetrap.0..3`) and standing-still liquid/fire damage (2026-12-23)
+
+- **Changed:** `crates/kq8-core/src/{trap,connor_update,dragon,active}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `docs/behaviour/QUESTIONS.md` (`Q216`), `MODLOG.md`.
+- **Why:** Walking into `temple4`'s side flames caused no damage, and standing still in poison/swamp water stopped hurting Connor:
+  1. **Runtime `KQTrap` templates:** `altar.cs` spawns `firetrap.0..3` via `loadKQ firetrap.kq firetrap.0..3 <x> <y> <z> 0 0 1.57`, but templates only supported `Anim` and `Still` objects, so `firetrap.0..3` never became live traps. Added `TemplateKind::Trap`, `load.rs`'s `trap_templates` / `trap_settings_from_section`, `door_view.rs` forwarding, and `trap::rotate_bounds` (stand-in pending `Q216` part 2 so `dirZ = 1.57` aligns the `4100 × 590` boxes along the flame walls).
+  2. **`on_fire` (`KQObject::lightOnFire`) & standing-still damage:** `connor_update.rs` now emits `mover.liquid` every update even on dry building floors (`flags: 0`), `Active::connor_liquid` applies `POISON | FIRE` (`0x240`) when `on_fire` contains `"connor"` (`water.md` "Liquid damage" rule 4), guards against `connor_dying`, and no longer skips damage when `!s.moved` (user confirmed in the original game that both Swamp poison water and Temple 4 flames continue to hurt Connor while standing still; logged as `Q216`).
+- **Tested how:** `cargo test --workspace`; `cargo build --release -p kq8-viewer` (including new unit tests `trap::tests::rotate_bounds_preserves_identity_and_rotates_firetrap_by_dir_z` and `active::talk_tests::firetrap_template_and_standing_still_liquid_damage`).
+- **Result:** All `922` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 712, `kq8-data` 163, `kq8r` 41, including `trap::tests::rotate_bounds_preserves_identity_and_rotates_firetrap_by_dir_z` and `active::talk_tests::firetrap_template_and_standing_still_liquid_damage`) with `0` warnings; release build succeeds with `0` warnings.
+- **Still broken / Not tested:** Live playtest in `swamp` **passed** (user confirmed standing still in poison water applies constant damage). Live playtest in `temple4` **failed**: `firetrap.0..3` spawns and runs `Init`, but `altrfr.0..3` (`colliderType = 8193`, identical X/Y box `[-2080..2020, -340..250]`) blocks Connor with its 25-unit `pull_back` stopping him 23 units short of `firetrap.0..3` (`X = 97865` vs `97842`). User confirmed in the original that the flames do block Connor like walls while still burning him when standing close. Blocked on `Q216` part (3) pending Study Session (A).
+- **Next:** Study Session (A) to answer `Q216` parts (1)–(3), then finish `temple4` flame trigger handling.
+
 ## Preserve mid-death-animation characters across save/load (2026-12-23)
 
 - **Changed:** `crates/kq8-core/src/{active,save_game,save_export,save_import}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `MODLOG.md`.

@@ -671,6 +671,8 @@ pub enum TemplateKind {
     Anim(Box<NamedAnimPlayer>),
     /// A still model: its `BOUNDS.KQ` box, if any, and collision type.
     Still { bounds: Option<([f32; 3], [f32; 3])>, collision_type: u32 },
+    /// A trigger box (`KQTrap`) loaded at runtime (`temple4`'s `firetrap.0..3`).
+    Trap(Box<crate::trap::TrapSettings>),
 }
 
 /// Any other object that can be clicked: never moves in this step.
@@ -3642,7 +3644,7 @@ impl WorldState {
         let placement = Placement { rotation: kq8_data::objects::rotation(angles), position };
         let template_player = self.templates.get(&key).and_then(|t| match &t.kind {
             TemplateKind::Anim(p) => Some((**p).clone()),
-            TemplateKind::Still { .. } => None,
+            TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
         let fallback = |mov_name: &str, start: f32, speed: f32, repeat: bool, cut_short: bool| {
             let mut p = NamedAnimPlayer::new(
@@ -3716,7 +3718,7 @@ impl WorldState {
         let key = crate::swamp_tile::GAS_FILE;
         let template_player = self.templates.get(key).and_then(|t| match &t.kind {
             TemplateKind::Anim(p) => Some((**p).clone()),
-            TemplateKind::Still { .. } => None,
+            TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
         let mut player = template_player.unwrap_or_else(|| {
             let mut p = NamedAnimPlayer::new(
@@ -3796,6 +3798,16 @@ impl WorldState {
                 "still, with its box"
             }
             TemplateKind::Still { bounds: None, .. } => "still, no box",
+            TemplateKind::Trap(ts) => {
+                let mut settings = (**ts).clone();
+                settings.name = name.to_string();
+                settings.position = placement.position;
+                let (min, max) = crate::trap::rotate_bounds(settings.min, settings.max, &placement.rotation);
+                settings.min = min;
+                settings.max = max;
+                self.traps.push(crate::trap::Trap::new(settings));
+                "trap"
+            }
         };
         if set_object_name {
             let a = angles_of(&placement.rotation);
@@ -4514,8 +4526,8 @@ impl WorldState {
     }
 
     /// `KQObject::lightOnFire <obj> <0|1>` (`object-lighting.md` rule 37,
-    /// batch 2): sets or clears the group bit 0x1000; nothing reads it, so
-    /// nothing visible.
+    /// `water.md` "Liquid damage" rule 4): sets or clears the group bit
+    /// 0x1000 ("on fire", treated as poison + fire `0x240` for liquid damage).
     fn light_on_fire(&mut self, words: &[String], at: &str) -> String {
         let (Some(who), Some(v)) = (words.get(1), words.get(2)) else {
             self.note(format!("{at}: usage: KQObject::lightOnFire <object> <0|1>; nothing"));
@@ -4528,7 +4540,7 @@ impl WorldState {
         } else {
             self.on_fire.remove(&key);
         }
-        self.note(format!("{at}: KQObject::lightOnFire {who} {}: group bit 0x1000 {}; nothing reads it, nothing visible (object-lighting.md rule 37)", u8::from(on), if on { "set" } else { "cleared" }));
+        self.note(format!("{at}: KQObject::lightOnFire {who} {}: group bit 0x1000 {} (water.md \"Liquid damage\" rule 4: counts as poison + fire 0x240)", u8::from(on), if on { "set" } else { "cleared" }));
         "0".into()
     }
 
@@ -6315,18 +6327,22 @@ impl Active {
     }
 
     /// U-7 (`water.md` "Liquid damage", Q191): after Connor's move, the
-    /// damage of the square under him. Only after a move; deep (or the
-    /// `ontop` case); the timer from the world's variables; an ordinary hit
-    /// with no ouch, `poison<n>.aud` at most every 2.5 s instead.
+    /// damage of the square under him (or `on_fire` from `KQObject::lightOnFire`,
+    /// which counts as poison + fire `0x240` everywhere per `water.md` rule 4).
+    /// Applies even when standing still (user check in original; `Q216`); deep
+    /// (or `ontop` or `on_fire`); the timer from the world's variables; an
+    /// ordinary hit with no ouch, `poison<n>.aud` at most every 2.5 s instead.
     pub fn connor_liquid(&mut self, s: crate::water::LiquidSample) {
         use crate::water as w;
-        if !s.moved {
+        if self.world.connor_dying {
             return;
         }
-        let flags = s.flags & !u32::from(self.world.connor_immunities);
+        let on_fire = self.world.on_fire.contains("connor");
+        const ON_FIRE_FLAGS: u32 = kq8_data::envinfo::POISON | kq8_data::envinfo::FIRE;
+        let flags = (s.flags | if on_fire { ON_FIRE_FLAGS } else { 0 }) & !u32::from(self.world.connor_immunities);
         let Some(timer) = w::timer_name(flags) else { return };
         let ontop = flags & kq8_data::envinfo::ONTOP != 0 && s.surface >= s.feet - w::ONTOP_BELOW;
-        if !ontop && !w::deep(flags, s.surface, s.feet) {
+        if !on_fire && !ontop && !w::deep(flags, s.surface, s.feet) {
             return;
         }
         let Some(level) = self.world.connor_stats.map(|c| c.level) else { return };
@@ -15439,5 +15455,101 @@ mod talk_tests {
         assert_eq!(a.world.world_command(&words("getConnorFlag SageGnomeEarnedTeleport"), "t"), Some("0".into()));
         a.world.map_marks.sage_gnome = true;
         assert_eq!(a.world.world_command(&words("getConnorFlag SageGnomeEarnedTeleport"), "t"), Some("1".into()));
+    }
+
+    #[test]
+    fn firetrap_template_and_standing_still_liquid_damage() {
+        use crate::collide::BallStack;
+        let words = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let firetrap_cs = "if test $2 == On\n  KQObject::lightOnFire $3 1\nelse if test $2 == Off\n  KQObject::lightOnFire $3 0\nendif\nendif\n";
+        let mut a = active("", &[]);
+        a.world.sources.insert("firetrap.cs".into(), firetrap_cs.as_bytes().to_vec());
+        a.world.connor_stats = Some(crate::stats::ConnorStats { stats: Stats([40, 10, 5, 0, 0]), level: 4 });
+        a.scripts.vars.set("KQWorld::PoisonTime", "5".into());
+        let ts = crate::trap::TrapSettings {
+            name: "firetrap".into(),
+            position: [0.0; 3],
+            min: [-2080.0, -340.0, 0.0],
+            max: [2020.0, 250.0, 4410.0],
+            script: Some("firetrap.cs".into()),
+            mask: 4,
+            trap_type: 0,
+            inner_percent: None,
+            lookup_call: false,
+            spirit_damage: None,
+        };
+        a.world.set_templates(vec![(
+            "firetrap.kq".into(),
+            Template {
+                name: "firetrap".into(),
+                script: Some("firetrap.cs".into()),
+                placement: Placement::at([0.0; 3]),
+                kind: TemplateKind::Trap(Box::new(ts)),
+                dithered: 0,
+                class: "KQTrap".into(),
+            },
+        )]);
+
+        // 1. loadKQ spawns live rotated KQTrap and records it in came_in.
+        assert_eq!(a.world.world_command(&words("loadKQ firetrap.kq firetrap.0 97300 95800 5950 0 0 1.57"), "t"), Some("0".into()));
+        assert_eq!(a.world.traps.len(), 1);
+        assert_eq!(a.world.traps[0].settings.name, "firetrap.0");
+        assert!((a.world.traps[0].settings.max[0] - 342.0).abs() < 3.0);
+        assert_eq!(a.world.came_in.len(), 1);
+        assert!(a.world.came_in[0].0.starts_with("firetrap.kq firetrap.0 97300 95800 5950"));
+
+        // 2. Connor walks into firetrap.0 -> firetrap.cs On Connor -> on_fire contains "connor".
+        let balls = BallStack::from_box([-200.0, -200.0, 0.0], [200.0, 200.0, 1300.0]);
+        let enter = Visitor {
+            name: CONNOR,
+            collision_type: CONNOR_TYPE,
+            from: [98000.0, 95800.0, 5950.0],
+            position: [97300.0, 95800.0, 5950.0],
+            min: [-200.0, -200.0, 0.0],
+            max: [200.0, 200.0, 1300.0],
+            balls: &balls,
+        };
+        a.connor_moved(&enter);
+        assert!(a.world.on_fire.contains("connor"));
+
+        // 3. Standing still on a dry floor while on fire deals Fire damage via PoisonTime and plays poison<n>.aud.
+        let before = a.world.connor_stats.unwrap().stats.0[0];
+        let dry_still = crate::water::LiquidSample { flags: 0, surface: 5950.0, feet: 5950.0, moved: false };
+        a.connor_liquid(dry_still);
+        let after = a.world.connor_stats.unwrap().stats.0[0];
+        assert!(after < before, "on_fire must hurt while standing still: {before} -> {after}");
+        assert!(a.world.log.iter().any(|l| l.contains("kind Fire")), "expected Fire hit log");
+        assert!(a.world.log.iter().any(|l| l.contains("KQSound::play poison")), "expected poison sound log");
+
+        // 4. Leaving firetrap.0 (sweep starting outside clears `staying`) clears on_fire and dry floor stops hurting.
+        let leave_step1 = Visitor {
+            name: CONNOR,
+            collision_type: CONNOR_TYPE,
+            from: [97300.0, 95800.0, 5950.0],
+            position: [99000.0, 95800.0, 5950.0],
+            min: [-200.0, -200.0, 0.0],
+            max: [200.0, 200.0, 1300.0],
+            balls: &balls,
+        };
+        a.connor_moved(&leave_step1);
+        let leave_step2 = Visitor {
+            name: CONNOR,
+            collision_type: CONNOR_TYPE,
+            from: [99000.0, 95800.0, 5950.0],
+            position: [99500.0, 95800.0, 5950.0],
+            min: [-200.0, -200.0, 0.0],
+            max: [200.0, 200.0, 1300.0],
+            balls: &balls,
+        };
+        a.connor_moved(&leave_step2);
+        assert!(!a.world.on_fire.contains("connor"));
+        let hp_after_leave = a.world.connor_stats.unwrap().stats.0[0];
+        a.connor_liquid(dry_still);
+        assert_eq!(a.world.connor_stats.unwrap().stats.0[0], hp_after_leave);
+
+        // 5. Standing still in deep POISON water (not on fire) also deals damage.
+        let poison_still = crate::water::LiquidSample { flags: kq8_data::envinfo::POISON, surface: 6500.0, feet: 5950.0, moved: false };
+        a.connor_liquid(poison_still);
+        assert!(a.world.connor_stats.unwrap().stats.0[0] < hp_after_leave, "standing still in deep poison must hurt");
     }
 }
