@@ -2126,8 +2126,9 @@ impl WorldState {
     /// `KQObject::setUseGravity`, `KQMonster::setMonUseGravity`,
     /// `KQMonster::setCanTurn <name> 0|1` (characters.md rules 8, 22, 23):
     /// kept on the character for the steps that use them (4d-4, 4d-6).
-    /// `KQMonster::changeAnmFile <name> <file>`: logged only (rule 22:
-    /// traced only as far as "taken at the next end of a movement").
+    /// `KQMonster::changeAnmFile <name> <file>` (rule 22, stand-in pending
+    /// `Q214`): immediate if current movement is interruptable/ended,
+    /// otherwise deferred until movement end.
     fn character_switch(&mut self, words: &[String], at: &str) -> String {
         let (Some(who), Some(value)) = (words.get(1), words.get(2)) else {
             self.note(format!("{at}: usage: {} <name> <value>; nothing", words[0]));
@@ -2138,21 +2139,14 @@ impl WorldState {
             return "1".into();
         };
         let on = number_value(value) != 0.0;
-        let c = self.anims[i].character.as_mut().unwrap();
+        let a = &mut self.anims[i];
+        let c = a.character.as_mut().unwrap();
         let line = match words[0].as_str() {
             "KQMonster::setCanTurn" => {
                 c.no_turn = !on;
                 format!("setCanTurn {}: noTurn now {} (used from 4d-4)", u8::from(on), u8::from(c.no_turn))
             }
-            "KQMonster::changeAnmFile" => {
-                let name = self.anims[i].player.name.clone();
-                self.requests.push(Request::ChangeAnmFile {
-                    name: name.clone(),
-                    file: value.to_string(),
-                    at: at.to_string(),
-                });
-                format!("changeAnmFile {value}: queued immediate swap (stand-in pending Q214)")
-            }
+            "KQMonster::changeAnmFile" => c.change_anm_file(&mut a.player, value, &self.alt_anms),
             other => {
                 c.gravity = on;
                 if other == "KQMonster::setMonUseGravity" {
@@ -2161,7 +2155,7 @@ impl WorldState {
                 format!("{other} {}: gravity {} (used from 4d-6)", u8::from(on), if on { "on" } else { "off" })
             }
         };
-        let name = self.anims[i].player.name.clone();
+        let name = a.player.name.clone();
         self.character_note(&name, format!("{at}: {line}"));
         "0".into()
     }

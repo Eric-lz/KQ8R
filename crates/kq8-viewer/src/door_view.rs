@@ -525,7 +525,7 @@ pub fn spawn_doors(
     objects: &mut Objects,
     colliders: &mut Vec<BoxCollider>,
     (item, combat): (Option<String>, Option<i64>),
-    (anims, own_players, alt_anms): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<kq8_core::door::DoorMovement>>),
+    (anims, dormant_anims, own_players, alt_anms): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<kq8_core::door::DoorMovement>>),
     materials: &mut Assets<ObjectMaterial>,
     light: &ObjectLight,
     images: &mut Assets<Image>,
@@ -863,6 +863,7 @@ pub fn spawn_doors(
     // The other animated objects (3i-4), drawn by anim_view.
     active.world.alt_anms = alt_anms;
     active.add_anims(anims);
+    active.set_dormant_anims(dormant_anims);
     // Mandragores (fighting.md 7b, B3-4): link roots to parent trees, switch gravity off, snap to shoulders.
     active.world.init_mandragores();
     // Copies prepared for a script's loadKQ (3k-4).
@@ -1217,7 +1218,7 @@ pub fn switch_off(c: &mut BoxCollider) {
 /// the camera's update; and deleted objects lose their collision (3f).
 #[allow(clippy::too_many_arguments)]
 pub fn trap_step(
-    (mut commands, sim, connor): (Commands, Option<ResMut<DoorSim>>, Option<ResMut<ConnorSim>>),
+    (sim, connor): (Option<ResMut<DoorSim>>, Option<ResMut<ConnorSim>>),
     mut camera: Option<ResMut<GameCam>>,
     colliders: Option<ResMut<ObjectColliders>>,
     view: Option<ResMut<ViewBlockerSet>>,
@@ -1243,7 +1244,6 @@ pub fn trap_step(
         mut sound,
         mut footsounds,
         movie,
-        gpu,
         mut materials,
     ): (
         Res<ButtonInput<MouseButton>>,
@@ -1258,7 +1258,6 @@ pub fn trap_step(
         Option<ResMut<crate::sound_view::SoundSim>>,
         Option<ResMut<crate::connor_view::FootSounds>>,
         Option<Res<crate::movie_view::MoviePlayer>>,
-        Option<Res<crate::anim_gpu::AnimGpu>>,
         ResMut<Assets<ObjectMaterial>>,
     ),
     shared: Res<Shared>,
@@ -2055,13 +2054,6 @@ pub fn trap_step(
             Request::StopEmitter { name, at } => {
                 emitter_asks.0.push(crate::effects_view::EmitterAsk::Stop { name: name.clone(), at: at.clone() });
                 format!("{at}: applied: runtime emitter [{name}] stop queued")
-            }
-            Request::ChangeAnmFile { name, file, at } => match anim.as_mut() {
-                Some(a) => {
-                    let msg = a.change_anm_file(&mut commands, &name, &file, &mut sim.active, gpu.as_deref(), &mut materials);
-                    format!("{at}: applied: {msg}")
-                }
-                None => format!("{at}: changeAnmFile {name} {file}: no AnimSim"),
             }
             Request::CollisionType { name, collision_type, at } => {
                 let mut count = 0usize;

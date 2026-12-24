@@ -3259,3 +3259,167 @@ fn still_gravity_copy_sclfthr_lands_on_and_rides_moving_scale_dish() {
     assert!((z_risen - 3380.0).abs() < 30.0, "expected sclfthr to rise with dish (~3380), got {z_risen}");
     assert!((a.world.clickables[0].placement.position[2] - z_risen).abs() < 0.01);
 }
+
+#[test]
+fn dormant_load_kq_activates_character_synchronously_for_same_script_set_state() {
+    use crate::door::{identity, DoorMovement};
+    let mv = |name: &str, repeat: bool, cut_short: bool, play_time: f32| DoorMovement {
+        name: name.to_string(),
+        start: 0.0,
+        speed: 1.0,
+        repeat,
+        cut_short,
+        play_time,
+        frame_steps: vec![identity(); 4],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let icelord_cs = "if test $2 == Cue\n if test $3 == 201\n  loadKQ lucreto.kq\n  KQMonster::setState Lucreto Special appear\n endif\nendif\n";
+    let lucreto_cs = "if test $2 == EndLoop\n if test $3 == appear\n  set Ice::LucretoAppeared 1\n endif\nendif\n";
+    let mut a = Active::new(
+        Vars::default(),
+        vec![],
+        vec![],
+        ["Connor".to_string()],
+        [
+            ("icelord.cs".to_string(), icelord_cs.as_bytes().to_vec()),
+            ("lucreto.cs".to_string(), lucreto_cs.as_bytes().to_vec()),
+        ],
+    );
+    let mut ch = crate::character::Character::new(false, 32, 0.0, false, true, false, 7);
+    ch.in_range = true;
+    let lucreto = AnimObject {
+        player: NamedAnimPlayer::new("Lucreto", vec![mv("stop", true, true, 1.0), mv("appear", false, false, 0.2)], 0, Placement::at([271_028.0, 498_616.0, 31_641.0])),
+        script: Some("lucreto.cs".to_string()),
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    };
+    a.set_dormant([("lucreto.kq".to_string(), "Lucreto".to_string(), Some("lucreto.cs".to_string()))]);
+    a.set_dormant_anims([lucreto]);
+    a.world.characters_in_range.insert("lucreto".to_string());
+    a.world.characters_in_range.insert("icelord".to_string());
+    a.world.queue.send(a.world.now(), 0.0, "Icelord", "KQCueEvent", &["201".into(), "0".into()], "test");
+    a.world.anims.push(AnimObject {
+        player: NamedAnimPlayer::new("Icelord", vec![mv("stop", true, true, 1.0)], 0, Placement::at([271_028.0, 498_616.0, 31_641.0])),
+        script: Some("icelord.cs".to_string()),
+        gone: false,
+        character: Some(Box::new(crate::character::Character::new(false, 32, 0.0, false, true, false, 8))),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    });
+    a.world.known.insert("icelord".to_string());
+
+    // One update delivers Cue 201 to Icelord -> loadKQ lucreto.kq + setState Lucreto Special appear.
+    a.update();
+    let idx = a.world.character_index("Lucreto").expect("Lucreto should be live synchronously");
+    assert_eq!(a.world.anims[idx].character.as_ref().unwrap().state, crate::character::State::Special);
+    assert_eq!(a.world.anims[idx].player.movement_name(), "appear");
+    assert!(a.world.log.iter().all(|l| !l.contains("stub (later milestone, nothing done): KQMonster::setState Lucreto Special appear")));
+
+    // Viewer calls `loaded("Lucreto")` in `apply_loads` after handing it over;
+    // then stepping past appear's 0.2 s play_time emits EndLoop appear to lucreto.cs.
+    a.loaded("Lucreto");
+    for _ in 0..8 {
+        a.update();
+    }
+    assert_eq!(a.scripts.vars.get("Ice::LucretoAppeared"), Some("1"), "log={:?}", a.world.log);
+}
+
+#[test]
+fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_interruptable_end() {
+    use crate::door::{identity, DoorMovement};
+    let mv = |name: &str, repeat: bool, cut_short: bool, play_time: f32| DoorMovement {
+        name: name.to_string(),
+        start: 0.0,
+        speed: 1.0,
+        repeat,
+        cut_short,
+        play_time,
+        frame_steps: vec![identity(); 4],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let script = "if test $2 == EndLoop\n if test $3 == up\n  set Ice::UpEnded 1\n  set Ice::UpAnim $1\n endif\n if test $3 == draw\n  set Ice::DrawEnded 1\n endif\nendif\n";
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], [("icelord.cs".to_string(), script.as_bytes().to_vec())]);
+    a.world.alt_anms.insert("ilotalk1.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("down", false, false, 0.2), mv("up", false, false, 0.2)]);
+    a.world.alt_anms.insert("ilotalk2.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("stand", false, false, 0.2)]);
+    a.world.alt_anms.insert("ilotalk3.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("draw", false, false, 0.2), mv("done", false, false, 0.2)]);
+    a.world.alt_anms.insert("icelord.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("attack", false, false, 0.2)]);
+
+    let mut ch = crate::character::Character::new(false, 32, 0.0, false, true, false, 9);
+    ch.in_range = true;
+    a.world.characters_in_range.insert("icelord".to_string());
+    a.add_anims([AnimObject {
+        player: NamedAnimPlayer::new("Icelord", vec![mv("stop", true, true, 1.0), mv("draw", false, false, 0.2), mv("done", false, false, 0.2)], 0, Placement::at([0.0; 3])),
+        script: Some("icelord.cs".to_string()),
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+
+    // 1. Interruptable `stop` -> immediate swap, so `down` plays from ilotalk1.anm.
+    assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord ilotalk1.anm", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("KQMonster::setState Icelord Special down", "t").as_deref(), Some("0"));
+    {
+        let il = &a.world.anims[0];
+        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk1.anm"));
+        assert_eq!(il.player.movement_name(), "down");
+        assert_eq!(il.player.current, 1);
+    }
+
+    // 2. Non-interruptable `up` -> deferred until `up` ends; EndLoop up still fires.
+    assert_eq!(a.test_command("KQMonster::setState Icelord Special up", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord ilotalk2.anm", "t").as_deref(), Some("0"));
+    {
+        let il = &a.world.anims[0];
+        assert_eq!(il.player.movement_name(), "up");
+        assert_eq!(il.character.as_ref().unwrap().pending_anm_file.as_deref(), Some("ilotalk2.anm"));
+        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk1.anm"));
+    }
+    for _ in 0..8 {
+        a.update();
+    }
+    assert_eq!(a.scripts.vars.get("Ice::UpEnded"), Some("1"));
+    {
+        let il = &a.world.anims[0];
+        assert_eq!(il.character.as_ref().unwrap().pending_anm_file, None);
+        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk2.anm"));
+        assert_eq!(il.player.movement_name().to_ascii_lowercase(), "stop");
+        assert!(il.player.movements.iter().any(|m| m.name == "stand"));
+    }
+
+    // 3. Three-line grate.cs pattern: changeAnmFile ilotalk3.anm -> setState Special draw -> changeAnmFile icelord.anm.
+    assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord ilotalk3.anm", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("KQMonster::setState Icelord Special draw", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord icelord.anm", "t").as_deref(), Some("0"));
+    {
+        let il = &a.world.anims[0];
+        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk3.anm"));
+        assert_eq!(il.character.as_ref().unwrap().pending_anm_file.as_deref(), Some("icelord.anm"));
+        assert_eq!(il.player.movement_name(), "draw");
+    }
+    for _ in 0..8 {
+        a.update();
+    }
+    assert_eq!(a.scripts.vars.get("Ice::DrawEnded"), Some("1"));
+    {
+        let il = &a.world.anims[0];
+        assert_eq!(il.character.as_ref().unwrap().pending_anm_file, None);
+        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("icelord.anm"));
+        assert_eq!(il.player.movement_name().to_ascii_lowercase(), "stop");
+        assert!(il.player.movements.iter().any(|m| m.name == "attack"));
+    }
+}

@@ -155,9 +155,6 @@ pub enum Request {
     SpawnEmitter { file: String, follow: String, at: String },
     /// Stops and despawns a running runtime `KQEmitter` (`deleteObject lucfire`, T4-5).
     StopEmitter { name: String, at: String },
-    /// `KQMonster::changeAnmFile <name> <file>` (`characters.md` rule 22,
-    /// stand-in pending `Q214`): swap a character's `.anm` movement list.
-    ChangeAnmFile { name: String, file: String, at: String },
     /// `KQPushTile` collider update (`pushing.md` 13b/13e, Batch 7): updates collider_type in viewer.
     CollisionType { name: String, collision_type: u32, at: String },
     /// `KQObject::setFootStepSound <obj> <int>` (`script-commands.md` rule 12i, Batch 7).

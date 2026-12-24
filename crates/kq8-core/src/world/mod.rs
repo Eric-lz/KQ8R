@@ -434,6 +434,10 @@ pub struct WorldState {
     /// Characters prepared for a script's `loadKQ`: they join `monsters`
     /// when loaded (2026-10-22, the Castle's Lucreto).
     pub dormant_monsters: Vec<Monster>,
+    /// Animated objects and characters prepared for a script's `loadKQ`
+    /// (`objects.md` rule 6): pushed into `anims` synchronously during
+    /// `loadKQ` so commands on the very next script line see them.
+    pub(crate) dormant_anims: BTreeMap<String, AnimObject>,
     /// Characters near or far now (lower case), set by the caller before
     /// each update (`characters.md` rule 11): on the active list.
     pub characters_in_range: BTreeSet<String>,
@@ -707,6 +711,43 @@ impl WorldState {
     /// The character called `name` (not deleted): its index in `anims`.
     pub fn character_index(&self, name: &str) -> Option<usize> {
         self.anims.iter().position(|a| !a.gone && a.character.is_some() && a.player.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Inserts one animated object or character into `self.anims`
+    /// (shared by `Active::add_anims` and synchronous dormant `loadKQ`).
+    pub(crate) fn push_anim(&mut self, mut a: AnimObject) {
+        self.known.insert(a.player.name.to_ascii_lowercase());
+        {
+            let p = &a.player;
+            self.start_states.insert(p.name.to_ascii_lowercase(), (p.movement_name().to_string(), p.base, None));
+        }
+        // fighting.md rule 2 (M5 5c-1): what it brings to the fight.
+        // fighting.md rule 34 (M5 5c-9): holding a LongWeapon, doMode 1.
+        let ranged = a.character.as_deref_mut().is_some_and(|c| {
+            let r = c.fight.as_ref().is_some_and(|f| f.ranged());
+            if let (true, Some(ai)) = (r, c.ai.as_mut()) {
+                ai.settings.do_mode = 1;
+            }
+            r
+        });
+        // fighting.md rule 3 (M5 5c-10): the combat level on entry.
+        let factor = self.combat_level;
+        let scaled = a.character.as_deref_mut().and_then(|c| c.fight.as_mut()).filter(|f| f.combat_scaled).map(|f| f.apply_combat_level(factor));
+        if let Some(f) = a.character.as_deref().and_then(|c| c.fight.as_ref()) {
+            let mut line = format!("fights (rule 2): {}; from {}", f.settings.describe(), f.settings.from);
+            line.push_str(&match scaled {
+                Some(s) => format!("; {s}"),
+                None => "; loaded while applyCombatLevel was off: not scaled (rule 3)".to_string(),
+            });
+            if ranged {
+                line.push_str("; ranged: doMode 1 (rule 34)");
+            }
+            let name = a.player.name.clone();
+            self.anims.push(a);
+            self.fight_note(&name, line);
+            return;
+        }
+        self.anims.push(a);
     }
 
     pub fn note(&mut self, line: impl AsRef<str>) {
@@ -1056,6 +1097,7 @@ impl Active {
                 on_fire: BTreeSet::new(),
                 monsters: Vec::new(),
                 dormant_monsters: Vec::new(),
+                dormant_anims: BTreeMap::new(),
                 characters_in_range: BTreeSet::new(),
                 frozen: BTreeSet::new(),
                 characters_solid: BTreeSet::new(),
@@ -1194,42 +1236,18 @@ impl Active {
         self.world.stats.insert(name.to_ascii_lowercase(), s);
     }
 
+    /// Registers animated objects and characters prepared for a script's
+    /// `loadKQ` so they become live synchronously (`objects.md` rule 6).
+    pub fn set_dormant_anims(&mut self, anims: impl IntoIterator<Item = AnimObject>) {
+        for a in anims {
+            self.world.dormant_anims.insert(a.player.name.to_ascii_lowercase(), a);
+        }
+    }
+
     /// Adds the other animated objects (3i-4), in the viewer's order.
     pub fn add_anims(&mut self, anims: impl IntoIterator<Item = AnimObject>) {
         for a in anims {
-            self.world.known.insert(a.player.name.to_ascii_lowercase());
-            {
-                let p = &a.player;
-                self.world.start_states.insert(p.name.to_ascii_lowercase(), (p.movement_name().to_string(), p.base, None));
-            }
-            // fighting.md rule 2 (M5 5c-1): what it brings to the fight.
-            let mut a = a;
-            // fighting.md rule 34 (M5 5c-9): holding a LongWeapon, doMode 1.
-            let ranged = a.character.as_deref_mut().is_some_and(|c| {
-                let r = c.fight.as_ref().is_some_and(|f| f.ranged());
-                if let (true, Some(ai)) = (r, c.ai.as_mut()) {
-                    ai.settings.do_mode = 1;
-                }
-                r
-            });
-            // fighting.md rule 3 (M5 5c-10): the combat level on entry.
-            let factor = self.world.combat_level;
-            let scaled = a.character.as_deref_mut().and_then(|c| c.fight.as_mut()).filter(|f| f.combat_scaled).map(|f| f.apply_combat_level(factor));
-            if let Some(f) = a.character.as_deref().and_then(|c| c.fight.as_ref()) {
-                let mut line = format!("fights (rule 2): {}; from {}", f.settings.describe(), f.settings.from);
-                line.push_str(&match scaled {
-                    Some(s) => format!("; {s}"),
-                    None => "; loaded while applyCombatLevel was off: not scaled (rule 3)".to_string(),
-                });
-                if ranged {
-                    line.push_str("; ranged: doMode 1 (rule 34)");
-                }
-                let name = a.player.name.clone();
-                self.world.anims.push(a);
-                self.world.fight_note(&name, line);
-                continue;
-            }
-            self.world.anims.push(a);
+            self.world.push_anim(a);
         }
     }
 

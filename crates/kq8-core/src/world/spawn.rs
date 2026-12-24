@@ -58,7 +58,7 @@ impl WorldState {
             self.came_in.push((key.clone(), name.clone()));
         }
         self.loading.insert(lower.clone());
-        self.known.insert(lower);
+        self.known.insert(lower.clone());
         // A trap: its box is in place from now on (it was off since the start).
         let trap = match self.trap_index(&name) {
             Some(i) => {
@@ -84,6 +84,13 @@ impl WorldState {
         if let Some(c) = self.clickables.iter_mut().find(|c| c.gone && c.name.eq_ignore_ascii_case(&name)) {
             c.gone = false;
             self.note(format!("{at}: loadKQ {file}: {name} can be clicked now (its box from the start)"));
+        }
+        // Activate dormant animated objects / characters synchronously so
+        // commands on the next script line (e.g. `setState Lucreto Special
+        // appear` in `icelord.cs`) see them immediately (`objects.md` rule 6).
+        if let Some(a) = self.dormant_anims.get(&lower).cloned() {
+            self.push_anim(a);
+            self.note(format!("{at}: loadKQ {file}: {name} animation/character is live now (objects.md rule 6)"));
         }
         self.requests.push(Request::Load { file: key, name: name.clone(), at: at.to_string() });
         if let Some(script) = script {

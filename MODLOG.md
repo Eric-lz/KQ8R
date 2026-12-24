@@ -3,6 +3,32 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix IceWorld `iceLucTrap` cutscene hanging after grate camera flight (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/{character,world/{mod,types,spawn,commands,talk_tests}}.rs`, `crates/kq8-viewer/src/{anim_view,door_view,terrain_view}.rs`, `docs/behaviour/QUESTIONS.md` (`Q214`), `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Fixed two bugs causing the IceWorld `iceLucTrap` (`iceluctp.cs` / `icelord.cs` / `lucreto.cs` / `sentry.cs`) cutscene to hang right after the 4-second downward camera flight through the grates (`Cue 201` on `icelord.cs` lines 96–103):
+  1. **Dormant `loadKQ` deferred adding `AnimObject` until the next Bevy system (`apply_loads`):** `icelord.cs` lines 98–102 run `loadKQ lucreto.kq` and `KQMonster::setState Lucreto Special appear` in the same script execution. Because `Lucreto`'s `AnimObject` stayed in `AnimSim::playing` (`Source::Own`) until `apply_loads` called `anim.bring_in`, `setState Lucreto Special appear` hit the unknown-object stub and `EndLoop appear` never fired. Added `WorldState::dormant_anims` and `WorldState::push_anim` (shared by `Active::add_anims` and `Active::set_dormant_anims`), activated dormant `AnimObject`s synchronously in `WorldState::load_kq` (`objects.md` rule 6), threaded `dormant_anims` from `anim_view::spawn_animated` through `terrain_view.rs` to `door_view::spawn_doors`, and updated `AnimSim::bring_in` to bind to the live core index.
+  2. **`KQMonster::changeAnmFile` queued immediate swap broke both IceWorld call orderings (`characters.md` rule 22, stand-in pending `Q214`):** `icelord.cs` 99–100 (`changeAnmFile ilotalk1.anm` -> `setState Special down`) and `grate.cs` 89–90 / `icefttp.cs` 12–13 run while `Icelord` is on interruptable `stop` and expect the new list immediately; `lucreto.cs` 33–35 (`setState Special up` -> `changeAnmFile ilotalk2.anm`), `lucreto.cs` 54–55 (`setState Special stand` -> `changeAnmFile ilotalk3.anm`), `sentry.cs` 19–20 (`setState Special done` -> `changeAnmFile icelord.anm`), and `grate.cs` 90–91 run right after starting a non-interruptable movement from the old list and wait for `EndLoop`. Moved `changeAnmFile` into `kq8-core` (`Character::{changed_anm_file,pending_anm_file,apply_anm_file,change_anm_file}`), applying immediately when `player.cut_short || player.has_ended()` and otherwise deferring until the current movement ends (before `after_end`, preserving `EndLoop <m>`). Updated `anim_view::anim_draw` to swap GPU `Slots` when `active_anim_list` or `changed_anm_file` changes, removed the obsolete `Request::ChangeAnmFile` variant and `AnimSim::change_anm_file`, and removed the resulting unused `commands`/`gpu` parameters in `door_view::trap_step`.
+  3. Recorded IceWorld's opposing call patterns and refined stand-in in `Q214` (`docs/behaviour/QUESTIONS.md`) and provenance in `docs/provenance/README.md`.
+- **Tested how:**
+  - `cargo test -p kq8-core dormant_load_kq`
+  - `cargo test -p kq8-core change_anm_file`
+  - `cargo test -p kq8-core special_anim_list`
+  - `cargo test -p kq8-core special_lists_play_in_turn_then_wait`
+  - `cargo build --release -p kq8-viewer`
+  - Headless IceWorld run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "move Connor 0 270924 499500 36861 0 0 0",2 --hold 1,0,0,5,35 --frames 15000`
+- **Result:** All 4 targeted unit tests pass (`1 passed; 0 failed` each); release build succeeded in `50.80s` with `0` warnings. Headless IceWorld logs confirm the full cutscene completes with zero stubs:
+  - `update 14`: `iceLucTrap` `On Connor` -> Connor `kneel` -> `update 36`: `kneelstop` + 61-update downward flight -> `update 98`: `Cue 201`.
+  - `update 98`: `loadKQ lucreto.kq` synchronously activates `Lucreto`, `changeAnmFile Icelord ilotalk1.anm` swaps immediately, `Icelord` plays `down` and `Lucreto` plays `appear` -> `update 133`: `EndLoop appear`.
+  - `update 231`: `changeAnmFile ilotalk2.anm` deferred until `up` ends -> `update 251`: applied + `EndLoop up`.
+  - All 12 spoken lines (`6000 9 14 20 1..12`) play with alternating camera cuts and `TalkComplete`.
+  - `update 918`: `changeAnmFile ilotalk3.anm` deferred until `stand` ends -> `update 1001`: applied; `update 1011`: `EndLoop disappear`; `update 1031`: `deleteObject Lucreto`, `loadKQ sentry.kq`.
+  - `update 1067`: `EndLoop in`; `update 1194`: `EndLoop out`, `changeAnmFile icelord.anm` deferred until `done` ends.
+  - `update 1287–1288`: `changeAnmFile icelord.anm` applied + `EndLoop done` -> Connor gains `50,000` XP (`14980 -> 64980`), `KQCamera::follow Connor`, `handsOff false`, `deleteObject Sentry`, `setScript Icelord none`.
+  - `characters.log`: GPU `Slots` swapped cleanly at updates `99` (`ilotalk1.anm`), `252` (`ilotalk2.anm`), `1002` (`ilotalk3.anm`), and `1288` (`icelord.anm`).
+- **Still broken / Not tested:** Live interactive visual playtest of the `iceLucTrap` cutscene in IceWorld (and `grate.cs` / `icefttp.cs` which share `changeAnmFile`) is **not tested** yet.
+- **Next:** User live playtest of the `iceLucTrap` cutscene in IceWorld.
+
 ## Add visual in-game Debug Menu (`F10`) (2026-12-24)
 
 - **Changed:** `crates/kq8-core/src/magic_map.rs`, `crates/kq8-viewer/src/{debug_menu,door_view,gui_view,main,terrain_view,world_build}.rs`, `README.md`, `docs/provenance/README.md`, `MODLOG.md`.

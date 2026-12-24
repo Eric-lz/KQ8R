@@ -164,6 +164,12 @@ pub struct Character {
     /// Lower-case `.anm` filename currently active on `player.movements` from
     /// `AnimListOn` (read by the viewer to swap drawn `Slots`).
     pub active_anim_list: Option<String>,
+    /// Permanent alternate `.anm` key installed by `KQMonster::changeAnmFile`
+    /// (`characters.md` rule 22; stand-in pending `Q214`).
+    pub changed_anm_file: Option<String>,
+    /// Deferred `.anm` key from `KQMonster::changeAnmFile` waiting for the
+    /// current non-interruptable movement to end (`characters.md` rule 22).
+    pub pending_anm_file: Option<String>,
     /// Hold in `Special` after the last item ends until `Wait` (`KQWeepBolt`, U-11).
     pub special_hold: bool,
     rng: Rng,
@@ -319,6 +325,8 @@ impl Character {
             special_anim_list: None,
             saved_movements: None,
             active_anim_list: None,
+            changed_anm_file: None,
+            pending_anm_file: None,
             special_hold: false,
             rng: Rng::new(seed),
             turn_to: None,
@@ -701,6 +709,14 @@ impl Character {
             }
         }
         if let Some(m) = &played.finished {
+            if let Some(key) = self.pending_anm_file.take() {
+                if let Some(moves) = alt_anms.get(&key) {
+                    let applied = self.apply_anm_file(player, &key, moves);
+                    notes.push(format!("'{m}' ended: deferred changeAnmFile '{key}' applied ({applied}) (characters.md rule 22; Q214)"));
+                } else {
+                    notes.push(format!("'{m}' ended: deferred changeAnmFile '{key}' not in alt_anms; skipped"));
+                }
+            }
             self.after_end(player, m, alt_anms, notes);
             if let Some(l) = self.attack_ended(m, now) {
                 notes.push(l);
@@ -934,6 +950,52 @@ impl Character {
         notes.extend(self.attack_cut_short(now));
         self.enter_wait(player, &mut notes);
         Some(notes.join("; "))
+    }
+
+    /// Installs a preloaded `.anm` movement list permanently (shared by
+    /// immediate and deferred `KQMonster::changeAnmFile`, `characters.md`
+    /// rule 22, stand-in pending `Q214`).
+    fn apply_anm_file(&mut self, player: &mut NamedAnimPlayer, key: &str, moves: &[crate::door::DoorMovement]) -> String {
+        self.saved_movements = None;
+        self.active_anim_list = None;
+        self.special_anim_list = None;
+        player.movements = moves.to_vec();
+        let stop = player.movements.iter().position(|m| m.name.eq_ignore_ascii_case(STOP)).unwrap_or(0);
+        player.current = stop;
+        player.current_name = player.movements.get(stop).map(|m| m.name.clone()).unwrap_or_default();
+        player.phase = player.movements.get(stop).map_or(0.0, |m| m.start);
+        player.cut_short = player.movements.get(stop).map_or(true, |m| m.cut_short);
+        player.speed_override = None;
+        player.waiting = None;
+        player.playing = player.movements.get(stop).is_some_and(|m| m.speed != 0.0);
+        player.loops_move_base = false;
+        self.changed_anm_file = Some(key.to_string());
+        format!("swapped to {} movement(s), reset to '{}'", player.movements.len(), player.current_name)
+    }
+
+    /// `KQMonster::changeAnmFile <name> <file>` (`characters.md` rule 22,
+    /// stand-in pending `Q214`): swaps immediately when the current movement
+    /// is interruptable or has ended, otherwise defers until the current
+    /// movement finishes.
+    pub fn change_anm_file(
+        &mut self,
+        player: &mut NamedAnimPlayer,
+        file: &str,
+        alt_anms: &std::collections::BTreeMap<String, Vec<crate::door::DoorMovement>>,
+    ) -> String {
+        let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+        let Some(moves) = alt_anms.get(&key) else {
+            return format!("changeAnmFile {file}: no preloaded set for '{key}'; nothing");
+        };
+        if player.cut_short || player.has_ended() {
+            let prev = player.movement_name().to_string();
+            self.pending_anm_file = None;
+            let applied = self.apply_anm_file(player, &key, moves);
+            format!("changeAnmFile {file}: {applied} immediately (current '{prev}' is interruptable/ended; stand-in pending Q214)")
+        } else {
+            self.pending_anm_file = Some(key);
+            format!("changeAnmFile {file}: deferred until '{}' ends (characters.md rule 22; stand-in pending Q214)", player.movement_name())
+        }
     }
 
     /// Restores the character's own movement list if `AnimListOn` replaced it.

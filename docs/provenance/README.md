@@ -4642,6 +4642,13 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | Developer UI overlay (`F10` / `Escape` / Close) showing all `Invinfo.itl` item types as a categorized visual grid (`Quest Items`, `Weapons`, `Armor`, `Consumables`, `Tools & Gear`, `Other`, `All`) with `8Gui` icon bitmaps converted to RGBA in the world palette (or monogram fallback), click-to-give via `give <IDName> <qty>`, and quick toggles for AI, God mode, Hidden objects, and Magic Map unlock/full-reveal/teleports | Our own developer tool; item list and tags from `MASK/GAME/Kq/Invinfo.itl` and `MASK/GAME/Resource/kqGuiTag.TTAG`; map/teleport state rules from `docs/behaviour/magic-map.md` rules 2, 14, 33, 37–38 | unit tests `magic_map::tests::debug_unlock_map_and_teleports_grants_reveals_and_unlocks_all`, `debug_menu::tests::*`; release build of `kq8-viewer` |
 
+## IceWorld `iceLucTrap` cutscene fixes (2026-12-24) — `kq8-core` `{character,world/{mod,types,spawn,commands,talk_tests}}.rs`; `kq8-viewer` `{anim_view,door_view,terrain_view}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Dormant animated objects and characters prepared for `loadKQ` (`WorldState::dormant_anims`, `WorldState::push_anim`, `Active::set_dormant_anims`, `AnimSim::bring_in` binding to the live core index) become live in `world.anims` synchronously during `loadKQ`, so script lines immediately after `loadKQ lucreto.kq` (e.g. `KQMonster::setState Lucreto Special appear` in `icelord.cs`) find the character | `docs/behaviour/objects.md` "Where a world's objects come from" rule 6; `MASK/data/IceWorld/kq.vol:{icelord,lucreto,sentry}.cs` | unit test `world::talk_tests::dormant_load_kq_activates_character_synchronously_for_same_script_set_state`; headless `IceWorld` run |
+| `KQMonster::changeAnmFile` handled directly in `kq8-core` (`Character::{changed_anm_file,pending_anm_file,apply_anm_file,change_anm_file}`, `anim_view` swapping GPU `Slots` when `active_anim_list` or `changed_anm_file` changes): swaps immediately if the current movement is interruptable or has ended, and otherwise defers until the current movement finishes (before `after_end`, keeping `EndLoop <m>` intact) | `docs/behaviour/characters.md` rule 22; stand-in pending `Q214`; `MASK/data/IceWorld/kq.vol:{icelord,lucreto,sentry,grate,icefttp}.cs` | unit test `world::talk_tests::change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_interruptable_end`; headless `IceWorld` run |
+
 
 
 

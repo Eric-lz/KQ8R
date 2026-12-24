@@ -202,11 +202,22 @@ impl AnimSim {
     /// 3k-4): its player goes to `active`, which plays it from now on.
     /// `false` if no unused copy by that name plays here.
     pub fn bring_in(&mut self, name: &str, active: &mut kq8_core::world::Active) -> bool {
-        let Some(p) = self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name) && matches!(p.source, Source::Own(_))) else {
+        let Some(p) = self.playing.iter_mut().find(|p| {
+            p.name.eq_ignore_ascii_case(name)
+                && (matches!(p.source, Source::Own(_))
+                    || matches!(p.source, Source::Core(old) if active.world.anims.get(old).is_none_or(|a| a.gone)))
+        }) else {
             return false;
         };
+        if let Some(index) = active.world.anim_index(name).filter(|&idx| !active.world.anims[idx].gone) {
+            p.source = Source::Core(index);
+            p.shown = None;
+            return true;
+        }
         let index = active.world.anims.len();
-        let Source::Own(player) = std::mem::replace(&mut p.source, Source::Core(index)) else { unreachable!() };
+        let Source::Own(player) = std::mem::replace(&mut p.source, Source::Core(index)) else {
+            return false;
+        };
         let player = p.at_load.take().unwrap_or(player);
         active.add_anims([AnimObject { player: *player, script: p.script.clone(), gone: false, character: p.character.take(), translucency: None, boulder: None, lava_tile: None, push_tile: None }]);
         true
@@ -334,54 +345,6 @@ impl AnimSim {
         self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name) && p.test.is_some()).and_then(|p| Some((p.body, p.test.take()?)))
     }
 
-    /// `KQMonster::changeAnmFile <name> <file>` (T4-7, stand-in pending `Q214`):
-    /// swaps a character's core movements and viewer `Slots` immediately to a
-    /// preloaded `.anm` set, resetting to `stop` (or movement 0).
-    pub fn change_anm_file(
-        &mut self,
-        commands: &mut Commands,
-        name: &str,
-        file: &str,
-        active: &mut kq8_core::world::Active,
-        gpu: Option<&crate::anim_gpu::AnimGpu>,
-        materials: &mut Assets<ObjectMaterial>,
-    ) -> String {
-        let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
-        let Some(set) = self.alt_anms.get(&key) else {
-            return format!("changeAnmFile {name} {file}: no preloaded set for {key}");
-        };
-        let Some(i) = active.world.anim_index(name) else {
-            return format!("changeAnmFile {name} {file}: not in world.anims");
-        };
-        let start_name = {
-            let pl = &mut active.world.anims[i].player;
-            pl.movements = set.core_movements.clone();
-            let stop = pl.movements.iter().position(|m| m.name.eq_ignore_ascii_case("stop")).unwrap_or(0);
-            pl.current = stop;
-            pl.current_name = pl.movements.get(stop).map(|m| m.name.clone()).unwrap_or_default();
-            pl.phase = pl.movements.get(stop).map_or(0.0, |m| m.start);
-            pl.speed_override = None;
-            pl.waiting = None;
-            pl.playing = pl.movements.get(stop).is_some_and(|m| m.speed != 0.0);
-            pl.loops_move_base = false;
-            pl.current_name.clone()
-        };
-        let Some(p) = self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name)) else {
-            return format!("changeAnmFile {name} {file}: core updated ({start_name}), no viewer Playing");
-        };
-        swap_playing_set(commands, p, set, gpu, materials);
-        p.own_set = Some(set.clone());
-        p.shown_anim_list = None;
-        let line = format!(
-            "changeAnmFile {name} {file}: swapped to {} movement(s), reset to '{start_name}' (stand-in pending Q214)",
-            set.core_movements.len()
-        );
-        if let Some(log) = self.characters.as_mut() {
-            log.detail(format!("update {}: {line}", self.updates));
-        }
-        line
-    }
-
     /// `deleteObject` (3f): its collider is no longer moved.
     pub fn forget_collider(&mut self, name: &str) {
         for p in self.playing.iter_mut().filter(|p| p.name.eq_ignore_ascii_case(name)) {
@@ -460,12 +423,12 @@ pub fn spawn_animated(
     gpu: &crate::anim_gpu::AnimGpu,
     swap_looks: &[(String, crate::load::Look)],
     alt_anm_defs: std::collections::BTreeMap<String, Vec<(String, kq8_data::objects::CurrentLoop, usize)>>,
-) -> (Vec<AnimObject>, Vec<NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<DoorMovement>>) {
+) -> (Vec<AnimObject>, Vec<AnimObject>, Vec<NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<DoorMovement>>) {
     let mut log = match Log::create("anim") {
         Ok(l) => l,
         Err(e) => {
             main_log.summary(format!("animated objects: cannot create anim.log: {e}; not started"));
-            return (Vec::new(), Vec::new(), Default::default());
+            return (Vec::new(), Vec::new(), Vec::new(), Default::default());
         }
     };
     // Per animation: its number of frames, the materials by index, its
@@ -512,6 +475,7 @@ pub fn spawn_animated(
     let mut characters: Vec<String> = Vec::new();
     let mut playing = Vec::new();
     let mut core = Vec::new();
+    let mut dormant_core = Vec::new();
     // M5 5d-4: the unused objects' players and recipes (templates).
     let mut own_players = Vec::new();
     let mut recipes = std::collections::BTreeMap::new();
@@ -898,6 +862,7 @@ pub fn spawn_animated(
             if a.character.is_none() {
                 own_players.push(player.clone());
             }
+            dormant_core.push(AnimObject { player: player.clone(), script: a.script.clone(), gone: false, character: character.clone(), translucency: None, boulder: None, lava_tile: None, push_tile: None });
             Source::Own(Box::new(player))
         } else {
             let boulder = a.boulder.then(|| kq8_core::world::BoulderState {
@@ -1038,7 +1003,7 @@ pub fn spawn_animated(
         .map(|(k, v)| (k.clone(), v.core_movements.clone()))
         .collect();
     commands.insert_resource(AnimSim { playing, recipes, alt_anms, swap_images, updates: 0, log, characters: clog, fight });
-    (core, own_players, core_alt_anms)
+    (core, dormant_core, own_players, core_alt_anms)
 }
 
 /// One update (15 per second), after `door_step` has run core's update:
@@ -1332,25 +1297,34 @@ pub fn anim_draw(
             }
         }
         // characters.md rule 22 / anim-scripts.md rule 16: swap GPU Slots
-        // when a non-Connor character toggles `AnimListOn` / `AnimListOff`.
-        let wanted_list = match (&p.source, doors) {
+        // when a non-Connor character toggles `AnimListOn` / `AnimListOff` or
+        // applies `KQMonster::changeAnmFile`.
+        let (wanted_list, is_anim_list) = match (&p.source, doors) {
             (Source::Core(i), Some(d)) => d
                 .active
                 .world
                 .anims
                 .get(*i)
                 .and_then(|a| a.character.as_deref())
-                .and_then(|c| c.active_anim_list.clone()),
-            _ => None,
+                .map(|c| {
+                    if let Some(k) = c.active_anim_list.as_ref() {
+                        (Some(k.clone()), true)
+                    } else {
+                        (c.changed_anm_file.clone(), false)
+                    }
+                })
+                .unwrap_or((None, false)),
+            _ => (None, false),
         };
         if wanted_list != p.shown_anim_list {
+            let label = if is_anim_list { "AnimListOn" } else { "changeAnmFile" };
             let msg = match &wanted_list {
                 Some(key) => match sim.alt_anms.get(key) {
                     Some(set) => {
                         swap_playing_set(&mut commands, p, set, gpu.as_deref(), &mut materials);
-                        format!("AnimListOn -> '{key}' ({} movement(s))", set.drawn_movements.len())
+                        format!("{label} -> '{key}' ({} movement(s))", set.drawn_movements.len())
                     }
-                    None => format!("AnimListOn -> '{key}' (not in sim.alt_anms; unchanged)"),
+                    None => format!("{label} -> '{key}' (not in sim.alt_anms; unchanged)"),
                 },
                 None => match p.own_set.clone() {
                     Some(own) => {
