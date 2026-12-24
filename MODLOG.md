@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add mandatory main-quest test checklist (`docs/MAIN-QUEST-CHECKLIST.md`) (2026-12-24)
+
+- **Changed:** Created `docs/MAIN-QUEST-CHECKLIST.md`; updated `MODLOG.md`.
+- **Why:** Record the 53 strictly mandatory main-quest checkpoints across all 12 worlds (excluding side quests, optional shops, and optional gear) with `kq8r.exe` launch commands spawning Connor with required items and script flags.
+- **Tested how:** Documentation only (no code changed). Checked `.gitignore` / `git check-ignore`.
+- **Result:** Written to `docs/MAIN-QUEST-CHECKLIST.md`. Individual launch commands are **not tested** live yet.
+- **Still broken / Not tested:** Live walkthrough of the 53 checkpoints.
+- **Next:** Work through the checkpoints in `docs/MAIN-QUEST-CHECKLIST.md` and fix any issues found.
+
 ## Fix IceWorld NPC slot-swap blink, Icelord double-speed run, and GryphKing `gwings` (2026-12-24)
 
 - **Changed:** `crates/kq8-core/src/{character,world/{mod,spawn,talk_tests}}.rs`, `crates/kq8-viewer/src/{anim_gpu,anim_view,copies_view,door_view,load,terrain_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
