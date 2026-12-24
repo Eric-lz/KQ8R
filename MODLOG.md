@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Study session A: Dead City Wandering Spirits (`Q217`) (2026-12-23)
+
+- **Changed:** Created `docs/behaviour/wandering-spirits.md`; updated `docs/behaviour/QUESTIONS.md` (`Q217` marked answered), `STATUS.md`, and untracked scratch notes in `re/scratch/q217_wandering_spirits.md`. No Rust code written.
+- **Why:** Answer open `Q217` covering how Dead City's wandering spirits (`spirit1`–`spirit4`, `spiritW`) wake from `Unborn` via `KQMonster::goHome` and `sptrap01.cs`/`sptrap02.cs`, glide through walls/terrain at constant height, and zap Connor without a collision shape, script, or `Do` cue.
+- **Tested how:** Traced `Mask.exe` via Ghidra MCP (`KQMonster::goHome`, alarm handler, go-home helper, `KQStateUnborn`, `KQStateWait`, `KQStateMove`, `KQMonster::onUpdate`/`onAdd`/`onAttackEvent`/near-far deactivation, and `KQMover::update`), and inspected Dead City data files (`spirit.kq`, `spirit.anm`, `monsters.kq`, `boxsmsp.kq`, `boxsmsp.cs`, `boxsmspx.kq`, `boxsmspx.cs`, `sptrap01/02.{kq,cs}`, `terrain.kq`, `Monstats.mtl`, `BOUNDS.KQ`) via `kq8` CLI. Verified `docs/behaviour/wandering-spirits.md` contains no hex addresses, decompiled code, pseudo-code, or Rust code.
+- **Result:** All three parts of `Q217` answered: (a) shapeless characters (`BOUNDS.KQ` case-sensitive miss on `spiritfl.KQS`) in `Move`'s going-home branch send an immediate `Normal` hit to Connor when in line of sight and `< 750` units away (raw damage `20` × combat level, `mustReact = 0`, attacker = terrain/environment, cooldown `attackDelay = 1.0 s` from `monsters.kq`, first hit due at `0.0 s`) while continuing to fly; (b) `goHome` wakes shapeless `Unborn` characters into `Wait` (`birth` `1.333 s` + unhide, skipping Connor-overlap wait and not joining the active monster list) → `Move` (`walk`), while `sptrap01`/`sptrap02` wake them onto the active list via sight/alarm (`alarmRadius = 30,000`); (c) confirmed shapeless (`eye = +1,000`, culling radius `1.0`), passing through walls/terrain/Connor at constant placement `z`, near up to `11,880` (`tooFar = 0.99` of `12,000`), pausing off-range if inactive or returning to `Unborn` at home if active and going home; `spiritW` is unreferenced. **Not tested** by hand in the running original game.
+- **Still broken / Not tested:** Implementation session (B) can now implement `docs/behaviour/wandering-spirits.md`. `Q214` and `Q215` remain open.
+- **Next:** Implementation session (B) to implement Dead City Wandering Spirits from `docs/behaviour/wandering-spirits.md`.
+
 ## Implement Session A's `Q216` fixes for `temple4` altar flames (2026-12-23)
 
 - **Changed:** `crates/kq8-core/src/{trap,connor_mover}.rs`, `crates/kq8-core/src/world/{spawn,commands,update,talk_tests,tests}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `MODLOG.md`.
