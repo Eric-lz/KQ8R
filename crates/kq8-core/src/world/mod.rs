@@ -407,6 +407,10 @@ pub struct WorldState {
     /// The camera's angles (`[tilt, roll, heading]`, matching `move
     /// KQCamera`'s `rx ry rz` convention, `camera.md`).
     pub camera_angles: [f32; 3],
+    /// Preloaded alternate `.anm` movement lists for non-Connor characters'
+    /// `State::Special` `AnimList=` / `AnimListOn` / `AnimListOff`
+    /// (`characters.md` rule 22, `anim-scripts.md` rule 16).
+    pub alt_anms: std::collections::BTreeMap<String, Vec<crate::door::DoorMovement>>,
     /// U-7: when Connor's last `poison<n>.aud` played (game time).
     pub poison_sound_at: f64,
     /// U-9c (`ranged-weapons.md` 8a): the aim a rock click on an
@@ -1043,6 +1047,7 @@ impl Active {
                 connor_at: None,
                 camera_at: None,
                 camera_angles: [0.0; 3],
+                alt_anms: Default::default(),
                 poison_sound_at: f64::NEG_INFINITY,
                 rock_aim: None,
                 connor_heading: 0.0,

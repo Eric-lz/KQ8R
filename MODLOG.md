@@ -3,6 +3,26 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Barren Weirdling pike-crafting cutscene (`AnimList=` for non-Connor characters) (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/{character,world/{mod,commands,update}}.rs`, `crates/kq8-viewer/src/{load,anim_view,door_view,terrain_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** In `TW_WEIRD.CS` line 299, the Weirdling starts crafting the pike with `KQMonster::setState $1 Special 'AnimList=pikeanim.anm,AnimListOn,pike0,pike1,pike2,pike3,pike4'`. `character.rs::special_next` skipped every `AnimList*` item for non-Connor characters, so `pike0`–`pike4` were unknown in `tw_weird.anm`, fell back immediately to movement 0, cycled through all camera cuts in a flash, and never played `pike4` (`tw_fini.KQS`). As a result, `pike4`'s cue `90 90` (Connor's `cget` → `Cue 300 ... cget` → `handsOff 0`, `KQCamera::follow Connor`, `give Pike 1`) never fired, permanently softlocking the player.
+  - Added `WorldState::alt_anms` and `Character::{special_anim_list,saved_movements,active_anim_list}` with `set_state_with_alts`, `update_with_alts`, and `restore_special_anim_list` (which clamps `player.current` and sets `cut_short = true` so `enter_wait`'s `Stop` request starts immediately instead of waiting on an unrelated repeating slot from the character's own list; caught by the new unit test).
+  - Extended `load.rs::load_alt_anms` to preload `.anm` files named by non-Connor `KQMonster::setState <who> Special` `AnimList=` tokens.
+  - Extracted `swap_playing_set` in `anim_view.rs` (shared by `change_anm_file` and `anim_draw`), added `Playing::{own_set,shown_anim_list}` so GPU `Slots` swap to `pikeanim.anm` on `AnimListOn` and restore on `AnimListOff` / end of `Special`, and wired `core_alt_anms` from `spawn_animated` through `spawn_doors` into `active.world.alt_anms`.
+- **Tested how:**
+  - `cargo test -p kq8-core special_anim_list`
+  - `cargo test -p kq8-core special_lists_play_in_turn_then_wait`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Barren test (`.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --at 142250,131200,1.57 --command "getEndLoop Connor Weirdling 1",10 --command "sendEvent 0 Weirdling KQCueEvent 100 0",15 --frames 8500`).
+- **Result:** Both targeted unit tests pass; release build succeeds in `50.26s` with `0` warnings; user confirmed the Weirdling pike-crafting cutscene works live in Barren (2026-12-24). Headless Barren logs confirm:
+  - `viewer.log`: `changeAnmFile: preloaded pikeanim.anm (6 movement(s))`.
+  - `characters.log` & `doors.log`: `Weirdling` switched to `pikeanim.anm` (`update 15`–`16`), played `pike0` (`update 16`–`36`), `pike1` (`36`–`107`), `pike2` (`107`–`186`), `pike3` (`186`–`274`), `pike4` (`274`–`405`), then restored `tw_weird.anm` (`update 405`–`406`).
+  - `pike4` cue `90 90` (`update 366`) started Connor's `cget` (`pikeanim.anm/cget`), cue `90 103` (`update 379`) moved the camera to `(144500, 132200, 2750)`.
+  - At `update 457`–`458`, Connor received `INVITEM_Pike x1`, `handsOff false` restored control, `KQCamera::follow Connor` settled cleanly (`distance_to_aim = 2015.6`, `z = 3145.0`), and at `update 465` Connor spoke `" Thank you, sir."`.
+- **Still broken / Not tested:** None reported.
+- **Next:** Ready for next Barren/M6 item or Study Session A answering `Q219` (`setCamRelObj`).
+
 ## Fix Barren bridge gong puzzle colours and cutscene/return camera (2026-12-24)
 
 - **Changed:** `crates/kq8-core/src/world/{mod,commands,tests}.rs`, `crates/kq8-viewer/src/{anim_view,door_view,game_camera}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

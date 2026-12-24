@@ -4630,6 +4630,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 | `getLoc KQCamera` (and `place_of("KQCamera")`) populates `$KQObject::locOnly` / `$KQObject::loc` from `WorldState::camera_at` and `WorldState::camera_angles` (`[tilt, roll, heading]`); `move KQCamera` updates both immediately within the same script run, and `door_view` syncs them from `GameCam::position`/`angles` before scripts and after camera requests | `docs/behaviour/objects.md` "Script variables, `getLoc` and `move`" rule 1; `docs/behaviour/camera.md` "`move KQCamera`"; `MASK/data/Barren/kq.vol:{gsetup,dockup}.cs` | unit test `world::tests::get_loc_kqcamera_reads_and_updates_camera_pose`; headless `Barren` `gong4` run (`gsetup.cs line 22` & `dockup.cs line 3` returned `185715 233860 7049.8 (turn -0.200 0.000 0.100)`, `follow Connor` at `distance_to_aim = 4998.9`) |
 | `KQObject::changeBmp` applied to scripted `ActiveObject`s, doors, and chests in `door_view.rs` (`BuiltDoorAnim::textures`, `DrawnDoor::{texture_names,bmp_shown,bmp_saved}`, `apply_bmp_swap`, reusing `AnimSim::swap_image` and `dedup_texture_names`) | `docs/behaviour/characters.md` rule 4a; `MASK/data/Barren/kq.vol:gong1..7.cs` | headless `Barren` `gong4` run (`doors.log`: `update 117: gong4: changeBmp: gong1.bmp -> gongred.bmp on 2 material(s)` and `update 147: gong4: changeBmp: its own textures again`) |
 
+## Barren Weirdling pike-crafting cutscene (2026-12-24) — `kq8-core` `{character,world/{mod,commands,update}}.rs`; `kq8-viewer` `{load,anim_view,door_view,terrain_view}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Non-Connor `State::Special` `AnimList=<file>`, `AnimListOn`, and `AnimListOff`: preloads referenced `.anm` lists in `load.rs::load_alt_anms`, stores core movements in `WorldState::alt_anms`, switches/restores `player.movements` in `character.rs` (`set_state_with_alts`, `update_with_alts`, `restore_special_anim_list` clamping `current` and setting `cut_short = true`), and swaps viewer GPU `Slots` via shared `swap_playing_set` (`Playing::{own_set,shown_anim_list}`) | `docs/behaviour/characters.md` rule 22; `docs/behaviour/anim-scripts.md` rule 16; `MASK/data/Barren/kq.vol:{TW_WEIRD.CS,pikeanim.anm}` | unit test `character::tests::special_anim_list_switches_and_restores_own_movements`; headless `Barren` run (`Weirdling` played `pike0`–`pike4` over full durations, restored `tw_weird.anm`, Connor played `cget`, got `INVITEM_Pike x1`, `handsOff false`, `follow Connor`) |
+
 
 
 

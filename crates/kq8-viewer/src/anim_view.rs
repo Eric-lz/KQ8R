@@ -120,6 +120,11 @@ struct Playing {
     /// `loadKQ` brings in, so its movement starts as at the start
     /// (`objects.md` rule 6; G-4). Its own player keeps playing for H.
     at_load: Option<Box<NamedAnimPlayer>>,
+    /// The character's own drawn set, saved so `AnimListOff` / end of
+    /// `State::Special` restores its original `Slots` (`characters.md` rule 22).
+    own_set: Option<AltAnmSet>,
+    /// The alternate `.anm` key currently swapped onto `new_draw` (if any).
+    shown_anim_list: Option<String>,
 }
 
 /// What a new copy of an unused object needs (M5 5d-4): each movement's
@@ -146,6 +151,7 @@ type SlotMaterials = Vec<((usize, i32), Handle<ObjectMaterial>)>;
 type SlotMovement = (usize, Option<crate::load::FrameShape>, crate::shadow_view::ModelBall);
 
 /// Preloaded alternate `.anm` movement set for `KQMonster::changeAnmFile` (T4-7).
+#[derive(Clone)]
 struct AltAnmSet {
     core_movements: Vec<kq8_core::door::DoorMovement>,
     drawn_movements: Vec<DrawnMovement>,
@@ -316,6 +322,8 @@ impl AnimSim {
             bmp_shown: None,
             bmp_saved: Vec::new(),
             at_load: None,
+            own_set: None,
+            shown_anim_list: None,
         });
         line
     }
@@ -361,37 +369,9 @@ impl AnimSim {
         let Some(p) = self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name)) else {
             return format!("changeAnmFile {name} {file}: core updated ({start_name}), no viewer Playing");
         };
-        if let Some(old_nd) = p.new_draw.take() {
-            commands.entity(old_nd.root()).despawn();
-        }
-        p.new_draw = gpu.and_then(|g| {
-            crate::anim_gpu::Slots::spawn(
-                commands,
-                p.body,
-                g,
-                crate::anim_gpu::List::Objects,
-                set.slots.0.clone(),
-                set.slots.1.clone(),
-                materials,
-                &mut Default::default(),
-            )
-        });
-        p.movements = set.drawn_movements.clone();
-        p.texture_names = set.textures.clone();
-        p.shown = None;
-        p.own.clear();
-        p.bmp_shown = None;
-        p.bmp_saved.clear();
-        p.face = match (&p.new_draw, &p.face_name) {
-            (Some(nd), Some(f)) => set
-                .textures
-                .iter()
-                .filter(|(_, t)| t.eq_ignore_ascii_case(f))
-                .filter_map(|(k, _)| nd.materials.get(k).cloned())
-                .collect(),
-            _ => Vec::new(),
-        };
-        p.mouth_shown = u16::MAX;
+        swap_playing_set(commands, p, set, gpu, materials);
+        p.own_set = Some(set.clone());
+        p.shown_anim_list = None;
         let line = format!(
             "changeAnmFile {name} {file}: swapped to {} movement(s), reset to '{start_name}' (stand-in pending Q214)",
             set.core_movements.len()
@@ -408,6 +388,49 @@ impl AnimSim {
             p.collider = Some(None);
         }
     }
+}
+
+/// Replaces a `Playing` object's GPU `Slots`, movements, texture metadata, and
+/// face material handles with `set` (shared by `changeAnmFile` and `Special`
+/// `AnimListOn`/`AnimListOff`, `characters.md` rule 22).
+fn swap_playing_set(
+    commands: &mut Commands,
+    p: &mut Playing,
+    set: &AltAnmSet,
+    gpu: Option<&crate::anim_gpu::AnimGpu>,
+    materials: &mut Assets<ObjectMaterial>,
+) {
+    if let Some(old_nd) = p.new_draw.take() {
+        commands.entity(old_nd.root()).despawn();
+    }
+    p.new_draw = gpu.and_then(|g| {
+        crate::anim_gpu::Slots::spawn(
+            commands,
+            p.body,
+            g,
+            crate::anim_gpu::List::Objects,
+            set.slots.0.clone(),
+            set.slots.1.clone(),
+            materials,
+            &mut Default::default(),
+        )
+    });
+    p.movements = set.drawn_movements.clone();
+    p.texture_names = set.textures.clone();
+    p.shown = None;
+    p.own.clear();
+    p.bmp_shown = None;
+    p.bmp_saved.clear();
+    p.face = match (&p.new_draw, &p.face_name) {
+        (Some(nd), Some(f)) => set
+            .textures
+            .iter()
+            .filter(|(_, t)| t.eq_ignore_ascii_case(f))
+            .filter_map(|(k, _)| nd.materials.get(k).cloned())
+            .collect(),
+        _ => Vec::new(),
+    };
+    p.mouth_shown = u16::MAX;
 }
 
 /// The player of `p`: in core, or its own.
@@ -437,12 +460,12 @@ pub fn spawn_animated(
     gpu: &crate::anim_gpu::AnimGpu,
     swap_looks: &[(String, crate::load::Look)],
     alt_anm_defs: std::collections::BTreeMap<String, Vec<(String, kq8_data::objects::CurrentLoop, usize)>>,
-) -> (Vec<AnimObject>, Vec<NamedAnimPlayer>) {
+) -> (Vec<AnimObject>, Vec<NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<DoorMovement>>) {
     let mut log = match Log::create("anim") {
         Ok(l) => l,
         Err(e) => {
             main_log.summary(format!("animated objects: cannot create anim.log: {e}; not started"));
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), Default::default());
         }
     };
     // Per animation: its number of frames, the materials by index, its
@@ -806,6 +829,12 @@ pub fn spawn_animated(
             a.movements.iter().flat_map(|(_, _, i)| built[*i].textures.iter().filter_map(move |(m, t)| t.as_ref().map(|t| ((*i, *m), t.clone())))).collect(),
         );
         // K-3: a KQMonster::add prototype (a character) is copied too.
+        let own_set = a.character.is_some().then(|| AltAnmSet {
+            core_movements: Vec::new(),
+            drawn_movements: drawn.clone(),
+            slots: (slot_movements.clone(), own.clone()),
+            textures: texture_names.clone(),
+        });
         let prototype = p.name.ends_with(kq8_core::world::ADD_PROTOTYPE);
         if (*unused || template) && (a.character.is_none() || prototype) {
             let distance_test = prepared_test.clone().or_else(|| {
@@ -914,6 +943,8 @@ pub fn spawn_animated(
             bmp_shown: None,
             bmp_saved: Vec::new(),
             at_load,
+            own_set,
+            shown_anim_list: None,
         });
     }
     let new_way = playing.iter().filter(|p| p.new_draw.is_some()).count();
@@ -1002,8 +1033,12 @@ pub fn spawn_animated(
             (key, AltAnmSet { core_movements, drawn_movements, slots: (slot_movements, own), textures })
         })
         .collect();
+    let core_alt_anms: std::collections::BTreeMap<String, Vec<DoorMovement>> = alt_anms
+        .iter()
+        .map(|(k, v)| (k.clone(), v.core_movements.clone()))
+        .collect();
     commands.insert_resource(AnimSim { playing, recipes, alt_anms, swap_images, updates: 0, log, characters: clog, fight });
-    (core, own_players)
+    (core, own_players, core_alt_anms)
 }
 
 /// One update (15 per second), after `door_step` has run core's update:
@@ -1295,6 +1330,40 @@ pub fn anim_draw(
                     log.detail(format!("update {}: {}: {} (character-movement.md rules 28, 30)", sim.updates, p.name, if up { "risen: drawn" } else { "hidden (underground, or the end of a fall): not drawn" }));
                 }
             }
+        }
+        // characters.md rule 22 / anim-scripts.md rule 16: swap GPU Slots
+        // when a non-Connor character toggles `AnimListOn` / `AnimListOff`.
+        let wanted_list = match (&p.source, doors) {
+            (Source::Core(i), Some(d)) => d
+                .active
+                .world
+                .anims
+                .get(*i)
+                .and_then(|a| a.character.as_deref())
+                .and_then(|c| c.active_anim_list.clone()),
+            _ => None,
+        };
+        if wanted_list != p.shown_anim_list {
+            let msg = match &wanted_list {
+                Some(key) => match sim.alt_anms.get(key) {
+                    Some(set) => {
+                        swap_playing_set(&mut commands, p, set, gpu.as_deref(), &mut materials);
+                        format!("AnimListOn -> '{key}' ({} movement(s))", set.drawn_movements.len())
+                    }
+                    None => format!("AnimListOn -> '{key}' (not in sim.alt_anms; unchanged)"),
+                },
+                None => match p.own_set.clone() {
+                    Some(own) => {
+                        swap_playing_set(&mut commands, p, &own, gpu.as_deref(), &mut materials);
+                        "AnimListOff -> restored own movement list".to_string()
+                    }
+                    None => "AnimListOff (no saved own_set; unchanged)".to_string(),
+                },
+            };
+            if let Some(log) = sim.characters.as_mut() {
+                log.detail(format!("update {}: {}: {msg} (characters.md rule 22)", sim.updates, p.name));
+            }
+            p.shown_anim_list = wanted_list;
         }
         let Some(player) = player(p, doors) else { continue };
         let movement = player.current.min(p.movements.len().saturating_sub(1));

@@ -157,6 +157,13 @@ pub struct Character {
     /// Special list items not handled yet, and the movement it waits for.
     special: VecDeque<String>,
     special_playing: Option<String>,
+    /// Alternate `.anm` filename selected by `AnimList=<file>` in `Special`.
+    special_anim_list: Option<String>,
+    /// The character's own movement list saved while `AnimListOn` is active.
+    saved_movements: Option<Vec<crate::door::DoorMovement>>,
+    /// Lower-case `.anm` filename currently active on `player.movements` from
+    /// `AnimListOn` (read by the viewer to swap drawn `Slots`).
+    pub active_anim_list: Option<String>,
     /// Hold in `Special` after the last item ends until `Wait` (`KQWeepBolt`, U-11).
     pub special_hold: bool,
     rng: Rng,
@@ -309,6 +316,9 @@ impl Character {
             random_pending: false,
             special: VecDeque::new(),
             special_playing: None,
+            special_anim_list: None,
+            saved_movements: None,
+            active_anim_list: None,
             special_hold: false,
             rng: Rng::new(seed),
             turn_to: None,
@@ -633,6 +643,19 @@ impl Character {
 
     /// One update (rule 11: nothing at all while off or hidden).
     pub fn update(&mut self, player: &mut NamedAnimPlayer, now: f64, dt: f32, update: u64) -> Step {
+        self.update_with_alts(player, now, dt, update, &std::collections::BTreeMap::new())
+    }
+
+    /// One update with preloaded `AnimList=` movement lists available for
+    /// `State::Special` (`characters.md` rule 22, `anim-scripts.md` rule 16).
+    pub fn update_with_alts(
+        &mut self,
+        player: &mut NamedAnimPlayer,
+        now: f64,
+        dt: f32,
+        update: u64,
+        alt_anms: &std::collections::BTreeMap<String, Vec<crate::door::DoorMovement>>,
+    ) -> Step {
         let mut step = Step::default();
         if !self.in_range {
             return step;
@@ -678,7 +701,7 @@ impl Character {
             }
         }
         if let Some(m) = &played.finished {
-            self.after_end(player, m, notes);
+            self.after_end(player, m, alt_anms, notes);
             if let Some(l) = self.attack_ended(m, now) {
                 notes.push(l);
             }
@@ -913,12 +936,29 @@ impl Character {
         Some(notes.join("; "))
     }
 
+    /// Restores the character's own movement list if `AnimListOn` replaced it.
+    fn restore_special_anim_list(&mut self, player: &mut NamedAnimPlayer, notes: &mut Vec<String>) {
+        if let Some(own) = self.saved_movements.take() {
+            let old = self.active_anim_list.take().unwrap_or_default();
+            player.movements = own;
+            player.current = player.current.min(player.movements.len().saturating_sub(1));
+            // The old list's `player.current` index no longer names a running
+            // movement in `own`, so allow the next `request()` (e.g. `enter_wait`
+            // asking for `Stop`) to switch immediately instead of waiting on
+            // an unrelated repeating slot.
+            player.cut_short = true;
+            notes.push(format!("Special item 'AnimListOff': restored own movement list (left '{old}') (characters.md rule 22)"));
+        }
+    }
+
     /// Wait (rule 13): asks for `Stop`, random by `flags` bit 0x10.
     pub(crate) fn enter_wait(&mut self, player: &mut NamedAnimPlayer, notes: &mut Vec<String>) {
+        self.restore_special_anim_list(player, notes);
         self.state = State::Wait;
         self.start_up_in_state(player, notes);
         self.special.clear();
         self.special_playing = None;
+        self.special_anim_list = None;
         self.special_hold = false;
         self.snap_home_if_dragon(player);
         let random = self.random_stop;
@@ -952,7 +992,13 @@ impl Character {
     }
 
     /// After the ordinary end of a play-once movement (rules 18, 22).
-    fn after_end(&mut self, player: &mut NamedAnimPlayer, ended: &str, notes: &mut Vec<String>) {
+    fn after_end(
+        &mut self,
+        player: &mut NamedAnimPlayer,
+        ended: &str,
+        alt_anms: &std::collections::BTreeMap<String, Vec<crate::door::DoorMovement>>,
+        notes: &mut Vec<String>,
+    ) {
         match self.state {
             State::Wait => {
                 let lower = ended.to_ascii_lowercase();
@@ -965,7 +1011,7 @@ impl Character {
             State::Special if self.special_playing.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(ended)) => {
                 self.special_playing = None;
                 notes.push(format!("Special: '{ended}' ended; next item"));
-                self.special_next(player, notes);
+                self.special_next(player, alt_anms, notes);
             }
             State::Move => {
                 // character-movement.md rule 4: a walk or run that ends is
@@ -988,6 +1034,20 @@ impl Character {
     /// `KQMonster::setState <name> <state> [words…]` (rule 22). Returns
     /// the log line.
     pub fn set_state(&mut self, player: &mut NamedAnimPlayer, state: &str, words: &[String], now: f64) -> String {
+        self.set_state_with_alts(player, state, words, now, &std::collections::BTreeMap::new())
+    }
+
+    /// `KQMonster::setState` with preloaded `AnimList=` movement lists
+    /// available for `State::Special` (`characters.md` rule 22,
+    /// `anim-scripts.md` rule 16).
+    pub fn set_state_with_alts(
+        &mut self,
+        player: &mut NamedAnimPlayer,
+        state: &str,
+        words: &[String],
+        now: f64,
+        alt_anms: &std::collections::BTreeMap<String, Vec<crate::door::DoorMovement>>,
+    ) -> String {
         // fighting.md rule 30: a dying character never changes state.
         if self.state == State::Die {
             return format!("{state}: it is dying: its state never changes again (fighting.md rule 30)");
@@ -1007,6 +1067,8 @@ impl Character {
         } else if state.eq_ignore_ascii_case("Special") {
             // The words are joined with spaces into one list (rule 22).
             let list = words.join(" ");
+            self.restore_special_anim_list(player, &mut notes);
+            self.special_anim_list = None;
             self.state = State::Special;
             self.wait_at = None;
             self.special = list.split(',').map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).collect();
@@ -1014,8 +1076,10 @@ impl Character {
             self.special_hold = false;
             notes.push(format!("state Special, list '{list}' ({} items)", self.special.len()));
             self.start_up_in_state(player, &mut notes);
-            self.special_next(player, &mut notes);
+            self.special_next(player, alt_anms, &mut notes);
         } else if state.eq_ignore_ascii_case("Unborn") {
+            self.restore_special_anim_list(player, &mut notes);
+            self.special_anim_list = None;
             self.state = State::Birth;
             self.wait_at = None;
             self.special_hold = false;
@@ -1023,6 +1087,8 @@ impl Character {
         } else if state.eq_ignore_ascii_case("Move") {
             // character-movement.md "Edge cases": not active, it just
             // walks straight on (`walk`, as wandering asks: our reading).
+            self.restore_special_anim_list(player, &mut notes);
+            self.special_anim_list = None;
             self.walk.steer = None;
             self.special_hold = false;
             notes.push(self.enter_move(player, now, false, "setState Move"));
@@ -1051,10 +1117,40 @@ impl Character {
     /// The next items of a Special list (`anim-scripts.md` rule 16): a
     /// movement starts at once and handling waits for its end; the list
     /// used up → Wait.
-    fn special_next(&mut self, player: &mut NamedAnimPlayer, notes: &mut Vec<String>) {
+    fn special_next(
+        &mut self,
+        player: &mut NamedAnimPlayer,
+        alt_anms: &std::collections::BTreeMap<String, Vec<crate::door::DoorMovement>>,
+        notes: &mut Vec<String>,
+    ) {
         while let Some(item) = self.special.pop_front() {
-            if item.to_ascii_lowercase().starts_with("animlist") {
-                notes.push(format!("Special item '{item}': other movement lists for characters are not built (none in Daventry); skipped"));
+            if item.len() >= 9 && item[..9].eq_ignore_ascii_case("animlist=") {
+                let file = item[9..].trim();
+                let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+                self.special_anim_list = Some(key.clone());
+                notes.push(format!("Special item '{item}': movement list '{key}' selected (characters.md rule 22, anim-scripts.md rule 16)"));
+                continue;
+            }
+            if item.eq_ignore_ascii_case("AnimListOn") {
+                match self.special_anim_list.clone() {
+                    Some(key) => match alt_anms.get(&key) {
+                        Some(moves) => {
+                            if self.saved_movements.is_none() {
+                                self.saved_movements = Some(player.movements.clone());
+                            }
+                            player.movements = moves.clone();
+                            player.current = player.current.min(player.movements.len().saturating_sub(1));
+                            self.active_anim_list = Some(key.clone());
+                            notes.push(format!("Special item 'AnimListOn': switched to '{key}' ({} movement(s)) (characters.md rule 22, anim-scripts.md rule 16)", moves.len()));
+                        }
+                        None => notes.push(format!("Special item 'AnimListOn': list '{key}' not preloaded; keeping own list")),
+                    },
+                    None => notes.push("Special item 'AnimListOn': no AnimList= given before it; keeping own list".into()),
+                }
+                continue;
+            }
+            if item.eq_ignore_ascii_case("AnimListOff") {
+                self.restore_special_anim_list(player, notes);
                 continue;
             }
             if item.eq_ignore_ascii_case("Inv") {
@@ -1078,6 +1174,7 @@ impl Character {
             "Special list used up".into()
         });
         if !self.special_hold {
+            self.restore_special_anim_list(player, notes);
             self.enter_wait(player, notes);
         }
     }
@@ -1583,6 +1680,64 @@ pub(crate) mod tests {
         assert_eq!(p.movement_name(), "attack", "{log:?}");
         run(&mut c, &mut p, n, 17, &mut log);
         assert_eq!(c.state, State::Wait, "{log:?}");
+        assert!(p.movement_name().eq_ignore_ascii_case("stop"));
+    }
+
+    #[test]
+    fn special_anim_list_switches_and_restores_own_movements() {
+        // Barren Weirdling pike-crafting cutscene (TW_WEIRD.CS line 299):
+        // AnimList=<file>,AnimListOn plays movements from the alternate list
+        // and restores the character's own list when the Special list ends.
+        let mut c = character(0x20);
+        let mut p = player(1, Some("stop"), None);
+        let own_names: Vec<String> = p.movements.iter().map(|m| m.name.clone()).collect();
+        let mut alts = std::collections::BTreeMap::new();
+        alts.insert(
+            "pikeanim.anm".to_string(),
+            vec![
+                movement("pike0", 0.0, 1.0, false, false, vec![]),
+                movement("pike1", 0.0, 1.0, false, false, vec![]),
+            ],
+        );
+        let mut log = Vec::new();
+        let mut n = run(&mut c, &mut p, 0, 2, &mut log);
+        let line = c.set_state_with_alts(
+            &mut p,
+            "Special",
+            &["AnimList=pikeanim.anm,AnimListOn,pike0,pike1".to_string()],
+            n as f64 / 15.0,
+            &alts,
+        );
+        assert!(line.contains("switched to 'pikeanim.anm'") && line.contains("'pike0' starts at once"), "{line}");
+        assert_eq!(c.active_anim_list.as_deref(), Some("pikeanim.anm"));
+        assert_eq!(p.movement_name(), "pike0");
+        assert_eq!(p.movements.len(), 2);
+
+        // Advance through pike0 into pike1.
+        for _ in 0..20 {
+            let s = c.update_with_alts(&mut p, n as f64 / 15.0, 1.0 / 15.0, n, &alts);
+            log.extend(s.notes);
+            n += 1;
+            if p.movement_name() == "pike1" {
+                break;
+            }
+        }
+        assert_eq!(p.movement_name(), "pike1", "{log:?}");
+        assert_eq!(c.active_anim_list.as_deref(), Some("pikeanim.anm"));
+
+        // Advance through pike1 until Special ends and restores own list + Wait(stop).
+        for _ in 0..20 {
+            let s = c.update_with_alts(&mut p, n as f64 / 15.0, 1.0 / 15.0, n, &alts);
+            log.extend(s.notes);
+            n += 1;
+            if c.state == State::Wait {
+                break;
+            }
+        }
+        assert_eq!(c.state, State::Wait, "{log:?}");
+        assert_eq!(c.active_anim_list, None, "{log:?}");
+        let restored: Vec<String> = p.movements.iter().map(|m| m.name.clone()).collect();
+        assert_eq!(restored, own_names);
         assert!(p.movement_name().eq_ignore_ascii_case("stop"));
     }
 

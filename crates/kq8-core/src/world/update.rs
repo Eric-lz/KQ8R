@@ -1152,7 +1152,7 @@ impl Active {
                 Some(c) => {
                     c.in_range = in_range;
                     c.connor_at = connor_at;
-                    let step = c.update(&mut obj.player, now, dt, update);
+                    let step = c.update_with_alts(&mut obj.player, now, dt, update, &self.world.alt_anms);
                     match step.played {
                         Some(a) => (a, step.notes),
                         None => continue,

@@ -525,7 +525,7 @@ pub fn spawn_doors(
     objects: &mut Objects,
     colliders: &mut Vec<BoxCollider>,
     (item, combat): (Option<String>, Option<i64>),
-    (anims, own_players): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>),
+    (anims, own_players, alt_anms): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<kq8_core::door::DoorMovement>>),
     materials: &mut Assets<ObjectMaterial>,
     light: &ObjectLight,
     images: &mut Assets<Image>,
@@ -861,6 +861,7 @@ pub fn spawn_doors(
         main_log.summary(format!("fight: --combat-level {level}: {line:?} (factor {})", active.world.combat_level));
     }
     // The other animated objects (3i-4), drawn by anim_view.
+    active.world.alt_anms = alt_anms;
     active.add_anims(anims);
     // Mandragores (fighting.md 7b, B3-4): link roots to parent trees, switch gravity off, snap to shoulders.
     active.world.init_mandragores();

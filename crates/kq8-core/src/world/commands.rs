@@ -2079,7 +2079,7 @@ impl WorldState {
                 let i = self.character_index(who).unwrap();
                 let now = self.now();
                 let a = &mut self.anims[i];
-                let line = a.character.as_mut().unwrap().set_state(&mut a.player, state, rest, now);
+                let line = a.character.as_mut().unwrap().set_state_with_alts(&mut a.player, state, rest, now, &self.alt_anms);
                 let name = a.player.name.clone();
                 self.character_note(&name, format!("{at}: KQMonster::setState {state} {}: {line}", rest.join(" ")));
             }

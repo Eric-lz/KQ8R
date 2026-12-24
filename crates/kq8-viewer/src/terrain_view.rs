@@ -367,7 +367,7 @@ pub fn setup_objects(
     // Animated objects whose movement plays or can be switched (3c,
     // 3i-4): drawn by anim_view, played by the world's rules.
     let animated: std::collections::BTreeSet<usize> = objects.animated.iter().map(|a| a.placed).collect();
-    let (anims, own_players) = crate::anim_view::spawn_animated(
+    let (anims, own_players, core_alt_anms) = crate::anim_view::spawn_animated(
         &mut commands,
         std::mem::take(&mut objects.animated),
         std::mem::take(&mut objects.object_animations),
@@ -383,7 +383,7 @@ pub fn setup_objects(
         &std::mem::take(&mut objects.swap_looks),
         std::mem::take(&mut objects.alt_anms),
     );
-    crate::door_view::spawn_doors(&mut commands, &mut objects, &mut colliders, (held.0.clone(), held.1), (anims, own_players), &mut object_materials, &light, &mut images, &balls, &mut log, &gpu);
+    crate::door_view::spawn_doors(&mut commands, &mut objects, &mut colliders, (held.0.clone(), held.1), (anims, own_players, core_alt_anms), &mut object_materials, &light, &mut images, &balls, &mut log, &gpu);
     // 3l-4: doors, chests and scripted objects were added after the
     // plain objects; the sweep tests them all in load order.
     let load_index = |name: &str| objects.placed.iter().position(|(p, _, _)| p.name.eq_ignore_ascii_case(name)).unwrap_or(usize::MAX);

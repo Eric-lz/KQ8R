@@ -5365,15 +5365,32 @@ impl Placer<'_> {
                 for stmt in line.split(';') {
                     let mut words = stmt.split_whitespace();
                     let Some(cmd) = words.next() else { continue };
-                    if !cmd.eq_ignore_ascii_case("KQMonster::changeAnmFile") {
-                        continue;
-                    }
-                    let Some(_who) = words.next() else { continue };
-                    let Some(file) = words.next() else { continue };
-                    let file = file.trim_matches('"').trim_matches('\'');
-                    let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
-                    if key.ends_with(".anm") {
-                        files.entry(key).or_insert_with(|| file.to_string());
+                    if cmd.eq_ignore_ascii_case("KQMonster::changeAnmFile") {
+                        let Some(_who) = words.next() else { continue };
+                        let Some(file) = words.next() else { continue };
+                        let file = file.trim_matches('"').trim_matches('\'');
+                        let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+                        if key.ends_with(".anm") {
+                            files.entry(key).or_insert_with(|| file.to_string());
+                        }
+                    } else if cmd.eq_ignore_ascii_case("KQMonster::setState") {
+                        let Some(who) = words.next() else { continue };
+                        let Some(state) = words.next() else { continue };
+                        if who.eq_ignore_ascii_case("connor") || !state.eq_ignore_ascii_case("special") {
+                            continue;
+                        }
+                        for rest in words {
+                            for token in rest.split(',') {
+                                let t = token.trim().trim_matches('"').trim_matches('\'');
+                                if t.len() >= 9 && t[..9].eq_ignore_ascii_case("animlist=") {
+                                    let file = t[9..].trim();
+                                    let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+                                    if key.ends_with(".anm") {
+                                        files.entry(key).or_insert_with(|| file.to_string());
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
