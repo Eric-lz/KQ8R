@@ -45,7 +45,7 @@
 //! ("Edge cases" infers the new object's own position). The potions'
 //! timers: `crate::potions` (M5 5g-2).
 
-use crate::active::WorldState;
+use crate::world::WorldState;
 use crate::item::Place;
 use crate::stats::Stats;
 
@@ -612,7 +612,7 @@ fn hold(w: &mut WorldState, name: &str, t: &kq8_data::items::ItemType, head: &st
                 let camera = match (w.rope.top_cam, w.connor_at) {
                     (Some(spot), Some(c)) => {
                         let aim = [c[0], c[1], c[2] + ROPE_TOP_AIM];
-                        w.requests.push(crate::active::Request::RopeCamera { spot, aim, at: "rope button".into() });
+                        w.requests.push(crate::world::Request::RopeCamera { spot, aim, at: "rope button".into() });
                         format!("the camera to the setRopeCam2 spot ({:.0}, {:.0}, {:.0}), looking at ({:.0}, {:.0}, {:.0}) (1,000 above Connor)", spot[0], spot[1], spot[2], aim[0], aim[1], aim[2])
                     }
                     (None, _) => "no setRopeCam2 spot was ever set: the camera stays".into(),
@@ -675,7 +675,7 @@ pub fn slot_item(w: &WorldState, k: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::active::Active;
+    use crate::world::Active;
     use crate::item::Items;
     use crate::stats::ConnorStats;
     use kq8_data::items::ItemTypes;
@@ -986,7 +986,7 @@ mod tests {
         a.test_command("KQConner::setRope Top 1 2 3 0 0 0", "test");
         assert_eq!(bar_click(&mut a.world, &rope, true, false, "click"), BarResult::Hold);
         assert!(a.world.rope_first_person_lock);
-        assert!(a.world.requests.iter().any(|r| matches!(r, crate::active::Request::RopeCamera { spot, aim, .. } if *spot == [10.0, 20.0, 30.0] && *aim == [1.0, 2.0, 1003.0])));
+        assert!(a.world.requests.iter().any(|r| matches!(r, crate::world::Request::RopeCamera { spot, aim, .. } if *spot == [10.0, 20.0, 30.0] && *aim == [1.0, 2.0, 1003.0])));
         // Again: put back, the lock released.
         assert_eq!(bar_click(&mut a.world, &rope, true, false, "click"), BarResult::PutBack);
         assert!(!a.world.rope_first_person_lock);

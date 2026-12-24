@@ -25,7 +25,7 @@
 //! - Rule 9: `KQConner::setDoMode <0|1|4>`: if the mode differs, he is put
 //!   into standing and the same request is made (the full swap plays).
 
-use crate::active::WorldState;
+use crate::world::WorldState;
 
 /// What Connor has ready (rule 1's words).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -369,7 +369,7 @@ impl WorldState {
                 keep(t, MaskHit { name, character: None, building: false, collision_type, point: at(t) });
             }
         }
-        let far = at(crate::active::CLICK_LINE_LENGTH);
+        let far = at(crate::world::CLICK_LINE_LENGTH);
         for (b, info) in buildings.iter().zip(&self.buildings) {
             if info.collision_type & mask == 0 || self.is_switched_off(&info.name) {
                 continue;

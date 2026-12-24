@@ -4,7 +4,6 @@
 //! module names the note it follows. The game logic runs at a fixed
 //! [`UPDATES_PER_SECOND`] (docs/DESIGN.md, M2 "Physics rate").
 
-pub mod active;
 pub mod anim;
 pub mod camera;
 pub mod camera_flight;
@@ -66,6 +65,7 @@ pub mod tower_skeleton;
 pub mod turn_keys;
 pub mod water;
 pub mod weapons;
+pub mod world;
 
 /// The original's update rate (`KQGame::FPSLimit 15`); every per-update
 /// value in the rules assumes it.

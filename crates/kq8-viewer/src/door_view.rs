@@ -2,7 +2,7 @@
 //! docs/behaviour/doors.md).
 //!
 //! - The doors, their scripts and the event queue live in
-//!   `kq8_core::active` and run at 15 updates per second, before Connor's
+//!   `kq8_core::world` and run at 15 updates per second, before Connor's
 //!   update, so a door's box is where it is drawn when he moves.
 //! - A left click sends a ray from the camera through the mouse and picks
 //!   the nearest clickable box (rule 10); the click is handled at the
@@ -31,7 +31,7 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use kq8_core::active::{Active, ActiveChest, ActiveDoor, ActiveObject, Item, Pick, Request};
+use kq8_core::world::{Active, ActiveChest, ActiveDoor, ActiveObject, Item, Pick, Request};
 use kq8_core::connor::Mode;
 use kq8_core::named_anim::NamedAnimPlayer;
 use kq8_core::chest::Chest;
@@ -493,7 +493,7 @@ pub fn spawn_doors(
     objects: &mut Objects,
     colliders: &mut Vec<BoxCollider>,
     (item, combat): (Option<String>, Option<i64>),
-    (anims, own_players): (Vec<kq8_core::active::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>),
+    (anims, own_players): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>),
     materials: &mut Assets<ObjectMaterial>,
     light: &ObjectLight,
     images: &mut Assets<Image>,
@@ -826,7 +826,7 @@ pub fn spawn_doors(
     active.set_add_prototypes(std::mem::take(&mut objects.added));
     // M5 5d-3, 5d-4: the templates for new copies: still ones, and
     // animated ones with their player as built (at the start).
-    let mut templates: Vec<(String, kq8_core::active::Template)> = objects
+    let mut templates: Vec<(String, kq8_core::world::Template)> = objects
         .templates
         .iter()
         .filter_map(|t| {
@@ -839,27 +839,27 @@ pub fn spawn_doors(
                     .iter()
                     .find(|o| o.name.eq_ignore_ascii_case(&t.name))
                     .or_else(|| active.world.anims.iter().map(|a| &a.player).find(|o| o.name.eq_ignore_ascii_case(&t.name)))?;
-                kq8_core::active::TemplateKind::Anim(Box::new(player.clone()))
+                kq8_core::world::TemplateKind::Anim(Box::new(player.clone()))
             } else {
-                kq8_core::active::TemplateKind::Still { bounds: t.bounds, collision_type: t.collider_type }
+                kq8_core::world::TemplateKind::Still { bounds: t.bounds, collision_type: t.collider_type }
             };
-            Some((t.file.clone(), kq8_core::active::Template { name: t.name.clone(), script: t.script.clone(), placement, kind, dithered: p.dithered, class: p.class.clone().unwrap_or_else(|| "KQObject".into()) }))
+            Some((t.file.clone(), kq8_core::world::Template { name: t.name.clone(), script: t.script.clone(), placement, kind, dithered: p.dithered, class: p.class.clone().unwrap_or_else(|| "KQObject".into()) }))
         })
         .collect();
     for (file, settings) in &objects.trap_templates {
         templates.push((
             file.clone(),
-            kq8_core::active::Template {
+            kq8_core::world::Template {
                 name: settings.name.clone(),
                 script: settings.script.clone(),
                 placement: kq8_core::collide::Placement::at(settings.position),
-                kind: kq8_core::active::TemplateKind::Trap(Box::new(settings.clone())),
+                kind: kq8_core::world::TemplateKind::Trap(Box::new(settings.clone())),
                 dithered: 0,
                 class: "KQTrap".into(),
             },
         ));
     }
-    let animated = templates.iter().filter(|(_, t)| matches!(t.kind, kq8_core::active::TemplateKind::Anim(_))).count();
+    let animated = templates.iter().filter(|(_, t)| matches!(t.kind, kq8_core::world::TemplateKind::Anim(_))).count();
     main_log.summary(format!("templates: {} for loadKQ while playing ({animated} animated; M5 5d-3, 5d-4)", templates.len()));
     active.world.set_templates(templates);
     // Stats (3i-6, anim-scripts.md rule 19): doors without a line have
@@ -1106,7 +1106,7 @@ pub fn spawn_doors(
             .map(|b| b.name.clone())
         {
             active.world.alt_lightmaps.insert(canonical.to_ascii_lowercase(), *alt);
-            active.world.requests.push(kq8_core::active::Request::UseAlternateLightmap {
+            active.world.requests.push(kq8_core::world::Request::UseAlternateLightmap {
                 name: canonical,
                 alt: *alt,
                 at: "arrival".into(),
@@ -1887,13 +1887,13 @@ pub fn trap_step(
                 let queued = sim.spawns.iter_mut().find(|(_, n, _)| n.eq_ignore_ascii_case(&who)).map(|(_, _, p)| p);
                 match (old, queued) {
                     (_, Some(placement)) => {
-                        let (new, note) = kq8_core::active::moved_placement(*placement, flags, position, turn);
+                        let (new, note) = kq8_core::world::moved_placement(*placement, flags, position, turn);
                         *placement = new;
                         let p = new.position;
                         format!("{at}: applied: moved {who} (a new copy, not drawn yet) to ({:.0}, {:.0}, {:.0}){}", p[0], p[1], p[2], note.map_or(String::new(), |n| format!("; {n}")))
                     }
                     (Some(old), _) => {
-                        let (new, note) = kq8_core::active::moved_placement(old, flags, position, turn);
+                        let (new, note) = kq8_core::world::moved_placement(old, flags, position, turn);
                         let d: [f32; 3] = std::array::from_fn(|k| new.position[k] - old.position[k]);
                         let mut boxes = 0;
                         for list in [colliders.as_mut().map(|c| &mut c.0), view.as_mut().map(|v| &mut v.boxes)].into_iter().flatten() {
@@ -2061,7 +2061,7 @@ struct ClickBuildings<'a> {
     active: &'a Active,
 }
 
-impl kq8_core::active::ClickWalls for ClickBuildings<'_> {
+impl kq8_core::world::ClickWalls for ClickBuildings<'_> {
     fn first_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<(String, f32)> {
         let dist = |p: [f32; 3]| (0..3).map(|k| (p[k] - from[k]).powi(2)).sum::<f32>().sqrt();
         self.buildings
@@ -2236,7 +2236,7 @@ pub fn door_click_input(
     // else the line's end).
     let rock_held = w.hand.as_ref().and_then(|h| w.items.get(h)).and_then(|o| w.items.kind(&o.kind)).is_some_and(|t| t.category == "Rock");
     if rock_held {
-        let far: [f32; 3] = std::array::from_fn(|k| origin[k] + dir[k] * kq8_core::active::CLICK_LINE_LENGTH);
+        let far: [f32; 3] = std::array::from_fn(|k| origin[k] + dir[k] * kq8_core::world::CLICK_LINE_LENGTH);
         let point = match pick_t {
             Some(t) => std::array::from_fn(|k| origin[k] + dir[k] * t),
             None => lookup.as_deref().and_then(|g| kq8_core::connor_mover::GroundLookup::drawn_line_hit(&g.0, origin, far)).unwrap_or(far),
@@ -2259,7 +2259,7 @@ pub fn door_click_input(
         if plain {
             line += &format!("; the ranged weapon is ready, the talk pick meets {} (type 0x{:X}): the plain click (ranged-weapons.md rule 15)", talk.as_ref().map_or("", |h| h.name.as_str()), talk.as_ref().map_or(0, |h| h.collision_type));
         } else {
-            let far: [f32; 3] = std::array::from_fn(|k| origin[k] + dir[k] * kq8_core::active::CLICK_LINE_LENGTH);
+            let far: [f32; 3] = std::array::from_fn(|k| origin[k] + dir[k] * kq8_core::world::CLICK_LINE_LENGTH);
             let (aim, what) = match w.mask_pick(origin, dir, AIM_PICK, objs, blds) {
                 Some(h) => match h.character {
                     // Rule 16: a character: its x, y, the height where the line met its box.
@@ -2336,7 +2336,7 @@ pub fn door_click_input(
 /// The ready weapon's movement list (`ranged-weapons.md` rule 10;
 /// `first-person.md` 3.1, 5.4): selects the first-person or third-person
 /// `.anm` list for Connor's current weapon mode and item.
-pub(crate) fn weapon_list(w: &kq8_core::active::WorldState) -> Option<String> {
+pub(crate) fn weapon_list(w: &kq8_core::world::WorldState) -> Option<String> {
     let f = w.connor_fight.as_ref()?;
     f.anim_list_for_armor(w.weapon_mode, w.weapon_ready.as_deref(), w.first_person, w.has_temple_armor())
 }
@@ -2651,8 +2651,8 @@ pub fn door_step(
                 }
                 if let Some(h) = &held {
                     let accepted = match &result {
-                        kq8_core::active::ClickResult::Script(args) => args.get(2) == Some(&h.object),
-                        kq8_core::active::ClickResult::Swallowed | kq8_core::active::ClickResult::RiverDip => true,
+                        kq8_core::world::ClickResult::Script(args) => args.get(2) == Some(&h.object),
+                        kq8_core::world::ClickResult::Swallowed | kq8_core::world::ClickResult::RiverDip => true,
                         _ => false,
                     };
                     kq8_core::connor_inventory::after_world_click(&mut sim.active.world, &h.object, accepted);

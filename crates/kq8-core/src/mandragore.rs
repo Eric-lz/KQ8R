@@ -109,7 +109,7 @@ pub fn repel_connor(
     Some((pos, heading))
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// Initializes all `KQMandragorTree` and `KQMandragorRoot` instances after world load
     /// (`fighting.md` 7b): switches gravity off, records root `origHealth`/`orig_keep_on_ground`,
     /// links each `'l'`/`'r'` root to its `'t'` tree, and snaps roots to their shoulder offsets.
@@ -234,7 +234,7 @@ impl crate::active::WorldState {
         if self.connor_dying || self.connor_state == Some(crate::character::state_number::SPECIAL) {
             return;
         }
-        if self.requests.iter().any(|r| matches!(r, crate::active::Request::ConnorRepel { .. })) {
+        if self.requests.iter().any(|r| matches!(r, crate::world::Request::ConnorRepel { .. })) {
             return;
         }
         let Some(connor) = self.connor_at else { return };
@@ -262,7 +262,7 @@ impl crate::active::WorldState {
             pos[0], pos[1], pos[2]
         );
         self.fight_note(&root_name, line);
-        self.requests.push(crate::active::Request::ConnorRepel { position: pos, heading, at });
+        self.requests.push(crate::world::Request::ConnorRepel { position: pos, heading, at });
     }
 
     /// 0-damage hit on `KQMandragorTree` or `KQMandragorRoot` (`fighting.md` 7b): plays `Special laugh`

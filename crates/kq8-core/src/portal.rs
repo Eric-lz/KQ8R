@@ -74,7 +74,7 @@ pub fn popup_lines(text: &str) -> Vec<String> {
     out
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// `KQMonster::setState Connor Portal <portal> [<trap>]` (rules 1–2).
     pub(crate) fn start_portal(&mut self, words: &[String], at: &str) -> String {
         let Some(portal) = words.first() else {
@@ -113,7 +113,7 @@ impl crate::active::WorldState {
     }
 }
 
-impl crate::active::Active {
+impl crate::world::Active {
     /// The answer to the popup (rules 3, 4). Returns lines for the logs.
     pub fn portal_answer(&mut self, yes: bool, how: &str) -> Vec<String> {
         let Some(state) = self.world.connor_portal.clone().filter(|p| p.phase == Phase::Asking) else {
@@ -135,7 +135,7 @@ impl crate::active::Active {
             }
             self.world.connor_portal = None;
             // The user's check: straight to standing, not a walk's stop.
-            self.world.requests.push(crate::active::Request::ConnorStandNow { at: "portal No".into() });
+            self.world.requests.push(crate::world::Request::ConnorStandNow { at: "portal No".into() });
             lines.push("No: Connor stands at once (back to Wait, no stop transition); the game goes on".into());
         } else {
             // Rule 4.
@@ -147,7 +147,7 @@ impl crate::active::Active {
                 Some(anim) => {
                     let own = state.keys.enter_anm_file.as_deref().is_none_or(|l| l.eq_ignore_ascii_case("conner.anm"));
                     let items = if own { anim.clone() } else { format!("AnimList={},AnimListOn,{anim}", state.keys.enter_anm_file.clone().unwrap_or_default()) };
-                    self.world.requests.push(crate::active::Request::ConnorSpecial { items: items.clone(), hold: false, at: "portal Yes".into() });
+                    self.world.requests.push(crate::world::Request::ConnorSpecial { items: items.clone(), hold: false, at: "portal Yes".into() });
                     lines.push(format!("Yes: enterAnim: special {items}; the hand-over waits for its end"));
                     Phase::Entering
                 }
@@ -209,8 +209,8 @@ mod tests {
         }
     }
 
-    fn active(k: PortalKeys) -> crate::active::Active {
-        let mut a = crate::active::Active::new(Default::default(), vec![], vec![], ["Connor".to_string()], Vec::<(String, Vec<u8>)>::new());
+    fn active(k: PortalKeys) -> crate::world::Active {
+        let mut a = crate::world::Active::new(Default::default(), vec![], vec![], ["Connor".to_string()], Vec::<(String, Vec<u8>)>::new());
         a.world.portals.insert("portal1".into(), k);
         a
     }
@@ -224,7 +224,7 @@ mod tests {
         a.world.requests.clear();
         a.portal_answer(false, "test");
         assert!(a.world.connor_portal.is_none());
-        assert!(a.world.requests.iter().any(|r| matches!(r, crate::active::Request::Move { position, .. } if *position == [158510.0, 307740.0, 9925.0])), "{:?}", a.world.requests);
+        assert!(a.world.requests.iter().any(|r| matches!(r, crate::world::Request::Move { position, .. } if *position == [158510.0, 307740.0, 9925.0])), "{:?}", a.world.requests);
     }
 
     #[test]

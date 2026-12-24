@@ -206,7 +206,7 @@ pub struct ConnorSim {
     /// `azriel-hammer.md` "Connor's waiting request"): tried again at each
     /// later update by `door_view::trap_step` (STAND-IN: the original
     /// tries again when a movement ends while he stands, and at the catch).
-    pub refused: Vec<kq8_core::active::Request>,
+    pub refused: Vec<kq8_core::world::Request>,
     /// The Choice state (`characters.md` "Connor's Choice state", Q155),
     /// while he is in it.
     pub choice: Option<kq8_core::choice::Choice>,
@@ -748,7 +748,7 @@ fn load_connor_anm_now(
 }
 
 /// Unique first-person weapon `.anm` filenames for items Connor carries.
-fn carried_fp_sets(w: &kq8_core::active::WorldState) -> Vec<String> {
+fn carried_fp_sets(w: &kq8_core::world::WorldState) -> Vec<String> {
     let Some(f) = w.connor_fight.as_ref() else {
         return Vec::new();
     };
@@ -943,7 +943,7 @@ pub fn first_person_step(
     let mut drained_req = None;
     let mut keep_reqs = Vec::new();
     for r in std::mem::take(&mut sim.active.world.requests) {
-        if let kq8_core::active::Request::SetFirstPersonMode { on, at } = r {
+        if let kq8_core::world::Request::SetFirstPersonMode { on, at } = r {
             drained_req = Some((on, at));
         } else {
             keep_reqs.push(r);
@@ -969,7 +969,7 @@ pub fn first_person_step(
     }
 
     // Helper: resolve target `.anm` for current weapon mode/item in mode `on`.
-    let resolve_target = |w: &kq8_core::active::WorldState, on: bool| -> Option<String> {
+    let resolve_target = |w: &kq8_core::world::WorldState, on: bool| -> Option<String> {
         w.connor_fight.as_ref().and_then(|f| {
             f.anim_list_for_armor(w.weapon_mode, w.weapon_ready.as_deref(), on, w.has_temple_armor())
                 .or_else(|| if on && w.weapon_mode == WeaponMode::None { f.fp_list.clone() } else { None })

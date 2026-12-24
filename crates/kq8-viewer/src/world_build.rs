@@ -190,11 +190,11 @@ pub struct KeptWorld {
     /// (rules 12, 14.5), lower case, in order.
     pub came_in: Vec<String>,
     /// Animated and scripted objects whose state changed (DESIGN K-2).
-    pub states: Vec<kq8_core::active::KeptState>,
+    pub states: Vec<kq8_core::world::KeptState>,
     /// Doors whose state/pose/collision changed (`KQDoor`, `savefile.md` rule 25).
-    pub doors: Vec<kq8_core::active::KeptDoorState>,
+    pub doors: Vec<kq8_core::world::KeptDoorState>,
     /// Chests whose state/pose/hidden changed (`KQChest`, `savefile.md` rule 26).
-    pub chests: Vec<kq8_core::active::KeptChestState>,
+    pub chests: Vec<kq8_core::world::KeptChestState>,
     /// Loose world items (`WorldInventory.kq`, `savefile.md` rule 16).
     pub world_items: Option<Vec<kq8_core::item::ItemObject>>,
     /// World music tune stack (`Music.kq`, `savefile.md` rule 12).

@@ -21,7 +21,7 @@
 //!   check (57e).
 //!
 //! When script requests act (0.2 s later for push and pop) is up to the
-//! caller (`crate::active`, rule 57f).
+//! caller (`crate::world`, rule 57f).
 
 use crate::sound::{Ears, Found, SoundSystem, Start, GROUP_WORLD_MUSIC, MUSIC_FADE_RATE};
 

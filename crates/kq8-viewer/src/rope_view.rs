@@ -13,7 +13,7 @@
 
 use bevy::prelude::*;
 
-use kq8_core::active::WorldState;
+use kq8_core::world::WorldState;
 use kq8_core::collide::{BoxCollider, BuildingCollider};
 use kq8_core::rope::{Anim, Climb, RopeHost, Stage};
 use kq8_core::weapons::WeaponMode;

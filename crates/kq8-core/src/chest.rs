@@ -15,7 +15,7 @@
 //!   inventory, then the `Take` remark (rule 8). Later clicks: the `Empty`
 //!   remark (rule 9). The chest's script is not run on clicks (rule 6).
 //!
-//! The caller (`crate::active`) makes and moves the item and calls the
+//! The caller (`crate::world`) makes and moves the item and calls the
 //! script (`Init`, `EndLoop <movement>`, `Cue`).
 
 use crate::collide::Placement;

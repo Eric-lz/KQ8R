@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
-use kq8_core::active::Active;
+use kq8_core::world::Active;
 use kq8_data::world_script::Vars;
 use kq8_data::{GameDir, VolArchive};
 

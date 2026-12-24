@@ -13,7 +13,7 @@ use kq8_data::save_pers::{
     parse_pers, KqAnimObject, KqConner, KqInventory, KqInventoryItem, KqObject, PersObject,
 };
 
-use crate::active::{KeptChestState, KeptDoorState, KeptState};
+use crate::world::{KeptChestState, KeptDoorState, KeptState};
 use crate::chest::ChestState;
 use crate::collide::Placement;
 use crate::door::DoorState;
@@ -843,7 +843,7 @@ fn apply_ascii_section(
         if num("usingAltLighting").is_some_and(|v| v != 0.0) {
             kw.alt_lightmaps.insert(s.name.to_ascii_lowercase(), true);
         }
-    } else if class.eq_ignore_ascii_case(crate::active::RIVER_CONTROL_CLASS) {
+    } else if class.eq_ignore_ascii_case(crate::world::RIVER_CONTROL_CLASS) {
         if num("rustedOne").is_some_and(|v| v != 0.0) {
             kw.rusted_rivers.push(s.name.clone());
         }

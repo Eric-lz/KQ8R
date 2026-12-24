@@ -30,7 +30,7 @@
 
 use kq8_data::characters::AiSettings;
 
-use crate::active::WorldState;
+use crate::world::WorldState;
 use crate::connor_mover::{GroundLookup, MoverWorld, Scene};
 
 /// The sight test runs every this many updates (rule 20).
@@ -272,7 +272,7 @@ impl WorldState {
                 continue;
             }
             if self.anims[i].character.as_deref().is_some_and(|c| c.tower.is_some()) {
-                let probe = |back: bool, a: &crate::active::AnimObject| {
+                let probe = |back: bool, a: &crate::world::AnimObject| {
                     let p = a.player.base.position;
                     let h = crate::character::heading_of(&a.player.base.rotation);
                     let (dist, sign) = if back { (crate::tower_skeleton::PROBE_BEHIND, -1.0) } else { (crate::tower_skeleton::PROBE_AHEAD, 1.0) };
@@ -1160,7 +1160,7 @@ fn dragon_head_attack_now(
     sees: bool,
     d: f32,
     now: f64,
-    requests: &mut Vec<crate::active::Request>,
+    requests: &mut Vec<crate::world::Request>,
 ) -> Option<String> {
     let reach = c.ai.as_ref()?.settings.attack_dist;
     let f = c.fight.as_ref()?;
@@ -1183,7 +1183,7 @@ fn dragon_head_attack_now(
         if !bite { dh.fire_file.clone() } else { None }
     };
     if let Some(file) = fire_file {
-        requests.push(crate::active::Request::SpawnEmitter {
+        requests.push(crate::world::Request::SpawnEmitter {
             file: file.clone(),
             follow: name.clone(),
             at: format!("KQDragonHead {name} Attack2"),

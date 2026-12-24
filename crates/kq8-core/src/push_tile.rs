@@ -5,7 +5,7 @@
 //! play `tempush.anm` (`tempush`/`tempushf` or `trypush`/`trypushf`), and on solving `11..33` send
 //! `KQCueEvent 1 0` to `door03a` and lock all 9 tiles to solid `colliderType = 1`.
 
-use crate::active::{AnimObject, Request, WorldState};
+use crate::world::{AnimObject, Request, WorldState};
 use crate::named_anim::STOP_NAME;
 
 /// Class name in `.kq` (`MASK/temple3/kq/order01.kq`–`order09.kq`).
@@ -261,7 +261,7 @@ impl WorldState {
     }
 }
 
-impl crate::active::Active {
+impl crate::world::Active {
     /// Entry point for Connor's pushing touches with surface normal (`pushing.md` 13b).
     pub fn push_call_with_normal(&mut self, name: &str, normal: [f32; 3]) -> bool {
         if let Some(i) = self.world.push_tile_index(name) {
@@ -277,7 +277,7 @@ impl crate::active::Active {
             return true;
         }
         // pushing.md rule 11a: a `KQPaddleObject` runs its own push.
-        if self.world.clickables.iter().any(|c| !c.gone && c.class.eq_ignore_ascii_case(crate::active::PADDLE_CLASS) && c.name.eq_ignore_ascii_case(name)) {
+        if self.world.clickables.iter().any(|c| !c.gone && c.class.eq_ignore_ascii_case(crate::world::PADDLE_CLASS) && c.name.eq_ignore_ascii_case(name)) {
             self.paddle_push(name);
             return true;
         }

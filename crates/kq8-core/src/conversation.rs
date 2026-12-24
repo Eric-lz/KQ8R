@@ -35,7 +35,7 @@
 
 use kq8_data::conv_info::ConvInfo;
 
-use crate::active::{Active, GuiOrder, Request, WorldState};
+use crate::world::{Active, GuiOrder, Request, WorldState};
 use crate::connor::{Walker, EMPTY_HANDS};
 use crate::connor_auto::{heading_towards, AutoKind, AutoMove};
 use crate::talk::{Goodbye, Speak, CONNOR};
@@ -212,7 +212,7 @@ impl WorldState {
             self.note(format!("{at}: console: '{}' is not KQMonster; nothing (rule 1)", words[1]));
             return "1".into();
         };
-        let Some(first) = crate::active::tuple_of(&words[2..7]) else {
+        let Some(first) = crate::world::tuple_of(&words[2..7]) else {
             self.note(format!("{at}: {usage}: a number is not a number: '{}'; nothing", words.join(" ")));
             return "1".into();
         };
@@ -635,7 +635,7 @@ box0=0 0 4000 0 4000 4000 0 4000\nbox1=500 500 1500 500 1500 1500 500 1500\nnCam
         use kq8_data::msg::{Line, MessageFile, Tuple};
         let sources = [("bob.cs".to_string(), b"echo $1 $2\n".to_vec())];
         let mut a = Active::new(kq8_data::world_script::Vars::default(), vec![], vec![], ["Connor".to_string(), "Bob".to_string()], sources);
-        a.world.monsters.push(crate::active::Monster { name: "Bob".into(), position: [1000.0, 1000.0, 0.0], script: Some("bob.cs".into()), goodbye: None, welcome_back: None });
+        a.world.monsters.push(crate::world::Monster { name: "Bob".into(), position: [1000.0, 1000.0, 0.0], script: Some("bob.cs".into()), goodbye: None, welcome_back: None });
         a.world.conv_infos.push(info());
         let line = |seq| Line { tuple: Tuple::new(1000, 60, 0, 0, seq), talker: 9, raw: "Hm.".into() };
         let file = MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![line(1), line(2)] };
@@ -730,7 +730,7 @@ box0=0 0 4000 0 4000 4000 0 4000\nbox1=500 500 1500 500 1500 1500 500 1500\nnCam
     fn clickable_world() -> Active {
         let mut a = world();
         let placement = crate::collide::Placement { rotation: crate::door::identity().m, position: [1000.0, 1000.0, 0.0] };
-        let mut c = crate::active::Clickable::plain("Bob", "KQMonster", [-100.0; 3], [100.0; 3], placement, 0x20);
+        let mut c = crate::world::Clickable::plain("Bob", "KQMonster", [-100.0; 3], [100.0; 3], placement, 0x20);
         c.script = Some("bob.cs".into());
         a.world.clickables.push(c);
         a.world.conv_infos[0].areas.push([[3500.0, 3500.0], [3900.0, 3500.0], [3900.0, 3900.0], [3500.0, 3900.0]]);
@@ -739,7 +739,7 @@ box0=0 0 4000 0 4000 4000 0 4000\nbox1=500 500 1500 500 1500 1500 500 1500\nnCam
 
     #[test]
     fn a_click_on_a_partner_goes_by_the_areas_not_the_reach() {
-        use crate::active::ClickResult;
+        use crate::world::ClickResult;
         let mut a = clickable_world();
         let args = |r: ClickResult| if let ClickResult::Script(a) = r { a[1..].join(" ") } else { format!("{r:?}") };
         // Far beyond the reach (2 x 100) but in the start area: do.
@@ -752,7 +752,7 @@ box0=0 0 4000 0 4000 4000 0 4000\nbox1=500 500 1500 500 1500 1500 500 1500\nnCam
 
     #[test]
     fn during_the_talk_state_only_an_item_on_the_partner_counts() {
-        use crate::active::{ClickResult, Item};
+        use crate::world::{ClickResult, Item};
         let mut a = clickable_world();
         a.test_command("KQConner::conversation Bob 1000 60 0 0 1 2 0", "test");
         let mut walker = Walker::new(0.0);

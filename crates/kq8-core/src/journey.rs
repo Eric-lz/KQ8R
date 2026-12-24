@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 
 use kq8_data::world_script::Vars;
 
-use crate::active::WorldState;
+use crate::world::WorldState;
 use crate::item::ItemObject;
 use crate::potions::{Running, StatusIcon};
 use crate::talk::CONNOR;
@@ -330,7 +330,7 @@ pub fn connor_summary(w: &WorldState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::active::Active;
+    use crate::world::Active;
     use crate::item::Place;
     use crate::stats::{ConnorStats, Stats};
 

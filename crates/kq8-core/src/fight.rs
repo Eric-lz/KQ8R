@@ -46,7 +46,7 @@
 //!   (85–125 % below combat level 1.0), its protection, its health.
 //!
 //! Everything about the fight is logged to `fight.log` (and
-//! `characters.log`) through [`crate::active::WorldState::fight_note`].
+//! `characters.log`) through [`crate::world::WorldState::fight_note`].
 
 use kq8_data::characters::FightSettings;
 
@@ -650,7 +650,7 @@ pub fn is_attack(name: &str) -> bool {
     n.eq_ignore_ascii_case("attack") || n.eq_ignore_ascii_case("attack2")
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// Rule 13: a fighter's attack passed its `Do` cue: the hit test on its
     /// target (Connor, when it is alarmed), then the hit (rule 14).
     /// Ranged characters shoot instead (5c-9: logged only for now).
@@ -805,13 +805,13 @@ impl crate::active::WorldState {
         if after < 0 {
             self.connor_dying = true;
             self.fight_note("Connor", format!("health {after} is below 0: his dying state, kind {} (rules 18, 29); game over is another study", kind.name()));
-            self.requests.push(crate::active::Request::ConnorDies { kind, now: false, at });
+            self.requests.push(crate::world::Request::ConnorDies { kind, now: false, at });
         } else {
             // Rules 23, 29 (batch 2 D-7): his own percent, and a special
             // react a script set (Dead City's tower) tried first.
             let percent = self.connor_react.0.unwrap_or(CONNOR_REACT_PERCENT);
             let special = self.connor_react.1.clone().filter(|(_, p)| dmg.flinch_roll(*p)).map(|(m, _)| m);
-            self.requests.push(crate::active::Request::ConnorHurt { roll_over: must_react || dmg.flinch_roll(percent), special, at, terrain });
+            self.requests.push(crate::world::Request::ConnorHurt { roll_over: must_react || dmg.flinch_roll(percent), special, at, terrain });
         }
     }
 }
@@ -845,7 +845,7 @@ pub fn cut_short_at(cut_short: bool, cues: &[(f32, String)], phase: f32) -> bool
 /// The Flame Sword's type (rule 14).
 pub const FLAME_SWORD: &str = "INVITEM_FlameSword";
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// Rule 41 (M5 5c-5): Connor's swing passed its `Do` cue. `from` and
     /// `heading`: his feet and heading; `reach`: his `attackDist`;
     /// `target`: the character clicked for this swing; `big`: Shift.
@@ -1174,7 +1174,7 @@ impl crate::active::WorldState {
     }
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// Rule 30 (M5 5c-7): it enters the dying state. Health 0; its die
     /// movement by the last hit's kind (`now`: none, straight to rule 32);
     /// its drops (5c-8); off the active list; gravity off; not solid
@@ -1663,7 +1663,7 @@ impl crate::active::WorldState {
         // 32.3: queued for the caller; 32.4: removed.
         self.die_calls.push((name.clone(), kind.name()));
         self.active_list.retain(|n| !n.eq_ignore_ascii_case(&name));
-        self.requests.push(crate::active::Request::Delete { name: name.clone(), at: format!("{name} died (fighting.md rule 32)") });
+        self.requests.push(crate::world::Request::Delete { name: name.clone(), at: format!("{name} died (fighting.md rule 32)") });
         // Rule 33.
         if !self.kill_tip && !NO_KILL_TIP.iter().any(|t| t.eq_ignore_ascii_case(&type_name)) {
             self.kill_tip = true;
@@ -1683,7 +1683,7 @@ impl crate::active::WorldState {
     }
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// `fighting.md` rule 36 (M5 5c-9): a ranged character's `Do`: it
     /// shoots its weapon's projectile at its target (Connor, when
     /// alarmed); no reach or front test. `ranged-weapons.md` (M5 5f-1,
@@ -2061,7 +2061,7 @@ impl crate::active::WorldState {
     }
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// `ranged-weapons.md` 8b-8c (U-9b): Connor's `throw` reached its `do`
     /// cue: the rock leaves his hand (223 ahead, 1,849 up) toward `aim`.
     pub fn launch_rock(&mut self, file: &str, p: &kq8_data::characters::ProjectileKeys, feet: [f32; 3], heading: f32, aim: [f32; 3]) {
@@ -2192,7 +2192,7 @@ impl crate::active::WorldState {
         if let Some(hurt) = &weep.hurt_anim {
             match &target {
                 WeepTarget::Connor => {
-                    self.requests.push(crate::active::Request::ConnorSpecial { items: hurt.clone(), hold: true, at: why_at.clone() });
+                    self.requests.push(crate::world::Request::ConnorSpecial { items: hurt.clone(), hold: true, at: why_at.clone() });
                 }
                 WeepTarget::Character(n) => {
                     if let Some(ti) = self.character_index(n) {
@@ -2253,7 +2253,7 @@ impl crate::active::WorldState {
                             if after < 0 {
                                 died_now = true;
                                 self.connor_dying = true;
-                                self.requests.push(crate::active::Request::ConnorDies { kind: HitKind::Normal, now: false, at: format!("weep drain ({})", d.shooter) });
+                                self.requests.push(crate::world::Request::ConnorDies { kind: HitKind::Normal, now: false, at: format!("weep drain ({})", d.shooter) });
                             }
                         }
                     }
@@ -2318,7 +2318,7 @@ impl crate::active::WorldState {
         if !target_dead {
             match &d.target {
                 WeepTarget::Connor => {
-                    self.requests.push(crate::active::Request::ConnorWait { at: at.clone() });
+                    self.requests.push(crate::world::Request::ConnorWait { at: at.clone() });
                 }
                 WeepTarget::Character(n) => {
                     if let Some(ti) = self.character_index(n).filter(|&i| !self.anims[i].gone) {
@@ -2448,7 +2448,7 @@ impl crate::active::WorldState {
 }
 
 /// For the log.
-fn touched_name(w: &crate::active::WorldState, t: &Touched) -> String {
+fn touched_name(w: &crate::world::WorldState, t: &Touched) -> String {
     match t {
         Touched::Building(n) => format!("building {n}"),
         Touched::Object(n, _) => format!("object {n}"),
@@ -2457,7 +2457,7 @@ fn touched_name(w: &crate::active::WorldState, t: &Touched) -> String {
     }
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// `azriel-hammer.md` rules 7–9 (M6 6b-2): the hammer's update after
     /// its sweep (`best`: its first touch). Way out: a touch (its hit,
     /// rule 8), the floor grid or its range turns it back: put back at
@@ -2591,7 +2591,7 @@ impl Fight {
     }
 }
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     /// `setCombatLevel 1|2|3` (rule 3; M5 5c-10): 0.66 / 1.0 / 1.5 for the
     /// characters that enter the world from now on, and the roll on
     /// characters. Returns the result for `$Console::Return`.

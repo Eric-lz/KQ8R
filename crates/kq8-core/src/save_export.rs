@@ -518,7 +518,7 @@ fn build_ascii_kept_vol(
     for name in &kw.rusted_rivers {
         let s = format!(
             "[{name}]\r\nclassType={}\r\nrustedOne=1\r\n",
-            crate::active::RIVER_CONTROL_CLASS
+            crate::world::RIVER_CONTROL_CLASS
         );
         let chunk = unique_chunk_name(&mut used, name, ".kq");
         owned.push((chunk, s.into_bytes()));
@@ -1599,7 +1599,7 @@ pub fn export_save_vol(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use crate::active::{KeptChestState, KeptDoorState, KeptState};
+    use crate::world::{KeptChestState, KeptDoorState, KeptState};
     use crate::chest::ChestState;
     use crate::door::DoorState;
     use crate::journey::Journey;

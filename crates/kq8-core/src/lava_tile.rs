@@ -1,6 +1,6 @@
 //! Barren Region's `KQLavaTile` (`tile-puzzle.md` rule 42, Batch 5).
 
-use crate::active::{Active, WorldState};
+use crate::world::{Active, WorldState};
 
 /// Internal event kind used for `KQLavaTile`'s `0.1 s` / `7.0 s` rise/sink loop.
 pub const LAVA_PLAY_EVENT: &str = "KQLavaPlay";

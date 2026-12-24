@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Split `active.rs` into `crates/kq8-core/src/world/` and rename module to `world` (2026-12-23)
+
+- **Changed:** Removed `crates/kq8-core/src/active.rs` (15,555 lines); created `crates/kq8-core/src/world/{mod,types,save_state,spawn,commands,talk,click,update,puzzles,tests,talk_tests}.rs` (15,622 lines total); replaced `pub mod active;` with `pub mod world;` in `crates/kq8-core/src/lib.rs` (no compatibility alias); updated `135` `crate::active` / `kq8_core::active` references across `29` files in `kq8-core`, `kq8-viewer`, and `kq8-cli`; updated `docs/DESIGN.md`. Struct names `WorldState` and `Active` are unchanged.
+- **Why:** Break up the largest file in the repository (~58% game code, ~42% unit tests) into focused, navigable submodules and give the module a clearer name (`world`) matching the game's terminology and `WorldState`. Pure move-only refactor with zero game logic changes.
+- **Tested how:** Reference check (`Select-String` for `(crate|kq8_core)::active\b` across `crates/**/*.rs`); `cargo test --workspace`; `cargo build --release -p kq8-viewer -p kq8-cli`.
+- **Result:** `0` remaining `crate::active` / `kq8_core::active` references; all `922` workspace unit tests pass (`kq8-audio` 5, `kq8-cli` 1, `kq8-core` 712, `kq8-data` 163, `kq8r` 41) with `0` warnings; release builds of `kq8-viewer` and `kq8-cli` succeed with `0` warnings; user confirmed live play works as before (2026-12-23).
+- **Still broken / Not tested:** None.
+- **Next:** Ready to resume game fixes/features (e.g., `Q216` after Study Session A).
+
 ## Fix flame damage (`firetrap.0..3`) and standing-still liquid/fire damage (2026-12-23)
 
 - **Changed:** `crates/kq8-core/src/{trap,connor_update,dragon,active}.rs`, `crates/kq8-viewer/src/{load,door_view}.rs`, `docs/behaviour/QUESTIONS.md` (`Q216`), `MODLOG.md`.

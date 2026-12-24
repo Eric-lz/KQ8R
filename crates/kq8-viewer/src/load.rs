@@ -1711,7 +1711,7 @@ pub struct Objects {
     /// Each building's collision type (default 0x28), same order.
     pub building_types: Vec<u32>,
     /// Each building as a click target (M3 step 3g-2), same order.
-    pub building_clicks: Vec<kq8_core::active::ActiveBuilding>,
+    pub building_clicks: Vec<kq8_core::world::ActiveBuilding>,
     /// Placed objects other than buildings and doors whose collision type
     /// blocks the camera's view (bit 0x8 or 0x1000), by their box (2f-2).
     pub view_boxes: Vec<kq8_core::collide::BoxCollider>,
@@ -1725,7 +1725,7 @@ pub struct Objects {
     /// The doors' animations, each different one once.
     pub door_animations: Vec<Animation>,
     /// Objects other than doors with the clickable bit 0x20 and a box.
-    pub clickables: Vec<kq8_core::active::Clickable>,
+    pub clickables: Vec<kq8_core::world::Clickable>,
     /// Every loaded object's name (for scripts: "unknown object").
     pub known: Vec<String>,
     /// The variables the start-up scripts left.
@@ -1753,10 +1753,10 @@ pub struct Objects {
     pub object_stats: Vec<(String, String)>,
     /// The placed `KQMonster`s (M4 4a-2, `talking.md` rule 6): name,
     /// place after `move`, script.
-    pub monsters: Vec<kq8_core::active::Monster>,
+    pub monsters: Vec<kq8_core::world::Monster>,
     /// Characters prepared for a script's loadKQ: they can speak once
     /// loaded (2026-10-22).
-    pub dormant_monsters: Vec<kq8_core::active::Monster>,
+    pub dormant_monsters: Vec<kq8_core::world::Monster>,
     /// The message files and voice lookup, and `Options.cs`'s `set`
     /// lines (M4 4a-2), filled in by `main.rs`.
     pub talk: Option<(kq8_core::talk::Talk, Vec<(String, String)>)>,
@@ -1848,7 +1848,7 @@ pub struct Objects {
     /// `world.cs` sets in its `Init` (name, value).
     pub damage_timers: Vec<(String, String)>,
     /// U-10 (`objects.md` "River controls"): Dead City's river-dipping boxes.
-    pub river_controls: Vec<kq8_core::active::RiverControl>,
+    pub river_controls: Vec<kq8_core::world::RiverControl>,
     /// `KQHazer` proximity haze zones (`object-lighting.md` rules 23a–23e).
     pub hazers: Vec<kq8_core::hazer::Hazer>,
     /// `KQSwampTile` gas-trap/stump tiles (`tile-puzzle.md` rules 36–40).
@@ -2204,7 +2204,7 @@ pub struct Arrival {
     pub came_in: Vec<String>,
     /// Kept animated and scripted objects' state by lower-case name (DESIGN
     /// K-2, rules 12, 15): put into their `.kq` values when they load.
-    pub states: BTreeMap<String, kq8_core::active::KeptState>,
+    pub states: BTreeMap<String, kq8_core::world::KeptState>,
     /// The kept maps by map index (rule 16): this world's own, when it was
     /// visited before, replaces its shipped file.
     pub kept_maps: BTreeMap<usize, (String, kq8_data::magic_map::MapKeys, String)>,
@@ -2213,9 +2213,9 @@ pub struct Arrival {
     /// Restored per-interior `useAlternateLightmap` flags (`object-lighting.md` rule 12).
     pub alt_lightmaps: BTreeMap<String, bool>,
     /// Restored door states by lower-case name (`KQDoor`, `savefile.md` rule 25).
-    pub doors: BTreeMap<String, kq8_core::active::KeptDoorState>,
+    pub doors: BTreeMap<String, kq8_core::world::KeptDoorState>,
     /// Restored chest states by lower-case name (`KQChest`, `savefile.md` rule 26).
-    pub chests: BTreeMap<String, kq8_core::active::KeptChestState>,
+    pub chests: BTreeMap<String, kq8_core::world::KeptChestState>,
     /// Restored loose/dropped world items (`WorldInventory.kq`, `savefile.md` rule 16).
     pub world_items: Option<Vec<kq8_core::item::ItemObject>>,
     /// Restored `KQMusic` tune stack, bottom first (`Music.kq`, `savefile.md` rule 12).
@@ -2706,9 +2706,9 @@ struct Placer<'a> {
     gone: std::collections::BTreeSet<String>,
     gone_skipped: Vec<String>,
     /// A kept world's object states (K-2), and the names they were put on.
-    kept_states: BTreeMap<String, kq8_core::active::KeptState>,
-    kept_doors: BTreeMap<String, kq8_core::active::KeptDoorState>,
-    kept_chests: BTreeMap<String, kq8_core::active::KeptChestState>,
+    kept_states: BTreeMap<String, kq8_core::world::KeptState>,
+    kept_doors: BTreeMap<String, kq8_core::world::KeptDoorState>,
+    kept_chests: BTreeMap<String, kq8_core::world::KeptChestState>,
     present_objects: Option<std::collections::BTreeSet<String>>,
     extra_item_kinds: Vec<String>,
     kept_applied: Vec<String>,
@@ -2746,9 +2746,9 @@ struct Placer<'a> {
     connor_inventory: (Vec<ConnorItem>, Vec<String>),
     connor_start: Vec<kq8_core::connor_start::StartLine>,
     object_stats: Vec<(String, String)>,
-    monsters: Vec<kq8_core::active::Monster>,
+    monsters: Vec<kq8_core::world::Monster>,
     /// Characters prepared for a script's loadKQ (2026-10-22).
-    dormant_monsters: Vec<kq8_core::active::Monster>,
+    dormant_monsters: Vec<kq8_core::world::Monster>,
     doors: Vec<DoorAssets>,
     door_animations: Vec<Animation>,
     door_animation_index: BTreeMap<String, usize>,
@@ -2757,7 +2757,7 @@ struct Placer<'a> {
     emitter_templates: Vec<(String, String)>,
     catchers: Vec<(String, kq8_data::effects::CatcherSettings)>,
     traps: Vec<kq8_core::trap::TrapSettings>,
-    river_controls: Vec<kq8_core::active::RiverControl>,
+    river_controls: Vec<kq8_core::world::RiverControl>,
     hazers: Vec<kq8_core::hazer::Hazer>,
     swamp_tiles: Vec<kq8_core::swamp_tile::SwampTile>,
     has_lava_tiles: bool,
@@ -4026,18 +4026,18 @@ impl Placer<'_> {
         }
         // U-10 (`objects.md` "River controls", Q193): invisible river-dipping
         // click boxes kept at their exact coordinates (no `keepOnGround`).
-        if !unused && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(kq8_core::active::RIVER_CONTROL_CLASS)) {
+        if !unused && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(kq8_core::world::RIVER_CONTROL_CLASS)) {
             let num = |key: &str| s.number(key).and_then(Result::ok).map(|v| v as f32);
             let min = [num("BBMinX").unwrap_or(0.0), num("BBMinY").unwrap_or(0.0), num("BBMinZ").unwrap_or(0.0)];
             let max = [num("BBMaxX").unwrap_or(0.0), num("BBMaxY").unwrap_or(0.0), num("BBMaxZ").unwrap_or(0.0)];
-            let stretch_dist = num("stretchDist").unwrap_or(kq8_core::active::RIVER_REACH);
+            let stretch_dist = num("stretchDist").unwrap_or(kq8_core::world::RIVER_REACH);
             let accepts_inventory = s.get("acceptsInventory").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
             let rusted_one = self.rusted_rivers.iter().any(|n| n.eq_ignore_ascii_case(&p.name));
             self.log.detail(format!(
                 "river {label}[{}] at ({:.0}, {:.0}, {:.0}): box {:?}..{:?}, stretchDist {stretch_dist:.0}, accepts {:?}, rustedOne {rusted_one}",
                 p.name, p.position[0], p.position[1], p.position[2], min, max, accepts_inventory
             ));
-            self.river_controls.push(kq8_core::active::RiverControl {
+            self.river_controls.push(kq8_core::world::RiverControl {
                 name: p.name.clone(),
                 placement: kq8_core::collide::Placement { rotation: kq8_data::objects::rotation(p.angles), position: p.position },
                 min,
@@ -4050,7 +4050,7 @@ impl Placer<'_> {
             self.located.insert(p.name.to_ascii_lowercase(), Located { position: p.position, angles: p.angles, drawn: Drawn::Nothing });
             self.markers.push(Marker {
                 name: p.name.clone(),
-                class: kq8_core::active::RIVER_CONTROL_CLASS.into(),
+                class: kq8_core::world::RIVER_CONTROL_CLASS.into(),
                 script: None,
                 kind: MarkerKind::ClickBox,
                 position: p.position,
@@ -4239,7 +4239,7 @@ impl Placer<'_> {
             let script = s.get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
             let keys = kq8_data::characters::CharacterKeys::from_section(s);
             let (goodbye, welcome_back) = keys.map_or((None, None), |k| (k.goodbye, k.welcome_back));
-            self.dormant_monsters.push(kq8_core::active::Monster { name: p.name.clone(), position: p.position, script, goodbye, welcome_back });
+            self.dormant_monsters.push(kq8_core::world::Monster { name: p.name.clone(), position: p.position, script, goodbye, welcome_back });
         }
         if !unused {
             self.located.insert(key.clone(), Located { position: p.position, angles: p.angles, drawn: Drawn::Nothing });
@@ -4248,7 +4248,7 @@ impl Placer<'_> {
                 // conversation.md rule 20: its goodbye and welcome-back lines.
                 let keys = kq8_data::characters::CharacterKeys::from_section(s);
                 let (goodbye, welcome_back) = keys.map_or((None, None), |k| (k.goodbye, k.welcome_back));
-                self.monsters.push(kq8_core::active::Monster { name: p.name.clone(), position: p.position, script, goodbye, welcome_back });
+                self.monsters.push(kq8_core::world::Monster { name: p.name.clone(), position: p.position, script, goodbye, welcome_back });
             } else if let Some(proj_file) = s.get("projectileFile").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
                 let num = |k: &str, d: f32| s.number(k).and_then(Result::ok).map_or(d, |v| v as f32);
                 let shoot_offset = [num("shootOffsetX", 0.0), num("shootOffsetY", 0.0), num("shootOffsetZ", 0.0)];
@@ -4530,7 +4530,7 @@ impl Placer<'_> {
             accepts_inventory: text("acceptsInventory"),
             accept_all_items: number("acceptAllItems").is_some_and(|v| v != 0.0),
             // clicking.md rule 10: buildings default to 1, others to 0.
-            too_far_away_action: number("tooFarAwayAction").map_or(if default_type == BUILDING_TYPE { kq8_core::active::BUILDING_TOO_FAR_AWAY_ACTION } else { 0 }, |v| v as i64),
+            too_far_away_action: number("tooFarAwayAction").map_or(if default_type == BUILDING_TYPE { kq8_core::world::BUILDING_TOO_FAR_AWAY_ACTION } else { 0 }, |v| v as i64),
             do_not_point_at: number("doNotPointAt").is_some_and(|v| v != 0.0),
             footsound_type: number("footsoundType").map(|v| v as i64),
             ball_stack: number("collisionShape").is_some_and(|v| v == 1.0),
@@ -4657,7 +4657,7 @@ impl Placer<'_> {
         // line names them.
         let paddle = self.load_targets.iter().any(|f| {
             self.world.load(f).and_then(Result::ok).is_some_and(|(_, bytes)| {
-                kq_text::parse(&bytes).first().and_then(|s| s.get("classType")).is_some_and(|c| c.trim().eq_ignore_ascii_case(kq8_core::active::PADDLE_CLASS))
+                kq_text::parse(&bytes).first().and_then(|s| s.get("classType")).is_some_and(|c| c.trim().eq_ignore_ascii_case(kq8_core::world::PADDLE_CLASS))
             })
         });
         if paddle {
@@ -5608,7 +5608,7 @@ impl Placer<'_> {
             done.push(line.name.clone());
             // K-1: the prototype's own name, never a live one.
             let name = line.name.clone();
-            line.name = format!("{name}{}", kq8_core::active::ADD_PROTOTYPE);
+            line.name = format!("{name}{}", kq8_core::world::ADD_PROTOTYPE);
             let load = kq8_data::world_script::LoadKq {
                 file: String::new(),
                 name: kq8_data::world_script::LoadName::Keep,
@@ -5982,7 +5982,7 @@ impl Placer<'_> {
                 c.world_max[2]
             ));
             let info = &self.collision[k];
-            building_clicks.push(kq8_core::active::ActiveBuilding {
+            building_clicks.push(kq8_core::world::ActiveBuilding {
                 name: p.name.clone(),
                 collision_type: info.collider_type,
                 script: info.script.clone(),
@@ -6218,9 +6218,9 @@ fn object_colliders(
     placed: &[(kq8_data::objects::Placement, usize, bool)],
     collision: &[CollisionInfo],
     markers: &[Marker],
-    (dormant_monsters, dormant): (&[kq8_core::active::Monster], &[(String, String, Option<String>)]),
+    (dormant_monsters, dormant): (&[kq8_core::world::Monster], &[(String, String, Option<String>)]),
     log: &mut Log,
-) -> (Vec<kq8_core::collide::BoxCollider>, Vec<kq8_core::active::Clickable>, Vec<kq8_core::collide::BoxCollider>) {
+) -> (Vec<kq8_core::collide::BoxCollider>, Vec<kq8_core::world::Clickable>, Vec<kq8_core::collide::BoxCollider>) {
     use kq8_core::collide::{pair_collides, BoxCollider, ColliderKind, Placement, CONNOR_MASK, CONNOR_TYPE};
     // Its collision settings (3j).
     let kind = |info: &CollisionInfo, p: &kq8_data::objects::Placement| ColliderKind {
@@ -6281,7 +6281,7 @@ fn object_colliders(
                 continue;
             };
             if info.collider_type & kq8_core::click::CLICKABLE != 0 {
-                let mut c = kq8_core::active::Clickable::plain(
+                let mut c = kq8_core::world::Clickable::plain(
                     &p.name,
                     class,
                     entry.min,
@@ -6305,8 +6305,8 @@ fn object_colliders(
         // to use (Dead City's `ShadBat`, the Shadow fight on arrival) is
         // kept for its script only: an empty box, so it is never clicked,
         // hit or picked as a target.
-        let script_only = |c: &mut Vec<kq8_core::active::Clickable>| {
-            let mut k = kq8_core::active::Clickable::plain(
+        let script_only = |c: &mut Vec<kq8_core::world::Clickable>| {
+            let mut k = kq8_core::world::Clickable::plain(
                 &p.name,
                 class,
                 [0.0; 3],
@@ -6370,7 +6370,7 @@ fn object_colliders(
         // script gets `Init`) and Connor's hits (M5 5c fix 5); the click
         // pick tests the clickable bit itself.
         if info.collider_type & kq8_core::click::CLICKABLE != 0 || info.script.is_some() {
-            let mut c = kq8_core::active::Clickable::plain(
+            let mut c = kq8_core::world::Clickable::plain(
                 &p.name,
                 class,
                 entry.min,

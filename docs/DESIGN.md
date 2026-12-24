@@ -4490,3 +4490,22 @@ Fixes for issues found during the user's live `temple4` finale playtest:
    - Logged `Q214` in `docs/behaviour/QUESTIONS.md` asking Study Session (A) for exact `changeAnmFile` timing.
    - Preloaded `.anm` files named by `KQMonster::changeAnmFile` in world scripts (`enter.anm`, `lucendfr.anm`, `piece1/2/3/5.anm`), emitted `Request::ChangeAnmFile`, and swapped the character's core movements and viewer `Playing` slots/face materials immediately (stand-in pending `Q214`).
 8. **Step T4-8 (Verification & docs) — Done:** `916` workspace unit tests pass (`0` warnings); release build succeeds (`0` warnings); headless `temple4` runs A/A2/A3/B/C all `RESULT: PASS`. Live interactive playtest check pending.
+
+---
+
+### Refactor: split `active.rs` into `crates/kq8-core/src/world/` (Done 2026-12-23)
+
+Pure move-only refactor with zero game logic changes: split the 15,555-line `crates/kq8-core/src/active.rs` into focused submodules under `crates/kq8-core/src/world/` and performed a clean rename of the module path from `active` to `world` (no `pub use world as active;` alias). Struct names `WorldState` and `Active` stay unchanged. Updated `135` `crate::active` / `kq8_core::active` references across `29` files (`0` remaining).
+
+- `mod.rs` (`1,425` lines): module doc, constants, submodule declarations, `pub(crate) use talk::tuple_of;`, `pub use types::*;`, `WorldState`, `Monster`, `Active`, `Active::new`, `Active::start`, setup/lookup/log helpers, `angles_of`, `c_atof`.
+- `types.rs` (`681` lines): data types and small helpers (`Request`, `GuiOrder`, `ActiveDoor`, `ActiveChest`, `ActiveObject`, `AnimObject`, `BoulderState`, `Kept*State`, `ActiveBuilding`, `ClickWalls`, `Template`, `Clickable`, `Item`, `ClickResult`, `RiverControl`, `Pick`, etc.).
+- `save_state.rs` (`404` lines): saving and restoring world state (`gone_names`, `kept_*`, `restore_*`, `came_in_*`, pending events, trap visitors).
+- `spawn.rs` (`665` lines): runtime spawning and deletion (`load_kq`, `load_anim`, `monster_add`, `load_portal`, `load_object`, `load_copy`, `spawn_*`, `delete_*`, `is_gone`/`is_deleted`/`is_hidden`).
+- `commands.rs` (`2,580` lines): `ScriptHost` implementation, script runners, and `.cs` command handlers.
+- `talk.rs` (`454` lines): speech, notifications, remarks, and `talk_step`/`talk_complete`.
+- `click.rs` (`690` lines): ray picking and clicking objects/buildings/chests/items/partners/river controls.
+- `update.rs` (`1,565` lines): fixed 15 Hz `update`, event dispatch, traps, hazers, character gravity/colliders, liquid/fire damage, script callbacks.
+- `puzzles.rs` (`578` lines): world-specific interactions (tower skeleton, river paddle, boulder push, rock throw, swamp tiles, Connor auto cues).
+- `tests.rs` (`3,874` lines) & `talk_tests.rs` (`2,706` lines): unit tests moved verbatim.
+
+Verified: `cargo test --workspace` (`922` passed, `0` warnings) and `cargo build --release -p kq8-viewer -p kq8-cli` (`0` warnings).

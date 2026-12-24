@@ -1,7 +1,7 @@
 //! Temple 4 final boss (`KQLucreto`, `LucEnd` and `LucEndFar`,
 //! `docs/behaviour/fighting.md` section 7d, Batch 7).
 
-use crate::active::WorldState;
+use crate::world::WorldState;
 use crate::character::State;
 use crate::fight::HitKind;
 use crate::named_anim::STOP_NAME;

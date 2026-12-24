@@ -1,0 +1,404 @@
+//! Saving and restoring world state (kept states, doors, chests, tiles, dragons, events).
+
+use super::*;
+
+impl WorldState {
+    /// The objects that have left this world (M6 6e-8, `world-change.md`
+    /// rule 12: deleted objects are not in the kept world): deleted ones,
+    /// items carried by Connor or used up, characters dead or gone. Lower
+    /// case. On a return they are not loaded again.
+    pub fn gone_names(&self) -> Vec<String> {
+        let mut out: BTreeSet<String> = self.deleted.union(&self.prior_gone).cloned().collect();
+        for o in &self.items.objects {
+            if o.carried_by(crate::talk::CONNOR) || matches!(o.place, crate::item::Place::Gone) {
+                out.insert(o.name.to_ascii_lowercase());
+            }
+        }
+        for a in &self.anims {
+            if a.gone {
+                out.insert(a.player.name.to_ascii_lowercase());
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// The animated (not characters) and scripted objects still here whose
+    /// movement, place or collision type changed since they were added
+    /// (K-1, `world-change.md` rule 12). **Ours:** unchanged ones are
+    /// left out (the original keeps every object): they load as on a
+    /// first visit.
+    pub fn kept_states(&self) -> Vec<KeptState> {
+        let anims = self.anims.iter().filter(|a| !a.gone).map(|a| {
+            let dying = a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
+            (&a.player, None, true, dying)
+        });
+        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false));
+        anims
+            .chain(objects)
+            .filter(|(p, collision_type, _, dying)| {
+                let key = p.name.to_ascii_lowercase();
+                *dying
+                    || self.prior_kept_states.contains(&key)
+                    || self.plain_hidden.contains_key(&key)
+                    || self.start_states.get(&key).is_some_and(|(movement, placement, start_type)| {
+                        !p.movement_name().eq_ignore_ascii_case(movement) || p.base != *placement || collision_type != start_type
+                    })
+            })
+            .map(|(p, collision_type, is_anim, dying)| {
+                let key = p.name.to_ascii_lowercase();
+                let hidden = if is_anim {
+                    self.plain_hidden.get(&key).copied()
+                } else {
+                    self.objects.iter().find(|o| !o.gone && o.player.name.eq_ignore_ascii_case(&p.name)).map(|o| o.hidden)
+                };
+                KeptState {
+                    name: p.name.clone(),
+                    movement: p.movement_name().to_string(),
+                    phase: p.phase,
+                    waiting: p.waiting.clone(),
+                    placement: p.base,
+                    collision_type,
+                    hidden,
+                    dying,
+                }
+            })
+            .collect()
+    }
+
+    /// Restores a character saved mid-death-animation so it finishes its die
+    /// movement and runs its `Die` script (skipping `KQDragonHead`, which uses
+    /// [`Self::restore_dragon_heads`]).
+    pub fn restore_dying_character(&mut self, name: &str, movement: &str, phase: f32) {
+        let Some(i) = self.anims.iter().position(|a| !a.gone && a.player.name.eq_ignore_ascii_case(name)) else {
+            return;
+        };
+        let a = &mut self.anims[i];
+        let Some(c) = a.character.as_deref_mut() else {
+            return;
+        };
+        if c.dragon_head.is_some() {
+            return;
+        }
+        c.state = crate::character::State::Die;
+        c.gravity = false;
+        c.collision_type = 0;
+        c.collision_mask = 0;
+        c.turn_to = None;
+        c.special_hold = false;
+        if let Some(ai) = c.ai.as_mut() {
+            ai.active = false;
+            ai.alarmed = false;
+            ai.hunting = false;
+            ai.on_way_home = false;
+        }
+        if let Some(f) = c.fight.as_mut() {
+            f.stats.0[0] = 0;
+            f.dying = Some(Some(movement.to_string()));
+            f.flinching = None;
+        }
+        a.player.start_at_phase_with_speed(movement, phase, 1.0);
+        a.player.started_this_update = false;
+        let dead_name = a.player.name.clone();
+        self.active_list.retain(|n| !n.eq_ignore_ascii_case(&dead_name));
+    }
+
+    /// The prepared files a script's `loadKQ` brought into this world
+    /// while playing whose object is still here, in the order they came
+    /// (M6 6e-8, `world-change.md` rules 12, 14.5: kept with the world and
+    /// loaded again on a return; Daventry's `waterfa2.kq` from `bricks.cs`).
+    /// Lower-case file names.
+    pub fn came_in_files(&self) -> Vec<String> {
+        let gone: BTreeSet<String> = self.gone_names().into_iter().collect();
+        self.came_in.iter().filter(|(_, name)| !gone.contains(&name.to_ascii_lowercase())).map(|(file, _)| file.clone()).collect()
+    }
+
+    /// Seeds runtime-loaded `loadKQ` `(file, object_name)` pairs restored from a
+    /// kept world or saved game so re-saving preserves `came_in`.
+    pub fn seed_came_in(&mut self, pairs: impl IntoIterator<Item = (String, String)>) {
+        for (file, name) in pairs {
+            let entry = if file.contains(char::is_whitespace) { file } else { file.to_ascii_lowercase() };
+            self.came_in.push((entry, name));
+        }
+    }
+
+    /// Current door states for save/kept-world snapshots (`savefile.md` rule 25).
+    pub fn kept_doors(&self) -> Vec<KeptDoorState> {
+        self.doors
+            .iter()
+            .filter(|d| !d.gone)
+            .map(|d| KeptDoorState {
+                name: d.door.name.clone(),
+                state: d.door.state,
+                movement: d.door.movement_name().to_string(),
+                phase: d.door.player.phase,
+                waiting: d.door.player.waiting.clone(),
+                placement: d.door.player.base,
+                collision_type: d.collision_type,
+            })
+            .collect()
+    }
+
+    /// Current chest states for save/kept-world snapshots (`savefile.md` rule 26).
+    pub fn kept_chests(&self) -> Vec<KeptChestState> {
+        self.chests
+            .iter()
+            .filter(|c| !c.gone)
+            .map(|c| KeptChestState {
+                name: c.chest.name.clone(),
+                state: c.chest.state,
+                remembered: c.chest.remembered.clone(),
+                movement: c.chest.movement_name().to_string(),
+                phase: c.chest.player.phase,
+                waiting: c.chest.player.waiting.clone(),
+                placement: c.chest.player.base,
+                hidden: c.hidden,
+                collision_type: c.collision_type,
+            })
+            .collect()
+    }
+
+    /// Barren `KQLavaTile` runtime states that differ from their untouched `stop`/hidden state (`tile-puzzle.md` rule 42).
+    pub fn kept_lava_tiles(&self) -> Vec<crate::save_game::SavedLavaTile> {
+        let mut out = Vec::new();
+        for a in &self.anims {
+            let Some(lt) = a.lava_tile else { continue };
+            if a.gone {
+                continue;
+            }
+            let lower = a.player.name.to_ascii_lowercase();
+            let hidden = self.hidden_now(&a.player.name, true);
+            let bmp = self.bmp_swaps.get(&lower).and_then(|v| v.first()).map(|(_, dst)| dst.clone());
+            let speed = a.player.speed();
+            let mv = a.player.movement_name().to_string();
+            let untouched = lt.mode == 0
+                && lt.active_count == 0
+                && !lt.force_down
+                && !lt.use_alt_anim
+                && !lt.reversing
+                && hidden
+                && bmp.is_none()
+                && mv.eq_ignore_ascii_case("stop")
+                && (a.player.base.position[2] + 700.0).abs() <= 0.5;
+            if untouched {
+                continue;
+            }
+            out.push(crate::save_game::SavedLavaTile {
+                name: a.player.name.clone(),
+                mode: lt.mode,
+                active_count: lt.active_count,
+                force_down: lt.force_down,
+                use_alt_anim: lt.use_alt_anim,
+                reversing: lt.reversing,
+                hidden,
+                speed,
+                bmp,
+                movement: mv,
+                phase: a.player.phase,
+                placement: a.player.base,
+            });
+        }
+        out
+    }
+
+    /// Restores Barren `KQLavaTile` runtime states, hidden flags, texture swaps, and placements (`tile-puzzle.md` rule 42).
+    pub fn restore_lava_tiles(&mut self, tiles: &[crate::save_game::SavedLavaTile]) {
+        let mut restored = 0usize;
+        for t in tiles {
+            let Some(i) = self.anim_index(&t.name).filter(|&i| !self.anims[i].gone && self.anims[i].lava_tile.is_some()) else {
+                continue;
+            };
+            let canonical = self.anims[i].player.name.clone();
+            let lower = canonical.to_ascii_lowercase();
+            self.anims[i].lava_tile = Some(crate::lava_tile::LavaTileState {
+                mode: t.mode,
+                active_count: t.active_count,
+                force_down: t.force_down,
+                use_alt_anim: t.use_alt_anim,
+                reversing: t.reversing,
+            });
+            self.plain_hidden.insert(lower.clone(), t.hidden);
+            if let Some(bmp) = &t.bmp {
+                self.bmp_swaps.insert(lower.clone(), vec![("lvtile01.bmp".to_string(), bmp.clone())]);
+            }
+            self.anims[i].player.base = t.placement;
+            let default_speed = self.anims[i]
+                .player
+                .movements
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(&t.movement))
+                .map_or(t.speed, |m| m.speed);
+            // Stationary movements (stop/stopup/stop1/stopup1) have default speed 0.0 and
+            // repeat=1 with loops_move_base=1; never let a stale override keep them playing.
+            let effective_speed = if default_speed == 0.0 { 0.0 } else { t.speed };
+            self.anims[i].player.start_at_phase_with_speed(&t.movement, t.phase, effective_speed);
+            if (effective_speed - default_speed).abs() <= 1e-6 {
+                self.anims[i].player.speed_override = None;
+            }
+            self.anims[i].player.started_this_update = false;
+            if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&canonical)) {
+                c.placement = t.placement;
+            }
+            restored += 1;
+        }
+        if restored > 0 {
+            self.note(format!("restore: restored {restored} KQLavaTile state(s) (tile-puzzle.md rule 42)"));
+        }
+    }
+
+    /// IceWorld `KQDragonHead` runtime states for save/kept-world snapshots (`fighting.md` 7c).
+    pub fn kept_dragon_heads(&self) -> Vec<crate::save_game::SavedDragonHead> {
+        let mut out = Vec::new();
+        for a in &self.anims {
+            if a.gone {
+                continue;
+            }
+            let Some(c) = a.character.as_deref() else { continue };
+            let Some(dh) = c.dragon_head.as_ref() else { continue };
+            let health = c.fight.as_ref().map_or(dh.orig_health, |f| f.stats.0[0]);
+            let dying = c.fight.as_ref().is_some_and(|f| f.dying.is_some());
+            out.push(crate::save_game::SavedDragonHead {
+                name: a.player.name.clone(),
+                health,
+                dying,
+                cauterized: dh.cauterized,
+                cut_pending: dh.cut_pending,
+                regrow_at: dh.regrow_at,
+                rebirthing: dh.rebirthing,
+                movement: a.player.movement_name().to_string(),
+                phase: a.player.phase,
+            });
+        }
+        out
+    }
+
+    /// Restores IceWorld `KQDragonHead` states, cauterize counter, and non-cauterized regrowth (`fighting.md` 7c).
+    pub fn restore_dragon_heads(
+        &mut self,
+        heads: &[crate::save_game::SavedDragonHead],
+        cauterize_spoken: bool,
+        regrow_spoken: bool,
+    ) {
+        self.dragon_cauterize_spoken = cauterize_spoken;
+        self.dragon_regrow_spoken = regrow_spoken;
+        self.dragon_cauterized_count = 0;
+        let now = self.now();
+        for s in heads {
+            let Some(i) = self.anim_index(&s.name).filter(|&i| !self.anims[i].gone) else {
+                continue;
+            };
+            let (name, regrow_scheduled) = {
+                let a = &mut self.anims[i];
+                let name = a.player.name.clone();
+                let Some(c) = a.character.as_deref_mut() else { continue };
+                let Some(dh) = c.dragon_head.as_mut() else { continue };
+                dh.cauterized = s.cauterized;
+                dh.cut_pending = false;
+                dh.rebirthing = s.rebirthing;
+                dh.regrow_at = s.regrow_at;
+                if s.dying {
+                    if let Some(f) = c.fight.as_mut() {
+                        f.stats.0[0] = 0;
+                        f.dying = Some(None);
+                        f.flinching = None;
+                    }
+                    c.state = crate::character::State::Die;
+                    c.gravity = false;
+                    c.collision_type = 0;
+                    c.collision_mask = 0;
+                    c.turn_to = None;
+                    c.special_hold = false;
+                    if let Some(ai) = c.ai.as_mut() {
+                        ai.active = false;
+                        ai.alarmed = false;
+                        ai.hunting = false;
+                        ai.on_way_home = false;
+                        a.player.base.position = ai.home;
+                    }
+                    if s.cauterized {
+                        self.dragon_cauterized_count += 1;
+                        a.player.start_at_phase_with_speed("synge", s.phase, 1.0);
+                    } else {
+                        if dh.regrow_at.is_none() {
+                            dh.regrow_at = Some(now + f64::from(dh.dead_pause));
+                        }
+                        let anim = if s.rebirthing { "rebirth" } else { "lopt" };
+                        a.player.start_at_phase_with_speed(anim, s.phase, 1.0);
+                    }
+                    a.player.started_this_update = false;
+                } else {
+                    if let Some(f) = c.fight.as_mut() {
+                        f.stats.0[0] = s.health;
+                        f.dying = None;
+                    }
+                    if s.rebirthing {
+                        c.collision_type = 0;
+                        c.collision_mask = 0;
+                    }
+                    a.player.start_at_phase_with_speed(&s.movement, s.phase, 1.0);
+                    a.player.started_this_update = false;
+                }
+                (name, dh.regrow_at)
+            };
+            if s.dying {
+                self.active_list.retain(|n| !n.eq_ignore_ascii_case(&name));
+            }
+            self.fight_note(
+                &name,
+                format!(
+                    "restored KQDragonHead (fighting.md 7c): dying={} cauterized={} regrow_at={regrow_scheduled:?} rebirthing={} cauterized_count={}",
+                    s.dying, s.cauterized, s.rebirthing, self.dragon_cauterized_count
+                ),
+            );
+        }
+    }
+
+    /// All loose/dropped items currently in the world (`WorldInventory.kq`, `savefile.md` rule 16).
+    pub fn world_items(&self) -> Vec<ItemObject> {
+        self.items
+            .objects
+            .iter()
+            .filter(|o| o.in_world())
+            .cloned()
+            .collect()
+    }
+
+    /// Pending timed events in `worldState.kq` string form (`savefile.md` rule 11).
+    pub fn pending_event_strings(&self) -> Vec<String> {
+        self.queue
+            .pending()
+            .iter()
+            .map(crate::events::format_kq_event)
+            .collect()
+    }
+
+    /// Re-queues saved `worldState.kq` event strings (`savefile.md` rule 11).
+    pub fn restore_event_strings(&mut self, events: &[String]) {
+        for raw in events {
+            if let Some((due, target, kind, data)) = crate::events::parse_kq_event(raw) {
+                self.queue
+                    .push_raw(due, target, kind, data, "worldState.kq restore".into());
+            }
+        }
+    }
+
+    /// Returns `(trap_name, inside_names)` for every live trap with at least
+    /// one visitor currently inside (`traps.md` rule 8c, `savefile.md` rule 30).
+    pub fn kept_trap_visitors(&self) -> Vec<(String, Vec<String>)> {
+        self.traps
+            .iter()
+            .filter(|t| !t.gone && !t.inside.is_empty())
+            .map(|t| (t.settings.name.clone(), t.inside.clone()))
+            .collect()
+    }
+
+    /// Applies saved/pending `trappedObject` visitor lists to live traps,
+    /// matching trap names ignoring ASCII case (`traps.md` rule 8c, Q213).
+    pub fn apply_pending_trap_visitors(&mut self, saved: &[(String, Vec<String>)]) {
+        for (name, visitors) in saved {
+            if let Some(t) = self.traps.iter_mut().find(|t| !t.gone && t.settings.name.eq_ignore_ascii_case(name)) {
+                t.set_pending(visitors.clone());
+            }
+        }
+    }
+
+}

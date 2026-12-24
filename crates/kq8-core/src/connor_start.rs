@@ -12,7 +12,7 @@
 //! - `sendEvent` is sent as a script sends it (`anim-scripts.md` rule 19
 //!   for the stats event).
 
-use crate::active::WorldState;
+use crate::world::WorldState;
 use crate::script::ScriptHost;
 
 /// One start-up line for Connor, in script order.
@@ -45,7 +45,7 @@ pub fn run(w: &mut WorldState, lines: &[StartLine]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::active::Active;
+    use crate::world::Active;
     use crate::stats::{ConnorStats, Stats};
 
     #[test]

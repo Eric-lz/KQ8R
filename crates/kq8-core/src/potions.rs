@@ -31,7 +31,7 @@
 //!   (iron skin, face) is the viewer's, from [`list_bits`].
 //!
 //! - Invisible (rules 26–29): characters are told Connor is 100,000
-//!   below where he is ([`crate::active::WorldState::connor_reported`]):
+//!   below where he is ([`crate::world::WorldState::connor_reported`]):
 //!   sight, alarm, chase, leash and "how far away" use that place; his
 //!   true place stays for hits and for standing on a rising character.
 //!   `KQConner::checkInvisible` gives 1 while it runs. The look is the
@@ -172,7 +172,7 @@ pub fn orbit_place(body: [f32; 3], radius: f32, z_offset: f32, angle: f32) -> [f
 
 /// Rule 13: the effect switches on at a potion's start. Returns what it
 /// added to remember (the shield's protection) and the log text.
-pub fn effect_on(w: &mut crate::active::WorldState, effect: Effect) -> (i64, String) {
+pub fn effect_on(w: &mut crate::world::WorldState, effect: Effect) -> (i64, String) {
     let Some(c) = w.connor_stats.as_mut() else { return (0, "Connor's stats unknown: no effect".into()) };
     match effect {
         Effect::Shield => {
@@ -198,7 +198,7 @@ pub fn effect_on(w: &mut crate::active::WorldState, effect: Effect) -> (i64, Str
 }
 
 /// Rule 36: the effect switches off at the end of `r`.
-pub fn effect_off(w: &mut crate::active::WorldState, r: &Running) -> String {
+pub fn effect_off(w: &mut crate::world::WorldState, r: &Running) -> String {
     let Some(c) = w.connor_stats.as_mut() else { return String::new() };
     match r.effect {
         Effect::Shield => {
@@ -224,7 +224,7 @@ pub fn effect_off(w: &mut crate::active::WorldState, r: &Running) -> String {
 /// The bits of a `KQSkinList` (`kq8_data::characters::SkinList`) for
 /// Connor now: item N's bit (2^N) is set while he has an item of that
 /// type applied (worn, or a potion running; `potions.md` rules 25, 30).
-pub fn list_bits(w: &crate::active::WorldState, items: &[String]) -> u32 {
+pub fn list_bits(w: &crate::world::WorldState, items: &[String]) -> u32 {
     items
         .iter()
         .enumerate()

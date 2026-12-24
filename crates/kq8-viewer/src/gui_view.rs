@@ -1563,15 +1563,15 @@ pub fn gui_step(
     // Rule 15: the script commands.
     for order in std::mem::take(&mut sim.active.world.gui_orders) {
         match order {
-            kq8_core::active::GuiOrder::Set { group, on, at } => {
+            kq8_core::world::GuiOrder::Set { group, on, at } => {
                 gui.panels.set(group, on, &at);
             }
-            kq8_core::active::GuiOrder::Status { at } => {
+            kq8_core::world::GuiOrder::Status { at } => {
                 let line = format!("update {updates}: {at}: getGuiStatus: {}", gui.panels.status());
                 gui.note(line);
             }
             // M4 4e-3: interface.md rule 16 (built in 4c-2).
-            kq8_core::active::GuiOrder::Conversation { start, at } => {
+            kq8_core::world::GuiOrder::Conversation { start, at } => {
                 gui.note(format!("update {updates}: {at}"));
                 gui.panels.conversation(start);
             }

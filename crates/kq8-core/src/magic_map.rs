@@ -767,7 +767,7 @@ impl MapState {
 /// The category of the item that switches the map on (rule 1).
 pub const MAP_CATEGORY: &str = "MagicMap";
 
-impl crate::active::WorldState {
+impl crate::world::WorldState {
     fn map_note(&mut self, line: String) {
         self.note(&line);
         self.map_log.push(line);
@@ -977,7 +977,7 @@ impl crate::active::WorldState {
     }
 }
 
-impl crate::active::Active {
+impl crate::world::Active {
     /// Rules 38, 39: a click on the "Go" button. Unlit: the teleporting
     /// help (popup 151; help popups are not built: logged). Lit: the
     /// current world's `TeleportScript` runs with `$1` = the shown world's
@@ -1172,7 +1172,7 @@ mod tests {
 
     #[test]
     fn paging_to_visited_maps_and_back() {
-        use crate::active::Active;
+        use crate::world::Active;
         let mut a = Active::new(Default::default(), vec![], vec![], ["Connor".to_string()], Vec::<(String, Vec<u8>)>::new());
         let pics = |v: u8| IndexPic { width: MAP_SIZE, height: MAP_SIZE, pixels: vec![v; MAP_SIZE * MAP_SIZE] };
         let reader: IconReader = std::sync::Arc::new(move |name: &str| Ok(if name.contains('0') { pics(5) } else { pics(6) }));
@@ -1217,7 +1217,7 @@ mod tests {
 
     #[test]
     fn teleport_marks_and_the_go_button() {
-        use crate::active::Active;
+        use crate::world::Active;
         let sources = vec![("davtele.cs".to_string(), b"set Ran $1\nKQMonster::setState Connor Portal Fred\n".to_vec())];
         let mut a = Active::new(Default::default(), vec![], vec![], ["Connor".to_string()], sources);
         let (b, f) = pics();
@@ -1327,7 +1327,7 @@ mod tests {
 
     #[test]
     fn script_commands_and_the_update() {
-        use crate::active::Active;
+        use crate::world::Active;
         let mut a = Active::new(Default::default(), vec![], vec![], ["Connor".to_string()], Vec::<(String, Vec<u8>)>::new());
         assert_eq!(a.test_command("KQMap::activate", "t").as_deref(), Some("1"), "no map: KQMap not loaded");
         let (b, f) = pics();

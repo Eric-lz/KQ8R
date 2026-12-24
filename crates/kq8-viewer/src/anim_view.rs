@@ -22,7 +22,7 @@
 //! Log: `kq8-artifacts/logs/anim.log`.
 
 use bevy::prelude::*;
-use kq8_core::active::AnimObject;
+use kq8_core::world::AnimObject;
 use kq8_core::anim::pose_at_frame;
 use kq8_core::collide::Placement;
 use kq8_core::door::{Cue, DoorMovement};
@@ -195,7 +195,7 @@ impl AnimSim {
     /// A copy prepared for a script's `loadKQ` comes into the world (M3
     /// 3k-4): its player goes to `active`, which plays it from now on.
     /// `false` if no unused copy by that name plays here.
-    pub fn bring_in(&mut self, name: &str, active: &mut kq8_core::active::Active) -> bool {
+    pub fn bring_in(&mut self, name: &str, active: &mut kq8_core::world::Active) -> bool {
         let Some(p) = self.playing.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name) && matches!(p.source, Source::Own(_))) else {
             return false;
         };
@@ -334,7 +334,7 @@ impl AnimSim {
         commands: &mut Commands,
         name: &str,
         file: &str,
-        active: &mut kq8_core::active::Active,
+        active: &mut kq8_core::world::Active,
         gpu: Option<&crate::anim_gpu::AnimGpu>,
         materials: &mut Assets<ObjectMaterial>,
     ) -> String {
@@ -803,7 +803,7 @@ pub fn spawn_animated(
             a.movements.iter().flat_map(|(_, _, i)| built[*i].textures.iter().filter_map(move |(m, t)| t.as_ref().map(|t| ((*i, *m), t.clone())))).collect(),
         );
         // K-3: a KQMonster::add prototype (a character) is copied too.
-        let prototype = p.name.ends_with(kq8_core::active::ADD_PROTOTYPE);
+        let prototype = p.name.ends_with(kq8_core::world::ADD_PROTOTYPE);
         if (*unused || template) && (a.character.is_none() || prototype) {
             let distance_test = prepared_test.clone().or_else(|| {
                 Some(match &a.character {
@@ -868,7 +868,7 @@ pub fn spawn_animated(
             }
             Source::Own(Box::new(player))
         } else {
-            let boulder = a.boulder.then(|| kq8_core::active::BoulderState {
+            let boulder = a.boulder.then(|| kq8_core::world::BoulderState {
                 prev_pos: p.position,
                 forced_active: false,
                 frozen: false,

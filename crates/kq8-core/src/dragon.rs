@@ -1,7 +1,7 @@
 //! IceWorld's two-headed Ice Dragon (`KQDragonHead` and `KQDragonBody`),
 //! Batch 6 (`docs/behaviour/fighting.md` section 7c).
 
-use crate::active::{AnimObject, Request, TemplateKind, WorldState};
+use crate::world::{AnimObject, Request, TemplateKind, WorldState};
 use crate::talk::CONNOR;
 use crate::character::State;
 use crate::fight::{FLAME_SWORD, HitKind};

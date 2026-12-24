@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kq8_data::magic_map::{MapIcon, MapKeys};
 
-use crate::active::{KeptChestState, KeptDoorState, KeptState};
+use crate::world::{KeptChestState, KeptDoorState, KeptState};
 use crate::collide::Placement;
 use crate::item::{ItemObject, Place};
 use crate::journey::Journey;
