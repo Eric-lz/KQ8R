@@ -710,6 +710,49 @@ impl Gui {
         self.tags.id_of(tag_name).and_then(|id| self.tags.string(id)).map(str::to_string)
     }
 
+    fn bitmap_frame_rgba(&mut self, file: &str) -> Option<(u32, u32, Vec<u8>)> {
+        self.load_file(file);
+        let frames = self.files.get(&file.to_ascii_lowercase())?.as_ref()?;
+        let pic = frames.first().and_then(Pic::of)?;
+        let (pw, ph) = (pic.width, pic.height);
+        let mut rgba = vec![0u8; (pw * ph * 4) as usize];
+        for y in 0..ph {
+            for x in 0..pw {
+                let index = pic.pixels[(y * pw + x) as usize];
+                if pic.see_through && index == 0 {
+                    continue;
+                }
+                let [r, g, b] = self.palette[index as usize];
+                let at = ((y * pw + x) * 4) as usize;
+                rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+        Some((pw, ph, rgba))
+    }
+
+    /// Loads an inventory item icon bitmap by its tag name (e.g.
+    /// `IDBMP_2SORD1`) and converts frame 0 to RGBA using the world palette.
+    pub fn item_icon_rgba(&mut self, tag_name: &str) -> Option<(u32, u32, Vec<u8>)> {
+        if tag_name.is_empty() || tag_name.eq_ignore_ascii_case("IDBMP_TODO") {
+            return None;
+        }
+        let file = self.file_of(tag_name)?;
+        self.bitmap_frame_rgba(&file)
+    }
+
+    /// Fallback icon for `INVITEM_MagicMap` (which lists `IDBMP_TODO` in
+    /// `Invinfo.itl`): checks `IDCTL_MAPICON`, `IDBMP_MAPICON`, or
+    /// `mapicon.pbm` in the world's `8Gui` archive.
+    pub fn map_icon_rgba(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        let ctl_file = self.control("IDCTL_MAPICON").and_then(|c| match &c.kind {
+            Kind::Bitmap(p) => self.tags.string(p.bitmap).map(str::to_string),
+            Kind::Text { pictures: Some(p), .. } => self.tags.string(p.bitmap).map(str::to_string),
+            _ => None,
+        });
+        let file = ctl_file.or_else(|| self.file_of("IDBMP_MAPICON")).unwrap_or_else(|| "mapicon.pbm".to_string());
+        self.bitmap_frame_rgba(&file)
+    }
+
     /// The control named `name` in the layout.
     fn control(&self, name: &str) -> Option<&Control> {
         self.tags.id_of(name).and_then(|id| self.root.find(id as u32))
@@ -2133,17 +2176,30 @@ pub fn gui_draw(
 pub fn pointer_draw(
     gui: Option<ResMut<Gui>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
+    debug_menu: Option<Res<crate::debug_menu::DebugMenu>>,
     mut window: Query<(Entity, &Window, &mut bevy::window::CursorOptions), With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut shown: Local<Option<(String, u32)>>,
     frame: Res<ScreenFrame>,
 ) {
-    use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage};
+    use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, SystemCursorIcon};
     if menu.is_some_and(|m| m.state.open) {
         if let Ok((_, _, mut cursor_options)) = window.single_mut() {
             if !cursor_options.visible {
                 cursor_options.visible = true;
+            }
+        }
+        *shown = None;
+        return;
+    }
+    if debug_menu.is_some_and(|d| d.open) {
+        if let Ok((entity, _, mut cursor_options)) = window.single_mut() {
+            if !cursor_options.visible {
+                cursor_options.visible = true;
+            }
+            if shown.is_some() {
+                commands.entity(entity).insert(CursorIcon::System(SystemCursorIcon::Default));
             }
         }
         *shown = None;

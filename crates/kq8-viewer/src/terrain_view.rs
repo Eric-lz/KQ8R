@@ -1109,34 +1109,50 @@ pub fn wireframe_cylinder_guides_mesh() -> Mesh {
     line_list_mesh(positions)
 }
 
+/// Shared toggle state for hidden / unused objects (H key and debug menu).
+#[derive(Resource, Default)]
+pub struct HiddenObjectsShown(pub bool);
+
+/// Applies `shown` visibility to all `ShownWithH` entities, updates `HLabel`,
+/// and logs the change.
+pub fn apply_hidden_objects<F: bevy::ecs::query::QueryFilter>(
+    shown: bool,
+    markers: &mut Query<&mut Visibility, With<ShownWithH>>,
+    label: &mut Query<&mut Text, F>,
+    shared: &Shared,
+    how: &str,
+) {
+    for mut v in markers.iter_mut() {
+        *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+    }
+    for mut t in label.iter_mut() {
+        t.0 = h_label_text(shown);
+    }
+    shared.log.lock().unwrap().detail(format!(
+        "{how}: invisible objects and unused objects {} ({} entities)",
+        if shown { "shown" } else { "hidden" },
+        markers.iter().count()
+    ));
+}
+
 /// H shows or hides everything marked `ShownWithH`.
 pub fn toggle_markers(
     keys: Res<ButtonInput<KeyCode>>,
     shared: Res<Shared>,
-    mut shown: Local<bool>,
+    mut shown: ResMut<HiddenObjectsShown>,
     mut markers: Query<&mut Visibility, With<ShownWithH>>,
     mut label: Query<&mut Text, With<HLabel>>,
     (change, mut seen): (Res<crate::world_build::WorldChange>, Local<u64>),
 ) {
     // A new world starts with its markers hidden (M6 6e-2).
     if crate::world_build::new_world(&change, &mut seen) {
-        *shown = false;
+        shown.0 = false;
     }
     if !keys.just_pressed(KeyCode::KeyH) {
         return;
     }
-    *shown = !*shown;
-    for mut v in &mut markers {
-        *v = if *shown { Visibility::Inherited } else { Visibility::Hidden };
-    }
-    for mut t in &mut label {
-        t.0 = h_label_text(*shown);
-    }
-    shared.log.lock().unwrap().detail(format!(
-        "key H: invisible objects and unused objects {} ({} entities)",
-        if *shown { "shown" } else { "hidden" },
-        markers.iter().count()
-    ));
+    shown.0 = !shown.0;
+    apply_hidden_objects(shown.0, &mut markers, &mut label, &shared, "key H");
 }
 
 /// U cycles the ground view (a viewer helper for water.md's floor grid):

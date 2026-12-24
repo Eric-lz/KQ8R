@@ -154,6 +154,7 @@ Follows original game's default keybindings, plus extra debugging keys.
 | G / B | Test: lift Connor high / a little and let him fall |
 | F3 | Test: god mode on / off (Connor can't be hurt or die from a fall) |
 | F4 | Test: creatures' AI off / on (they don't notice or attack Connor) |
+| F10 | Visual debug menu (item grid by category, AI, god mode, hidden objects, map & teleports) |
 | F12 | Show / hide on-screen debug text |
 
 Remapping keys is possible through the Options menu in-game.

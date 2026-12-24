@@ -54,6 +54,7 @@ mod building_light;
 mod connor_view;
 mod console;
 mod console_words;
+mod debug_menu;
 mod map_view;
 mod rope_view;
 mod copies_view;
@@ -826,6 +827,8 @@ fn main() -> ExitCode {
                 .insert_resource(door_view::AiOff(args.no_ai))
                 .insert_resource(door_view::GodStart(args.god))
                 .insert_resource(gui_view::KeyAt(args.key))
+                .init_resource::<debug_menu::DebugMenu>()
+                .init_resource::<terrain_view::HiddenObjectsShown>()
                 // Game logic at the original's 15 updates per second
                 // (docs/DESIGN.md, M2 "Physics rate").
                 .insert_resource(Time::<Fixed>::from_hz(kq8_core::UPDATES_PER_SECOND))
@@ -861,6 +864,8 @@ fn main() -> ExitCode {
                 // Characters' shadows (M4 4d-7b-2), with this frame's poses.
                 .add_systems(PostUpdate, (anim_view::shadow_draw, shadow_view::object_shadow_draw).after(bevy::transform::TransformSystems::Propagate).run_if(world_build::running))
                 .add_systems(Update, gui_view::fit_screen)
+                .add_systems(Update, debug_menu::debug_menu_toggle.before(menu_view::menu_step))
+                .add_systems(Update, (debug_menu::debug_menu_interact, debug_menu::debug_menu_scroll).chain().after(debug_menu::debug_menu_toggle))
                 .add_systems(Update, (menu_view::menu_camera_step, menu_view::menu_step, movie_view::movie_step, menu_view::menu_pointer_draw).chain().after(gui_view::fit_screen))
                 .add_systems(Update, gui_view::pointer_draw.after(menu_view::menu_pointer_draw))
                 .add_systems(Update, (gui_view::gui_layout_log, gui_view::popup_step, gui_view::gui_draw, talk_view::caption_draw, talk_view::caption_picture_draw, talk_view::mouth_draw).chain().after(menu_view::menu_step).run_if(world_build::playing))

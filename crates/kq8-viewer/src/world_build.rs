@@ -292,37 +292,41 @@ impl WorldChange {
 }
 
 /// The run condition of the game's systems: a world is in (6e-2), the
-/// Main Menu is not open (`main-menu.md` rule 7), and no full-motion movie
-/// is playing (`submenus.md` rule 27).
+/// Main Menu is not open (`main-menu.md` rule 7), no full-motion movie
+/// is playing (`submenus.md` rule 27), and the debug menu is not open.
 pub fn playing(
     change: Res<WorldChange>,
     sim: Option<Res<crate::door_view::DoorSim>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
     movie: Option<Res<crate::movie_view::MoviePlayer>>,
+    debug_menu: Option<Res<crate::debug_menu::DebugMenu>>,
 ) -> bool {
     matches!(change.step, Step::Playing)
         && !change.current.is_empty()
         && !menu.is_some_and(|m| m.state.open)
         && !movie.is_some_and(|m| m.is_playing())
         && !sim.is_some_and(|s| !s.active.world.movie_requests.is_empty())
+        && !debug_menu.is_some_and(|d| d.open)
 }
 
 /// The run condition of the game's updates and of the drawing that
 /// follows them (M6 6e-6): a world is in, the Main Menu is not open
 /// (`main-menu.md` rule 7), no full-motion movie is playing (`submenus.md`
-/// rule 27), and the Portal state's question or Help popup is not open
-/// (`world-change.md` rule 26: the game pauses; the panels and the sounds
-/// go on).
+/// rule 27), the debug menu is not open, and the Portal state's question
+/// or Help popup is not open (`world-change.md` rule 26: the game pauses;
+/// the panels and the sounds go on).
 pub fn running(
     change: Res<WorldChange>,
     sim: Option<Res<crate::door_view::DoorSim>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
     movie: Option<Res<crate::movie_view::MoviePlayer>>,
+    debug_menu: Option<Res<crate::debug_menu::DebugMenu>>,
 ) -> bool {
     matches!(change.step, Step::Playing)
         && !change.current.is_empty()
         && !menu.is_some_and(|m| m.state.open)
         && !movie.is_some_and(|m| m.is_playing())
+        && !debug_menu.is_some_and(|d| d.open)
         && !sim.is_some_and(|s| {
             s.active.world.portal_asking()
                 || s.active.world.help_open()

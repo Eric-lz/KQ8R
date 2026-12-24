@@ -1002,6 +1002,66 @@ impl crate::world::Active {
             (s, p) => w.map_log.push(format!("{how}: the Go button: no TeleportScript ({s:?}) or no TeleportPortalKQ ({p:?}); nothing")),
         }
     }
+
+    /// Debug menu action (ours): grant Connor the Magic Map item if he
+    /// doesn't already carry one, activate the map, fully reveal the
+    /// current map and every known other world's map, mark all maps
+    /// visited, and unlock all teleports (including the Sage Gnome's
+    /// Barren mark).
+    pub fn debug_unlock_map_and_teleports(&mut self) -> String {
+        let has_map = self.world.items.objects.iter().any(|o| {
+            o.carried_by("Connor") && self.world.items.kind(&o.kind).is_some_and(|t| t.category == MAP_CATEGORY)
+        });
+        let gave_map = if !has_map {
+            self.test_command("give MagicMap 1", "debug menu").as_deref() == Some("0")
+        } else {
+            false
+        };
+
+        let full_runs = runs_from_fog(&vec![true; MAP_SIZE * MAP_SIZE]);
+        let other_indices: Vec<usize> = self.world.other_maps.keys().copied().collect();
+        for &idx in &other_indices {
+            if let Some((_, keys, _)) = self.world.other_maps.get_mut(&idx) {
+                keys.use_fog = false;
+                keys.runs = full_runs.clone();
+                keys.earned_teleport = true;
+            }
+            if idx < MAP_COUNT {
+                self.world.map_marks.visited[idx] = true;
+            }
+        }
+        self.world.map_marks.sage_gnome = true;
+        self.world.map_marks.teleport_earned.fill(true);
+
+        let viewing_other = self.world.map.as_ref().and_then(|m| m.other.as_ref().map(|o| o.index));
+        let refreshed_other = viewing_other.and_then(|idx| {
+            self.world.other_maps.get(&idx).map(|(file, keys, source)| (idx, file.clone(), keys.clone(), source.clone()))
+        });
+
+        let mut map_lines = Vec::new();
+        if let Some(map) = self.world.map.as_mut() {
+            map.set_active(true, "debug menu");
+            map.set_use_fog(false);
+            map.earned_teleport = true;
+            if let Some(idx) = map.index.filter(|i| *i < MAP_COUNT) {
+                self.world.map_marks.visited[idx] = true;
+            }
+            if let Some((idx, file, keys, source)) = refreshed_other {
+                map.show_other(idx, &file, &source, keys);
+            }
+            map_lines = std::mem::take(&mut map.log);
+        }
+        self.world.map_log.extend(map_lines);
+        self.world.map_go_refresh("debug menu");
+
+        let msg = if gave_map {
+            "Magic Map granted, all maps explored, and all teleports unlocked".to_string()
+        } else {
+            "All maps explored and all teleports unlocked".to_string()
+        };
+        self.world.map_log.push(format!("debug menu: {msg}"));
+        msg
+    }
 }
 
 #[cfg(test)]
@@ -1347,5 +1407,44 @@ mod tests {
         assert_eq!(a.world.map.as_ref().unwrap().radius, 12);
         assert_eq!(a.test_command("removeMapIcon 1 2", "t").as_deref(), Some("0"));
         assert!(a.world.map_log.iter().any(|l| l.contains("no icon at (1, 2)")), "{:?}", a.world.map_log);
+    }
+
+    #[test]
+    fn debug_unlock_map_and_teleports_grants_reveals_and_unlocks_all() {
+        use crate::world::Active;
+        let types_bytes = b"[InventoryItemTypeList]\nnumItems=1\nitem0=\tKQInventoryItemType\tINVITEM_MagicMap\t4040\t0\t0\t0\t0\t0\t0\tMagicMap\tIDBMP_TODO\t0 0 0 0\tNoModeChange\t0\t0\tnone\tnone\tnone\tmap.kqs\tnone\t100\t256\n";
+        let (types, probs) = kq8_data::items::ItemTypes::parse(types_bytes);
+        assert!(probs.is_empty(), "{probs:?}");
+        let mut a = Active::new(Default::default(), vec![], vec![], ["Connor".to_string()], Vec::<(String, Vec<u8>)>::new());
+        a.world.items = crate::item::Items::new(types, []);
+        let (b, f) = pics();
+        a.world.map = Some(MapState::new("Davmap.kq", keys(), b, f, None, None));
+        let swamp = MapKeys { name: "swampMap".into(), map_name: Some(40), ..keys() };
+        a.world.other_maps.insert(2, ("swampMap.kq".into(), swamp, "shipped".into()));
+
+        let msg1 = a.debug_unlock_map_and_teleports();
+        assert!(msg1.contains("granted"), "{msg1}");
+        let map_count = a.world.items.objects.iter().filter(|o| o.carried_by("Connor") && o.kind == "INVITEM_MagicMap").count();
+        assert_eq!(map_count, 1);
+
+        let m = a.world.map.as_ref().unwrap();
+        assert!(m.active);
+        assert!(!m.use_fog);
+        assert!(m.earned_teleport);
+        assert!(m.fog.iter().all(|&v| v));
+        assert!(a.world.map_marks.visited[0]);
+        assert!(a.world.map_marks.visited[2]);
+        assert!(a.world.map_marks.sage_gnome);
+        assert!(a.world.map_marks.teleport_earned.iter().all(|&v| v));
+        let (_, swamp_keys, _) = a.world.other_maps.get(&2).unwrap();
+        assert!(!swamp_keys.use_fog);
+        assert!(swamp_keys.earned_teleport);
+        assert_eq!(swamp_keys.runs, runs_from_fog(&vec![true; MAP_SIZE * MAP_SIZE]));
+
+        // Calling a second time must not duplicate the MagicMap item.
+        let msg2 = a.debug_unlock_map_and_teleports();
+        assert!(!msg2.contains("granted"), "{msg2}");
+        let map_count2 = a.world.items.objects.iter().filter(|o| o.carried_by("Connor") && o.kind == "INVITEM_MagicMap").count();
+        assert_eq!(map_count2, 1);
     }
 }

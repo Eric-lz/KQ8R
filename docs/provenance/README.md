@@ -4636,6 +4636,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | Non-Connor `State::Special` `AnimList=<file>`, `AnimListOn`, and `AnimListOff`: preloads referenced `.anm` lists in `load.rs::load_alt_anms`, stores core movements in `WorldState::alt_anms`, switches/restores `player.movements` in `character.rs` (`set_state_with_alts`, `update_with_alts`, `restore_special_anim_list` clamping `current` and setting `cut_short = true`), and swaps viewer GPU `Slots` via shared `swap_playing_set` (`Playing::{own_set,shown_anim_list}`) | `docs/behaviour/characters.md` rule 22; `docs/behaviour/anim-scripts.md` rule 16; `MASK/data/Barren/kq.vol:{TW_WEIRD.CS,pikeanim.anm}` | unit test `character::tests::special_anim_list_switches_and_restores_own_movements`; headless `Barren` run (`Weirdling` played `pike0`–`pike4` over full durations, restored `tw_weird.anm`, Connor played `cget`, got `INVITEM_Pike x1`, `handsOff false`, `follow Connor`) |
 
+## Visual debug menu (`F10`) (2026-12-24) — `kq8-core` `magic_map.rs`; `kq8-viewer` `{debug_menu,door_view,gui_view,main,terrain_view,world_build}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Developer UI overlay (`F10` / `Escape` / Close) showing all `Invinfo.itl` item types as a categorized visual grid (`Quest Items`, `Weapons`, `Armor`, `Consumables`, `Tools & Gear`, `Other`, `All`) with `8Gui` icon bitmaps converted to RGBA in the world palette (or monogram fallback), click-to-give via `give <IDName> <qty>`, and quick toggles for AI, God mode, Hidden objects, and Magic Map unlock/full-reveal/teleports | Our own developer tool; item list and tags from `MASK/GAME/Kq/Invinfo.itl` and `MASK/GAME/Resource/kqGuiTag.TTAG`; map/teleport state rules from `docs/behaviour/magic-map.md` rules 2, 14, 33, 37–38 | unit tests `magic_map::tests::debug_unlock_map_and_teleports_grants_reveals_and_unlocks_all`, `debug_menu::tests::*`; release build of `kq8-viewer` |
+
 
 
 

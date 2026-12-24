@@ -338,7 +338,7 @@ pub struct AiOff(pub bool);
 #[derive(Component)]
 pub struct AiLabel;
 
-fn ai_label(off: bool) -> (String, Color) {
+pub fn ai_label(off: bool) -> (String, Color) {
     if off {
         ("AI: off, creatures ignore Connor (F4)".into(), Color::srgb(1.0, 0.8, 0.2))
     } else {
@@ -389,7 +389,7 @@ pub struct GodStart(pub bool);
 #[derive(Component)]
 pub struct GodLabel;
 
-fn god_label(on: bool) -> (String, Color) {
+pub fn god_label(on: bool) -> (String, Color) {
     if on {
         ("God mode: on, Connor can't be hurt (F3)".into(), Color::srgb(1.0, 0.8, 0.2))
     } else {

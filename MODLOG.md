@@ -3,6 +3,23 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add visual in-game Debug Menu (`F10`) (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/magic_map.rs`, `crates/kq8-viewer/src/{debug_menu,door_view,gui_view,main,terrain_view,world_build}.rs`, `README.md`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Added an in-game visual debug menu opened with `F10` (and closed with `F10`, `Escape`, or the Close button). It pauses the simulation, world clicks, and HUD while open, shows the OS cursor, and provides:
+  - A scrollable categorized grid of every item in `GAME/Kq/Invinfo.itl` (`Quest Items`, `Weapons`, `Armor`, `Consumables`, `Tools & Gear`, `Other`, `All`), rendering each item's real `8Gui` icon bitmap converted to RGBA in the current world palette with nearest-neighbor sampling (falling back to a short monogram badge when `IDBMP_TODO` or no bitmap exists), with the item's readable name underneath; clicking a tile gives Connor the item (`100` for Money, `5` for Rock, `1` for everything else) and updates the live carried count in the status bar.
+  - Quick toggle/action buttons for AI (`flip_ai`), God mode (`flip_god`), Hidden/unused objects (`terrain_view::HiddenObjectsShown` + shared `apply_hidden_objects`), and `Active::debug_unlock_map_and_teleports()` (grants `INVITEM_MagicMap` if missing, activates the map, sets `use_fog = false` and full `runs` for the current and other maps, marks visited flags, sets `sage_gnome = true`, fills `teleport_earned`, and refreshes the `Go` button).
+  - Used direct `ComputedNode`/`UiGlobalTransform` + `cursor_position() * scale_factor()` hit-testing (clipped to the scroll viewport for item tiles) so hover/click work in Bevy 0.20 without picking plugins or deprecated `Button`/`Interaction` aliases.
+  - Fixed `WorldChange::is_playing()` reuse, `TextLayout::justify`, generic `QueryFilter` on `apply_hidden_objects`, Bevy's 16-param tuple limit in `debug_menu_interact`, and `runs_from_fog` encoding in `magic_map.rs`.
+  - Follow-up scroll fix: set `flex_direction: FlexDirection::Column` on `DebugMenuScroll` and `flex_shrink: 0.0` on `DebugMenuGrid`, clamped `ScrollPosition.y` using `viewport.content_size().y.max(grid_h)`, and added `ArrowUp`/`ArrowDown` scrolling alongside mouse wheel and `PageUp`/`PageDown`.
+- **Tested how:**
+  - `cargo test -p kq8-core debug_unlock_map_and_teleports`
+  - `cargo test -p kq8-viewer debug_menu`
+  - `cargo build --release -p kq8-viewer`
+- **Result:** All targeted unit tests pass (`kq8-core`: `1 passed; 0 failed` in `0.02s`; `kq8-viewer`: `3 passed; 0 failed` in `0.00s`); release build succeeded in `1m 08s` with `0` warnings.
+- **Still broken / Not tested:** Live interactive visual verification in the running viewer (icon appearance across worlds, scrolling, clicking items, toggling buttons, and checking the Magic Map after unlocking) is **not tested** yet.
+- **Next:** User live playtest of the `F10` debug menu.
+
 ## Fix Barren Weirdling pike-crafting cutscene (`AnimList=` for non-Connor characters) (2026-12-24)
 
 - **Changed:** `crates/kq8-core/src/{character,world/{mod,commands,update}}.rs`, `crates/kq8-viewer/src/{load,anim_view,door_view,terrain_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
