@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Revise mandatory main-quest checklist via backwards trace (`docs/MAIN-QUEST-CHECKLIST.md`) (2026-12-24)
+
+- **Changed:** Replaced `docs/MAIN-QUEST-CHECKLIST.md`; updated `MODLOG.md`.
+- **Why:** Re-verified the checklist by tracing dependencies backwards from `temple4/altar.cs` to `Daventry`. Removed 7 items proven optional (`CastleD/mirror1`, `DeadCity/boat02`, `Gnome/sagegnm`, `IceWorld/lrdjail1`, `IceWorld/elchair`, `temple2/cauldrn`, `temple3/Pushurn`) and added 4 mandatory gates missed in the first pass (`DeadCity` laser/paddle reflector, `Swamp` `Swmpwich` + `switch01` → `keepgate`, `IceWorld` `ildorlok`, `Barren` `deaddwrf` `RockKey` / `rocklock` flow), giving **50** strictly mandatory checkpoints across all 12 worlds. Added a "Required for:" line to each checkpoint.
+- **Tested how:** Documentation only (no code changed). Read exact coordinates for newly added checkpoints from `MASK/data/<World>/kq.vol`.
+- **Result:** Written to `docs/MAIN-QUEST-CHECKLIST.md`. Individual launch commands are **not tested** live yet.
+- **Still broken / Not tested:** Live walkthrough of the 50 checkpoints.
+- **Next:** Work through the checkpoints in `docs/MAIN-QUEST-CHECKLIST.md` and fix any issues found.
+
 ## Add mandatory main-quest test checklist (`docs/MAIN-QUEST-CHECKLIST.md`) (2026-12-24)
 
 - **Changed:** Created `docs/MAIN-QUEST-CHECKLIST.md`; updated `MODLOG.md`.
