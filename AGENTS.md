@@ -41,6 +41,11 @@ of the game, like controls, graphics, gameplay elements and more.
 - **Log, don't look.** You cannot see the game. Instrument instead: write
   positions, counts, timings, and state transitions to a log file so you can
   verify from the numbers. Do not try to visually inspect the game.
+- **Run targeted tests, not the full suite.** Only run the unit tests for the
+  crates or modules you actually modified (for example,
+  `cargo test -p kq8-core <module_or_test_filter>`), instead of running
+  `cargo test --workspace` across all tests, unless I explicitly ask for
+  a full-suite run or the change is a workspace-wide refactor.
 - **Tell me how to test it.** After every change, say the exact command to run and
   what I should see. "Done" without a test procedure is not done.
 - **Ask before large refactors.** If you think the architecture is wrong, say so
