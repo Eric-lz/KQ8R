@@ -129,6 +129,7 @@ struct Playing {
 
 /// What a new copy of an unused object needs (M5 5d-4): each movement's
 /// frames as (mesh, material) lists, its whole-object steps, its script.
+#[derive(Clone)]
 struct Recipe {
     /// Per movement: its frames and whole-object steps.
     movements: Vec<(usize, Vec<GameTransform>)>,
@@ -413,7 +414,7 @@ pub fn spawn_animated(
     animated: Vec<AnimatedAssets>,
     animations: Vec<Animation>,
     placed: &[(kq8_data::objects::Placement, usize, bool)],
-    templates: &std::collections::BTreeSet<usize>,
+    templates: &std::collections::BTreeMap<usize, String>,
     materials: &mut Assets<ObjectMaterial>,
     light: &ObjectLight,
     images: &mut Assets<Image>,
@@ -423,12 +424,12 @@ pub fn spawn_animated(
     gpu: &crate::anim_gpu::AnimGpu,
     swap_looks: &[(String, crate::load::Look)],
     alt_anm_defs: std::collections::BTreeMap<String, Vec<(String, kq8_data::objects::CurrentLoop, usize)>>,
-) -> (Vec<AnimObject>, Vec<AnimObject>, Vec<NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<DoorMovement>>) {
+) -> (Vec<AnimObject>, Vec<AnimObject>, Vec<NamedAnimPlayer>, std::collections::BTreeMap<String, NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<DoorMovement>>) {
     let mut log = match Log::create("anim") {
         Ok(l) => l,
         Err(e) => {
             main_log.summary(format!("animated objects: cannot create anim.log: {e}; not started"));
-            return (Vec::new(), Vec::new(), Vec::new(), Default::default());
+            return (Vec::new(), Vec::new(), Vec::new(), Default::default(), Default::default());
         }
     };
     // Per animation: its number of frames, the materials by index, its
@@ -476,8 +477,11 @@ pub fn spawn_animated(
     let mut playing = Vec::new();
     let mut core = Vec::new();
     let mut dormant_core = Vec::new();
-    // M5 5d-4: the unused objects' players and recipes (templates).
+    // M5 5d-4: the unused objects' players and recipes (templates),
+    // keyed by lower-case `.kq` filename when registered as a template so
+    // files sharing a section name (e.g. `gwings.kq` / `gwings2.kq`) stay distinct.
     let mut own_players = Vec::new();
+    let mut template_players: std::collections::BTreeMap<String, NamedAnimPlayer> = Default::default();
     let mut recipes = std::collections::BTreeMap::new();
     let mut moving = Vec::new();
     let mut characters_new = 0;
@@ -486,7 +490,8 @@ pub fn spawn_animated(
     for a in animated {
         let (p, shape_index, unused) = &placed[a.placed];
         // F-6: a template from a start-up placement needs its recipe too.
-        let template = templates.contains(&a.placed);
+        let template_file = templates.get(&a.placed);
+        let template = template_file.is_some();
         random += usize::from(a.random);
         let opacity = p.opacity();
         let rotation = kq8_data::objects::rotation(p.angles);
@@ -807,7 +812,14 @@ pub fn spawn_animated(
                     None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
                 })
             });
-            recipes.insert(p.name.to_ascii_lowercase(), Recipe { movements: recipe, script: a.script.clone(), slots: (slot_movements, own), textures: texture_names.clone(), lights, turn_off_dyn_lighting: p.turn_off_dyn_lighting, distance_test });
+            let built_recipe = Recipe { movements: recipe, script: a.script.clone(), slots: (slot_movements, own), textures: texture_names.clone(), lights, turn_off_dyn_lighting: p.turn_off_dyn_lighting, distance_test };
+            if let Some(file_key) = template_file {
+                template_players.insert(file_key.clone(), player.clone());
+                recipes.insert(file_key.clone(), built_recipe.clone());
+            }
+            if prototype || (*unused && a.character.is_none()) {
+                recipes.entry(p.name.to_ascii_lowercase()).or_insert(built_recipe);
+            }
         }
         // Whole-object steps of the movement shown at load: how far the
         // chained pose goes over the loop.
@@ -1003,7 +1015,7 @@ pub fn spawn_animated(
         .map(|(k, v)| (k.clone(), v.core_movements.clone()))
         .collect();
     commands.insert_resource(AnimSim { playing, recipes, alt_anms, swap_images, updates: 0, log, characters: clog, fight });
-    (core, dormant_core, own_players, core_alt_anms)
+    (core, dormant_core, own_players, template_players, core_alt_anms)
 }
 
 /// One update (15 per second), after `door_step` has run core's update:

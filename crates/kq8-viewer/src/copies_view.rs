@@ -30,7 +30,6 @@ struct Still {
 /// An animated template: its object name (its recipe is in `AnimSim`,
 /// 5d-4) and what its collider needs.
 struct Animated {
-    name: String,
     bounds: Option<([f32; 3], [f32; 3])>,
     collider_type: u32,
     collider_mask: u32,
@@ -57,7 +56,7 @@ pub fn keep_templates(commands: &mut Commands, templates: &[crate::load::Templat
     let anims = templates
         .iter()
         .filter(|t| t.animated)
-        .map(|t| (t.file.clone(), Animated { name: t.name.clone(), bounds: t.bounds, collider_type: t.collider_type, collider_mask: t.collider_mask }))
+        .map(|t| (t.file.clone(), Animated { bounds: t.bounds, collider_type: t.collider_type, collider_mask: t.collider_mask }))
         .collect();
     commands.insert_resource(TemplateDraw { stills, anims });
 }
@@ -106,7 +105,7 @@ pub fn spawn_copies(
             None => match (draw.as_ref().and_then(|d| d.anims.get(&file)), anim.as_mut(), sim.active.world.anim_index(&name)) {
                 // 5d-4: an animated copy, played by core's object.
                 (Some(t), Some(a), Some(index)) => {
-                    let line = a.spawn_copy(&mut commands, &t.name, &name, placement, index, (gpu.as_deref(), &mut materials));
+                    let line = a.spawn_copy(&mut commands, &file, &name, placement, index, (gpu.as_deref(), &mut materials));
                     let collider = add_collider(&name, placement, (t.bounds, t.collider_type, t.collider_mask), colliders.as_deref_mut(), order.as_deref_mut());
                     format!("{line} at ({:.0}, {:.0}, {:.0}); {collider}", p[0], p[1], p[2])
                 }

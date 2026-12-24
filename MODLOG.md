@@ -3,6 +3,31 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix IceWorld NPC slot-swap blink, Icelord double-speed run, and GryphKing `gwings` (2026-12-24)
+
+- **Changed:** `crates/kq8-core/src/{character,world/{mod,spawn,talk_tests}}.rs`, `crates/kq8-viewer/src/{anim_gpu,anim_view,copies_view,door_view,load,terrain_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Fixed three issues reported after live testing `iceLucTrap` (committed as `0ff772b`):
+  1. **NPC models briefly blinking on animation/set swaps (`anim_gpu.rs`):** When `swap_playing_set` or `spawn_copy` spawned new GPU slot entities with `Visibility::Hidden`, `Slots::show_mixed` ran in the same frame and called `visibility.get_mut(slot)`, which fails on deferred newly spawned entities, leaving them hidden for 1 frame (`~67 ms` blink). Added an `else { e.insert(Visibility::Inherited); }` (and `Visibility::Hidden` for unused slots) fallback.
+  2. **Icelord (Thork) running at 2× speed through Connor and snapping back (`character.rs`):** `Character::apply_anm_file` cleared `player.loops_move_base = false;` after `changeAnmFile Icelord icelord.anm`. Because `Character::movement_step` already moves `player.base.position` using `ilo_run.KQS` root motion, `anim_view.rs` added `pose.p` a second time, doubling visual run speed and snapping back when looping or switching to `Attack`. Changed `apply_anm_file` to keep `player.loops_move_base = true;` (with unit test assertions).
+  3. **GryphKing's wings (`gwings`) staying in the jail cell and `gwings2`/`gwings3` missing (`world/{mod,spawn}.rs`, `load.rs`, `terrain_view.rs`, `anim_view.rs`, `door_view.rs`, `copies_view.rs`):**
+     - Dormant `gwings2.kq` shares section name `[gwings]` with live `gwings.kq`, so `Active::set_dormant` blindly removed `"gwings"` from `world.known`, making `lrdjail1.cs line 26: deleteObject gwings` fail with `Object "gwings" doesn't exist`. `set_dormant` now keeps `name` in `world.known` if a live object with that name exists, and `WorldState::delete_one` explicitly marks live `AnimObject`s.
+     - `load.rs` only recorded `used_no_place` when `locX`/`locY`/`locZ` were omitted, so `gwings.kq` never became a template for `loadKQ gwings.kq gwings2/gwings3`. It now records every `!unused` placement's first occurrence (still filtered to files referenced by non-startup `loadKQ` in `playing_templates`).
+     - Keyed animated template `recipes` and `template_players` by lower-case `.kq` filename (passing `&file` in `copies_view.rs`) so `gwings.kq` (`grk_wstp.kqs`) and `gwings2.kq` (`grb_wstp.kqs`) stay distinct.
+     - Removed the resulting unused `Animated::name` field warning in `copies_view.rs`.
+- **Tested how:**
+  - `cargo test -p kq8-core change_anm_file`
+  - `cargo test -p kq8-core set_dormant_does_not_hide_live_object`
+  - `cargo test -p kq8-core dormant_load_kq`
+  - `cargo build --release -p kq8-viewer`
+  - Headless IceWorld run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "move Connor 0 272970 488201 36761 0 0 0",2 --command "sendEvent 0 lrdjail1 KQDoorEvent 0",10 --frames 3500`
+- **Result:** All 3 targeted unit tests pass (`1 passed; 0 failed` each); release build succeeded in `50.50s` with `0` warnings. Headless IceWorld logs confirm:
+  - `viewer.log`: both `gwings.kq` and `gwings2.kq` registered as separate animated templates (only `gwings.kq` and `collider.kq` newly added by `playing_templates`).
+  - `lrdjail1.cs line 26`: `gwings deleted: 0 collider(s) switched off, 0 view box(es) dropped, hidden`.
+  - `update 77`: `copy gwings2 of gwings.kq: drawn`; `update 170`: `gwings2 deleted ... hidden`.
+  - `update 256`: `copy gwings3 of gwings.kq: drawn` (cave), `copy gwings4 of gwings2.kq: drawn`, `copy gwings5 of gwings2.kq: drawn`.
+- **Still broken / Not tested:** Live interactive visual verification of all three fixes (cutscene slot-swap blink, Icelord run speed/collision, and GryphKing wings in jail cell + cave) is **not tested** yet. Note: `lrdjail1.cs line 46` still logs `no template of gryphgrd.kq` (separate existing issue, not changed here).
+- **Next:** User live playtest of these three fixes in IceWorld.
+
 ## Fix IceWorld `iceLucTrap` cutscene hanging after grate camera flight (2026-12-24)
 
 - **Changed:** `crates/kq8-core/src/{character,world/{mod,types,spawn,commands,talk_tests}}.rs`, `crates/kq8-viewer/src/{anim_view,door_view,terrain_view}.rs`, `docs/behaviour/QUESTIONS.md` (`Q214`), `docs/provenance/README.md`, `MODLOG.md`.

@@ -3118,7 +3118,7 @@ fn playing_templates(placer: &mut Placer, start_up: &[kq8_data::world_script::Lo
         }
         let name = placer.placed[k].0.name.clone();
         placer.template_files.push((file.clone(), k));
-        placer.log.summary(format!("template {file}[{name}]: loaded at the start with no place of its own and loaded again while playing: its first placement kept as the template (F-6)"));
+        placer.log.summary(format!("template {file}[{name}]: loaded at the start and loaded again while playing: its first placement kept as the template (F-6)"));
     }
 }
 
@@ -4558,12 +4558,12 @@ impl Placer<'_> {
             }),
         });
         let flags = p.flags.clone();
-        // F-6: a file the start-up scripts load with no place of its own
-        // may still be copied by a script while playing (`permwrld.cs`'s
-        // torches, `azrieltp.cs`): its first placement is remembered and
-        // made a template after the start-up run (`playing_templates`).
+        // F-6: remember every start-up placement's first occurrence so files
+        // loaded at the start and re-loaded while playing (e.g. `gwings.kq`,
+        // `permwrld.cs`'s torches, `azrieltp.cs`) can become templates in
+        // `playing_templates`.
         let base_lc = base.to_ascii_lowercase();
-        if !unused && ["locX", "locY", "locZ"].iter().all(|k| file[0].get(k).is_none()) && !self.used_no_place.iter().any(|(f, _)| *f == base_lc) {
+        if !unused && !self.used_no_place.iter().any(|(f, _)| *f == base_lc) {
             self.used_no_place.push((base_lc, self.placed.len()));
         }
         // M5 5d-3: a file a script loads while playing (`loadKQ <file> <name> ...`),

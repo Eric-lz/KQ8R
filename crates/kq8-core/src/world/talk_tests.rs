@@ -3359,8 +3359,10 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
     let mut ch = crate::character::Character::new(false, 32, 0.0, false, true, false, 9);
     ch.in_range = true;
     a.world.characters_in_range.insert("icelord".to_string());
+    let mut start_player = NamedAnimPlayer::new("Icelord", vec![mv("stop", true, true, 1.0), mv("draw", false, false, 0.2), mv("done", false, false, 0.2)], 0, Placement::at([0.0; 3]));
+    start_player.loops_move_base = true;
     a.add_anims([AnimObject {
-        player: NamedAnimPlayer::new("Icelord", vec![mv("stop", true, true, 1.0), mv("draw", false, false, 0.2), mv("done", false, false, 0.2)], 0, Placement::at([0.0; 3])),
+        player: start_player,
         script: Some("icelord.cs".to_string()),
         gone: false,
         character: Some(Box::new(ch)),
@@ -3378,6 +3380,7 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
         assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk1.anm"));
         assert_eq!(il.player.movement_name(), "down");
         assert_eq!(il.player.current, 1);
+        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after immediate changeAnmFile");
     }
 
     // 2. Non-interruptable `up` -> deferred until `up` ends; EndLoop up still fires.
@@ -3399,6 +3402,7 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
         assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk2.anm"));
         assert_eq!(il.player.movement_name().to_ascii_lowercase(), "stop");
         assert!(il.player.movements.iter().any(|m| m.name == "stand"));
+        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after deferred changeAnmFile");
     }
 
     // 3. Three-line grate.cs pattern: changeAnmFile ilotalk3.anm -> setState Special draw -> changeAnmFile icelord.anm.
@@ -3421,5 +3425,41 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
         assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("icelord.anm"));
         assert_eq!(il.player.movement_name().to_ascii_lowercase(), "stop");
         assert!(il.player.movements.iter().any(|m| m.name == "attack"));
+        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after deferred changeAnmFile to icelord.anm");
     }
+}
+
+#[test]
+fn set_dormant_does_not_hide_live_object_with_same_section_name_from_delete_object() {
+    use crate::door::{identity, DoorMovement};
+    let mv = DoorMovement {
+        name: "stop".to_string(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.add_anims([AnimObject {
+        player: NamedAnimPlayer::new("gwings", vec![mv], 0, Placement::at([275_419.0, 489_327.0, 36_766.0])),
+        script: None,
+        gone: false,
+        character: None,
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+    // Register a dormant template (`gwings2.kq`) that shares section name `[gwings]`.
+    a.set_dormant([("gwings2.kq".to_string(), "gwings".to_string(), None)]);
+    assert_eq!(a.test_command("deleteObject gwings", "t").as_deref(), Some("0"));
+    assert!(a.world.anims[0].gone, "live gwings AnimObject must be marked gone");
+    assert!(a.world.requests.iter().any(|r| matches!(r, Request::Delete { name, .. } if name.eq_ignore_ascii_case("gwings"))));
+    assert!(a.world.log.iter().all(|l| !l.contains("doesn't exist")), "log={:?}", a.world.log);
 }

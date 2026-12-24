@@ -489,11 +489,15 @@ impl Slots {
                     }
                     if let Ok(mut v) = visibility.get_mut(slot) {
                         *v = Visibility::Inherited;
+                    } else {
+                        e.insert(Visibility::Inherited);
                     }
                 }
                 None => {
                     if let Ok(mut v) = visibility.get_mut(slot) {
                         *v = Visibility::Hidden;
+                    } else {
+                        commands.entity(slot).insert(Visibility::Hidden);
                     }
                     // Not part of this frame: no shadow from it.
                     commands.entity(slot).remove::<crate::shadow_view::AnimSlot>();

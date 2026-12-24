@@ -968,7 +968,9 @@ impl Character {
         player.speed_override = None;
         player.waiting = None;
         player.playing = player.movements.get(stop).is_some_and(|m| m.speed != 0.0);
-        player.loops_move_base = false;
+        // Every Character moves its base via `movement_step` (matching `anim_view.rs`);
+        // clearing this would add `pose.p` a second time when drawing (double speed + snap back).
+        player.loops_move_base = true;
         self.changed_anm_file = Some(key.to_string());
         format!("swapped to {} movement(s), reset to '{}'", player.movements.len(), player.current_name)
     }

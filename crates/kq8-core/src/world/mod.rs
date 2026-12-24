@@ -1221,7 +1221,15 @@ impl Active {
 
     pub fn set_dormant(&mut self, files: impl IntoIterator<Item = (String, String, Option<String>)>) {
         for (file, name, script) in files {
-            self.world.known.remove(&name.to_ascii_lowercase());
+            let live = self.world.anims.iter().any(|a| !a.gone && a.player.name.eq_ignore_ascii_case(&name))
+                || self.world.objects.iter().any(|o| !o.gone && o.name().eq_ignore_ascii_case(&name))
+                || self.world.doors.iter().any(|d| !d.gone && d.door.name.eq_ignore_ascii_case(&name))
+                || self.world.chests.iter().any(|c| !c.gone && c.chest.name.eq_ignore_ascii_case(&name))
+                || self.world.traps.iter().any(|t| !t.gone && t.settings.name.eq_ignore_ascii_case(&name))
+                || self.world.clickables.iter().any(|c| !c.gone && c.name.eq_ignore_ascii_case(&name));
+            if !live {
+                self.world.known.remove(&name.to_ascii_lowercase());
+            }
             self.world.dormant.insert(file.to_ascii_lowercase(), (name, script));
         }
     }

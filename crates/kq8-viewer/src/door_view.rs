@@ -525,7 +525,7 @@ pub fn spawn_doors(
     objects: &mut Objects,
     colliders: &mut Vec<BoxCollider>,
     (item, combat): (Option<String>, Option<i64>),
-    (anims, dormant_anims, own_players, alt_anms): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<kq8_core::door::DoorMovement>>),
+    (anims, dormant_anims, own_players, template_players, alt_anms): (Vec<kq8_core::world::AnimObject>, Vec<kq8_core::world::AnimObject>, Vec<kq8_core::named_anim::NamedAnimPlayer>, std::collections::BTreeMap<String, kq8_core::named_anim::NamedAnimPlayer>, std::collections::BTreeMap<String, Vec<kq8_core::door::DoorMovement>>),
     materials: &mut Assets<ObjectMaterial>,
     light: &ObjectLight,
     images: &mut Assets<Image>,
@@ -879,11 +879,12 @@ pub fn spawn_doors(
             let p = &objects.placed[t.placed].0;
             let placement = kq8_core::collide::Placement { rotation: kq8_data::objects::rotation(p.angles), position: p.position };
             let kind = if t.animated {
-                // F-6: a template from a start-up placement takes the
-                // player its live object was built with.
-                let player = own_players
-                    .iter()
-                    .find(|o| o.name.eq_ignore_ascii_case(&t.name))
+                // F-6: look up by lower-case `.kq` filename first so files
+                // sharing a section name (e.g. `gwings.kq` / `gwings2.kq`)
+                // keep their own movements.
+                let player = template_players
+                    .get(&t.file.to_ascii_lowercase())
+                    .or_else(|| own_players.iter().find(|o| o.name.eq_ignore_ascii_case(&t.name)))
                     .or_else(|| active.world.anims.iter().map(|a| &a.player).find(|o| o.name.eq_ignore_ascii_case(&t.name)))?;
                 let click = t.bounds.filter(|_| t.collider_type != 0 || t.collider_mask != 0 || t.script.is_some()).map(|bounds| {
                     kq8_core::world::TemplateClick {

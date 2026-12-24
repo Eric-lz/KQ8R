@@ -577,9 +577,12 @@ impl WorldState {
         }
         let same = |n: &str| n.eq_ignore_ascii_case(name);
         // An animated object stops playing; the rest as for its kind.
-        if let Some(i) = self.anim_index(name) {
+        let was_anim = if let Some(i) = self.anim_index(name).filter(|&i| !self.anims[i].gone) {
             self.anims[i].gone = true;
-        }
+            true
+        } else {
+            false
+        };
         self.still_movers.retain(|(n, _, _)| !same(n));
         // T4-5: runtime `KQEmitter` (`deleteObject lucfire`) can be spawned again later.
         if self.emitter_templates.values().any(|n| same(n)) {
@@ -633,6 +636,8 @@ impl WorldState {
         } else if let Some(b) = self.buildings.iter_mut().find(|b| same(&b.name)) {
             b.collision_type = 0;
             "building (not clicked any more; its solid space for Connor and the camera stays: not built)"
+        } else if was_anim {
+            "animated object"
         } else if self.known.contains(&key) {
             "placed object"
         } else {
