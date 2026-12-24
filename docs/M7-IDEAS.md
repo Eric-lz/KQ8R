@@ -78,11 +78,26 @@ When Enhanced Controls/Camera are enabled (while keeping the original 1998 contr
   - Full mouse look (yaw + pitch).
   - `W`/`A`/`S`/`D` with true side-strafing (`A`/`D` strafe left/right rather than turning) and `Space` to jump.
   - Since Connor's body isn't drawn in first-person (only weapon arms), true strafing works cleanly with the existing assets.
+  - **Fixed centered crosshair for interaction:** Instead of a free mouse cursor, keep a fixed centered crosshair — aim Connor's view at an item or object and click to interact/pick it up (or `Ctrl + Click` when in combat mode).
 
 ### KQ8-specific design decisions to settle before building
-- **Mouse look vs. clicking objects and HUD:** Because KQ8 has point-and-click adventure elements (doors, signs, chests, NPCs, inventory slots), we'll need to choose how cursor vs. mouse-look works:
-  - *Option A (FPS/modern RPG style):* Mouse is locked to look around with a center crosshair; pressing an Interact key (e.g. `E` or Left Click) interacts with what the crosshair points at; holding/toggling a key (e.g. `Tab` or `Alt`) frees the cursor for the inventory bars.
-  - *Option B (Hybrid):* In third-person, hold Right Mouse Button to orbit (free cursor otherwise), or toggle free-look; in first-person, locked crosshair + Interact key.
+- **Mouse look vs. HUD/inventory access:** With the fixed centered crosshair in first-person (and modern orbit in third-person), decide how to temporarily free the cursor for inventory slots/menus (e.g., holding/toggling a key like `Tab` or `Alt`, or opening an inventory overlay).
 - **Hand-offs with scripted game states:** Cutscenes (`handsOff`, `flyToCamLoc`), climbing ropes, pushing blocks, swimming/paddling, and ranged weapon aiming should smoothly hand control to/from the modern camera without snapping or fighting the player.
 - **HUD toggle key:** Since `Space` becomes Jump in modern controls, the original `Space` HUD hide/show shortcut will need a new keybinding (e.g. `H` or `Tab`) in modern mode.
+
+---
+
+## 4. Visuals & Atmosphere (Classic-Friendly, Non-RT)
+
+- **Reworked fog & moderately extended draw distance:** Rework how fog and distance fade-out work so models fade smoothly with distance instead of popping abruptly, and extend the draw distance moderately — *not* too far, so worlds keep their atmosphere and sense of scale rather than feeling smaller.
+- **Better lighting & real shadows:** Replace the original's broken doubled-up ground shadows with proper real-time shadows and improved lighting (also works on non-RT GPUs).
+- **Stylized water & lava upgrades:** Enhance water and lava (e.g., gentle ripples/movement) carefully so they blend naturally with the original 1998 art style rather than looking overly realistic or out of place.
+
+---
+
+## 5. Smooth Motion & Gameplay Feel
+
+- **High-FPS animations for everything:** Extend smooth frame interpolation (`--smooth`) beyond Connor/characters to everything that moves (doors, moving platforms, all monster transitions, projectiles, animated scenery, camera) so the entire world runs smoothly at modern refresh rates while keeping the 15 Hz simulation rules intact underneath.
+- **Platforming forgiveness:** Subtle modern helpers such as **coyote time** (brief grace window to jump right after stepping off a ledge) and **jump buffering** (pressing jump slightly before landing still triggers the jump) to reduce 1998 platforming frustration without altering puzzle jump distances.
+
 
