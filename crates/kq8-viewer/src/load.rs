@@ -1780,6 +1780,9 @@ pub struct Objects {
     /// The traps among them (lower-case names): built, switched off until
     /// their `loadKQ`.
     pub dormant_traps: Vec<String>,
+    /// Solid colliders for dormant objects waiting for `loadKQ` (`objects.md`
+    /// "Where a world's objects come from" rule 6), activated in `apply_loads`.
+    pub dormant_colliders: Vec<kq8_core::collide::BoxCollider>,
     /// Objects with `conCollisionAction` not 0 (`connor-collision.md`
     /// rule 7, D-10a), lower-case names.
     pub con_collision: Vec<String>,
@@ -4362,8 +4365,9 @@ impl Placer<'_> {
             self.reveal_objects.push(p.name.clone());
         }
         // M6 6e-6: a portal's keys, under its placed name, for the Portal
-        // state (world-change.md rules 1-6).
-        if !unused && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQPortal")) {
+        // state (world-change.md rules 1-6). Dormant portals (e.g. Swamp
+        // `swpgate5.kq` / `skport4`, loaded by `Snail.cs`) are registered too.
+        if (!unused || dormant) && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQPortal")) {
             if let Some(mut keys) = kq8_data::magic_map::PortalKeys::from_section(s) {
                 keys.name = p.name.clone();
                 self.portals.push(keys);
@@ -6105,7 +6109,7 @@ impl Placer<'_> {
             building_types.push(info.collider_type);
         }
         log.summary(format!("collision: {} building colliders", buildings.len()));
-        let (objects, clickables, view_boxes) = object_colliders(self.game, &self.shapes, &self.placed, &self.collision, &self.markers, (&self.dormant_monsters, &self.dormant), log);
+        let (objects, clickables, view_boxes, dormant_colliders) = object_colliders(self.game, &self.shapes, &self.placed, &self.collision, &self.markers, (&self.dormant_monsters, &self.dormant), log);
         // M5 5d-3: the templates, with their boxes from BOUNDS.KQ.
         let table = self.game.find("GAME/patch/BOUNDS.KQ").and_then(|p| std::fs::read(p).ok()).map(|b| kq8_data::bounds::BoundingBoxes::parse(&b).0);
         let templates: Vec<TemplateAssets> = self
@@ -6247,6 +6251,7 @@ impl Placer<'_> {
             audibles: self.audibles,
             dormant: self.dormant,
             dormant_traps: self.dormant_traps,
+            dormant_colliders,
             con_collision: self.con_collision,
             added: self.added,
             templates,
@@ -6339,7 +6344,7 @@ fn object_colliders(
     markers: &[Marker],
     (dormant_monsters, dormant): (&[kq8_core::world::Monster], &[(String, String, Option<String>)]),
     log: &mut Log,
-) -> (Vec<kq8_core::collide::BoxCollider>, Vec<kq8_core::world::Clickable>, Vec<kq8_core::collide::BoxCollider>) {
+) -> (Vec<kq8_core::collide::BoxCollider>, Vec<kq8_core::world::Clickable>, Vec<kq8_core::collide::BoxCollider>, Vec<kq8_core::collide::BoxCollider>) {
     use kq8_core::collide::{pair_collides, BoxCollider, ColliderKind, Placement, CONNOR_MASK, CONNOR_TYPE};
     // Its collision settings (3j).
     let kind = |info: &CollisionInfo, p: &kq8_data::objects::Placement| ColliderKind {
@@ -6352,12 +6357,13 @@ fn object_colliders(
         Some(Ok(bytes)) => kq8_data::bounds::BoundingBoxes::parse(&bytes).0,
         _ => {
             log.summary("collision: GAME/patch/BOUNDS.KQ could not be read: no object colliders");
-            return (Vec::new(), Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         }
     };
     let mut objects = Vec::new();
     let mut clickables = Vec::new();
     let mut view_boxes = Vec::new();
+    let mut dormant_colliders = Vec::new();
     let mut clickable_without_box = 0;
     let mut by_class: BTreeMap<String, usize> = BTreeMap::new();
     let mut left_out: BTreeMap<&str, usize> = BTreeMap::new();
@@ -6505,14 +6511,9 @@ fn object_colliders(
             c.do_not_point_at = info.do_not_point_at;
             c.gone = waiting;
             if waiting {
-                log.detail(format!("collision: {what}: clickable, box {} by {from}; off until a script's loadKQ brings it in (not solid yet)", entry.name));
+                log.detail(format!("collision: {what}: clickable, box {} by {from}; off until a script's loadKQ brings it in", entry.name));
             }
             clickables.push(c);
-        }
-        if waiting {
-            // Its solid box is not prepared (stand-in): only the click.
-            *left_out.entry("waiting for a loadKQ (click box only)").or_default() += 1;
-            continue;
         }
         if !pair_collides(CONNOR_TYPE, CONNOR_MASK, info.collider_type, info.collider_mask) {
             *left_out.entry("type and mask: not tested against Connor").or_default() += 1;
@@ -6528,6 +6529,15 @@ fn object_colliders(
             fixed.push(format!("{} ({})", p.name, entry.name));
         }
         let placement = Placement { rotation: kq8_data::objects::rotation(p.angles), position: p.position };
+        if waiting {
+            *left_out.entry("waiting for a loadKQ (solid + click box prepared)").or_default() += 1;
+            log.detail(format!(
+                "collision: {what}: solid box item{}={} by its {from} ({:.0}, {:.0}, {:.0})..({:.0}, {:.0}, {:.0}), type {:#x} mask {:#x}, prepared for loadKQ",
+                entry.item, entry.name, entry.min[0], entry.min[1], entry.min[2], entry.max[0], entry.max[1], entry.max[2], info.collider_type, info.collider_mask
+            ));
+            dormant_colliders.push(BoxCollider { name: p.name.clone(), min: entry.min, max: entry.max, placement, kind: kind(info, p) });
+            continue;
+        }
         log.detail(format!(
             "collision: {what}: box item{}={} by its {from} ({:.0}, {:.0}, {:.0})..({:.0}, {:.0}, {:.0}), type {:#x} mask {:#x}, at ({:.0}, {:.0}, {:.0}) angles ({:.2}, {:.2}, {:.2}){}",
             entry.item,
@@ -6573,7 +6583,7 @@ fn object_colliders(
     for c in &clickables {
         log.detail(format!("click: clickable [{}] class {} type {:#x}", c.name, c.class, c.collision_type));
     }
-    (objects, clickables, view_boxes)
+    (objects, clickables, view_boxes, dormant_colliders)
 }
 
 /// Each door's box from `BOUNDS.KQ`, by the same rule as other objects

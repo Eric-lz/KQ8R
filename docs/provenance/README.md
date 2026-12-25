@@ -4685,6 +4685,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | `load.rs::special_movements` collects plain movement names (without `AnimList=`) from `KQMonster::setState Connor special <items>` that are not in `CONNOR_MOVEMENTS` and preloads them across Connor's `ShortAnimList` and `LongAnimList` (excluding `NoRanged`) `.anm` files, skipping lists that do not define them | `docs/behaviour/ranged-weapons.md` rule 10, `docs/behaviour/anim-scripts.md` rule 16; `MASK/data/Swamp/kq.vol:SWHNCHMN.CS`, `MASK/GAME/Kq/{Conaxe,conbswd,ConKng,Conmace,Consword}.anm` | headless `Swamp` Henchman `Die` run (`conaxe/conbswd/conkng/conmace/consword.anm/kill2` loaded, 149 frames / 9.8667 s; `swhnchmn.cs line 13` plays `conkng.anm/kill2` u48–u195; `Chest1` runs `Cue 5` u84, `Cue 6` u141, `Cue 7` u232 dropping `INVITEM_hmhand` and setting `handsOff false`) |
 
+## Activate dormant `KQPortal` keys and solid colliders on `loadKQ` (2026-12-25) — `kq8-viewer` `{load,door_view}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Dormant `KQPortal` objects are registered in `world.portals` (`!unused || dormant` in `load.rs`); `object_colliders` prepares solid `BoxCollider`s for dormant objects in `Objects::dormant_colliders` (after the `pair_collides` check); `DoorSim::dormant_colliders` holds them until `door_view::apply_loads` moves matching colliders into `ObjectColliders` and `ColliderOrder` on `loadKQ` | `docs/behaviour/objects.md` "Where a world's objects come from" rule 6, `docs/behaviour/world-change.md` rules 1–6; `MASK/data/Swamp/kq.vol:{SNAIL.CS,SWPGATE5.KQ,SWPGATE5.CS}` | headless `Swamp` `swpgate5.kq` run (`skport4` registered for `gnome.kq`, solid box prepared at startup, activated at u3 on `loadKQ swpgate5.kq`, Connor hit `skport4` at u19 triggering `swpgate5.cs` and opening the Gnome world-change prompt) |
+
 
 
 

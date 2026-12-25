@@ -3,6 +3,25 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Swamp → Gnome portal (`swpgate5.kq` / `skport4`) never prompting (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/{load,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** In Swamp (MAIN-QUEST-CHECKLIST 4.6), `SNAIL.CS` line 17 dynamically loads `swpgate5.kq` (`[skport4]`, `KQPortal`, `colliderType=33`, `colliderMask=4`, `conCollisionAction=1`, `world=gnome.kq`, `script=swpgate5.cs`), so `skport4` starts dormant (`unused = true, dormant = true`). Two bugs prevented walking into the whirlpool from triggering the Gnome prompt:
+  1. `load.rs::object_colliders` skipped creating a solid `BoxCollider` for dormant objects (`waiting == true`), so Connor never collided with `skport4` and `swpgate5.cs` never received `ConnorCollision`.
+  2. `load.rs` only registered `KQPortal` keys when `!unused`, so `skport4` was missing from `world.portals` even if `KQMonster::setState Connor Portal skport4` ran.
+  - Changed `KQPortal` registration to `if (!unused || dormant)`.
+  - Added `dormant_colliders: Vec<BoxCollider>` to `Objects` (returned by `object_colliders` after `pair_collides` checks) and `DoorSim`, and updated `door_view::apply_loads` to move matching colliders into `ObjectColliders` and `ColliderOrder` on `loadKQ` (replacing `a solid box for Connor: not done` with the activated count).
+- **Tested how:**
+  - `cargo build --release -p kq8-viewer`
+  - Headless `Swamp` portal run: `.\target\release\kq8r.exe --world Swamp --skip-menu --sound off --no-ai --god --command "loadKQ swpgate5.kq",2 --command "move Connor 0 160000 18500 5600 0 0 0",4 --hold 1,0,0,10,120 --frames 1500`
+- **Result:** Release build succeeded with `0` warnings. Headless logs confirm:
+  - `viewer.log`: `portal [skport4]: to Some("gnome.kq"), enterAnim Some("conspin"), exitAnim Some("outgnmpool") ...` registered at startup.
+  - `viewer.log`: `collision: [skport4] class=KQPortal shape=wrlpool2.kqs: solid box item400=wrlpool2.kqs by its shape (-1540, -1840, 0)..(1500, 2700, 110), type 0x21 mask 0x4, prepared for loadKQ`.
+  - `viewer.log` (`update 3`): `loadKQ: skport4 came in: 1 drawn part(s) shown, animation played by the world's rules (its click box, if it has one, is on from now on; 1 solid box(es) for Connor)`.
+  - `viewer.log` (`update 19`): `swpgate5.cs line 7` moved Connor into the whirlpool and opened `popup: the Portal state's question opens: ["You are about to load a new region.", "Are you sure you want to do that?"]`.
+- **Still broken / Not tested:** Live interactive test of walking into `skport4` after the Snail cutscene and accepting the Gnome transition is **not tested** by hand yet.
+- **Next:** User live playtest of MAIN-QUEST-CHECKLIST 4.6.
+
 ## Fix Swamp Henchman death cutscene (`kill2` missing from weapon `.anm` preload) (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/load.rs`, `docs/provenance/README.md`, `MODLOG.md`.

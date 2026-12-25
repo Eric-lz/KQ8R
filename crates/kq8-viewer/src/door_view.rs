@@ -95,6 +95,10 @@ pub struct DoorSim {
     /// The same for the scripted objects (3e-5).
     object_drawn: Vec<DrawnDoor>,
     object_collider: Vec<Option<usize>>,
+    /// Solid colliders for dormant objects waiting for `loadKQ` (`objects.md`
+    /// "Where a world's objects come from" rule 6), moved into
+    /// `ObjectColliders` / `ColliderOrder` by [`apply_loads`].
+    pub dormant_colliders: Vec<kq8_core::collide::BoxCollider>,
     attack_dist: f32,
     /// Objects clicked since the last update, with how (mouse, test).
     pending: Vec<(String, String)>,
@@ -245,6 +249,8 @@ pub fn apply_loads(
     sim: Option<ResMut<DoorSim>>,
     anim: Option<ResMut<crate::anim_view::AnimSim>>,
     sound: Option<ResMut<crate::sound_view::SoundSim>>,
+    mut colliders: Option<ResMut<crate::terrain_view::ObjectColliders>>,
+    mut order: Option<ResMut<crate::terrain_view::ColliderOrder>>,
     mut parts: Query<(Entity, &crate::terrain_view::ObjectName, &mut Visibility)>,
     shared: Res<Shared>,
 ) {
@@ -259,6 +265,21 @@ pub fn apply_loads(
             commands.entity(e).remove::<crate::terrain_view::ShownWithH>();
             shown += 1;
         }
+        let mut solid = 0;
+        if let (Some(col), Some(ord)) = (colliders.as_deref_mut(), order.as_deref_mut()) {
+            let mut i = 0;
+            while i < sim.dormant_colliders.len() {
+                if sim.dormant_colliders[i].name.eq_ignore_ascii_case(&name) {
+                    let b = sim.dormant_colliders.remove(i);
+                    let idx = col.0.len();
+                    col.0.push(b);
+                    ord.0.push(idx);
+                    solid += 1;
+                } else {
+                    i += 1;
+                }
+            }
+        }
         let animated = anim.as_mut().is_some_and(|a| a.bring_in(&name, &mut sim.active));
         // Events sent to it while it came in (the Wizard's `Map1`).
         sim.active.loaded(&name);
@@ -269,7 +290,7 @@ pub fn apply_loads(
         }
         let sounding = sound.as_mut().is_some_and(|s| s.wake(&name));
         let line = format!(
-            "update {}: loadKQ: {name} came in: {shown} drawn part(s) shown{}{} (its click box, if it has one, is on from now on; a solid box for Connor: not done)",
+            "update {}: loadKQ: {name} came in: {shown} drawn part(s) shown{}{} (its click box, if it has one, is on from now on; {solid} solid box(es) for Connor)",
             sim.active.world.updates,
             if animated { ", animation played by the world's rules" } else { "" },
             if sounding { ", sound object on" } else { "" }
@@ -1171,7 +1192,7 @@ pub fn spawn_doors(
             });
         }
     }
-    let mut sim = DoorSim { active, spawns: Vec::new(), char_spawns: Vec::new(), drawn, collider, attack_dist, pending: Vec::new(), world_clicks: Vec::new(), swing_clicks: Vec::new(), shot_clicks: Vec::new(), click_states: Default::default(), log, trap_log, connor_checked_at: None, connor_checked_heading: None, item_log, talk_log, conversation_log, chest_drawn, chest_collider, object_drawn, object_collider, rope_log: Log::create("rope").ok(), rope_clicks: Vec::new(), rope_asked: None, rock_clicks: Vec::new() };
+    let mut sim = DoorSim { active, spawns: Vec::new(), char_spawns: Vec::new(), drawn, collider, attack_dist, pending: Vec::new(), world_clicks: Vec::new(), swing_clicks: Vec::new(), shot_clicks: Vec::new(), click_states: Default::default(), log, trap_log, connor_checked_at: None, connor_checked_heading: None, item_log, talk_log, conversation_log, chest_drawn, chest_collider, object_drawn, object_collider, dormant_colliders: std::mem::take(&mut objects.dormant_colliders), rope_log: Log::create("rope").ok(), rope_clicks: Vec::new(), rope_asked: None, rock_clicks: Vec::new() };
     for line in sim.active.take_log() {
         sim.log.detail(line);
     }
