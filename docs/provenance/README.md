@@ -4691,6 +4691,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | Dormant `KQPortal` objects are registered in `world.portals` (`!unused || dormant` in `load.rs`); `object_colliders` prepares solid `BoxCollider`s for dormant objects in `Objects::dormant_colliders` (after the `pair_collides` check); `DoorSim::dormant_colliders` holds them until `door_view::apply_loads` moves matching colliders into `ObjectColliders` and `ColliderOrder` on `loadKQ` | `docs/behaviour/objects.md` "Where a world's objects come from" rule 6, `docs/behaviour/world-change.md` rules 1–6; `MASK/data/Swamp/kq.vol:{SNAIL.CS,SWPGATE5.KQ,SWPGATE5.CS}` | headless `Swamp` `swpgate5.kq` run (`skport4` registered for `gnome.kq`, solid box prepared at startup, activated at u3 on `loadKQ swpgate5.kq`, Connor hit `skport4` at u19 triggering `swpgate5.cs` and opening the Gnome world-change prompt) |
 
+## Fix Barren `barrtomb` and safe `KQDoor` symbol buttons (2026-12-25) — `kq8-core` `world/{commands,tests}.rs`; `kq8-viewer` `load.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Expanded `load.rs`'s `anim_object` check so `KQAnimObject` subclasses (`KQDoor`, `KQChest`, `KQAnimOnce`, `KQBoulder`, `KQPushTile`, `KQSwampTile`, `KQLavaTile`, `KQPortal`) also resolve their `animLoops` movements instead of loading `shapeName` (registering Barren's `symbol1`–`symbol4` and `symbol1b`–`symbol4b` as `KQDoor`s); `WorldState::collision_type` now emits `Request::CollisionType` whenever bits change so `symbol.cs`'s `-256` (on `Push`) and `+256` (on `Close`) update live `ObjectColliders` and `ViewBoxes` | `docs/behaviour/objects.md` "Animated objects at load" rule 3 (`Q189 a`), `docs/behaviour/pushing.md` rule 3; `MASK/data/Barren/kq.vol:{symbol1..4.kq,symbol1b..4b.kq,symbol.cs,tombdoor.cs}` | unit test `world::tests::collision_type_updates_state_and_emits_request` + `a_scripted_pushable_gets_push_and_takes_control_or_becomes_a_wall`; headless `Barren` solve (`mim` → `triangle` → `circle` → `square` → `tombdoor` opens, +25000 XP, `handsOff false`) and wrong-order reset (`triangle` first → closes, restores `0x10121`) |
+
 
 
 

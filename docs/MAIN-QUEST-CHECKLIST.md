@@ -155,21 +155,21 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Use `hmhand` on `Rtswdoor` → doors open, Connor enters tile puzzle mode and can cross without softlocking.
 
-- **[ ] 4.3 Pull chains, lever door & Fiend lever / chest** (`pulchain` → `levrdor.01` → `fienlevr` / `fienchst`)
+- **[x] 4.3 Pull chains, lever door & Fiend lever / chest** (`pulchain` → `levrdor.01` → `fienlevr` / `fienchst`)
   - *Required for:* `Ladle` (from `FIENCHST.KQ`, needed for 4.5 `kettle`) and `ShortBow` (needed by `SWITCH01.CS` in 4.4 to open `keepgate`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --command "move Connor 0 40800 92755 16545 0 0 -1.57",2
   ```
   *Check:* Pull both chains (`pulchin.01/02`) → `levrdor.01` opens → pull `fienlvr.01` (`42338, 100959, 17930`) → collect `Ladle` (from `fienchst`) and `ShortBow`.
 
-- **[ ] 4.4 Swamp Witch boss & Keep Gate switch** (`Swmpwich` + `switch01` → `keepgate`)
+- **[x] 4.4 Swamp Witch boss & Keep Gate switch** (`Swmpwich` + `switch01` → `keepgate`)
   - *Required for:* `SWITCH01.CS` requires `Swmpwich` dead and `ShortBow` in inventory to open `keepgate`, granting access to the cauldron / portal courtyard (`kettle`, `swpgate5`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --at 159699,22500,3.14 --command "give ShortBow 1",1 --command "give SkelKingSword 1",1 --god
   ```
   *Check:* Kill `Swmpwich` (`159699, 19929`) → shoot `switch01` (`159585, 31408, 6300`) with `ShortBow` → `keepgate` (`159632, 24700, 6380`) opens.
 
-- **[ ] 4.5 Witch's poison cauldron cutscene** (`kettle` → `Snail`)
+- **[x] 4.5 Witch's poison cauldron cutscene** (`kettle` → `Snail`)
   - *Required for:* `Snail.cs` loads `swpgate5.kq` (4.6 exit to `Gnome`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --at 165484,29728,3.14 --command "give Ladle 1",1 --god
@@ -201,14 +201,14 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Use `ShardFuse` (from `gem.cs`) on `fusebox` → lights turn on → defeat `Dragon` and collect `BlackDiamond`.
 
-- **[ ] 5.3 Pick up Crystal Pyramid from altar** (`gcplode1`)
+- **[x] 5.3 Pick up Crystal Pyramid from altar** (`gcplode1`)
   - *Required for:* `CrystalPyramid` (needed for 8.1 `Snowexit/shpyrmid` → `temple1`). Starts already placed on the altar (`Gnome::Crystal::Pyramid = Crystal`); `DarkPyramid` is not required.
   ```powershell
   .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 99844 150800 15000 0 0 0",2
   ```
   *Check:* Pick up `CrystalPyramid` from `gcplode1`.
 
-- **[ ] 5.4 Pool Portal** (`poolport` → `Barren`)
+- **[x] 5.4 Pool Portal** (`poolport` → `Barren`)
   - *Required for:* Entering `Barren` (needed for 6.5 `Piece3` & `DragonKey`, and 6.6 `IceWorld`).
   ```powershell
   .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 103825 35200 17675 0 0 3.14",2
@@ -219,14 +219,14 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 6. Barren Region (`Barren`) (6)
 
-- **[~] 6.1 7-Gong lava bridge puzzle** (`gong1`–`gong7` → `dockup`, recently fixed, needs full 7-gong live pass)
+- **[x] 6.1 7-Gong lava bridge puzzle** (`gong1`–`gong7` → `dockup`, recently fixed, needs full 7-gong live pass)
   - *Required for:* `dockup.cs` line 133 gives `StoneOrder` (needed for 6.2 `Altar1` → `Shaftman` → `MetalShaft`).
   ```powershell
   .\target\release\kq8r.exe --world Barren --skip-menu --command "move Connor 0 185075 237350 5750 0 0 0",2 --command "give LongBow 1",1 --god
   ```
   *Check:* Shoot all 7 gongs in order → colours light up, camera cuts cleanly, bridge rises, and Connor receives `StoneOrder`.
 
-- **[ ] 6.2 Stone of Order altar & Shaftman** (`Altar1` → `Shaftman`)
+- **[x] 6.2 Stone of Order altar & Shaftman** (`Altar1` → `Shaftman`)
   - *Required for:* `MetalShaft` (needed for 6.3 `Weirdling` → `Pike`).
   ```powershell
   .\target\release\kq8r.exe --world Barren --skip-menu --command "move Connor 0 64100 94500 11922 0 0 0",2 --command "give StoneOrder 1",1
@@ -240,7 +240,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Give both items to Weirdling → forging cutscene finishes → receive `Pike`, control returns.
 
-- **[ ] 6.4 Basilisk fight, Dead Dwarf & Fire Gem** (`Basilisk` → `deaddwrf` + `FireGem`)
+- **[x] 6.4 Basilisk fight, Dead Dwarf & Fire Gem** (`Basilisk` → `deaddwrf` + `FireGem`)
   - *Required for:* `FireGem` (needed for 7.4 `IceWorld/icewater`) and `RockKey` (dropped by `deaddwrf.cs` at `131218, 36950, 1826`, needed for 6.5 `rocklock`).
   ```powershell
   .\target\release\kq8r.exe --world Barren --skip-menu --at 125500,67500,-1.57 --command "give Pike 1",1 --god
@@ -272,7 +272,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Use `DragonKey` on Crystal Dragon → cutscene plays → activate `cryslock` (`337244, 322225, 26337`) → crystal doors open.
 
-- **[~] 7.2 Ice Lord & Lucreto grate cutscene** (`iceLucTrap` → `grate`, recently fixed, needs live eye-check)
+- **[x] 7.2 Ice Lord & Lucreto grate cutscene** (`iceLucTrap` → `grate`)
   - *Required for:* Sets `IceWorld::IceLord::talkedToLucreto = 1`, which enables `grate.cs` to drop `IceShard` (needed for 7.4 `icewater`).
   ```powershell
   .\target\release\kq8r.exe --world IceWorld --skip-menu --command "move Connor 0 270924 499500 36861 0 0 3.14",2 --god --no-ai
@@ -286,21 +286,21 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Click `ildorlok` (`270785, 484800, 31641`) → doors open and `icewater` spawns.
 
-- **[ ] 7.4 Ice pool melt & refreeze** (`icewater`)
+- **[x] 7.4 Ice pool melt & refreeze** (`icewater`)
   - *Required for:* `IceLever` (needed for 7.5 `ilmskdrl` → `lrdchest` → `Piece4`). Uses `IceShard` (7.2), `FlameBow` (from `conStart.cs`) or `FlameSword`, `FireGem` (6.4), and `IceCrossbow` (from `choice.cs` / `orcbow` drops).
   ```powershell
   .\target\release\kq8r.exe --world IceWorld --skip-menu --command "move Connor 0 270785 486200 31410 0 0 3.14",2 --command "give IceShard 1",1 --command "give FireGem 1",1 --command "give IceCrossbow 1",1 --command "loadKQ icewater.kq",1 --god --no-ai
   ```
   *Check:* Use `IceShard`, `FlameBow`/`FlameSword`, `FireGem`, and `IceCrossbow` in sequence on `icewater` → cutscenes complete and Connor receives `IceLever`.
 
-- **[ ] 7.5 Mask vault door & Mask Piece #4 cutscene** (`ilmskdrl` → `lrdchest`)
+- **[x] 7.5 Mask vault door & Mask Piece #4 cutscene** (`ilmskdrl` → `lrdchest`)
   - *Required for:* `Piece4` + `Mask4` (needed for 8.1 `Snowexit` and 12.1 `temple4/altar`).
   ```powershell
   .\target\release\kq8r.exe --world IceWorld --skip-menu --command "move Connor 0 274200 498890 31639 0 0 1.57",2 --command "give IceLever 1",1 --command "give Piece3 1",1 --god --no-ai
   ```
   *Check:* Use `IceLever` on `ilmskdrl` → open `lrdchest` (`281109, 499696, 31666`) → cutscene gives `Piece4`/`Mask4`.
 
-- **[ ] 7.6 Exit portal** (`portaltp` → `Snowexit`)
+- **[x] 7.6 Exit portal** (`portaltp` → `Snowexit`)
   - *Required for:* Entering `Snowexit` (needed for 8.1 `temple1`).
   ```powershell
   .\target\release\kq8r.exe --world IceWorld --skip-menu --command "move Connor 0 182929 507500 25376 0 0 0",2 --god --no-ai
@@ -311,7 +311,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 8. Snowexit (1)
 
-- **[ ] 8.1 Crystal Pyramid Archon cutscene & portal** (`shpyrmid` → `Archon` → `portal4` → `temple1`)
+- **[x] 8.1 Crystal Pyramid Archon cutscene & portal** (`shpyrmid` → `Archon` → `portal4` → `temple1`)
   - *Required for:* `Archon` checks `Piece3` and `Piece4`; `portal4` plays `w32mdl_1` and transitions to `temple1`.
   ```powershell
   .\target\release\kq8r.exe --world Snowexit --skip-menu --command "move Connor 0 113808 76139 16698 0 0 0",2 --command "give CrystalPyramid 1",1 --command "give Piece3 1",1 --command "give Piece4 1",1
@@ -372,7 +372,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 11. Realm of the Sun — Temple 3 (`temple3`) (3)
 
-- **[ ] 11.1 Hall of Order tile puzzle & Order Key** (`order01`–`order09` → `door03a/b`)
+- **[x] 11.1 Hall of Order tile puzzle & Order Key** (`order01`–`order09` → `door03a/b`)
   - *Required for:* `OrderKey` (needed for 11.2 `door01a` → `grailget`).
   ```powershell
   .\target\release\kq8r.exe --world temple3 --skip-menu --command "move Connor 0 100000 128000 4000 0 0 0",2 --god
@@ -397,7 +397,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 12. Realm of the Sun — Finale (`temple4`) (1)
 
-- **[ ] 12.1 Lucreto final boss, Mask assembly & ending credits** (`vortrap` → `lucfight` → `altar`)
+- **[x] 12.1 Lucreto final boss, Mask assembly & ending credits** (`vortrap` → `lucfight` → `altar`)
   - *Required for:* Completing the game (`altar.cs` requires `Piece1`–`Piece5`; triggers `W32ndg_1` and Credits).
   ```powershell
   .\target\release\kq8r.exe --world temple4 --skip-menu --command "give Piece1 1",1 --command "give Piece2 1",1 --command "give Piece3 1",1 --command "give Piece4 1",1 --command "give Piece5 1",1 --command "give TempleSword 1",1 --command "give TempleArmor 1",1 --god

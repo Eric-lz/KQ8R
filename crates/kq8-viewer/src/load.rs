@@ -4327,10 +4327,27 @@ impl Placer<'_> {
         // objects at load").
         let mut animation = None;
         // objects.md "Animated objects at load" rule 3 (Q189, U-8a): a
-        // `KQAnimObject` never loads its `shapeName`; it is drawn from its
-        // current movement's model (Dead City's scales name files that
-        // don't exist).
-        let anim_object = p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQAnimObject"));
+        // `KQAnimObject` and the classes built on it never load their
+        // `shapeName`; they are drawn from their current movement's model
+        // (Dead City's scales name files that don't exist; Barren's `KQDoor`
+        // symbol buttons `symbol1`–`symbol4` and `symbol1b`–`symbol4b` set
+        // both `shapeName` and `animLoops`). `current_loop` returns `Ok(None)`
+        // for subclasses without `animLoops`.
+        let anim_object = p.class.as_deref().is_some_and(|c| {
+            [
+                "KQAnimObject",
+                "KQDoor",
+                "KQChest",
+                "KQAnimOnce",
+                "KQBoulder",
+                "KQPushTile",
+                "KQSwampTile",
+                "KQLavaTile",
+                "KQPortal",
+            ]
+            .iter()
+            .any(|k| c.eq_ignore_ascii_case(k))
+        });
         if p.shape.is_none() || anim_object {
             match kq8_data::objects::current_loop(&file, s) {
                 Ok(Some(c)) => {

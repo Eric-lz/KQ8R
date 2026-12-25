@@ -278,10 +278,12 @@ impl WorldState {
             old & CLICKABLE != 0,
             new & CLICKABLE != 0
         ));
-        if (old ^ new) & CONNOR_MASK != 0 {
-            // No Daventry door script does this; the collider list is not
-            // rebuilt in this step.
-            self.note(format!("{at}: NOTE bits Connor collides with changed on {name}; not applied to his collision (not done)"));
+        if old != new {
+            self.requests.push(Request::CollisionType {
+                name: name.clone(),
+                collision_type: new,
+                at: at.to_string(),
+            });
         }
         "0".into()
     }

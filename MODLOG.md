@@ -3,6 +3,25 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Barren `barrtomb` symbol buttons (`KQDoor` with `shapeName`) and live `collisionType` sync (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/load.rs`, `crates/kq8-core/src/world/{commands,tests}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** In Barren `barrtomb` (MAIN-QUEST-CHECKLIST 6.4), pushing `mim`, `triangle`, `circle`, or `square` (`symbol1.kq`–`symbol4.kq`) played Connor's pushing animation, but the buttons never moved inward and `tombdoor` never unlocked (and the dwarf safe buttons `symbol1b.kq`–`symbol4b.kq` for 6.5 shared the same load bug). Two bugs caused this:
+  1. `load.rs` only checked `classType == "KQAnimObject"` when ignoring `shapeName` in favor of `animLoops`, omitting `KQAnimObject` subclasses (`docs/behaviour/objects.md` "Animated objects at load" rule 3, `Q189 a`). Because `symbol1`–`symbol4` (and `symbol1b`–`symbol4b`) are `KQDoor` objects that also specify `shapeName=...`, they skipped `current_loop` and fell through as static `clickables`, so `KQDoorEvent 1` from `symbol.cs` logged `not handled for this object`. Expanded `anim_object` to include `KQDoor`, `KQChest`, `KQAnimOnce`, `KQBoulder`, `KQPushTile`, `KQSwampTile`, `KQLavaTile`, and `KQPortal` (`current_loop` returns `Ok(None)` when a section has no `animLoops`).
+  2. `WorldState::collision_type` updated `collision_type` in core state without emitting `Request::CollisionType`, so `symbol.cs`'s `KQObject::collisionType $1 -256` (on `Push`) and `+256` (on `Close`) never updated live `ObjectColliders`/`ViewBoxes`. It now emits `Request::CollisionType` whenever `old != new`.
+- **Tested how:**
+  - `cargo test -p kq8-core -- collision_type a_scripted_pushable_gets_push_and_takes_control_or_becomes_a_wall`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `Barren` solve run: `.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --command "move Connor 0 129980 41695 1825 0 0 0",2 --hold 1,0,0,5,30 --command "move Connor 0 129980 38010 1825 0 0 -3.14",75 --hold 1,0,0,78,105 --command "move Connor 0 128850 39898 1825 0 0 1.57",150 --hold 1,0,0,153,180 --command "move Connor 0 131159 39940 1825 0 0 -1.57",225 --hold 1,0,0,228,255 --frames 4500`
+  - Headless `Barren` wrong-order reset run: `.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --command "move Connor 0 129980 38010 1825 0 0 -3.14",2 --hold 1,0,0,5,30 --frames 1800`
+- **Result:**
+  - Targeted `kq8-core` tests passed (`3 passed; 0 failed`); release build succeeded with `0` warnings.
+  - `viewer.log` registers all 8 symbol buttons as `KQDoor`s (`square`, `circle`, `triangle`, `mim`, `squareb`, `circleb`, `trianglb`, `mimb`) with 0 `not used, its movement's model` surprises.
+  - Solve run: each push applied `colliderType [<sym>] -> 0x10021`, transitioned `closed -> opening -> opened`, set `Barren::button::<sym> = 'Open'`; `square` granted `+25000` XP (`14980 -> 39980`); `symbol.cs line 101` sent `KQDoorEvent 1` to `tombdoor` (`u283`), opening it (`u283..u298`, turn `180.00 deg`); `tombdoor.cs Open` (`u299`) set `handsOff false`, `KQCamera::follow Connor`, `setThirdPerson`, and Connor spoke `" Egad!"`.
+  - Wrong-order run: pushing `triangle` first opened it, `symbol.cs line 52` sent `KQDoorEvent 2` to close it (`u51..u80`), and `symbol.cs line 91` restored `colliderType [triangle] -> 0x10121` (`u81`).
+- **Still broken / Not tested:** Live interactive visual check of the `barrtomb` symbol puzzle and the dwarf `safedoor` (`symbol1b`–`symbol4b`) puzzle is **not tested** by hand yet.
+- **Next:** User live playtest of Barren `barrtomb` (6.4) and `safedoor` (6.5).
+
 ## Fix Swamp → Gnome portal (`swpgate5.kq` / `skport4`) never prompting (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/{load,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

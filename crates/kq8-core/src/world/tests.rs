@@ -2558,6 +2558,30 @@ fn a_scripted_pushable_gets_push_and_takes_control_or_becomes_a_wall() {
 }
 
 #[test]
+fn collision_type_updates_state_and_emits_request() {
+    let mut a = active("", &[]);
+    let name = a.world.doors[0].door.name.clone();
+    a.world.doors[0].collision_type = 0x10121;
+    assert_eq!(a.test_command(&format!("KQObject::collisionType {name} -256"), "t").as_deref(), Some("0"));
+    assert_eq!(a.world.collision_type_of(&name), Some(0x10021));
+    assert!(matches!(
+        a.world.requests.as_slice(),
+        [Request::CollisionType { name: n, collision_type: 0x10021, .. }] if n == &name
+    ));
+    a.world.requests.clear();
+    assert_eq!(a.test_command(&format!("KQObject::collisionType {name} 256"), "t").as_deref(), Some("0"));
+    assert_eq!(a.world.collision_type_of(&name), Some(0x10121));
+    assert!(matches!(
+        a.world.requests.as_slice(),
+        [Request::CollisionType { name: n, collision_type: 0x10121, .. }] if n == &name
+    ));
+    // Re-applying an unchanged bit emits no duplicate request.
+    a.world.requests.clear();
+    assert_eq!(a.test_command(&format!("KQObject::collisionType {name} 256"), "t").as_deref(), Some("0"));
+    assert!(a.world.requests.is_empty());
+}
+
+#[test]
 fn move_sets_or_adds_along_the_world_axes() {
     let p = Placement { rotation: kq8_data::objects::rotation([0.0, 0.0, 1.57]), position: [100.0, 200.0, 300.0] };
     // Flags 3: both relative; a turn of 0 keeps the turn.
