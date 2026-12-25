@@ -3,6 +3,20 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Study session A: answer open questions `Q214`, `Q215`, `Q218`, `Q219`, `Q220` (2026-12-24)
+
+- **Changed:** Updated `docs/behaviour/characters.md`, `docs/behaviour/script-commands.md`, `docs/behaviour/anim-scripts.md`, `docs/behaviour/wandering-spirits.md`, `docs/behaviour/camera.md`, `docs/behaviour/character-movement.md`, `docs/behaviour/QUESTIONS.md`, `STATUS.md`, and `MODLOG.md`; scratch notes in `re/q214-220-scratch.md` (untracked). No Rust code changed.
+- **Why:** Answered all five open questions in `docs/behaviour/QUESTIONS.md` by tracing `Mask.exe` in Ghidra:
+  - `Q214` (`characters.md` rule 22): `KQMonster::changeAnmFile` immediately replaces the `.anm` movement-list resource/filename without interrupting or resetting the currently playing movement, phase, transitions, state, collision shape, or lip-sync textures; the new list simply takes effect on the next movement start (which re-applies mouth textures).
+  - `Q215` (`script-commands.md` rule 11, `anim-scripts.md` rule 11): `KQAnimOnce` overrides `onEndLoop` (for both `.kqs`/`.dts` and `.anm` forms of `loadAnim`) and passes the loaded `.kqs`/`.dts` shape resource's filename (e.g. `c_suck1.kqs`) as `$5` on `Cue 300`, not the movement name.
+  - `Q218` (`characters.md` rule 16, `wandering-spirits.md` rule 7): `Unborn` (`Birth`) does not pause animation or skip the per-tick animated-object mover update, so `spirit4` glides south out of the Dead City terrain wall on `stop` (`spiritfl.KQS`) while hidden until its eye clears the wall; the terrain sight ray blocks rays crossing from below just as from above.
+  - `Q219` (`camera.md`): `KQCamera::setCamRelConner` and `setCamRelObj` share the exact same formula — base direction `+Y`, heading `h = atan2(-fx, fy)` from transforming `(0, 1, 0)` by the object's 3×3 matrix, `a = h + zDir`, `$KQCamera::newLoc = (p.x - dist * sin(a), p.y + dist * cos(a), p.z)`, `$KQCamera::pointAt = (p.x, p.y, p.z)`.
+  - `Q220` (`character-movement.md` rule 3): no special `Icelord` / `IceLordType` or `chaseMode=guard` walk-then-run rule exists; `Icelord` uses the standard `KQMonster` 50/50 `walk`/`run` coin on alarm and on each `Wait` → `Move` chase start while hit count `< 2`, switching to `run` on hit-in-sight / 2 hits / stuck / going home.
+- **Tested how:** Traced in `Mask.exe` via Ghidra MCP (no code built or run; live original game **not tested** by hand in this session).
+- **Result:** All five open questions (`Q214`, `Q215`, `Q218`, `Q219`, `Q220`) are documented and marked answered in `docs/behaviour/QUESTIONS.md`.
+- **Still broken / Not tested:** Session B still needs to implement the answers in Rust (`changeAnmFile` non-interrupting swap, `KQAnimOnce` shape-filename `Cue 300`, `Unborn` animation/mover tick, `setCamRelObj`/`setCamRelConner` sign fix, and non-deterministic `Icelord` walk/run coin).
+- **Next:** Start an implementation session (B) to apply the `Q214`, `Q215`, `Q218`, `Q219`, and `Q220` behaviour notes.
+
 ## Fix Daventry/CastleD/DeadCity/Swamp/Gnome entries in `docs/MAIN-QUEST-CHECKLIST.md` (2026-12-24)
 
 - **Changed:** Updated `docs/MAIN-QUEST-CHECKLIST.md` and `MODLOG.md`.

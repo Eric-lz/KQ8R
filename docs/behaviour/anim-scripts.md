@@ -262,7 +262,10 @@ duration 0 the same way (B's model reader has the duration).
     like other animated objects, but **when their movement ends**:
     1. their script runs with `$2` = **`Die`**, the same call as an
        object killed in a fight (the scripts only test `$2`);
-    2. their `getEndLoop` listener, if any, gets `Cue 300 0 <movement>`;
+    2. their `getEndLoop` listener, if any, gets `Cue 300 0 <shapeFilename>`
+       — the loaded `.kqs`/`.dts` shape resource's filename (e.g.
+       `c_suck1.kqs`, `vrtexbye.kqs`), **not** the movement name
+       (corrected 2026-12-24, `Q215`);
     3. if `setDeleteWhenDone <name> 1` was given, the object is
        **deleted** (as `deleteObject`, `clicking.md` rule 22).
     They do **not** get `EndLoop`, and a waiting movement does **not**

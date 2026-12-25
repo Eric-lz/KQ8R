@@ -948,22 +948,33 @@ view toward what is followed). `follow <object>` switches both on
      stays exactly at each moved spot (rule 1 of "What the camera looks
      at").
 
-### `KQCamera::setCamRelConner` and `setCamRelObj` (traced 2026-10-28, batch 2)
+### `KQCamera::setCamRelConner` and `setCamRelObj` (traced 2026-10-28, batch 2; exact formula traced 2026-12-24, `Q219`)
 
 - `KQCamera::setCamRelConner <dist> <zDir>` **does not move the
-  camera.** It works out a point `dist` from Connor's position in the
-  direction of his heading + `zDir` (0 = in front of him, 3.14 =
-  behind) and stores it in the script variable `$KQCamera::newLoc`,
-  and Connor's position in `$KQCamera::pointAt`, each as the text
-  "x y z". It also prints two console lines. The scripts then run
+  camera.** It computes a point `dist` units from Connor's mover
+  position `p = (p.x, p.y, p.z)` and stores it in `$KQCamera::newLoc`
+  and `p` itself in `$KQCamera::pointAt`, each formatted as `"x y z"`.
+  It also prints two console lines. Scripts then run
   `KQCamera::addCamLoc $KQCamera::newLoc 1` and
   `KQCamera::cutToCamLoc $KQCamera::pointAt`.
-- `KQCamera::setCamRelObj <obj> <dist> <zDir>` (Barren) is the same
-  around an object.
-- Not sure: the point's height (probably Connor's own z, flat) and the
-  exact base direction of "heading" (log both and compare with the
-  laser scene). Data: Dead City `laserctr.cs` `1500 0`, Daventry
-  `ravencnr.cs`.
+- `KQCamera::setCamRelObj <obj> <dist> <zDir>` (Barren `gsetup.cs`,
+  `gongtp1.cs`) uses the **exact same formula** around the named object.
+- **Exact formula (traced 2026-12-24, `Q219`):**
+  - Base direction for angle `0` is **`+Y`** `(0, 1, 0)` (north).
+  - Heading `h` is extracted from the object's 3×3 rotation matrix by
+    transforming `(0, 1, 0)` to `(fx, fy, fz)` and taking
+    `h = atan2(-fx, fy)` (which equals `dirZ` for a pure Z rotation).
+  - Combined angle: `a = h + zDir`.
+  - Rotating `(0, 1, 0)` around `+Z` by `a` gives unit direction
+    `(-sin(a), +cos(a), 0)`, scaled by `dist`:
+    - **`$KQCamera::newLoc`** = `(p.x - dist * sin(a), p.y + dist * cos(a), p.z)`
+    - **`$KQCamera::pointAt`** = `(p.x, p.y, p.z)` (exact mover `z`; no
+      height offset is added).
+  - Example: Barren's `gong4` has `dirZ = 0` and `gsetup.cs` calls
+    `setCamRelObj gong4 3000 3.14`, giving `a = π`, direction `(0, -1, 0)`
+    (south), placing the camera 3,000 units south of the gong looking
+    north at its face. Data: Dead City `laserctr.cs` `1500 0`, Daventry
+    `ravencnr.cs`, Barren `gsetup.cs` / `gongtp1.cs`.
 
 ## Data used
 

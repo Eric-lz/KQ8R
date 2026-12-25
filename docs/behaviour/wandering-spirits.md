@@ -93,6 +93,17 @@ covered in `traps.md`.)
      as soon as its 1-second sight check sees Connor, `Unborn` adds it to
      the **active list**, calls the shapeless alarm handler (queuing
      `Wait` immediately, with no target), and spreads the alarm.
+   - **Emerging from the terrain wall in `Unborn` (traced 2026-12-24,
+     `Q218`):** `sptrap01.cs` places `spirit4` inside the terrain wall
+     with heading `0`. Because `Unborn` does **not** pause animation
+     playback or skip the per-tick animated-object mover update
+     (`characters.md` rule 16), `spirit4` advances its starting `stop`
+     movement (`spiritfl.KQS`) and applies its root-motion steps every
+     1/15 s tick while still hidden in `Unborn`, gliding straight south
+     out of the terrain wall. Once its eye (`z + 1,000`) clears the
+     terrain wall, its 1-second sight ray (which blocks rays crossing the
+     terrain surface from below just as from above, with no special case
+     for shapeless characters) sees Connor and wakes it into `Wait`.
    - In `Wait`, it plays `birth` and unhides. If `goingHome` is false
      (e.g., no crate has been broken yet):
      - While `mustGoHome` is false and it can see Connor within `30,000`

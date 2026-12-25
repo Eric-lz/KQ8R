@@ -77,6 +77,13 @@ Words used here:
    chase again while moving home (rule 28) tosses no coin: it keeps the
    movement it has (usually `run`). A list without `run`
    uses `walk`; a list without `walk` but with `run` uses `run`.
+   **`Icelord` / `chaseMode=guard` (confirmed 2026-12-24, `Q220`):**
+   there is no special walk-then-run rule for `Icelord` (`IceLordType`)
+   or `chaseMode=guard` (which only sets `homeRadius = 0, chaseRadius = 0`
+   at load, later overwritten by `grate.cs` / `icefttp.cs`). `Icelord`
+   uses this exact standard 50/50 `walk`/`run` coin on alarm and on
+   every `Wait` → `Move` chase start while hit count `< 2`, switching
+   to `run` once hit in sight / hit twice / stuck / going home.
 4. **Starting and ending a walk** (traced): entering the moving state
    first asks for `Stop` at a random frame and speed (as Wait does,
    `characters.md` rule 13), then at once for the walk or run movement.

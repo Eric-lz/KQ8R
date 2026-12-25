@@ -128,6 +128,11 @@ hints with no visible gameplay effect.
     - **`.anm` (4–10 words):**
       `loadAnim <name> <file.anm> <loopName> [x y z [rx ry rz]]`
       loads the `.anm` movement list and starts on `<loopName>`.
+    - **`getEndLoop` (`Cue 300 0 $5`) filename (traced 2026-12-24, `Q215`):**
+      because `KQAnimOnce` overrides the end-of-loop handler for both forms
+      (`.kqs`/`.dts` and `.anm`), `$5` on `Cue 300` is the loaded `.kqs`/`.dts`
+      shape resource's **filename** (e.g. `c_suck1.kqs`, `vrtexbye.kqs`),
+      **not** the movement name (`"Stop"` or `<loopName>`).
     - **Data (20 uses):** Swamp `fienfire.cs` / `fienfir2.cs` / `fienfir3.cs`
       (`swmpgas.kqs`, followed by `setDeleteWhenDone $ObjectName 1` and
       `move $ObjectName 3 0 0 1000`), `GAME/Kq/swmpfrbl.cs` (`endfrbl.kqs`),

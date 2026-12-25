@@ -384,6 +384,15 @@ Words used here:
       0x80, 0x100) nor the collider bit (0x8) is set. Gravity is off.
       (If the list has a `PreBirth` movement it loops visibly instead;
       none in Daventry.)
+    - **Animation and mover still tick while `Unborn` (traced 2026-12-24,
+      `Q218`):** entering `Birth` does **not** pause animation playback or
+      skip the per-tick animated-object update. On every 1/15 s tick while
+      in near/far range, the current movement (`Stop`) still advances and
+      applies its root-motion step through the mover (with gravity off).
+      For grounded characters whose `Stop` has no root motion this is a
+      no-op, but for characters whose `Stop` glides (such as Dead City's
+      wandering spirits), they glide while still hidden in `Unborn` until
+      they can see Connor.
     - They rise only when they notice Connor within their alarm radius
       (rule 29); then Wait plays `Birth` (roughly: once Connor is not
       standing on the spot; M5) and gives them back their groups and
@@ -553,9 +562,26 @@ Words used here:
       loads the Unicorn at the same place), the Lady.
     - `pauseAnim sprdump` (`anim-scripts.md` rule 14) freezes the movement
       while the mover runs.
-    - **`KQMonster::changeAnmFile <name> <file>`** (1 use in Daventry): the
-      new list is taken at the next end of a movement (traced only that
-      far).
+    - **`KQMonster::changeAnmFile <name> <file>`** (traced 2026-12-24,
+      `Q214`; 1 use in Daventry, multiple in IceWorld and Temple 4):
+      immediately replaces the character's `.anm` movement-list resource
+      and stored `.anm` filename (loading and pinning the new `.anm`
+      resource and releasing the old one). It does **not** stop, reset, or
+      interrupt the currently playing movement, does **not** touch
+      `currAnimName`, `nextAnimName`, animation phase, pending
+      transitions, character state, `BOUNDS.KQ` collision shapes, or
+      lip-sync textures. The currently playing movement keeps playing from
+      its already-loaded shape, and the new `.anm` list simply takes
+      effect the next time any movement starts (which also re-applies the
+      character's current mouth texture if it has `lips`). This is why
+      both calling `changeAnmFile` right before `setState Special <move>`
+      (immediate lookup in the new list) and calling `changeAnmFile` right
+      after starting a non-interruptible play-once movement (old movement
+      finishes and fires `EndLoop`, next movement uses the new list) work
+      seamlessly, whether the character is visible or hidden. If a
+      temporary alternate `.anm` list (such as an idle or portal
+      animation) is currently active, `changeAnmFile` updates the saved
+      fallback filename instead of the temporary list.
     - **`KQMonster::setCanTurn <name> 0|1`** (none in Daventry):
       switches `noTurn` (rule 23).
 
@@ -1217,5 +1243,5 @@ directions by pressing forward or back while facing one of them.
    `character-movement.md` (up to the first swing; the fight itself is
    the next study). Its findings differ from rules 8 and 29–31 here in
    the points marked "corrected" / "refined" there.
-4. `changeAnmFile` in detail. (`KQObject::changeBmp`: answered
-   2026-10-28, rule 4a.)
+4. ~~`changeAnmFile` in detail.~~ **Answered 2026-12-24 (`Q214`)** in rule
+   22 above. (`KQObject::changeBmp`: answered 2026-10-28, rule 4a.)
