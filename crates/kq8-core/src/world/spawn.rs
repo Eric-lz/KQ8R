@@ -608,7 +608,7 @@ impl WorldState {
             let o = &mut self.objects[i];
             (o.gone, o.hidden) = (true, true);
             "scripted object"
-        } else if let Some(c) = self.clickables.iter_mut().find(|c| same(&c.name)) {
+        } else if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && same(&c.name)) {
             c.gone = true;
             "clickable object"
         } else if let Some(i) = self.door_index(name) {

@@ -30,6 +30,10 @@ pub enum Request {
     /// rule 16): the comma-separated items as written. `hold`: stay in
     /// `Special` holding the last frame until `ConnorWait` (U-11).
     ConnorSpecial { items: String, hold: bool, at: String },
+    /// `KQObject::setUseGravity Connor 0|1` / `KQMonster::setMonUseGravity
+    /// Connor 0|1` (`connor-physics.md` "Is gravity on at the start?",
+    /// `characters.md` rule 8): switches Connor's mover gravity on or off.
+    ConnorGravity { on: bool, at: String },
     /// `KQMonster::preSpecial Connor` (`script-commands.md` rule 12b):
     /// marks Connor's playing movement interruptable and resets wanted to `"Stop"`.
     ConnorPreSpecial { at: String },

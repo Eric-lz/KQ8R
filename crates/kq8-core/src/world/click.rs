@@ -136,7 +136,7 @@ impl Active {
             return self.click_building(i, feet, reach, item);
         }
         let Some(i) = self.world.door_index(name) else {
-            let found = self.world.clickables.iter().position(|c| c.name.eq_ignore_ascii_case(name));
+            let found = self.world.live_clickable(name).or_else(|| self.world.clickables.iter().position(|c| c.name.eq_ignore_ascii_case(name)));
             // conversation.md rule 5: a character with an info object.
             if let Some(i) = found.filter(|&i| {
                 self.world.clickables[i].script.is_some()

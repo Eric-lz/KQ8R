@@ -711,6 +711,9 @@ impl Character {
         }
         if let Some(m) = &played.finished {
             self.after_end(player, m, alt_anms, notes);
+            // This update's advance is already done; any movement started in
+            // after_end (such as State::Special's next clip) must advance next update.
+            player.started_this_update = false;
             if let Some(l) = self.attack_ended(m, now) {
                 notes.push(l);
             }
@@ -1978,5 +1981,51 @@ pub(crate) mod tests {
         walk_for(&mut c, &mut p, &Flat, 16, 8, &mut log);
         let second = log.iter().filter(|l| l.contains("is stuck")).nth(1).expect("stuck again at 1.5 s");
         assert!(second.starts_with("is stuck") && second.contains("diagonals: -2.356 free"), "north-west next: {second}");
+    }
+
+    #[test]
+    fn special_list_advances_next_clip_without_one_update_stall() {
+        let mut c = character(0x20);
+        let clip = |name: &str, frames: usize| crate::door::DoorMovement {
+            name: name.to_string(),
+            shape: String::new(),
+            start: 0.0,
+            speed: 1.0,
+            repeat: false,
+            cut_short: false,
+            play_time: (frames - 1) as f32 / 15.0,
+            frame_steps: vec![crate::door::identity(); frames],
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let ms = vec![
+            movement("stop", 0.0, 1.0, true, true, vec![]),
+            clip("a", 4), // 3 updates
+            clip("b", 5), // 4 updates
+            clip("c", 3), // 2 updates
+        ];
+        let base = crate::collide::Placement { rotation: crate::door::identity().m, position: [0.0; 3] };
+        let mut p = NamedAnimPlayer::new("dragon", ms, 0, base).with_stop_names(Some("stop"), None);
+        c.first_update = Some(0);
+        c.state = State::Wait;
+        c.set_state(&mut p, "Special", &["a,b,c".to_string()], 0.0);
+        // Clear initial start flag just as the first update after setState advances.
+        p.started_this_update = false;
+        let mut finished = Vec::new();
+        for u in 1..=12u64 {
+            let s = c.update(&mut p, u as f64 / 15.0, 1.0 / 15.0, u);
+            if let Some(played) = s.played {
+                if let Some(m) = played.finished {
+                    finished.push((u, m));
+                }
+            }
+        }
+        assert_eq!(
+            finished,
+            vec![(3, "a".to_string()), (7, "b".to_string()), (9, "c".to_string())],
+            "each clip should advance on the update immediately after the previous finishes"
+        );
     }
 }

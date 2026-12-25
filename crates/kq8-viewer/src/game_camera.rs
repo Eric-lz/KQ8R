@@ -250,7 +250,7 @@ impl GameCam {
         self.current = (s.position, s.view_tilt, self.cam.heading);
         self.previous = self.current;
         self.flight = None;
-        self.flight_fresh = false;
+        self.flight_stepped_this_tick = false;
         self.pending.clear();
         self.last_connor = connor_base;
         self.log.detail(format!(
@@ -308,10 +308,10 @@ pub struct GameCam {
     /// sets.
     spots: Spots,
     flight: Option<Flight>,
-    /// The flight was asked for during this update: its first step is the
-    /// next update's (the note's timing: watermill cue 5, 30 updates after
-    /// cue 4, comes one update before the flight's last).
-    flight_fresh: bool,
+    /// The flight stepped in `camera_flight_step` earlier this tick
+    /// (before `door_step`), so `camera_step` preserves `previous` and
+    /// does not step it a second time.
+    flight_stepped_this_tick: bool,
     view: View,
     places: bool,
     aims: bool,
@@ -585,7 +585,6 @@ impl GameCam {
         );
         self.log.detail(format!("camera update {}: {line}", self.updates));
         self.flight = Some(f);
-        self.flight_fresh = true;
         line
     }
 
@@ -627,11 +626,8 @@ impl GameCam {
         line
     }
 
-    /// One update of the flight under way (`camera_step`).
+    /// One update of the flight under way (`camera_flight_step`).
     fn flight_step(&mut self, ground: &dyn Fn(f32, f32) -> Option<f32>, surface_line: &dyn Fn([f32; 3], [f32; 3]) -> Option<[f32; 3]>) {
-        if std::mem::take(&mut self.flight_fresh) {
-            return;
-        }
         let Some(f) = self.flight.as_mut() else { return };
         let mut p = self.cam.position;
         let s = f.update(&mut p, &mut self.view, self.aims, self.cam.range, ground, surface_line);
@@ -824,7 +820,7 @@ pub fn make(
         following: true,
         spots: Spots::default(),
         flight: None,
-        flight_fresh: false,
+        flight_stepped_this_tick: false,
         view: View { tilt: DEFAULT_TILT, heading: 0.0, roll: 0.0, locked: false },
         places: true,
         aims: true,
@@ -899,6 +895,22 @@ pub fn camera_input(
     }
 }
 
+/// Runs a non-following camera flight before `door_step` so that a
+/// script's `move KQCamera` in `EndLoop` on the flight's final tick
+/// (e.g. IceWorld `DragQeen.cs` `EndLoop cdsc10`) is not overwritten by
+/// the flight's last update (`camera.md` rule 4, 7).
+pub fn camera_flight_step(game: Option<ResMut<GameCam>>, lookup: Option<Res<GroundLookup>>) {
+    let (Some(mut game), Some(lookup)) = (game, lookup) else { return };
+    let g = &mut *game;
+    if g.following || g.flight.is_none() {
+        return;
+    }
+    g.previous = g.current;
+    let ground = |x: f32, y: f32| lookup.0.ground(x, y).map(|h| h.0);
+    g.flight_step(&ground, &surface_line(&lookup.0));
+    g.flight_stepped_this_tick = true;
+}
+
 /// One camera update, right after Connor's (fixed 15 per second).
 #[allow(clippy::too_many_arguments)]
 pub fn camera_step(
@@ -918,16 +930,16 @@ pub fn camera_step(
     g.updates += 1;
     g.roll_before = g.view.roll;
     let snap_follow = std::mem::take(&mut g.just_cut) && g.glide_from.is_none() && g.following && g.pending.contains(&"follow");
+    let flight_stepped = std::mem::take(&mut g.flight_stepped_this_tick);
     // A gliding move since the last tick (the rope climb) is drawn from
     // where the camera was before it.
-    g.previous = match g.glide_from.take() {
-        Some(from) => {
-            let (a, b) = (from.0, g.current.0);
-            g.log.detail(format!("camera tick {}: drawn gliding from ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0}) over this update (the rope climb; ours)", g.updates, a[0], a[1], a[2], b[0], b[1], b[2]));
-            from
-        }
-        None => g.current,
-    };
+    if let Some(from) = g.glide_from.take() {
+        let (a, b) = (from.0, g.current.0);
+        g.log.detail(format!("camera tick {}: drawn gliding from ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0}) over this update (the rope climb; ours)", g.updates, a[0], a[1], a[2], b[0], b[1], b[2]));
+        g.previous = from;
+    } else if !flight_stepped {
+        g.previous = g.current;
+    }
     // "Connor moved" (camera.md "When the camera updates at all" item 1):
     // his position or facing changed since the last tick. Our camera runs
     // after Connor's update and this tick's scripts, so the update it
@@ -954,8 +966,6 @@ pub fn camera_step(
     if !g.following {
         g.mouse = Vec2::ZERO;
         g.pending.clear();
-        let ground = |x: f32, y: f32| lookup.0.ground(x, y).map(|h| h.0);
-        g.flight_step(&ground, &surface_line(&lookup.0));
         match shake_step {
             Some(kq8_core::camera::ShakeStep::Active { pitch, yaw }) => {
                 g.cam.view_tilt += pitch;

@@ -1710,6 +1710,9 @@ impl WorldState {
                 note.map_or(String::new(), |n| format!("; {n}"))
             ));
             let is_boulder = if let Some(i) = moved_anim {
+                if let Some(c) = self.anims[i].character.as_deref_mut() {
+                    c.walk.step = [0.0; 3];
+                }
                 if self.anims[i].character.as_deref().is_some_and(|c| c.mandragore_tree.is_some()) {
                     self.sync_mandragore_roots(i);
                 }
@@ -2137,11 +2140,18 @@ impl WorldState {
             self.note(format!("{at}: usage: {} <name> <value>; nothing", words[0]));
             return "1".into();
         };
+        let on = number_value(value) != 0.0;
+        if who.eq_ignore_ascii_case(crate::talk::CONNOR)
+            && matches!(words[0].as_str(), "KQObject::setUseGravity" | "KQMonster::setMonUseGravity")
+        {
+            self.requests.push(Request::ConnorGravity { on, at: at.to_string() });
+            self.note(format!("{at}: {} Connor {}: handed to Connor (gravity {})", words[0], u8::from(on), if on { "on" } else { "off" }));
+            return "0".into();
+        }
         let Some(i) = self.character_index(who) else {
             self.note(format!("{at}: {} {who}: not a character; nothing", words[0]));
             return "1".into();
         };
-        let on = number_value(value) != 0.0;
         let a = &mut self.anims[i];
         let c = a.character.as_mut().unwrap();
         let line = match words[0].as_str() {

@@ -3,6 +3,43 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix IceWorld Crystal Dragon mid-air camera, round-trip clicks, and log `Q221` (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/world/{click,spawn,tests}.rs`, `crates/kq8-viewer/src/{game_camera,main}.rs`, `docs/behaviour/QUESTIONS.md`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Follow-up to the user's live test of IceWorld 7.1 (`DragQeen.cs`):
+  1. **Static mid-air camera empty in both flight directions:** `flyToCamLoc` stepped inside `camera_step` at the end of the tick, so on the flight's 60th update (`cdsc10` ending) it ran *after* `EndLoop cdsc10`'s `move KQCamera 0 301514 377096 24638` and overwrote the camera position with `(314899, 358101, 35798)`. Added `game_camera::camera_flight_step` chained immediately before `door_view::door_step` (replacing `flight_fresh` with `flight_stepped_this_tick`) so non-following flights finish their step before `door_step` scripts run.
+  2. **Can't click Dragon after flying North → South:** `Active::click` and `WorldState::delete_one` looked up the *first* matching entry in `self.world.clickables`, hitting the old deleted `Box1`–`Box5` entries instead of the newly loaded South-shore `Collider.kq` copies. Updated `click.rs` to prefer `self.world.live_clickable(name)` and `spawn.rs` `delete_one` to skip already-`gone` clickables.
+  3. **Dragon spawning sitting up (`stop` / `crystp1.kqs`) instead of laying down (`crysleep`):** Logged **`Q221`** in `docs/behaviour/QUESTIONS.md` for Study Session A — under `characters.md` rules 12–13, `DragQeen.cs` `Init`'s `sendEvent 0.2 Dragon KQAnimPlayEvent crysleep` runs `start_up`, queues `Wait` in `birthDelay = 0 s`, and `Wait` immediately overwrites `crysleep` (`cut_short = 1`) with `Stop`.
+- **Tested how:**
+  - `cargo test -p kq8-core -- respawned_clickable_can_be_clicked_and_deleted_again connor_gravity move_clears_character_walk_step`
+  - `cargo build --release -p kq8-viewer`
+  - Realistic in-range headless `IceWorld` South → North flight run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "set IceWorld::Crystal::LakeShore South",1 --command "set IceWorld::Crystal::OnTheEdge 1",1 --command "set IceWorld::Crystal::Awake 1",1 --command "move Dragon 0 334057 341600 23238 0 0 -2.4",1 --command "KQMonster::setHome Dragon 334057 341600 23238",1 --command "KQMonster::changeAnmFile Dragon Dragqen2.anm",1 --command "move Connor 0 331782 339774 23238 0 0 -2.68",1 --command "handsOff 1",4 --command "KQCamera::follow none",4 --command "sendEvent 0 Dragon KQCueEvent 2",5 --frames 12000`
+- **Result:**
+  - Targeted `kq8-core` tests passed (`3 passed; 0 failed`); release build succeeded with `0` warnings.
+  - `doors.log` / `traps`: `update 253` finished the camera flight, then `DragQeen.cs line 262` moved the camera to `(301514, 377096, 24638)` heading `1.390` (pointing directly at Dragon/Connor at `(294403, 377702, 23238)`), and `update 308` moved *from* `(301514, 377096, 24638)` to `(293647, 396592, 8795)`.
+  - Note on log numbering: `doors.log` is 0-indexed (`FixedUpdate #1` = `0`) while `connor.log` is 1-indexed (`FixedUpdate #1` = `1`), so all 8 clip boundaries (`doors 50 == connor 51`, `82 == 83`, ..., `507 == 508`) are in exact 0-update lockstep, with both at `(294403, 377702, 23238)` during `cdsc11`/`C_cdsc13` and `(284973, 389349, 7395)` on landing.
+- **Still broken / Not tested:** Live interactive visual check of both fixes (mid-air static camera in both directions and clicking Dragon again after returning South) is **not tested** by hand yet. Dragon's sleeping start pose awaits Study Session A's answer to `Q221`.
+- **Next:** User live playtest of IceWorld 7.1 (including round-trip and reporting if any visual flight desync remains and on which camera shot); Study Session A for `Q221`.
+
+## Fix IceWorld Crystal Dragon flight cutscene desync and Connor fall (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{named_anim,character,world/{types,commands,tests}}.rs`, `crates/kq8-viewer/src/door_view.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** In IceWorld (`DragQeen.cs` `Cue 2`, MAIN-QUEST-CHECKLIST 7.1), flying across the lake with the Crystal Dragon went out of sync and Connor fell off into the water. Three bugs caused it:
+  1. `KQObject::setUseGravity` (and `KQMonster::setMonUseGravity`) ignored `Connor` (`not a character; nothing`), so `DragQeen.cs` lines 230/272 never turned Connor's gravity off during `cdsc8`–`cdsc11`, causing him to enter `Fall` (`jumphold`) and drop off the dragon at `cdsc10` into the water. Added `Request::ConnorGravity { on, at }`, routed `Connor` in `WorldState::character_switch`, and applied it in `door_view::apply_requests` (clearing `air_updates` and `fall_timer` when disabling gravity).
+  2. `NamedAnimPlayer::advance` (when `step.done` starts `waiting`) and `Character::update_with_alts` (after `after_end`) left `started_this_update = true` after the current update's advance had already finished, causing a 1-update stall per clip on `Dragon` (`State::Special`) relative to `Connor` (`Walker::start_special`). Cleared `started_this_update = false` at both sites (matching transitions in `named_anim.rs`).
+  3. In `WorldState::move_object`, teleporting a character did not clear `c.walk.step`, so `cdsc10`'s final frame step (recorded in `door_step` before `EndLoop cdsc10` ran `move Dragon`) was applied afterward by `character_gravity`, shifting Dragon `(-256, +280)` off of Connor during `cdsc11`. Cleared `c.walk.step = [0.0; 3]` on `move` for characters.
+- **Tested how:**
+  - `cargo test -p kq8-core -- named_anim character::tests connor_gravity move_clears_character_walk_step`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `IceWorld` South → North flight run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "set IceWorld::Crystal::LakeShore South",1 --command "set IceWorld::Crystal::OnTheEdge 1",1 --command "set IceWorld::Crystal::Awake 1",1 --command "move Dragon 0 334057 341600 23238 0 0 -2.4",1 --command "KQMonster::setHome Dragon 334057 341600 23238",1 --command "KQMonster::changeAnmFile Dragon Dragqen2.anm",1 --command "handsOff 1",4 --command "KQCamera::follow none",4 --command "sendEvent 0 Dragon KQCueEvent 2",5 --frames 12000`
+- **Result:**
+  - Targeted `kq8-core` tests passed (`50 passed; 0 failed`); release build succeeded with `0` warnings.
+  - `doors.log` / `connor.log`: `setUseGravity` turned off for both Dragon and Connor at `u114` and back on at `u309`; zero `fall` / `jumphold` events.
+  - Exact 0-update clip-boundary lockstep: `cdsc6`..`cdsc13` ended at `u51, u83, u113, u193, u253, u308, u408, u508`; `C_cdsc9`..`C_cdsc15` started at `u52, u84, u114, u194, u254, u309, u409`, `special -> free` at `u509`.
+  - Positions matched across `cdsc11`/`C_cdsc13` (`u255..u308`: both `(294403, 377702, 23238)` heading `-2.200`) and landing (`u315`: both `(284973, 389349, 7395)` heading `0.600`); speech `6000 31 0 64 1..2` completed at `u610`; `handsOff false` and `KQCamera::follow Connor` restored at `u611`.
+- **Still broken / Not tested:** Live interactive visual check of the full Crystal Dragon cutscene (from handing over `DragonKey` through flying across the lake and unlocking `cryslock`) is **not tested** by hand yet.
+- **Next:** User live playtest of IceWorld 7.1.
+
 ## Fix Barren `barrtomb` symbol buttons (`KQDoor` with `shapeName`) and live `collisionType` sync (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/load.rs`, `crates/kq8-core/src/world/{commands,tests}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

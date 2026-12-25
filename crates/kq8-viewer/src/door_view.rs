@@ -1670,6 +1670,17 @@ pub fn trap_step(
                 let line = connor.start_special(&items, hold, &at);
                 format!("{at}: applied{again}: Connor {line}")
             }
+            Request::ConnorGravity { on, at } => {
+                connor.mover.use_gravity = on;
+                if !on {
+                    connor.mover.air_updates = 0;
+                    connor.mover.fall_timer = 0.0;
+                }
+                let state = if on { "on" } else { "off" };
+                let updates = connor.updates;
+                connor.log.detail(format!("connor update {updates}: setUseGravity -> {state} ({at})"));
+                format!("{at}: applied{again}: Connor gravity {state}")
+            }
             Request::ConnorRepel { position, heading, at } => {
                 let line = connor.repel(position, heading, &at);
                 format!("{at}: applied{again}: Connor {line}")

@@ -3952,3 +3952,84 @@ fn music_push_and_pop_act_02_s_later_in_order_play_at_once() {
     assert!(log.contains("Usage: KQMusic::push music_file"), "{log}");
     assert!(log.contains("KQMusic::create is obsolete, use music.kq instead"), "{log}");
 }
+
+#[test]
+fn connor_gravity_command_emits_request() {
+    let mut a = with_trap("if test $2 == On\n KQObject::setUseGravity Connor 0\n KQObject::setUseGravity Connor 1\n KQMonster::setMonUseGravity Connor 0\nendif\n");
+    connor_at(&mut a, 0.0);
+    let got: Vec<bool> = a
+        .world
+        .requests
+        .iter()
+        .filter_map(|r| match r {
+            Request::ConnorGravity { on, .. } => Some(*on),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got, vec![false, true, false], "{:?}", a.world.requests);
+}
+
+#[test]
+fn move_clears_character_walk_step() {
+    let mut a = with_trap("if test $2 == On\n move Dragon 0 1000 2000 300 0 0 0\nendif\n");
+    let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 1);
+    ch.walk.step = [-256.0, 280.0, 0.0];
+    let mv = crate::door::DoorMovement {
+        name: "stop".into(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![crate::door::identity()],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let player = crate::named_anim::NamedAnimPlayer::new("Dragon", vec![mv], 0, Placement::at([0.0; 3]));
+    a.world.anims.push(AnimObject {
+        player,
+        script: None,
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    });
+    connor_at(&mut a, 0.0);
+    let dragon = a.world.anims.iter().find(|o| o.player.name == "Dragon").unwrap();
+    assert_eq!(dragon.player.base.position, [1000.0, 2000.0, 300.0]);
+    assert_eq!(dragon.character.as_deref().unwrap().walk.step, [0.0; 3]);
+}
+
+#[test]
+fn respawned_clickable_can_be_clicked_and_deleted_again() {
+    let mut a = with_trap("if test $2 == On\n noop\nendif\n");
+    let t = Template {
+        name: "Collider".into(),
+        script: Some("trap.cs".into()),
+        placement: Placement::at([0.0; 3]),
+        class: "KQObject".into(),
+        dithered: 0,
+        kind: TemplateKind::Still {
+            bounds: Some(([-100.0; 3], [100.0; 3])),
+            collision_type: CLICKABLE | 0x1,
+            gravity: None,
+        },
+    };
+    a.world.templates.insert("collider.kq".into(), t);
+    let load = vec!["loadKQ".into(), "collider.kq".into(), "Box1".into(), "0".into(), "0".into(), "0".into(), "0".into(), "0".into(), "0".into()];
+    a.world.load_kq(&load, "test1");
+    assert!(a.world.delete_one("Box1", "test delete 1"));
+    assert_eq!(a.world.clickables.iter().filter(|c| c.name == "Box1" && !c.gone).count(), 0);
+    // Real game runs loadKQ in a later event (EndLoop cdsc13), after deleted_this_event clears.
+    a.world.deleted_this_event.clear();
+    a.world.load_kq(&load, "test2");
+    let res = a.click("Box1", [0.0; 3], 500.0, None);
+    assert!(matches!(res, ClickResult::Script(_)), "respawned Box1 should be clickable: {res:?} log={:?}", a.take_log());
+    assert!(a.world.delete_one("Box1", "test delete 2"));
+    assert_eq!(a.world.clickables.iter().filter(|c| c.name == "Box1" && !c.gone).count(), 0);
+}

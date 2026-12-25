@@ -562,6 +562,8 @@ impl NamedAnimPlayer {
             // next update. Not for a `KQAnimOnce` (rule 11).
             if let Some(w) = self.waiting.take().filter(|_| !self.once) {
                 out.started = Some(self.start(&w));
+                // This update's advance is already done; clear so the next update advances it.
+                self.started_this_update = false;
             }
         }
         out
