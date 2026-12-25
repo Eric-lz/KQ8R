@@ -1209,13 +1209,21 @@ impl Active {
                 self.world.note(line);
             }
             if let Some(m) = a.finished {
-                // anim-scripts.md rule 11 (M5 5d-1): a KQAnimOnce's end.
+                // anim-scripts.md rule 11 (M5 5d-1; Q215): a KQAnimOnce's end
+                // sends its loaded shape filename (when known) as `$5` on Cue 300.
                 if self.world.anims[i].player.once {
                     self.world.note(format!("object {name} (KQAnimOnce): movement '{m}' finished: its script gets Die {DIE_KIND} (rules 11, 20)"));
                     if !self.call_named(&name, &["Die", DIE_KIND]) {
                         self.world.note(format!("object {name} (KQAnimOnce): no script; Die not called"));
                     }
-                    self.world.report_end(&name, &m, false);
+                    let reported = self.world.anims[i]
+                        .player
+                        .movement()
+                        .map(|mv| mv.shape.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&m)
+                        .to_string();
+                    self.world.report_end(&name, &reported, false);
                     if self.world.anims[i].player.delete_when_done {
                         let at = format!("{name}: KQAnimOnce done");
                         if self.world.delete_one(&name, &at) {
@@ -1303,15 +1311,22 @@ impl Active {
         self.world.updates += 1;
     }
 
-    /// A `KQAnimOnce`'s movement ended (`anim-scripts.md` rule 11): its
-    /// script gets `Die`, its listener `Cue 300 0 <movement>`, then it is
-    /// deleted if `setDeleteWhenDone` asked. No `EndLoop`, no waiting
-    /// movement.
+    /// A `KQAnimOnce`'s movement ended (`anim-scripts.md` rule 11, `Q215`):
+    /// its script gets `Die`, its listener `Cue 300 0 <shapeFilename>`
+    /// (falling back to the movement name if unset), then it is deleted if
+    /// `setDeleteWhenDone` asked. No `EndLoop`, no waiting movement.
     fn anim_once_ended(&mut self, i: usize, movement: &str) {
         let name = self.world.objects[i].name().to_string();
+        let reported = self.world.objects[i]
+            .player
+            .movement()
+            .map(|mv| mv.shape.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(movement)
+            .to_string();
         self.world.note(format!("object {name} (KQAnimOnce): movement '{movement}' finished: its script gets Die {DIE_KIND} (rules 11, 20)"));
         self.call_object(i, &["Die", DIE_KIND]);
-        self.world.report_end(&name, movement, false);
+        self.world.report_end(&name, &reported, false);
         if self.world.objects[i].delete_when_done {
             let at = format!("{name}: KQAnimOnce done");
             if self.world.delete_one(&name, &at) {

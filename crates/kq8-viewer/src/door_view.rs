@@ -597,6 +597,7 @@ pub fn spawn_doors(
             .iter()
             .map(|(name, l, a)| DoorMovement {
                 name: name.clone(),
+                shape: l.shape.clone(),
                 start: l.start,
                 speed: l.speed,
                 repeat: l.repeat,

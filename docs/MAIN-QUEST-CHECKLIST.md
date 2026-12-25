@@ -64,7 +64,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Push `urn1` → secret passage opens → enter Shadow portal (`235000, 183000`) → Shadow Monster scene returns Connor to Daventry.
 
-- **[ ] 1.5 Push bricks to block waterfall & enter Castle Daventry portal** (`bricks` → `portal1` → `CastleD`)
+- **[x] 1.5 Push bricks to block waterfall & enter Castle Daventry portal** (`bricks` → `portal1` → `CastleD`)
   - *Required for:* Blocking the waterfall reveals `portal1` (`world=Castled.kq`), leading to `CastleD` (2.1 `Ashes` for 1.7).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --command "move Connor 0 156652 303600 15000 0 0 1.57",2
@@ -85,7 +85,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Give all three items (`RingOfDeadHero`, `Candle`, and `Ashes` from `CastleD`) to Wizard → ritual cutscene plays → receive `RingOfLight`, control returns.
 
-- **[ ] 1.8 Banish Shadow Monster → enter Dimension of Death** (`sdwtrap1` / `davgate4` → `DeadCity`)
+- **[x] 1.8 Banish Shadow Monster → enter Dimension of Death** (`sdwtrap1` / `davgate4` → `DeadCity`)
   - *Required for:* Entering `DeadCity` (`world=deadcity.kq`, the second main world; needed for 3.1–3.4 → `Swamp`).
   ```powershell
   .\target\release\kq8r.exe --world Daventry --skip-menu --at 233500,183000,1.57 --command "give RingOfLight 1",1
@@ -98,7 +98,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 *Note: `CastleD` is a smaller sub-map inside Daventry reached via `portal1` behind the waterfall (1.5).*
 
-- **[ ] 2.1 Collect Ashes** (`CastleD/worldinv.cs`)
+- **[x] 2.1 Collect Ashes** (`CastleD/worldinv.cs`)
   - *Required for:* `Ashes` (needed for 1.7 Wizard ritual → `RingOfLight` → 1.8 `DeadCity`).
   ```powershell
   .\target\release\kq8r.exe --world CastleD --skip-menu --command "move Connor 0 26545 96500 150 0 0 3.14",2
@@ -109,28 +109,28 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 3. Dimension of Death (`DeadCity`) (4)
 
-- **[ ] 3.1 Laser / Tiki Reflector Paddle puzzle** (`Scary2` / `laserctr` → `ltddoor2`/`rtddoor2`)
+- **[~] 3.1 Laser / Tiki Reflector Paddle puzzle** (`Scary2` / `laserctr` → `ltddoor2`/`rtddoor2`)
   - *Required for:* First puzzle after entering `DeadCity`; `LASERCTR.CS` explodes the barrier and opens `ltddoor2`/`rtddoor2`, gating access further into the world.
   ```powershell
   .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 175006 56900 1177 0 0 0",2 --command "give Paddle 1",1 --god
   ```
   *Check:* Place `Paddle` on the Tiki reflector (`Scary2` at `175006, 58451, 1177`; `dpaddle` is at `172291, 74689, 2114`) → laser hits `laserctr` (`182192, 62460, 2477`) → lasers shut off and `ltddoor2`/`rtddoor2` open.
 
-- **[ ] 3.2 Azriel encounter & doors** (`azrieltp`)
+- **[~] 3.2 Azriel encounter & doors** (`azrieltp`)
   - *Required for:* Follows 3.1; opens `ltddoor5`/`rtddoor5` in the Dimension of Death progression path.
   ```powershell
   .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 237333 138500 6500 0 0 0",2 --command "set DeadCity::Azriel::TrapOn true",1
   ```
   *Check:* Walk into trap → Azriel cutscene plays → `ltddoor5`/`rtddoor5` open, control returns.
 
-- **[ ] 3.3 Skeleton King boss & drawbridge lever** (`Skelking` → `lever1`)
+- **[x] 3.3 Skeleton King boss & drawbridge lever** (`Skelking` → `lever1`)
   - *Required for:* Final gate in `DeadCity`; `lever1` lowers the bridge to the Swamp portal (`portaa10`, 3.4). `lever1.cs` requires `Skelking` to be dead first and accepts `AzrielHammer` or close click.
   ```powershell
   .\target\release\kq8r.exe --world DeadCity --skip-menu --at 123016,180800,0 --command "give BroadSword 1",1 --command "give ChainMailSuit 1",1 --command "give AzrielHammer 1",1 --god
   ```
   *Check:* Kill `Skelking` → hit/pull `lever1` (`119325, 203159, 1243`) → bridge to `portaa10` lowers.
 
-- **[ ] 3.4 Exit portal to Swamp** (`portaa10` → `Swamp`)
+- **[x] 3.4 Exit portal to Swamp** (`portaa10` → `Swamp`)
   - *Required for:* Entering `Swamp` (`world=swamp.kq`; needed for 4.1 `Piece2` and 4.6 `swpgate5` → `Gnome`).
   ```powershell
   .\target\release\kq8r.exe --world DeadCity --skip-menu --command "move Connor 0 122949 208500 841 0 0 0",2
@@ -141,7 +141,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 4. Swamp (6)
 
-- **[ ] 4.1 Swamp Henchman boss & Mask Piece #2 chest** (`Swhnchmn` → `Chest1`)
+- **[x] 4.1 Swamp Henchman boss & Mask Piece #2 chest** (`Swhnchmn` → `Chest1`)
   - *Required for:* `Piece2` + `Mask2` (needed for 12.1 `temple4/altar`) and `hmhand` (needed for 4.2 `Rtswdoor`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --command "move Connor 0 147900 31300 14530 0 0 -1.69",2 --command "give SkelKingSword 1",1 --command "give ChainMailSuit 1",1 --god

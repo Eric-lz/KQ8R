@@ -3137,7 +3137,20 @@ fn batch_2_small_commands() {
     a.world.connor_heading = 0.0;
     a.test_command("KQCamera::setCamRelConner 1500 0", "t");
     let vars = std::mem::take(&mut a.world.vars_out);
-    assert_eq!(vars, vec![("KQCamera::newLoc".to_string(), "1000 500 300".to_string()), ("KQCamera::pointAt".to_string(), "1000 2000 300".to_string())]);
+    assert_eq!(vars, vec![("KQCamera::newLoc".to_string(), "1000 3500 300".to_string()), ("KQCamera::pointAt".to_string(), "1000 2000 300".to_string())]);
+    // Q219: setCamRelObj shares the exact +Y base formula.
+    // Barren gong4: dirZ = 0, dist = 3000, zDir = PI -> 3000 units south (-Y).
+    a.world.clickables.push(Clickable::plain("gong4", "KQAnimObject", [-100.0; 3], [100.0; 3], Placement { rotation: kq8_data::objects::rotation([0.0, 0.0, 0.0]), position: [185203.0, 255973.0, 6800.0] }, 33));
+    a.world.known.insert("gong4".into());
+    a.test_command("KQCamera::setCamRelObj gong4 3000 3.14159265", "t");
+    let vars = std::mem::take(&mut a.world.vars_out);
+    assert_eq!(vars, vec![("KQCamera::newLoc".to_string(), "185203 252973 6800".to_string()), ("KQCamera::pointAt".to_string(), "185203 255973 6800".to_string())]);
+    // Rotated object: dirZ = +PI/2 turns +Y to (-1, 0, 0) (west).
+    a.world.clickables.push(Clickable::plain("rot_obj", "KQAnimObject", [-100.0; 3], [100.0; 3], Placement { rotation: kq8_data::objects::rotation([0.0, 0.0, std::f32::consts::FRAC_PI_2]), position: [1000.0, 2000.0, 300.0] }, 33));
+    a.world.known.insert("rot_obj".into());
+    a.test_command("KQCamera::setCamRelObj rot_obj 1000 0", "t");
+    let vars = std::mem::take(&mut a.world.vars_out);
+    assert_eq!(vars, vec![("KQCamera::newLoc".to_string(), "0 2000 300".to_string()), ("KQCamera::pointAt".to_string(), "1000 2000 300".to_string())]);
     a.test_command("KQObject::lightOnFire basket1 1", "t");
     assert!(a.world.on_fire.contains("basket1"));
     a.test_command("KQObject::lightOnFire basket1 0", "t");

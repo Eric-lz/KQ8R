@@ -146,6 +146,7 @@ impl WorldState {
                 &name,
                 vec![crate::door::DoorMovement {
                     name: "die".to_string(),
+                    shape: key.to_string(),
                     start: 0.0,
                     speed: 1.0,
                     repeat: false,

@@ -414,12 +414,74 @@ fn load_anim_shape_reports_filename_on_cue_300_and_moving_character_triggers_tra
     assert!(calls.iter().any(|c| c == "vortexTrap On Connor"), "{calls:?}");
     assert_eq!(a.scripts.vars.get("V::on"), Some("Connor"));
     let cidx = a.world.anims.iter().position(|o| o.player.name == "csuck1").expect("csuck1 spawned");
-    assert_eq!(a.world.anims[cidx].player.current_name, "c_suck1.kqs");
+    assert_eq!(a.world.anims[cidx].player.current_name, "Stop");
+    assert_eq!(a.world.anims[cidx].player.movement().unwrap().shape, "c_suck1.kqs");
     for _ in 0..25 {
         a.update();
     }
     assert_eq!(a.scripts.vars.get("V::ended"), Some("c_suck1.kqs"));
     assert!(a.world.anims[cidx].gone && a.world.is_deleted("csuck1"));
+
+    // 1b. KQAnimOnce with a movement name different from its shape filename
+    // (e.g. `.anm` / `.kq`) still reports the `.kqs`/`.dts` shape filename on Cue 300 (Q215).
+    let mut b_once = Active::new(
+        Vars::default(),
+        vec![],
+        vec![],
+        ["Connor".to_string()],
+        [("vortrap.cs".to_string(), "if test $2 == Cue\n if test $3 == 300\n  set V::ended $5\n endif\nendif\n".as_bytes().to_vec())],
+    );
+    let mut burst_player = NamedAnimPlayer::new(
+        "burstobj",
+        vec![crate::door::DoorMovement {
+            name: "burst".into(),
+            shape: "brl_xpl.kqs".into(),
+            start: 0.0,
+            speed: 1.0,
+            repeat: false,
+            cut_short: false,
+            play_time: 0.2,
+            frame_steps: vec![crate::door::identity(); 4],
+            first_in_file: true,
+            frame_parts: Vec::new(),
+            cues: Vec::new(),
+            transitions: Vec::new(),
+        }],
+        0,
+        Placement::at([0.0; 3]),
+    );
+    burst_player.once = true;
+    burst_player.delete_when_done = true;
+    b_once.world.known.insert("burstobj".into());
+    b_once.world.known.insert("vortextrap".into());
+    b_once.world.traps.push(Trap::new(TrapSettings {
+        name: "vortexTrap".into(),
+        position: [0.0; 3],
+        rotation: crate::trap::IDENTITY_ROTATION,
+        min: [-1.0; 3],
+        max: [1.0; 3],
+        script: Some("vortrap.cs".into()),
+        mask: 0,
+        trap_type: 0,
+        inner_percent: None,
+        lookup_call: false,
+        spirit_damage: None,
+    }));
+    b_once.add_anims([AnimObject {
+        player: burst_player,
+        script: None,
+        gone: false,
+        character: None,
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+    assert_eq!(b_once.test_command("getEndLoop burstobj vortexTrap 1", "t").as_deref(), Some("0"));
+    for _ in 0..8 {
+        b_once.update();
+    }
+    assert_eq!(b_once.scripts.vars.get("V::ended"), Some("brl_xpl.kqs"));
 
     // 2. Moving character (LucEnd, type 0x4042) sweeping into a mask-6 trap fires On LucEnd.
     let mut b = Active::new(
@@ -454,6 +516,7 @@ fn load_anim_shape_reports_filename_on_cue_300_and_moving_character_triggers_tra
         "LucEnd",
         vec![crate::door::DoorMovement {
             name: "stop".into(),
+            shape: String::new(),
             start: 0.0,
             speed: 1.0,
             repeat: true,
@@ -904,6 +967,7 @@ fn use_alternate_lightmap_switches_interior_ignores_non_interior_and_returns_0()
 fn boulder_anim(name: &str, pos: [f32; 3], script: Option<&str>) -> AnimObject {
     let movement = crate::door::DoorMovement {
         name: "pushston".into(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: true,
@@ -1436,6 +1500,7 @@ fn lava_tile_anim(name: &str) -> AnimObject {
         .enumerate()
         .map(|(idx, n)| crate::door::DoorMovement {
             name: n.to_string(),
+            shape: String::new(),
             start: 0.0,
             speed: 1.0,
             repeat: false,
@@ -1544,6 +1609,7 @@ fn batch5_lava_tile_stays_high_when_down_starts() {
     }
     let mov = |name: &str, start: f32, speed: f32, play_time: f32, steps: Vec<_>| DoorMovement {
         name: name.into(),
+        shape: String::new(),
         start,
         speed,
         repeat: false,
@@ -1621,6 +1687,7 @@ fn snowexit_connor_send_event_cue_triggers_archon_special_from_off_range() {
     a.world.clickables.push(sh);
     let mov = |name: &str, repeat: bool| crate::door::DoorMovement {
         name: name.into(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat,
@@ -1960,6 +2027,7 @@ fn batch7_commands_12i_to_12n_camera_health_save_kill_credits_and_die_now() {
 fn batch7_kq_push_tile_chain_push_border_block_and_solve() {
     let mv = |name: &str| crate::door::DoorMovement {
         name: name.into(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: name == "stop",
@@ -2109,6 +2177,7 @@ fn batch7_kq_lucreto_zero_hit_taunt_move_time_and_swap() {
 
     let mv_stop = || crate::door::DoorMovement {
         name: "stop".into(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: true,
@@ -2208,6 +2277,7 @@ fn lava_tile_save_restore_preserves_solved_bridge_and_mid_puzzle() {
     use crate::door::{identity, DoorMovement};
     let mv = |name: &str| DoorMovement {
         name: name.to_string(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: false,
@@ -2276,6 +2346,7 @@ fn lava_tile_save_restore_does_not_launch_stopped_tiles_into_sky() {
     };
     let mv = |name: &str, speed: f32, repeat: bool, steps: Vec<kq8_data::shape::Transform>| DoorMovement {
         name: name.to_string(),
+        shape: String::new(),
         start: 0.0,
         speed,
         repeat,
@@ -2379,6 +2450,7 @@ fn dragon_head_save_restore_preserves_cauterized_and_severed_regrowth() {
 
     let mv = |name: &str, rep: bool| DoorMovement {
         name: name.to_string(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: rep,
@@ -2883,6 +2955,7 @@ endif
     a.world.items = crate::item::Items::new(crate::item::tests::types(), []);
     let stop = crate::door::DoorMovement {
         name: "stop".into(),
+        shape: String::new(),
         start: 0.0,
         speed: 0.0,
         repeat: false,
@@ -2896,6 +2969,7 @@ endif
     };
     let fall = crate::door::DoorMovement {
         name: "fall".into(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: false,
@@ -2964,6 +3038,7 @@ fn scale_dish_play_once_root_motion_accumulates_to_level_on_balance() {
         }
         crate::door::DoorMovement {
             name: name.into(),
+            shape: String::new(),
             start: 0.0,
             speed,
             repeat: false,
@@ -3265,6 +3340,7 @@ fn dormant_load_kq_activates_character_synchronously_for_same_script_set_state()
     use crate::door::{identity, DoorMovement};
     let mv = |name: &str, repeat: bool, cut_short: bool, play_time: f32| DoorMovement {
         name: name.to_string(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat,
@@ -3334,10 +3410,11 @@ fn dormant_load_kq_activates_character_synchronously_for_same_script_set_state()
 }
 
 #[test]
-fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_interruptable_end() {
+fn change_anm_file_replaces_list_immediately_without_interrupting_current_movement_q214() {
     use crate::door::{identity, DoorMovement};
     let mv = |name: &str, repeat: bool, cut_short: bool, play_time: f32| DoorMovement {
         name: name.to_string(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat,
@@ -3355,6 +3432,7 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
     a.world.alt_anms.insert("ilotalk2.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("stand", false, false, 0.2)]);
     a.world.alt_anms.insert("ilotalk3.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("draw", false, false, 0.2), mv("done", false, false, 0.2)]);
     a.world.alt_anms.insert("icelord.anm".to_string(), vec![mv("stop", true, true, 1.0), mv("attack", false, false, 0.2)]);
+    a.world.alt_anms.insert("temp.anm".to_string(), vec![mv("tmp0", false, false, 0.2)]);
 
     let mut ch = crate::character::Character::new(false, 32, 0.0, false, true, false, 9);
     ch.in_range = true;
@@ -3372,25 +3450,42 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
         push_tile: None,
     }]);
 
-    // 1. Interruptable `stop` -> immediate swap, so `down` plays from ilotalk1.anm.
+    // 1. Immediate replacement of `movements` without interrupting `stop`,
+    //    so `setState Special down` finds `down` in ilotalk1.anm.
     assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord ilotalk1.anm", "t").as_deref(), Some("0"));
+    {
+        let il = &a.world.anims[0];
+        let c = il.character.as_ref().unwrap();
+        assert_eq!(c.changed_anm_file.as_deref(), Some("ilotalk1.anm"));
+        assert_eq!(il.player.movement_name(), "stop");
+        assert!(il.player.detached_current.is_some());
+        assert_eq!(c.displayed_anm_file(&il.player), None);
+        assert!(il.player.movements.iter().any(|m| m.name == "down"));
+        assert!(il.player.loops_move_base);
+    }
     assert_eq!(a.test_command("KQMonster::setState Icelord Special down", "t").as_deref(), Some("0"));
     {
         let il = &a.world.anims[0];
-        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk1.anm"));
+        let c = il.character.as_ref().unwrap();
         assert_eq!(il.player.movement_name(), "down");
         assert_eq!(il.player.current, 1);
-        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after immediate changeAnmFile");
+        assert!(il.player.detached_current.is_none());
+        assert_eq!(c.displayed_anm_file(&il.player), Some("ilotalk1.anm"));
+        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after changeAnmFile");
     }
 
-    // 2. Non-interruptable `up` -> deferred until `up` ends; EndLoop up still fires.
+    // 2. Non-interruptable `up` -> `changeAnmFile ilotalk2.anm` keeps playing `up`
+    //    via detached_current, reports EndLoop up, then switches display to ilotalk2.anm on Stop.
     assert_eq!(a.test_command("KQMonster::setState Icelord Special up", "t").as_deref(), Some("0"));
     assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord ilotalk2.anm", "t").as_deref(), Some("0"));
     {
         let il = &a.world.anims[0];
+        let c = il.character.as_ref().unwrap();
         assert_eq!(il.player.movement_name(), "up");
-        assert_eq!(il.character.as_ref().unwrap().pending_anm_file.as_deref(), Some("ilotalk2.anm"));
-        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk1.anm"));
+        assert!(il.player.detached_current.is_some());
+        assert_eq!(c.changed_anm_file.as_deref(), Some("ilotalk2.anm"));
+        assert_eq!(c.displayed_anm_file(&il.player), Some("ilotalk1.anm"));
+        assert!(il.player.movements.iter().any(|m| m.name == "stand"));
     }
     for _ in 0..8 {
         a.update();
@@ -3398,11 +3493,12 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
     assert_eq!(a.scripts.vars.get("Ice::UpEnded"), Some("1"));
     {
         let il = &a.world.anims[0];
-        assert_eq!(il.character.as_ref().unwrap().pending_anm_file, None);
-        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk2.anm"));
+        let c = il.character.as_ref().unwrap();
+        assert!(il.player.detached_current.is_none());
+        assert_eq!(c.displayed_anm_file(&il.player), Some("ilotalk2.anm"));
         assert_eq!(il.player.movement_name().to_ascii_lowercase(), "stop");
         assert!(il.player.movements.iter().any(|m| m.name == "stand"));
-        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after deferred changeAnmFile");
+        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after changeAnmFile");
     }
 
     // 3. Three-line grate.cs pattern: changeAnmFile ilotalk3.anm -> setState Special draw -> changeAnmFile icelord.anm.
@@ -3411,9 +3507,11 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
     assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord icelord.anm", "t").as_deref(), Some("0"));
     {
         let il = &a.world.anims[0];
-        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("ilotalk3.anm"));
-        assert_eq!(il.character.as_ref().unwrap().pending_anm_file.as_deref(), Some("icelord.anm"));
+        let c = il.character.as_ref().unwrap();
+        assert_eq!(c.changed_anm_file.as_deref(), Some("icelord.anm"));
+        assert_eq!(c.displayed_anm_file(&il.player), Some("ilotalk3.anm"));
         assert_eq!(il.player.movement_name(), "draw");
+        assert!(il.player.detached_current.is_some());
     }
     for _ in 0..8 {
         a.update();
@@ -3421,12 +3519,119 @@ fn change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_i
     assert_eq!(a.scripts.vars.get("Ice::DrawEnded"), Some("1"));
     {
         let il = &a.world.anims[0];
-        assert_eq!(il.character.as_ref().unwrap().pending_anm_file, None);
-        assert_eq!(il.character.as_ref().unwrap().changed_anm_file.as_deref(), Some("icelord.anm"));
+        let c = il.character.as_ref().unwrap();
+        assert!(il.player.detached_current.is_none());
+        assert_eq!(c.changed_anm_file.as_deref(), Some("icelord.anm"));
+        assert_eq!(c.displayed_anm_file(&il.player), Some("icelord.anm"));
         assert_eq!(il.player.movement_name().to_ascii_lowercase(), "stop");
         assert!(il.player.movements.iter().any(|m| m.name == "attack"));
-        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after deferred changeAnmFile to icelord.anm");
+        assert!(il.player.loops_move_base, "Character must keep loops_move_base = true after changeAnmFile to icelord.anm");
     }
+
+    // 4. While a temporary AnimListOn list is active, changeAnmFile updates the
+    //    saved fallback list without disturbing the temporary movement.
+    assert_eq!(a.test_command("KQMonster::setState Icelord Special AnimList=temp.anm,AnimListOn,tmp0", "t").as_deref(), Some("0"));
+    assert_eq!(a.test_command("KQMonster::changeAnmFile Icelord ilotalk1.anm", "t").as_deref(), Some("0"));
+    {
+        let il = &a.world.anims[0];
+        let c = il.character.as_ref().unwrap();
+        assert_eq!(c.active_anim_list.as_deref(), Some("temp.anm"));
+        assert_eq!(c.displayed_anm_file(&il.player), Some("temp.anm"));
+        assert_eq!(il.player.movement_name(), "tmp0");
+        assert_eq!(c.changed_anm_file.as_deref(), Some("ilotalk1.anm"));
+    }
+    for _ in 0..8 {
+        a.update();
+    }
+    {
+        let il = &a.world.anims[0];
+        let c = il.character.as_ref().unwrap();
+        assert_eq!(c.active_anim_list, None);
+        assert_eq!(c.displayed_anm_file(&il.player), Some("ilotalk1.anm"));
+        assert!(il.player.movements.iter().any(|m| m.name == "down"));
+    }
+}
+
+#[test]
+fn icelord_guard_uses_standard_walk_run_coin_across_seeds_q220() {
+    use crate::character_ai::Ai;
+    use crate::door::{identity, DoorMovement};
+    use kq8_data::characters::{AiSettings, Wander};
+    struct Flat;
+    impl crate::connor_mover::GroundLookup for Flat {
+        fn ground(&self, _x: f32, _y: f32) -> Option<(f32, [f32; 3])> {
+            Some((0.0, [0.0, 0.0, 1.0]))
+        }
+    }
+    let mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 4],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let (mut saw_walk, mut saw_run) = (false, false);
+    for seed in 0u64..32 {
+        let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+        a.world.connor_at = Some([0.0, 5000.0, 0.0]);
+        let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, false, seed);
+        ch.in_range = true;
+        ch.state = crate::character::State::Wait;
+        let mut ai = Ai::new(
+            AiSettings {
+                wander: Wander::None,
+                wanders: false,
+                alarm_radius: 30_000.0,
+                home_radius: 10_000.0,
+                chase_radius: 30_000.0,
+                attack_dist: 1_400.0,
+                team: None,
+                can_always_see: false,
+                wander_and_stop: false,
+                do_mode: 0,
+                from: "test".to_string(),
+            },
+            [0.0; 3],
+            1400.0,
+            false,
+        );
+        ai.active = true;
+        ai.alarmed = true;
+        ai.sees = true;
+        ai.checked = true;
+        ai.react_at = 0.0;
+        ai.chase_until = 10.0;
+        ch.ai = Some(ai);
+        a.world.characters_in_range.insert("icelord".to_string());
+        a.add_anims([AnimObject {
+            player: NamedAnimPlayer::new("Icelord", vec![mv("stop"), mv("walk"), mv("run")], 0, Placement::at([0.0; 3])),
+            script: None,
+            gone: false,
+            character: Some(Box::new(ch)),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        }]);
+        a.world.characters_ai(&Flat, &[], &[]);
+        let m = a.world.anims[0].player.movement_name();
+        if m == "walk" {
+            saw_walk = true;
+        } else if m == "run" {
+            saw_run = true;
+        }
+        if saw_walk && saw_run {
+            break;
+        }
+    }
+    assert!(saw_walk && saw_run, "expected both walk and run across seeds (walk={saw_walk}, run={saw_run})");
 }
 
 #[test]
@@ -3434,6 +3639,7 @@ fn set_dormant_does_not_hide_live_object_with_same_section_name_from_delete_obje
     use crate::door::{identity, DoorMovement};
     let mv = DoorMovement {
         name: "stop".to_string(),
+        shape: String::new(),
         start: 0.0,
         speed: 1.0,
         repeat: true,

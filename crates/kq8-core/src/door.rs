@@ -80,6 +80,10 @@ pub struct Cue {
 #[derive(Debug, Clone)]
 pub struct DoorMovement {
     pub name: String,
+    /// The `.kqs`/`.dts` shape filename loaded for this movement (`KQAnimOnce`
+    /// reports it on `Cue 300`, `script-commands.md` rule 11, `anim-scripts.md`
+    /// rule 11, `Q215`).
+    pub shape: String,
     /// Start phase, 0..1.
     pub start: f32,
     /// 1 forward, −1 backward, 0 still.
@@ -527,6 +531,7 @@ pub(crate) mod tests {
         steps.extend((1..16).map(|_| hinge_step(11.0, -634.0, -63.0)));
         let mv = |name: &str, start: f32, speed: f32, cues: Vec<Cue>| DoorMovement {
             name: name.into(),
+            shape: String::new(),
             start,
             speed,
             repeat: false,
@@ -591,6 +596,7 @@ pub(crate) mod tests {
     fn cues_at_a_wrap_fire_once_including_one_at_exactly_1() {
         let mv = |speed: f32| DoorMovement {
             name: "spin".into(),
+            shape: String::new(),
             start: 0.0,
             speed,
             repeat: true,

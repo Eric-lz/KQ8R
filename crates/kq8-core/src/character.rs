@@ -165,11 +165,11 @@ pub struct Character {
     /// `AnimListOn` (read by the viewer to swap drawn `Slots`).
     pub active_anim_list: Option<String>,
     /// Permanent alternate `.anm` key installed by `KQMonster::changeAnmFile`
-    /// (`characters.md` rule 22; stand-in pending `Q214`).
+    /// (`characters.md` rule 22, `Q214`).
     pub changed_anm_file: Option<String>,
-    /// Deferred `.anm` key from `KQMonster::changeAnmFile` waiting for the
-    /// current non-interruptable movement to end (`characters.md` rule 22).
-    pub pending_anm_file: Option<String>,
+    /// The `.anm` key backing `player.detached_current` while a movement from
+    /// the previous list finishes after `KQMonster::changeAnmFile` (`Q214`).
+    pub playing_anm_file: Option<String>,
     /// Hold in `Special` after the last item ends until `Wait` (`KQWeepBolt`, U-11).
     pub special_hold: bool,
     rng: Rng,
@@ -326,7 +326,7 @@ impl Character {
             saved_movements: None,
             active_anim_list: None,
             changed_anm_file: None,
-            pending_anm_file: None,
+            playing_anm_file: None,
             special_hold: false,
             rng: Rng::new(seed),
             turn_to: None,
@@ -365,14 +365,15 @@ impl Character {
         name.bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0000_01B3))
     }
 
-    /// Rule 8 (M4 4d-6b-2): its mover's update, standing still (walking
-    /// is M5), only while near or far and not in Birth (rule 16: gravity
-    /// off until born). A script's `move` has set the player's position;
-    /// the mover starts from there. Returns log lines: the first update,
-    /// leaving the ground, landing.
+    /// Rule 8 (M4 4d-6b-2): its mover's update, only while near or far.
+    /// In `State::Birth` (`Unborn`, rule 16, `Q218`), animation playback and
+    /// the mover still tick with gravity off, so characters whose `stop`
+    /// glides (e.g. Dead City wandering spirits) emerge while hidden.
+    /// A script's `move` has set the player's position; the mover starts from
+    /// there. Returns log lines: the first update, leaving the ground, landing.
     pub fn gravity_step(&mut self, player: &mut NamedAnimPlayer, world: &dyn crate::connor_mover::MoverWorld, now: f64) -> Vec<String> {
         let mut notes = Vec::new();
-        if !self.in_range || self.state == State::Birth {
+        if !self.in_range {
             return notes;
         }
         // M5 5a-2 (character-movement.md rule 1): the movement's step.
@@ -401,7 +402,7 @@ impl Character {
             self.after_move(player, world, now, &mut notes);
             return notes;
         }
-        let gravity = self.gravity;
+        let gravity = self.gravity && self.state != State::Birth;
         let hits_buildings = self.hits_buildings;
         let Some(m) = self.mover.as_deref_mut() else {
             if first {
@@ -709,14 +710,6 @@ impl Character {
             }
         }
         if let Some(m) = &played.finished {
-            if let Some(key) = self.pending_anm_file.take() {
-                if let Some(moves) = alt_anms.get(&key) {
-                    let applied = self.apply_anm_file(player, &key, moves);
-                    notes.push(format!("'{m}' ended: deferred changeAnmFile '{key}' applied ({applied}) (characters.md rule 22; Q214)"));
-                } else {
-                    notes.push(format!("'{m}' ended: deferred changeAnmFile '{key}' not in alt_anms; skipped"));
-                }
-            }
             self.after_end(player, m, alt_anms, notes);
             if let Some(l) = self.attack_ended(m, now) {
                 notes.push(l);
@@ -952,33 +945,24 @@ impl Character {
         Some(notes.join("; "))
     }
 
-    /// Installs a preloaded `.anm` movement list permanently (shared by
-    /// immediate and deferred `KQMonster::changeAnmFile`, `characters.md`
-    /// rule 22, stand-in pending `Q214`).
-    fn apply_anm_file(&mut self, player: &mut NamedAnimPlayer, key: &str, moves: &[crate::door::DoorMovement]) -> String {
-        self.saved_movements = None;
-        self.active_anim_list = None;
-        self.special_anim_list = None;
-        player.movements = moves.to_vec();
-        let stop = player.movements.iter().position(|m| m.name.eq_ignore_ascii_case(STOP)).unwrap_or(0);
-        player.current = stop;
-        player.current_name = player.movements.get(stop).map(|m| m.name.clone()).unwrap_or_default();
-        player.phase = player.movements.get(stop).map_or(0.0, |m| m.start);
-        player.cut_short = player.movements.get(stop).map_or(true, |m| m.cut_short);
-        player.speed_override = None;
-        player.waiting = None;
-        player.playing = player.movements.get(stop).is_some_and(|m| m.speed != 0.0);
-        // Every Character moves its base via `movement_step` (matching `anim_view.rs`);
-        // clearing this would add `pose.p` a second time when drawing (double speed + snap back).
-        player.loops_move_base = true;
-        self.changed_anm_file = Some(key.to_string());
-        format!("swapped to {} movement(s), reset to '{}'", player.movements.len(), player.current_name)
+    /// The `.anm` key whose GPU `Slots` should be shown for the currently
+    /// playing movement (`characters.md` rule 22, `Q214`).
+    pub fn displayed_anm_file(&self, player: &NamedAnimPlayer) -> Option<&str> {
+        if let Some(k) = self.active_anim_list.as_deref() {
+            Some(k)
+        } else if player.detached_current.is_some() {
+            self.playing_anm_file.as_deref()
+        } else {
+            self.changed_anm_file.as_deref()
+        }
     }
 
     /// `KQMonster::changeAnmFile <name> <file>` (`characters.md` rule 22,
-    /// stand-in pending `Q214`): swaps immediately when the current movement
-    /// is interruptable or has ended, otherwise defers until the current
-    /// movement finishes.
+    /// `Q214`): immediately swaps the `.anm` movement list without
+    /// interrupting the currently playing movement or resetting phase,
+    /// transitions, state, collision shapes, or lip-sync textures. The new
+    /// list takes effect on the next movement start. If a temporary
+    /// `AnimListOn` list is active, updates the saved fallback list instead.
     pub fn change_anm_file(
         &mut self,
         player: &mut NamedAnimPlayer,
@@ -989,15 +973,23 @@ impl Character {
         let Some(moves) = alt_anms.get(&key) else {
             return format!("changeAnmFile {file}: no preloaded set for '{key}'; nothing");
         };
-        if player.cut_short || player.has_ended() {
-            let prev = player.movement_name().to_string();
-            self.pending_anm_file = None;
-            let applied = self.apply_anm_file(player, &key, moves);
-            format!("changeAnmFile {file}: {applied} immediately (current '{prev}' is interruptable/ended; stand-in pending Q214)")
-        } else {
-            self.pending_anm_file = Some(key);
-            format!("changeAnmFile {file}: deferred until '{}' ends (characters.md rule 22; stand-in pending Q214)", player.movement_name())
+        if self.saved_movements.is_some() {
+            self.saved_movements = Some(moves.to_vec());
+            self.changed_anm_file = Some(key.clone());
+            return format!("changeAnmFile {file}: updated saved fallback list to {} movement(s) while AnimListOn is active (characters.md rule 22; Q214)", moves.len());
         }
+        if player.detached_current.is_none() {
+            player.detached_current = player.movements.get(player.current).cloned();
+            self.playing_anm_file = self.changed_anm_file.clone();
+        }
+        player.movements = moves.to_vec();
+        player.loops_move_base = true;
+        self.changed_anm_file = Some(key);
+        format!(
+            "changeAnmFile {file}: replaced list with {} movement(s) immediately; '{}' keeps playing until next start (characters.md rule 22; Q214)",
+            player.movements.len(),
+            player.movement_name()
+        )
     }
 
     /// Restores the character's own movement list if `AnimListOn` replaced it.
@@ -1714,6 +1706,42 @@ pub(crate) mod tests {
         let mut log = Vec::new();
         run(&mut c, &mut p, 0, 5, &mut log);
         assert_eq!(c.state, State::Birth);
+    }
+
+    #[test]
+    fn unborn_ticks_mover_with_gravity_off_q218() {
+        struct Flat;
+        impl crate::connor_mover::GroundLookup for Flat {
+            fn ground(&self, _x: f32, _y: f32) -> Option<(f32, [f32; 3])> {
+                Some((0.0, [0.0, 0.0, 1.0]))
+            }
+        }
+        // 1. Shapeless spirit in State::Birth with forward root motion on `stop` glides while hidden.
+        let mut glide_stop = movement("stop", 0.0, 1.0, true, true, vec![]);
+        glide_stop.frame_steps = vec![kq8_data::shape::Transform { flags: 0, m: crate::door::identity().m, p: [0.0, -100.0, 0.0] }; 16];
+        glide_stop.frame_steps[0].p = [0.0; 3];
+        let mut spirit_p = NamedAnimPlayer::new("spirit4", vec![glide_stop], 0, crate::collide::Placement::at([0.0, 5000.0, 889.0])).with_stop_names(None, None);
+        spirit_p.loops_move_base = true;
+        let mut spirit = Character::new(false, 0x10, 0.0, true, false, false, 1);
+        spirit.in_range = true;
+        spirit.state = State::Birth;
+        spirit.unborn = true;
+        spirit.mover = Some(Box::new(crate::connor_mover::Mover::character_no_shape([0.0, 5000.0, 889.0], false, 0x42, (325.0, 325.0), 0)));
+        walk_for(&mut spirit, &mut spirit_p, &Flat, 0, 10, &mut Vec::new());
+        assert_eq!(spirit.state, State::Birth);
+        assert!(spirit_p.base.position[1] < 4500.0, "expected spirit4 to glide south in Birth, got {:?}", spirit_p.base.position);
+        assert_eq!(spirit_p.base.position[2], 889.0, "height must stay constant");
+
+        // 2. Grounded zombie in State::Birth with zero root motion stays put and does not fall.
+        let mut zombie = Character::new(false, 0x10, 0.0, true, false, true, 1);
+        zombie.in_range = true;
+        zombie.state = State::Birth;
+        zombie.unborn = true;
+        let mut zp = player(0, None, None);
+        zp.base.position = [100.0, 200.0, 500.0];
+        zombie.mover = Some(Box::new(crate::connor_mover::Mover::character(zp.base.position, true, [-350.0, -800.0, 0.0], [350.0, 800.0, 1300.0], (0x42, 0x281F), (325.0, 325.0), -1)));
+        walk_for(&mut zombie, &mut zp, &Flat, 0, 10, &mut Vec::new());
+        assert_eq!(zp.base.position, [100.0, 200.0, 500.0], "unborn zombie must not fall while gravity is off");
     }
 
     #[test]

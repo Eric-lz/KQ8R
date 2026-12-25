@@ -335,11 +335,12 @@ impl WorldState {
             TemplateKind::Anim { player: p, .. } => Some((**p).clone()),
             TemplateKind::Still { .. } | TemplateKind::Trap(_) => None,
         });
-        let fallback = |mov_name: &str, start: f32, speed: f32, repeat: bool, cut_short: bool| {
+        let fallback = |mov_name: &str, shape: &str, start: f32, speed: f32, repeat: bool, cut_short: bool| {
             let mut p = NamedAnimPlayer::new(
                 &name,
                 vec![crate::door::DoorMovement {
                     name: mov_name.to_string(),
+                    shape: shape.to_string(),
                     start,
                     speed,
                     repeat,
@@ -359,23 +360,24 @@ impl WorldState {
         };
         let mut player = match form {
             Form::Shape { anim_pos, time_scale, cyclic, interruptable, .. } => {
-                let mut p = template_player.unwrap_or_else(|| fallback(&key, anim_pos, time_scale, cyclic, interruptable));
+                let mut p = template_player.unwrap_or_else(|| fallback(crate::named_anim::STOP_NAME, &key, anim_pos, time_scale, cyclic, interruptable));
                 if let Some(m) = p.movements.first_mut() {
-                    m.name = key.clone();
+                    m.name = crate::named_anim::STOP_NAME.to_string();
+                    m.shape = key.clone();
                     m.start = anim_pos;
                     m.speed = time_scale;
                     m.repeat = cyclic;
                     m.cut_short = interruptable;
                 }
                 p.current = 0;
-                p.current_name = key.clone();
+                p.current_name = crate::named_anim::STOP_NAME.to_string();
                 p.phase = anim_pos;
                 p.playing = time_scale != 0.0;
                 p.cut_short = interruptable;
                 p
             }
             Form::Anm { loop_name, .. } => {
-                let mut p = template_player.unwrap_or_else(|| fallback(&loop_name, 0.0, 1.0, false, false));
+                let mut p = template_player.unwrap_or_else(|| fallback(&loop_name, "", 0.0, 1.0, false, false));
                 p.start(&loop_name);
                 p
             }
@@ -414,6 +416,7 @@ impl WorldState {
                 &name,
                 vec![crate::door::DoorMovement {
                     name: crate::named_anim::STOP_NAME.to_string(),
+                    shape: key.to_string(),
                     start: 0.0,
                     speed: 1.0,
                     repeat: false,

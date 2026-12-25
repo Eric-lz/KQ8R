@@ -1934,11 +1934,13 @@ impl WorldState {
     }
 
     /// `KQCamera::setCamRelConner <dist> <zDir>` and `KQCamera::setCamRelObj
-    /// <obj> <dist> <zDir>` (`camera.md`, batch 2): the camera does not
-    /// move; a point `dist` from Connor (or the object) in the direction of
-    /// his heading + `zDir` goes to `$KQCamera::newLoc`, his place to
-    /// `$KQCamera::pointAt`, as "x y z". Its height: his own (the note's
-    /// "probably"; logged).
+    /// <obj> <dist> <zDir>` (`camera.md`, `Q219`): the camera does not move;
+    /// base direction for angle 0 is `+Y` `(0, 1, 0)`. Heading is extracted
+    /// from the object's 3×3 rotation matrix by transforming `(0, 1, 0)` to
+    /// `(fx, fy, fz)` and taking `atan2(-fx, fy)`. Combined angle
+    /// `a = heading + zDir` gives offset `(-dist * sin(a), +dist * cos(a), 0)`
+    /// into `$KQCamera::newLoc` and the object's exact position into
+    /// `$KQCamera::pointAt`, each formatted as `"x y z"`.
     fn cam_rel(&mut self, words: &[String], at: &str) -> String {
         let obj = words[0] == "KQCamera::setCamRelObj";
         let rest = &words[1 + usize::from(obj)..];
@@ -1952,15 +1954,14 @@ impl WorldState {
             return "1".into();
         };
         let p = place.position;
-        // The heading as `move` sets it: the turn about z (0 faces -Y).
-        let heading = if obj { place.rotation[0][1].atan2(place.rotation[0][0]) } else { self.connor_heading };
+        let heading = if obj { (-place.rotation[1][0]).atan2(place.rotation[1][1]) } else { self.connor_heading };
         let a = heading + number_value(dir) as f32;
         let d = number_value(dist) as f32;
-        let new = [p[0] + d * a.sin(), p[1] - d * a.cos(), p[2]];
+        let new = [p[0] - d * a.sin(), p[1] + d * a.cos(), p[2]];
         let text = |v: [f32; 3]| format!("{:.0} {:.0} {:.0}", v[0], v[1], v[2]);
         self.vars_out.push(("KQCamera::newLoc".into(), text(new)));
         self.vars_out.push(("KQCamera::pointAt".into(), text(p)));
-        self.note(format!("{at}: {}: heading {heading:.3} + {}: newLoc ({}), pointAt ({}); the camera does not move (camera.md; the height is the note's \"probably\")", words.join(" "), number_value(dir), text(new), text(p)));
+        self.note(format!("{at}: {}: heading {heading:.3} + {}: newLoc ({}), pointAt ({}); the camera does not move (camera.md, Q219)", words.join(" "), number_value(dir), text(new), text(p)));
         "0".into()
     }
 

@@ -53,6 +53,30 @@ Format: date and title, then Changed / Why / Tested how / Result / Still broken 
 - **Still broken / Not tested:** None. Live visual check confirmed by user (2026-12-25): cutscenes hide the cursor while throwing Azriel's Hammer keeps it visible.
 - **Next:** None.
 
+## Implement Session A answers `Q214`, `Q215`, `Q218`, `Q219`, `Q220` (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{named_anim,door,character,dragon,world/{spawn,update,commands,tests,talk_tests}}.rs`, `crates/kq8-viewer/src/{anim_view,door_view}.rs`, `docs/provenance/README.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Implemented all five behaviour answers written by Session A on 2026-12-24:
+  - `Q214` (`characters.md` rule 22): added `NamedAnimPlayer::detached_current` and `Character::{playing_anm_file,displayed_anm_file}`, removed `pending_anm_file`/`apply_anm_file`, and made `KQMonster::changeAnmFile` immediately replace `player.movements` without interrupting the currently playing movement or resetting phase/state/transitions/bounds/mouth (while updating `saved_movements` when a temporary `AnimListOn` list is active). Moved `anim_view.rs`'s GPU `Slots` swap block before the mouth update so `swap_playing_set` resetting `mouth_shown = u16::MAX` re-applies the current mouth texture on the same frame.
+  - `Q215` (`script-commands.md` rule 11, `anim-scripts.md` rule 11): added `DoorMovement::shape` (populated in `anim_view.rs` and `door_view.rs`), kept `loadAnim`'s `.kqs`/`.dts` movement name as `"Stop"` with `m.shape` set to the filename, and updated both `KQAnimOnce` completion paths (`anims[i]` and `anim_once_ended`) to report `mv.shape` (falling back to movement name if empty) as `$5` on `Cue 300`.
+  - `Q218` (`characters.md` rule 16, `wandering-spirits.md` rule 7): removed the `self.state == State::Birth` early return from `Character::gravity_step` and forced `let gravity = self.gravity && self.state != State::Birth;` so `Unborn` characters still apply animation root motion with gravity off.
+  - `Q219` (`camera.md`): fixed `WorldState::cam_rel` (`KQCamera::setCamRelConner` / `setCamRelObj`) to extract heading via `(-place.rotation[1][0]).atan2(place.rotation[1][1])` and compute `newLoc = [p[0] - d * a.sin(), p[1] + d * a.cos(), p[2]]` around `+Y`.
+  - `Q220` (`character-movement.md` rule 3): mixed SplitMix64 `SystemTime` per-world entropy into `Character::seed_for(&p.name)` in `anim_view::spawn_animated` (logged once to `anim.log`) so live play gets a genuine 50/50 `walk`/`run` coin toss for `Icelord` and all monsters while `kq8-core` unit tests remain deterministic.
+- **Tested how:**
+  - `cargo test -p kq8-core -- change_anm_file special_anim_list vortrap birth unborn cam_rel icelord_guard`
+  - `cargo test -p kq8-core -- batch_2_small_commands load_anim vortex`
+  - `cargo build --release -p kq8-viewer`
+  - Headless IceWorld `iceLucTrap` (`Q214`): `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "move Connor 0 270924 499500 36861 0 0 0",2 --hold 1,0,0,5,35 --frames 15000` (cancelled after cutscene completed)
+  - Headless DeadCity `sptrap01` (`Q218`): `.\target\release\kq8r.exe --world DeadCity --skip-menu --sound off --god --at 135840,47311,0 --frames 1500`
+  - Headless Barren `gong4` (`Q219`, `Q220`): `.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --command "move Connor 0 185075 237350 5750 0 0 3.14",1 --hold 1,0,0,5,25 --command "KQConner::setDoMode 1",42 --aim-point 185198,255973,7250,80 --frames 3500`
+- **Result:** All 12 targeted `kq8-core` unit tests pass (`9 + 3`, `0` failed); release build succeeded in `56.50s` with `0` warnings. Headless logs confirm:
+  - `Q214` (IceWorld): all 4 `changeAnmFile` swaps replaced `player.movements` immediately without interrupting the running movement (`u98/u99` `ilotalk1.anm`, `u231/u252` `ilotalk2.anm`, `u918/u1002` `ilotalk3.anm`, `u1194/u1288` `icelord.anm`), fired `EndLoop appear/up/disappear/in/out/done`, and reached `KQCamera::follow Connor` at `u1287`.
+  - `Q218` (Dead City): `spirit4` glided south in `Birth` (`y: 51311 -> 49949 @ u15 -> 48247 @ u30`), saw Connor at `u30`, rose into `Wait`, played `birth` (`u30..u50`), `Stop` (`u50..u90`), and `walk` (`u90`).
+  - `Q219` (Barren): `gsetup.cs line 26: KQCamera::setCamRelObj gong4 3000 3.14` wrote `newLoc (185193 252973 6800), pointAt (185198 255973 6800)` and cut to look north `(0.002, 0.995, 0.100)` at `gong4`'s front face.
+  - `Q220` (Barren `anim.log`): logged `per-world RNG entropy 0x169cd48593693031`.
+- **Still broken / Not tested:** Live interactive visual checks of `iceLucTrap` (`Q214`), `temple4` vortex ending (`Q215`), Dead City `sptrap01` (`Q218`), Barren `gong4` closeup (`Q219`), and `Icelord` walk/run variety (`Q220`) are **not tested** by hand yet.
+- **Next:** User live playtest of the five fixes.
+
 ## Study session A: answer open questions `Q214`, `Q215`, `Q218`, `Q219`, `Q220` (2026-12-24)
 
 - **Changed:** Updated `docs/behaviour/characters.md`, `docs/behaviour/script-commands.md`, `docs/behaviour/anim-scripts.md`, `docs/behaviour/wandering-spirits.md`, `docs/behaviour/camera.md`, `docs/behaviour/character-movement.md`, `docs/behaviour/QUESTIONS.md`, `STATUS.md`, and `MODLOG.md`; scratch notes in `re/q214-220-scratch.md` (untracked). No Rust code changed.

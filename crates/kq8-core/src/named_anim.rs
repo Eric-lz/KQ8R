@@ -128,6 +128,10 @@ pub struct NamedAnimPlayer {
     pub movements: Vec<DoorMovement>,
     /// Index into `movements` of the one shown.
     pub current: usize,
+    /// Movement kept playing after `KQMonster::changeAnmFile` replaced
+    /// `movements` without interrupting the current movement (`characters.md`
+    /// rule 22, `Q214`). Cleared on the next [`NamedAnimPlayer::start`].
+    pub detached_current: Option<DoorMovement>,
     /// The current movement's name as asked (rule 5); empty when loaded
     /// without `currAnimName` (rule 3).
     pub current_name: String,
@@ -182,6 +186,7 @@ impl NamedAnimPlayer {
             name: name.to_string(),
             movements,
             current,
+            detached_current: None,
             current_name,
             waiting: None,
             phase,
@@ -287,7 +292,7 @@ impl NamedAnimPlayer {
     }
 
     pub fn movement(&self) -> Option<&DoorMovement> {
-        self.movements.get(self.current)
+        self.detached_current.as_ref().or_else(|| self.movements.get(self.current))
     }
 
     /// The current movement's name as asked (rule 5).
@@ -314,6 +319,7 @@ impl NamedAnimPlayer {
     /// afresh even if it is the one playing. An unknown name starts
     /// movement 0 under the asked name.
     pub fn start(&mut self, name: &str) -> Started {
+        self.detached_current = None;
         let found = self.movements.iter().position(|m| m.name.eq_ignore_ascii_case(name));
         let i = found.unwrap_or(0);
         self.current = i.min(self.movements.len().saturating_sub(1));
@@ -458,29 +464,35 @@ impl NamedAnimPlayer {
         if std::mem::take(&mut self.started_this_update) || !self.playing {
             return out;
         }
-        let Some(m) = self.movements.get(self.current) else { return out };
-        let speed = self.speed_override.or(self.random_speed).unwrap_or(m.speed);
-        // connor-movement.md rule 3: a chosen transition's from point
-        // reached in this update cuts it there (−1: the whole update
-        // plays); the transition is set up at the end and first moves in
-        // the next update.
-        // A repeating loop: the frame player's rate (`objects.md` "Loops"
-        // rules 6 and 6a, Q164); only a character is moved by its steps.
-        let frame_rule = m.repeat && m.step_frames(self.phase, 0.0, speed).is_some();
-        let rate = if frame_rule {
-            crate::door::repeat_rate(m.frames(), m.play_time)
-        } else if m.play_time > 0.0 {
-            1.0 / m.play_time
-        } else {
-            0.0
+        let (speed, frame_rule, rate) = {
+            let Some(m) = self.movement() else { return out };
+            let speed = self.speed_override.or(self.random_speed).unwrap_or(m.speed);
+            // connor-movement.md rule 3: a chosen transition's from point
+            // reached in this update cuts it there (−1: the whole update
+            // plays); the transition is set up at the end and first moves in
+            // the next update.
+            // A repeating loop: the frame player's rate (`objects.md` "Loops"
+            // rules 6 and 6a, Q164); only a character is moved by its steps.
+            let frame_rule = m.repeat && m.step_frames(self.phase, 0.0, speed).is_some();
+            let rate = if frame_rule {
+                crate::door::repeat_rate(m.frames(), m.play_time)
+            } else if m.play_time > 0.0 {
+                1.0 / m.play_time
+            } else {
+                0.0
+            };
+            (speed, frame_rule, rate)
         };
         if let Some(t) = self.chosen.clone() {
             let travel = speed * dt * rate;
             if let Some(ahead) = self.reaches_from_point(&t, travel) {
                 let cut_dt = if t.from < 0.0 || rate <= 0.0 { dt } else { ahead / (rate * speed.abs()) };
-                let step = match m.step_frames(self.phase, cut_dt, speed).filter(|_| frame_rule) {
-                    Some((step, _)) => step,
-                    None => m.step_with(self.phase, cut_dt, speed),
+                let step = {
+                    let Some(m) = self.movement() else { return out };
+                    match m.step_frames(self.phase, cut_dt, speed).filter(|_| frame_rule) {
+                        Some((step, _)) => step,
+                        None => m.step_with(self.phase, cut_dt, speed),
+                    }
                 };
                 let at = if t.from < 0.0 { step.to } else { t.from };
                 out.to = at;
@@ -499,19 +511,23 @@ impl NamedAnimPlayer {
                 return out;
             }
         }
-        let step = match m.step_frames(self.phase, dt, speed).filter(|_| frame_rule) {
-            Some((step, travel)) => {
-                if self.loops_move_base {
-                    out.travel = Some(travel);
+        let (step, travel_opt) = {
+            let Some(m) = self.movement() else { return out };
+            let (step, mut travel_opt) = match m.step_frames(self.phase, dt, speed).filter(|_| frame_rule) {
+                Some((step, travel)) => (step, Some(travel)),
+                None => (m.step_with(self.phase, dt, speed), None),
+            };
+            // T-2b (character-movement.md rule 1, objects.md rule 6a): a
+            // character's play-once movement moves it by the frames entered.
+            if self.loops_move_base {
+                if let Some(t) = m.once_travel(self.phase, step.to) {
+                    travel_opt = Some(t);
                 }
-                step
             }
-            None => m.step_with(self.phase, dt, speed),
+            (step, travel_opt)
         };
-        // T-2b (character-movement.md rule 1, objects.md rule 6a): a
-        // character's play-once movement moves it by the frames entered.
         if self.loops_move_base {
-            if let Some(t) = m.once_travel(self.phase, step.to) {
+            if let Some(t) = travel_opt {
                 out.travel = Some(t);
             }
         }
@@ -650,7 +666,7 @@ pub(crate) mod tests {
     /// A movement of 16 frames over 1 s (made-up numbers in the style of
     /// the chests and baskets).
     pub fn movement(name: &str, start: f32, speed: f32, repeat: bool, cut_short: bool, cues: Vec<Cue>) -> DoorMovement {
-        DoorMovement { name: name.into(), start, speed, repeat, cut_short, play_time: 1.0, frame_steps: vec![identity(); 16], first_in_file: true, frame_parts: Vec::new(), cues, transitions: Vec::new() }
+        DoorMovement { name: name.into(), shape: String::new(), start, speed, repeat, cut_short, play_time: 1.0, frame_steps: vec![identity(); 16], first_in_file: true, frame_parts: Vec::new(), cues, transitions: Vec::new() }
     }
 
     /// `stop` still at 0, then `open` 0 -> 1 over 1 s with a cue at 0, 16

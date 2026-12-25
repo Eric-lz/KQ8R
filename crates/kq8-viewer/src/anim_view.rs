@@ -473,6 +473,18 @@ pub fn spawn_animated(
         })
         .collect();
     let mut rng = Rng::new(SEED);
+    // Q220 (character-movement.md rule 3): per-world entropy so live play
+    // gets a real 50/50 walk/run coin toss (unit tests stay deterministic).
+    let world_entropy = {
+        let mut z = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(SEED, |d| d.as_nanos() as u64 ^ (d.as_nanos() >> 64) as u64);
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    log.detail(format!("characters: per-world RNG entropy {world_entropy:#018x} (character-movement.md rule 3, Q220)"));
     let mut characters: Vec<String> = Vec::new();
     let mut playing = Vec::new();
     let mut core = Vec::new();
@@ -501,6 +513,7 @@ pub fn spawn_animated(
             .iter()
             .map(|(name, l, i)| DoorMovement {
                 name: name.clone(),
+                shape: l.shape.clone(),
                 start: l.start,
                 speed: l.speed,
                 repeat: l.repeat,
@@ -576,7 +589,7 @@ pub fn spawn_animated(
                 has_birth,
                 c.keys.no_turn,
                 c.keys.gravity,
-                kq8_core::character::Character::seed_for(&p.name),
+                kq8_core::character::Character::seed_for(&p.name) ^ world_entropy,
             ))
         });
         let start_shape = a.movements.get(player.current).map(|(_, l, _)| l.shape.as_str());
@@ -976,6 +989,7 @@ pub fn spawn_animated(
                 .iter()
                 .map(|(name, l, i)| DoorMovement {
                     name: name.clone(),
+                    shape: l.shape.clone(),
                     start: l.start,
                     speed: l.speed,
                     repeat: l.repeat,
@@ -1224,6 +1238,47 @@ pub fn anim_draw(
                 p.opacity_shown = opacity;
             }
         }
+        // characters.md rule 22 / anim-scripts.md rule 16 (Q214): swap GPU
+        // Slots before mouth texture updates so `swap_playing_set` resetting
+        // `mouth_shown = u16::MAX` re-applies the current mouth shape on the
+        // same frame.
+        let (wanted_list, is_anim_list) = match (&p.source, doors) {
+            (Source::Core(i), Some(d)) => d
+                .active
+                .world
+                .anims
+                .get(*i)
+                .and_then(|a| {
+                    let c = a.character.as_deref()?;
+                    let k = c.displayed_anm_file(&a.player).map(str::to_string);
+                    Some((k, c.active_anim_list.is_some()))
+                })
+                .unwrap_or((None, false)),
+            _ => (None, false),
+        };
+        if wanted_list != p.shown_anim_list {
+            let label = if is_anim_list { "AnimListOn" } else { "changeAnmFile" };
+            let msg = match &wanted_list {
+                Some(key) => match sim.alt_anms.get(key) {
+                    Some(set) => {
+                        swap_playing_set(&mut commands, p, set, gpu.as_deref(), &mut materials);
+                        format!("{label} -> '{key}' ({} movement(s))", set.drawn_movements.len())
+                    }
+                    None => format!("{label} -> '{key}' (not in sim.alt_anms; unchanged)"),
+                },
+                None => match p.own_set.clone() {
+                    Some(own) => {
+                        swap_playing_set(&mut commands, p, &own, gpu.as_deref(), &mut materials);
+                        "AnimListOff -> restored own movement list".to_string()
+                    }
+                    None => "AnimListOff (no saved own_set; unchanged)".to_string(),
+                },
+            };
+            if let Some(log) = sim.characters.as_mut() {
+                log.detail(format!("update {}: {}: {msg} (characters.md rule 22, Q214)", sim.updates, p.name));
+            }
+            p.shown_anim_list = wanted_list;
+        }
         // A character's mouth shape (M4 4d-5, rule 25): lip<n> on its face.
         let mouth = match (&p.source, doors) {
             (Source::Core(i), Some(d)) => d.active.world.anims.get(*i).and_then(|a| a.character.as_deref()).map(|c| c.mouth),
@@ -1307,49 +1362,6 @@ pub fn anim_draw(
                     log.detail(format!("update {}: {}: {} (character-movement.md rules 28, 30)", sim.updates, p.name, if up { "risen: drawn" } else { "hidden (underground, or the end of a fall): not drawn" }));
                 }
             }
-        }
-        // characters.md rule 22 / anim-scripts.md rule 16: swap GPU Slots
-        // when a non-Connor character toggles `AnimListOn` / `AnimListOff` or
-        // applies `KQMonster::changeAnmFile`.
-        let (wanted_list, is_anim_list) = match (&p.source, doors) {
-            (Source::Core(i), Some(d)) => d
-                .active
-                .world
-                .anims
-                .get(*i)
-                .and_then(|a| a.character.as_deref())
-                .map(|c| {
-                    if let Some(k) = c.active_anim_list.as_ref() {
-                        (Some(k.clone()), true)
-                    } else {
-                        (c.changed_anm_file.clone(), false)
-                    }
-                })
-                .unwrap_or((None, false)),
-            _ => (None, false),
-        };
-        if wanted_list != p.shown_anim_list {
-            let label = if is_anim_list { "AnimListOn" } else { "changeAnmFile" };
-            let msg = match &wanted_list {
-                Some(key) => match sim.alt_anms.get(key) {
-                    Some(set) => {
-                        swap_playing_set(&mut commands, p, set, gpu.as_deref(), &mut materials);
-                        format!("{label} -> '{key}' ({} movement(s))", set.drawn_movements.len())
-                    }
-                    None => format!("{label} -> '{key}' (not in sim.alt_anms; unchanged)"),
-                },
-                None => match p.own_set.clone() {
-                    Some(own) => {
-                        swap_playing_set(&mut commands, p, &own, gpu.as_deref(), &mut materials);
-                        "AnimListOff -> restored own movement list".to_string()
-                    }
-                    None => "AnimListOff (no saved own_set; unchanged)".to_string(),
-                },
-            };
-            if let Some(log) = sim.characters.as_mut() {
-                log.detail(format!("update {}: {}: {msg} (characters.md rule 22)", sim.updates, p.name));
-            }
-            p.shown_anim_list = wanted_list;
         }
         let Some(player) = player(p, doors) else { continue };
         let movement = player.current.min(p.movements.len().saturating_sub(1));
