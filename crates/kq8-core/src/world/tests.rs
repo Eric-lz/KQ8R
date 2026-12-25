@@ -2279,8 +2279,14 @@ fn weapon_requests_are_taken_standing_or_moving_and_scripts_ask_too() {
     assert_eq!(a.test_command("KQConner::setDoMode 4", "t").as_deref(), Some("0"));
     let req = a.world.weapon_requests.remove(0);
     let ch = a.world.take_weapon_request(&req, Err("mode Special".into()), false).unwrap();
-    assert!(ch.script && ch.to == WeaponMode::None && a.world.weapon_ready.is_none());
+    assert!(ch.script && ch.to == WeaponMode::None && ch.movement.is_none() && a.world.weapon_ready.is_none());
     assert_eq!(a.test_command("KQConner::getDoMode", "t").as_deref(), Some("4"));
+    // A script with an optional movement (e.g. Swamp CHEST1.CS `setDoMode 0 rise`).
+    assert_eq!(a.test_command("KQConner::setDoMode 0 rise", "t").as_deref(), Some("0"));
+    let req = a.world.weapon_requests.remove(0);
+    assert_eq!(req.ask, Ask::Script(WeaponMode::Hand, Some("rise".into())));
+    let ch = a.world.take_weapon_request(&req, Err("mode Special".into()), false).unwrap();
+    assert!(ch.script && ch.to == WeaponMode::Hand && ch.movement.as_deref() == Some("rise"));
 }
 
 #[test]

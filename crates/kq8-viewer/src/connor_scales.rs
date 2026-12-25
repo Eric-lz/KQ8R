@@ -75,7 +75,7 @@ impl ConnorSim {
         self.walker.auto = None;
         self.intent.forward = 0;
         let start = if self.set_mode != WeaponMode::None {
-            let l = self.ready_set(None, WeaponMode::None, None, false, false, true);
+            let l = self.ready_set(None, WeaponMode::None, None, false, false, true, None);
             format!("a weapon was out: away, empty hands ({l})")
         } else {
             self.walker.stand_now();

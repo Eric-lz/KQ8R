@@ -3,6 +3,42 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Swamp Henchman death cutscene (`kill2` missing from weapon `.anm` preload) (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/load.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** In Swamp `SWHNCHMN.CS` lines 11–13 (`Die`), the game plays `KQMonster::setState Connor special kill2`. `kill2` (`ck_hmft.kqs`, `ca_hmft.KQS`, `bs_hmft.KQS`, `cm_hmft.KQS`, `cls_hmft.kqs`, 149 frames / 9.8667 s, animating Connor, his weapon, the Henchman, the spear, and the severed hand together) lives in Connor's `ShortAnimList` weapon `.anm` files (`Conaxe.anm`, `conbswd.anm`, `ConKng.ANM`, `Conmace.anm`, `Consword.anm`), not in `Conner.anm`. `ConnorSim::start_special` already resolved plain names against `self.weapon_set` first, but `load.rs::special_movements` only looked in `Conner.anm` when no `AnimList=` prefix was present, so it skipped `kill2`. Updated `special_movements` to collect plain movement names not in `CONNOR_MOVEMENTS` and preload them from `f.short_lists` and `f.long_lists` (excluding `NoRanged`).
+- **Tested how:**
+  - `cargo build --release -p kq8-viewer`
+  - Headless `Swamp` Henchman `Die` run: `.\target\release\kq8r.exe --world Swamp --skip-menu --sound off --no-ai --god --command "move Connor 0 147900 31300 14530 0 0 -1.69",1 --command "give SkelKingSword 1",2 --command "KQConner::setDoMode 0",4 --command "makeActive Henchman 1",40 --command "move Henchman 0 148200 31300 14800 0 0 -1.57",41 --command "KQMonster::setState Henchman Die",45 --frames 4500`
+- **Result:** Release build succeeded with `0` warnings. Headless logs confirm:
+  - `viewer.log`: loaded `conaxe.anm/kill2`, `conkng.anm/kill2`, `conmace.anm/kill2`, `consword.anm/kill2`, and `conbswd.anm/kill2` (`149 frames, 9.8667 s`; lists lacking `kill2` skipped cleanly).
+  - `doors.log`: `swhnchmn.cs line 13` played `["conkng.anm/kill2"]`; `Chest1` ran `Cue 5` (`u84`), `Cue 6` (`u141`), and `Cue 7` (`u232`, spawning `INVITEM_hmhand`, `KQCamera::follow Connor`, and `handsOff false`).
+  - `connor.log`: `conkng.anm/kill2` ran from `u48` (`3.200 s`, phase `0.0000`) through `u195` (`13.000 s`, phase `1.0000`) before returning to `conkng.anm/stop` at `u196`.
+- **Still broken / Not tested:** Live interactive visual check of the Henchman death cutscene is **not tested** by hand yet. Also note: `swhnchmn.cs line 21` logged `deleteObject: Object "clicker7" doesn't exist` only in the synthetic test because `Chest1`'s cutscene wasn't run first.
+- **Next:** User live playtest of the Henchman death cutscene in Swamp 4.1.
+
+## Fix Swamp `Chest1` cutscene hang (`KQConner::setDoMode` optional movement) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{weapons,world/{commands,tests}}.rs`, `crates/kq8-viewer/src/{load,connor_view,door_view,connor_rock,connor_scales,connor_tile,connor_tile2,connor_tile3,rope_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** In Swamp `CHEST1.CS` (MAIN-QUEST-CHECKLIST 4.1), `Cue 3` calls `getEndLoop Connor $1 1` and `KQConner::setDoMode 0 rise`, then `Cue 300` waits for `EndLoop` with `$5 == rise` to send `Cue 4` (`walkTo` → `Cue 8` → `handsOff 0`). Previously `KQConner::setDoMode` ignored its optional `[movement]` word and `load.rs` never preloaded `rise` from Connor's `ShortAnimList` `.anm` files, so `rise` never played and the cutscene hung forever after `TalkComplete 3000 6 0 26 2` ("TAKE it from me then, blackguard!").
+  - Extended `weapons::Ask::Script(WeaponMode, Option<String>)` and added `weapons::Change::movement`.
+  - Parsed `words.get(2)` in `KQConner::setDoMode` (`commands.rs`); passed `None` in `setRequiredWeaponMode`.
+  - In `load.rs::special_movements`, scanned scripts for `kqconner::setdomode <mode> <movement>` and preloaded matching movements from `short_lists` (`0`), `long_lists` excluding `NoRanged` (`1`), or `Conner.anm` (`4`).
+  - Added `movement: Option<&str>` to `ConnorSim::ready_set` (passing `ch.movement.as_deref()` in `door_view.rs` and `None` at all other call sites); when the named movement exists in the target (or old) list, `ready_set` switches to the new list immediately (`switch_at = 0`) and plays that movement instead of `away`/`out`/`draw`/`undraw`, falling back to rule 6 with a log note if missing.
+- **Tested how:**
+  - `cargo test -p kq8-core -- weapons`
+  - `cargo test -p kq8-core -- weapon_requests_are_taken_standing_or_moving_and_scripts_ask_too`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `Swamp` `Chest1` run: `.\target\release\kq8r.exe --world Swamp --skip-menu --sound off --no-ai --god --command "move Connor 0 141794 31300 14304 0 0 -1.59",2 --command "give SkelKingSword 1",1 --aim-point 140666,31229,14330,10 --frames 5000`
+- **Result:** Targeted `kq8-core` tests passed (`6 passed; 0 failed` and `1 passed; 0 failed`); release build succeeded with `0` warnings. Headless logs confirm:
+  - `viewer.log`: `conaxe.anm/rise`, `conkng.anm/rise`, `conmace.anm/rise`, `consword.anm/rise`, and `conbswd.anm/rise` loaded (missing ones like `Confswd.anm` and `condag.anm` skipped cleanly).
+  - `fight.log` (`update 260`): `chest1.cs line 33: setDoMode 0` switched to `conKng.anm` and played `conkng.anm/rise`.
+  - `doors.log` (`update 290`): `KQCueEvent 300 0 rise to Chest1` fired → `chest1.cs line 84: sendEvent 0 Chest1 KQCueEvent 4` → `walkTo 144500 31205 Chest1 8 0`, `KQCamera::follow Connor`, `makeActive Henchman 0`.
+  - `talk.log` (`update 296`): `TalkComplete 3000 6 0 26 2` finished normally.
+  - `viewer.log` (`update 338`): `chest1.cs line 64: applied: handsOff false`.
+- **Still broken / Not tested:** Live interactive visual check of Swamp 4.1 (`Chest1` cutscene with Henchman fight and `rise` animation) is **not tested** by hand yet.
+- **Next:** User live playtest of MAIN-QUEST-CHECKLIST 4.1.
+
 ## Keep mouse cursor visible during Azriel's Hammer throw (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/gui_view.rs`, `docs/provenance/README.md`, `MODLOG.md`.

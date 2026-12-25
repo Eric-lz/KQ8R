@@ -4663,6 +4663,18 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | Added `Gui::hide_pointer` and `screen_hands_off(hands_off, throwing_hammer)` in `crates/kq8-viewer/src/gui_view.rs`; `gui_step` sets `gui.hide_pointer` and `gui.panels.hands_off(...)` from `screen_hands_off`, and `pointer_draw` uses `!gui.hide_pointer` (logging transitions to `gui.log`) so the cursor stays visible during Azriel's Hammer throw while `gui.hands_off` continues blocking inputs and cutscenes still hide the cursor | `docs/behaviour/azriel-hammer.md` rule 3 (`Q148 e`) | unit test `gui_view::tests::screen_hands_off_keeps_pointer_only_during_hammer_throw`; headless `Daventry` run (throw u25–u67 kept cursor visible; `handsOff 1/0` at u71/u91 hid/restored cursor); live visual check confirmed by user (2026-12-25) |
 
+## Support optional movement in `KQConner::setDoMode <0|1|4> [movement]` (2026-12-25) — `kq8-core` `{weapons,world/{commands,tests}}.rs`; `kq8-viewer` `{load,connor_view,door_view,connor_rock,connor_scales,connor_tile,connor_tile2,connor_tile3,rope_view}.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| `KQConner::setDoMode <0|1|4> [movement]` carries the optional movement name through `weapons::Ask::Script(WeaponMode, Option<String>)` and `weapons::Change::movement`; `load.rs::special_movements` scans scripts for `kqconner::setdomode <mode> <movement>` and preloads matching `.anm` movements (skipping lists without it); `ConnorSim::ready_set` switches to the new list first (`switch_at = 0`) and plays the named movement instead of `away`/`out`/`draw`/`undraw` (falling back to rule 6 if missing), firing `EndLoop` (`Cue 300`) when it finishes | `docs/behaviour/ranged-weapons.md` rule 9; `MASK/data/Swamp/kq.vol:{CHEST1.CS,SWHNCHMN.CS}`, `MASK/GAME/Kq/{Conaxe,conbswd,ConKng,Conmace,Consword}.anm` | unit tests `weapons::tests::{scripts_ask_only_for_another_mode,script_movement_is_preserved_in_change}` and `world::tests::weapon_requests_are_taken_standing_or_moving_and_scripts_ask_too`; headless `Swamp` `Chest1` run (u260 plays `conkng.anm/rise`, u290 emits `Cue 300 0 rise` → `Cue 4`, u338 `handsOff false`) |
+
+## Preload plain `setState Connor special` movements for weapon lists (2026-12-25) — `kq8-viewer` `load.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| `load.rs::special_movements` collects plain movement names (without `AnimList=`) from `KQMonster::setState Connor special <items>` that are not in `CONNOR_MOVEMENTS` and preloads them across Connor's `ShortAnimList` and `LongAnimList` (excluding `NoRanged`) `.anm` files, skipping lists that do not define them | `docs/behaviour/ranged-weapons.md` rule 10, `docs/behaviour/anim-scripts.md` rule 16; `MASK/data/Swamp/kq.vol:SWHNCHMN.CS`, `MASK/GAME/Kq/{Conaxe,conbswd,ConKng,Conmace,Consword}.anm` | headless `Swamp` Henchman `Die` run (`conaxe/conbswd/conkng/conmace/consword.anm/kill2` loaded, 149 frames / 9.8667 s; `swhnchmn.cs line 13` plays `conkng.anm/kill2` u48–u195; `Chest1` runs `Cue 5` u84, `Cue 6` u141, `Cue 7` u232 dropping `INVITEM_hmhand` and setting `handsOff false`) |
+
 
 
 

@@ -1879,7 +1879,7 @@ impl WorldState {
         let script = words.get(2).cloned();
         let swap = match crate::weapons::WeaponMode::from_number(mode) {
             Some(m) if m != self.weapon_mode => {
-                self.ask_weapon(crate::weapons::Ask::Script(m), &format!("{at}: setRequiredWeaponMode"));
+                self.ask_weapon(crate::weapons::Ask::Script(m, None), &format!("{at}: setRequiredWeaponMode"));
                 format!("swaps to {m:?} at once (as setDoMode)")
             }
             _ => "no swap".to_string(),
@@ -2390,9 +2390,10 @@ impl ScriptHost for WorldState {
                     self.note(format!("{at}: usage: KQConner::setDoMode 0|1|4 [movement]; nothing"));
                     return Some("1".into());
                 };
-                let extra = words.get(2).map_or(String::new(), |m| format!(" (movement {m} not used)"));
+                let movement = words.get(2).cloned();
+                let extra = movement.as_deref().map_or(String::new(), |m| format!(" (movement {m})"));
                 self.note(format!("{at}: KQConner::setDoMode {}: asks for {}{extra} (ranged-weapons.md rule 9)", mode.number(), mode.name()));
-                self.ask_weapon(crate::weapons::Ask::Script(mode), &format!("{at}: setDoMode {}", mode.number()));
+                self.ask_weapon(crate::weapons::Ask::Script(mode, movement), &format!("{at}: setDoMode {}", mode.number()));
                 Some("0".into())
             }
             "KQConner::JumpDir" => Some(self.jump_dir(at)),

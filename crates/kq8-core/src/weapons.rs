@@ -84,8 +84,8 @@ pub enum Ask {
     Draw,
     /// Alt (`Away`).
     Away,
-    /// `KQConner::setDoMode <n>` (rule 9).
-    Script(WeaponMode),
+    /// `KQConner::setDoMode <n> [movement]` (rule 9).
+    Script(WeaponMode, Option<String>),
 }
 
 /// A request waiting for the viewer, which knows Connor's state (rule 5).
@@ -126,8 +126,8 @@ pub fn decide(ask: &Ask, ready: WeaponMode, real_ranged: bool, last_away_ranged:
             None => return Decision::Nothing("Alt with nothing ready: nothing (rule 3)".into()),
             _ => (None, "Alt: put away (rule 3)".into()),
         },
-        Ask::Script(m) if *m == ready => return Decision::Nothing(format!("setDoMode {}: already {} (rule 9)", m.number(), m.name())),
-        Ask::Script(m) => (*m, format!("setDoMode {} (rule 9)", m.number())),
+        Ask::Script(m, _) if *m == ready => return Decision::Nothing(format!("setDoMode {}: already {} (rule 9)", m.number(), m.name())),
+        Ask::Script(m, _) => (*m, format!("setDoMode {} (rule 9)", m.number())),
     };
     let (mut mode, mut why) = wanted;
     // Rule 4: the mode already ready becomes none.
@@ -206,6 +206,8 @@ pub struct Change {
     pub to_item: Option<String>,
     /// A script asked: he is put into standing first (rule 9).
     pub script: bool,
+    /// Optional movement name supplied by `KQConner::setDoMode <mode> <movement>` (rule 9).
+    pub movement: Option<String>,
 }
 
 /// `INVITEM_Fists`, his hand weapon when he carries no other.
@@ -236,7 +238,10 @@ impl WorldState {
     /// needs no state (rule 9: it puts him into standing). Returns the
     /// change, if any; every request is logged in `fight.log`.
     pub fn take_weapon_request(&mut self, r: &Request, free: Result<(), String>, hands_off: bool) -> Option<Change> {
-        let script = matches!(r.ask, Ask::Script(_));
+        let (script, movement) = match &r.ask {
+            Ask::Script(_, mv) => (true, mv.clone()),
+            _ => (false, None),
+        };
         if self.connor_roping {
             // ropeandhook.md rules 28, 30 (M6 6a-6): the rope state ignores
             // it, keys, slots and scripts alike; no remark.
@@ -273,7 +278,7 @@ impl WorldState {
         self.weapon_mode = to;
         self.weapon_ready = to_item.clone();
         self.fight_note("Connor", format!("weapon request ({}): {why}: taken, {} ({from_item:?}) -> {} ({to_item:?}) (rules 4, 5)", r.how, ready.name(), to.name()));
-        Some(Change { from: ready, to, from_item, to_item, script })
+        Some(Change { from: ready, to, from_item, to_item, script, movement })
     }
 
     /// `tile-puzzle.md` rule 7 (G-1): a state that puts his weapon away
@@ -289,7 +294,7 @@ impl WorldState {
         self.last_away_ranged = ready == WeaponMode::Ranged;
         self.weapon_mode = WeaponMode::None;
         self.fight_note("Connor", format!("{how}: put away by the state, {} ({from_item:?}) -> none", ready.name()));
-        Some(Change { from: ready, to: WeaponMode::None, from_item, to_item: None, script: true })
+        Some(Change { from: ready, to: WeaponMode::None, from_item, to_item: None, script: true, movement: None })
     }
 
     /// `Connor.kq`'s fight settings (M5 5c-4); his projectile and shoot
@@ -531,9 +536,21 @@ mod tests {
     #[test]
     fn scripts_ask_only_for_another_mode() {
         // Rule 9.
-        assert_eq!(asks(decide(&Ask::Script(Hand), None, false, false)), Some(Hand));
-        assert_eq!(asks(decide(&Ask::Script(None), Hand, false, false)), Some(None));
-        assert_eq!(asks(decide(&Ask::Script(Hand), Hand, false, false)), Option::None);
+        assert_eq!(asks(decide(&Ask::Script(Hand, Option::None), None, false, false)), Some(Hand));
+        assert_eq!(asks(decide(&Ask::Script(None, Option::None), Hand, false, false)), Some(None));
+        assert_eq!(asks(decide(&Ask::Script(Hand, Option::None), Hand, false, false)), Option::None);
+        assert_eq!(asks(decide(&Ask::Script(Hand, Some("rise".into())), None, false, false)), Some(Hand));
         assert_eq!((WeaponMode::from_number(1), Ranged.number(), None.number()), (Some(Ranged), 1, 4));
+    }
+
+    #[test]
+    fn script_movement_is_preserved_in_change() {
+        // Rule 9: optional movement name carried through take_weapon_request.
+        let mut w = crate::world::Active::new(Default::default(), vec![], vec![], ["x".to_string()], vec![]).world;
+        let req = Request { ask: Ask::Script(Hand, Some("rise".into())), how: "t".into() };
+        let ch = w.take_weapon_request(&req, Err("mode Special".into()), false).unwrap();
+        assert!(ch.script);
+        assert_eq!(ch.to, Hand);
+        assert_eq!(ch.movement.as_deref(), Some("rise"));
     }
 }

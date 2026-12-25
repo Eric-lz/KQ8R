@@ -137,7 +137,7 @@ impl RopeHost for Host<'_> {
 
     fn empty_hands(&mut self) {
         self.w.set_weapon(WeaponMode::None, None);
-        let line = self.c.ready_set(None, WeaponMode::None, None, true, false, false);
+        let line = self.c.ready_set(None, WeaponMode::None, None, true, false, false, None);
         self.c.log.detail(format!("connor update {}: rope state: empty hands: {line}", self.c.updates));
     }
 
@@ -165,7 +165,7 @@ impl RopeHost for Host<'_> {
         }
         self.w.set_weapon(mode, weapon.clone());
         let list = crate::door_view::weapon_list(self.w);
-        let line = self.c.ready_set(list, mode, weapon, true, false, false);
+        let line = self.c.ready_set(list, mode, weapon, true, false, false, None);
         self.c.log.detail(format!("connor update {}: rope state: the weapon back: {line}", self.c.updates));
         true
     }

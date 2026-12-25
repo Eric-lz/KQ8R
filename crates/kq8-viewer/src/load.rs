@@ -4659,6 +4659,10 @@ impl Placer<'_> {
         use kq8_data::kq_text;
         // What the scripts ask for: (list file or None, movement word).
         let mut wanted: std::collections::BTreeSet<(Option<String>, String)> = Default::default();
+        // Plain movement names (no `AnimList=`) not in `CONNOR_MOVEMENTS`, so
+        // we also preload them from Connor's weapon lists (e.g. Swamp
+        // `SWHNCHMN.CS` `setState Connor special kill2`).
+        let mut plain_special: std::collections::BTreeSet<String> = Default::default();
         let mut lines = 0;
         for (_, text) in &self.all_scripts {
             for line in text.lines().map(|l| l.split('#').next().unwrap_or("")) {
@@ -4672,7 +4676,12 @@ impl Placer<'_> {
                     Some("")
                 };
                 kq8_core::connor::special_steps(&items, &resolve);
-                wanted.extend(record.into_inner());
+                for (l, w) in record.into_inner() {
+                    if l.is_none() && !CONNOR_MOVEMENTS.iter().any(|m| m.eq_ignore_ascii_case(&w)) {
+                        plain_special.insert(w.clone());
+                    }
+                    wanted.insert((l, w));
+                }
             }
         }
         // pushing.md rule 11g (Q173): a `KQPaddleObject` (Dead City's
@@ -4760,6 +4769,51 @@ impl Placer<'_> {
                 if w.eq_ignore_ascii_case("AzrielHammer") {
                     for m in ["wait", "catch"] {
                         wanted.insert((Some(file.clone()), m.to_string()));
+                    }
+                }
+            }
+            // ranged-weapons.md rule 10 + anim-scripts.md rule 16: preload
+            // plain `setState Connor special <movement>` names across Connor's
+            // weapon `.anm` lists (e.g. Swamp `SWHNCHMN.CS` `kill2`).
+            for word in &plain_special {
+                for (_, file) in &f.short_lists {
+                    wanted.insert((Some(file.clone()), word.clone()));
+                }
+                for (w, file) in &f.long_lists {
+                    if !w.eq_ignore_ascii_case("NoRanged") {
+                        wanted.insert((Some(file.clone()), word.clone()));
+                    }
+                }
+            }
+            // ranged-weapons.md rule 9: preload optional `[movement]` names
+            // passed to `KQConner::setDoMode <0|1|4> <movement>` (e.g. Swamp
+            // `CHEST1.CS` `setDoMode 0 rise`).
+            for (_, text) in &self.all_scripts {
+                for line in text.lines().map(|l| l.split('#').next().unwrap_or("")) {
+                    let words: Vec<&str> = line.split_whitespace().collect();
+                    let Some(i) = words.iter().position(|w| w.eq_ignore_ascii_case("kqconner::setdomode")) else { continue };
+                    let (Some(mode), Some(mv)) = (words.get(i + 1), words.get(i + 2)) else { continue };
+                    let mv = mv.trim_matches(|c| c == '"' || c == '\'');
+                    if mv.is_empty() {
+                        continue;
+                    }
+                    match *mode {
+                        "0" => {
+                            for (_, file) in &f.short_lists {
+                                wanted.insert((Some(file.clone()), mv.to_string()));
+                            }
+                        }
+                        "1" => {
+                            for (w, file) in &f.long_lists {
+                                if !w.eq_ignore_ascii_case("NoRanged") {
+                                    wanted.insert((Some(file.clone()), mv.to_string()));
+                                }
+                            }
+                        }
+                        "4" => {
+                            wanted.insert((None, mv.to_string()));
+                        }
+                        _ => {}
                     }
                 }
             }

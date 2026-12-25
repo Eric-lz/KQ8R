@@ -2632,7 +2632,7 @@ pub fn door_step(
             }
             // Standing refuses every request while a swing plays: it waits
             // for the swing's end (Q138, traced).
-            if c.swing.is_some() && !matches!(r.ask, kq8_core::weapons::Ask::Script(_)) {
+            if c.swing.is_some() && !matches!(r.ask, kq8_core::weapons::Ask::Script(..)) {
                 if !r.how.ends_with(" (waits for the swing)") {
                     w.fight_note("Connor", format!("weapon request ({}): standing, a swing plays: it waits for its end (Q138)", r.how));
                 }
@@ -2642,7 +2642,7 @@ pub fn door_step(
             if let Some(ch) = w.take_weapon_request(&r, c.may_ready(), c.hands_off) {
                 let list = weapon_list(w);
                 let shift = c.shift_held;
-                let line = c.ready_set(list, ch.to, ch.to_item.clone(), false, shift, ch.script);
+                let line = c.ready_set(list, ch.to, ch.to_item.clone(), false, shift, ch.script, ch.movement.as_deref());
                 w.fight_note("Connor", format!("swap ({} -> {}): {line}", ch.from.name(), ch.to.name()));
             }
         }
@@ -2653,7 +2653,7 @@ pub fn door_step(
         let list = weapon_list(w);
         if w.first_person == c.first_person && !c.weapon_target_matches(&list, w.weapon_mode, w.weapon_ready.as_deref()) {
             let at_once = std::mem::take(&mut w.weapon_swapped);
-            let line = c.ready_set(list, w.weapon_mode, w.weapon_ready.clone(), at_once, false, false);
+            let line = c.ready_set(list, w.weapon_mode, w.weapon_ready.clone(), at_once, false, false, None);
             w.fight_note("Connor", format!("weapon {:?}: {line}", w.weapon_ready));
         }
         for s in std::mem::take(&mut sim.swing_clicks) {

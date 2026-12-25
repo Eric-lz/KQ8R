@@ -64,7 +64,7 @@ impl ConnorSim {
         match stage {
             Stage::Turning if self.walker.auto.is_none() && free => {
                 if self.set_mode != WeaponMode::None {
-                    let l = self.ready_set(None, WeaponMode::None, None, false, false, true);
+                    let l = self.ready_set(None, WeaponMode::None, None, false, false, true, None);
                     self.rock.as_mut().unwrap().stage = Stage::Away;
                     lines.push(format!("ThrowRock: turned (heading {:.3}); the weapon goes away first: {l} (8b)", self.walker.heading));
                 } else {

@@ -1853,7 +1853,7 @@ impl ConnorSim {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn ready_set(&mut self, list: Option<String>, mode: WeaponMode, item: Option<String>, at_once: bool, shift: bool, script: bool) -> String {
+    pub fn ready_set(&mut self, list: Option<String>, mode: WeaponMode, item: Option<String>, at_once: bool, shift: bool, script: bool, movement: Option<&str>) -> String {
         use kq8_core::connor::SpecialStep;
         let old = self.weapon_target.clone();
         let old_mode = self.target_mode;
@@ -1887,28 +1887,38 @@ impl ConnorSim {
         let mut steps: Vec<(&'static str, String)> = Vec::new();
         let switch_at;
         let case;
-        if old_mode == WeaponMode::None && mode == WeaponMode::Hand && fists(&item) {
-            case = "1: none to the Fists, the list first, then draw";
+        let mut missing_note = String::new();
+        if let Some((m, mv)) = movement.and_then(|mv| of(&list, mv).or_else(|| of(&old, mv)).map(|m| (m, mv))) {
+            case = "script movement (rule 9): the list first, then named movement";
             switch_at = 0;
-            if let Some(m) = of(&list, "draw") {
-                steps.push((m, "draw".into()));
-            }
-        } else if old_mode == WeaponMode::Hand && fists(&old_item) && mode == WeaponMode::None {
-            case = "2: the Fists to none, undraw, then the list";
-            if let Some(m) = of(&old, "undraw") {
-                steps.push((m, "undraw".into()));
-            }
-            switch_at = steps.len();
+            steps.push((m, format!("{mv} ({})", list.as_deref().unwrap_or("his own"))));
         } else {
-            let big = old_mode == WeaponMode::Hand && shift && !self.first_person;
-            case = if big { "3: from a hand weapon with Shift: away2, the list, out" } else { "4: away, the list, out" };
-            let away = if big { of(&old, "away2").map(|m| (m, "away2")).or_else(|| of(&old, "away").map(|m| (m, "away"))) } else { of(&old, "away").map(|m| (m, "away")) };
-            if let Some((m, w)) = away {
-                steps.push((m, format!("{w} ({})", old.as_deref().unwrap_or("his own"))));
+            if let Some(mv) = movement {
+                missing_note = format!(" (requested movement '{mv}' not found; fell back to rule 6)");
             }
-            switch_at = steps.len();
-            if let Some(m) = of(&list, "out") {
-                steps.push((m, format!("out ({})", list.as_deref().unwrap_or("his own"))));
+            if old_mode == WeaponMode::None && mode == WeaponMode::Hand && fists(&item) {
+                case = "1: none to the Fists, the list first, then draw";
+                switch_at = 0;
+                if let Some(m) = of(&list, "draw") {
+                    steps.push((m, "draw".into()));
+                }
+            } else if old_mode == WeaponMode::Hand && fists(&old_item) && mode == WeaponMode::None {
+                case = "2: the Fists to none, undraw, then the list";
+                if let Some(m) = of(&old, "undraw") {
+                    steps.push((m, "undraw".into()));
+                }
+                switch_at = steps.len();
+            } else {
+                let big = old_mode == WeaponMode::Hand && shift && !self.first_person;
+                case = if big { "3: from a hand weapon with Shift: away2, the list, out" } else { "4: away, the list, out" };
+                let away = if big { of(&old, "away2").map(|m| (m, "away2")).or_else(|| of(&old, "away").map(|m| (m, "away"))) } else { of(&old, "away").map(|m| (m, "away")) };
+                if let Some((m, w)) = away {
+                    steps.push((m, format!("{w} ({})", old.as_deref().unwrap_or("his own"))));
+                }
+                switch_at = steps.len();
+                if let Some(m) = of(&list, "out") {
+                    steps.push((m, format!("out ({})", list.as_deref().unwrap_or("his own"))));
+                }
             }
         }
         let set = match &list {
@@ -1931,7 +1941,7 @@ impl ConnorSim {
         if !plays || steps.is_empty() {
             self.pending_set = None;
             self.switch_set(list, mode);
-            return format!("rule 6 case {case}; {set} at once; mode {}: {played:?} not played", self.walker.mode.name());
+            return format!("rule 6 case {case}{missing_note}; {set} at once; mode {}: {played:?} not played", self.walker.mode.name());
         }
         if switch_at == 0 {
             self.pending_set = None;
@@ -1942,7 +1952,7 @@ impl ConnorSim {
         self.walker.auto = None;
         self.readying = true;
         let notes = self.walker.start_special(steps.iter().map(|(m, w)| SpecialStep::Play(m, w.clone())).collect());
-        let line = format!("rule 6 case {case}: plays {played:?}; {set} from item {switch_at} ({}){held}", notes.join("; "));
+        let line = format!("rule 6 case {case}{missing_note}: plays {played:?}; {set} from item {switch_at} ({}){held}", notes.join("; "));
         self.log.detail(format!("connor update {}: weapon: {line}", self.updates));
         line
     }
