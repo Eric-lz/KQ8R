@@ -41,6 +41,13 @@ of the game, like controls, graphics, gameplay elements and more.
 - **Log, don't look.** You cannot see the game. Instrument instead: write
   positions, counts, timings, and state transitions to a log file so you can
   verify from the numbers. Do not try to visually inspect the game.
+- **Survive saving and loading.** Any new feature or bug fix that changes
+  runtime world, object, door, chest, trap, character, or Connor state must
+  keep working after saving and reloading. Check whether the changed state is
+  persisted in `save_state.rs` / `save_game.rs` / `save_export.rs` (and
+  restored on load in `load.rs` / `door_view.rs`), and verify it with a
+  save-and-reload unit test or a headless run using the `save test` /
+  `load test` console commands (`--console "save test",N --console "load test",M`).
 - **Run targeted tests, not the full suite.** Only run the unit tests for the
   crates or modules you actually modified (for example,
   `cargo test -p kq8-core <module_or_test_filter>`), instead of running

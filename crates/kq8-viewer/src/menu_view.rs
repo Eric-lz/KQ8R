@@ -98,6 +98,18 @@ pub fn user_save_dir() -> PathBuf {
     crate::paths::user_save_dir()
 }
 
+/// Request queued by the `save` / `load` console commands, executed by `menu_step`
+/// through the exact same snapshot/export/import helpers as the Pause menu.
+#[derive(Debug, Clone)]
+pub enum ConsoleSaveRequest {
+    Save { tag: String, name: String },
+    Load { tag: String },
+}
+
+/// Queue of pending `save` / `load` console commands.
+#[derive(Resource, Default)]
+pub struct ConsoleSaveRequests(pub Vec<ConsoleSaveRequest>);
+
 /// Maps a Windows virtual-key code (`movekeys.kq` `KeyChar<n>`) to a Bevy `KeyCode`.
 pub fn vk_to_keycode(vk: u32) -> Option<KeyCode> {
     Some(match vk {
@@ -1666,6 +1678,330 @@ pub fn menu_pointer_draw(
     *shown = Some(key);
 }
 
+/// Writes a save archive `save<tag>.vol` into `user_save_dir()` using the live
+/// game state (shared by `SubmenuAction::PerformSave` and the `save` console command).
+#[allow(clippy::too_many_arguments)]
+fn perform_save_to_tag(
+    tag: &str,
+    name: &str,
+    menu: &MenuView,
+    sound: Option<&SoundSim>,
+    sim: Option<&mut crate::door_view::DoorSim>,
+    connor: Option<&crate::connor_view::ConnorSim>,
+    change: &WorldChange,
+    game_cam: Option<&crate::game_camera::GameCam>,
+) -> Result<(PathBuf, String), String> {
+    let save_dir = user_save_dir();
+    let world_base = change
+        .current
+        .trim()
+        .trim_end_matches(".kq")
+        .trim_end_matches(".KQ")
+        .to_string();
+    let world_kq = if world_base.is_empty() {
+        "Daventry.kq".to_string()
+    } else {
+        format!("{world_base}.kq")
+    };
+    let thumb_bytes = menu.current_thumbnail_bin();
+    let difficulty_factor = sim.as_ref().map_or(1.0, |s| s.active.world.combat_level);
+    let next_no_name = sim.as_ref().map_or(1, |s| s.active.world.items.no_name_counter());
+
+    let cur_world_vars: Vec<(String, String)> = sim
+        .as_ref()
+        .map(|s| {
+            s.active
+                .scripts
+                .vars
+                .iter()
+                .filter(|(k, _)| belongs_to_world(k, &world_base))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut journey = sim
+        .as_ref()
+        .map(|s| {
+            let mut j = Journey::take(&s.active.world, &s.active.scripts.vars, &world_base);
+            if let Some(m) = &s.active.world.map {
+                if let Some(i) = m.index {
+                    j.other_maps.insert(
+                        i,
+                        (m.file.clone(), m.saved_keys(), format!("saved in {world_base}")),
+                    );
+                }
+            }
+            j
+        })
+        .unwrap_or_else(|| Journey {
+            from: world_base.clone(),
+            stats: None,
+            items: Vec::new(),
+            hand: None,
+            weapon_ready: None,
+            weapon_mode: kq8_core::weapons::WeaponMode::None,
+            last_away_ranged: false,
+            projectile: None,
+            shoot_offset: [0.0; 3],
+            potions: Vec::new(),
+            pickup_experience: Vec::new(),
+            flags: Default::default(),
+            in_temple4: false,
+            solved_tile3: false,
+            saved_this_session: false,
+            immunities: 0,
+            raw_world_flags: None,
+            map_marks: ConnorMapMarks::default(),
+            map_view: START_VIEW,
+            other_maps: Default::default(),
+            combat_level: difficulty_factor,
+            next_no_name,
+            helps_asked: Default::default(),
+            connor_tips: [false; 2],
+            kill_tip: false,
+            first_kill_remark: false,
+            not_starting_help: menu.options.not_starting_help,
+            tip_bits: 0,
+            god_mode: false,
+            ai_off: false,
+            allow_shadows: true,
+            vars: Vec::new(),
+        });
+    journey.next_no_name = next_no_name;
+
+    let mut kept_worlds: std::collections::BTreeMap<String, KeptWorldSnapshot> = change
+        .kept_worlds()
+        .iter()
+        .map(|(k, kw)| {
+            (
+                k.clone(),
+                KeptWorldSnapshot {
+                    vars: kw.vars.clone(),
+                    gone: kw.gone.clone(),
+                    came_in: kw.came_in.clone(),
+                    states: kw.states.clone(),
+                    doors: kw.doors.clone(),
+                    chests: kw.chests.clone(),
+                    world_items: kw.world_items.clone(),
+                    music_stack: kw.music_stack.clone(),
+                    current_time: kw.current_time,
+                    pending_events: kw.pending_events.clone(),
+                    present_objects: kw.present_objects.clone(),
+                    rusted_rivers: kw.rusted_rivers.clone(),
+                    alt_lightmaps: kw.alt_lightmaps.clone(),
+                    corpses: kw.corpses.clone(),
+                    lava_tiles: kw.lava_tiles.clone(),
+                    dragon_heads: kw.dragon_heads.clone(),
+                    dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
+                    dragon_regrow_spoken: kw.dragon_regrow_spoken,
+                    trap_visitors: kw.trap_visitors.clone(),
+                    trap_masks: kw.trap_masks.clone(),
+                },
+            )
+        })
+        .collect();
+    let music_stack = sound.and_then(|s| s.music_stack());
+    if let Some(s) = sim.as_deref() {
+        if !world_base.is_empty() {
+            kept_worlds.insert(
+                world_base.to_ascii_lowercase(),
+                KeptWorldSnapshot {
+                    vars: cur_world_vars,
+                    gone: s.active.world.gone_names().into_iter().collect(),
+                    came_in: s.active.world.came_in_files(),
+                    states: s.active.world.kept_states(),
+                    doors: s.active.world.kept_doors(),
+                    chests: s.active.world.kept_chests(),
+                    world_items: Some(s.active.world.world_items()),
+                    music_stack,
+                    current_time: Some(s.active.world.now()),
+                    pending_events: s.active.world.pending_event_strings(),
+                    present_objects: None,
+                    rusted_rivers: s.active.world.rusted_rivers(),
+                    alt_lightmaps: s.active.world.alt_lightmaps.clone(),
+                    corpses: s.active.world.corpses.clone(),
+                    lava_tiles: s.active.world.kept_lava_tiles(),
+                    dragon_heads: s.active.world.kept_dragon_heads(),
+                    dragon_cauterize_spoken: s.active.world.dragon_cauterize_spoken,
+                    dragon_regrow_spoken: s.active.world.dragon_regrow_spoken,
+                    trap_visitors: s.active.world.kept_trap_visitors(),
+                    trap_masks: s.active.world.kept_trap_masks(),
+                },
+            );
+        }
+    }
+    let connor_at = connor.map(|c| [c.mover.position[0], c.mover.position[1], c.walker.heading]);
+    let connor_pos = connor.map(|c| (c.mover.position, c.walker.heading));
+    let connor_anim = connor.map(|c| c.snapshot_anim());
+    let camera = game_cam.map(|c| {
+        let can_change_fp = sim.as_deref().is_none_or(|s| !s.active.world.is_first_person_locked());
+        c.snapshot(can_change_fp)
+    });
+    let rope = sim.as_deref().map(|s| s.active.world.rope.clone());
+    let rope_climb = connor.and_then(|c| c.rope.clone());
+    let active_talk = sim
+        .as_deref()
+        .map_or_else(Vec::new, |s| s.active.world.talk.snapshot_active());
+    let snap = SavedWorldSnapshot {
+        world: if world_base.is_empty() {
+            "Daventry".to_string()
+        } else {
+            world_base.clone()
+        },
+        connor_at,
+        connor_pos,
+        connor_anim,
+        camera,
+        rope,
+        rope_climb,
+        active_talk,
+        tile3: connor.and_then(|c| c.snapshot_tile3()),
+        journey,
+        kept_worlds,
+    };
+    let itl = menu
+        .game
+        .find("GAME/Kq/Invinfo.itl")
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| kq8_data::items::ItemTypes::parse(&b).0);
+    let archive = kq8_core::save_export::export_save_vol(&snap, name, &thumb_bytes, itl.as_ref());
+    let dest = save_dir.join(format!("save{tag}.vol"));
+    std::fs::create_dir_all(&save_dir)
+        .and_then(|()| std::fs::write(&dest, archive))
+        .map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
+    if let Some(s) = sim {
+        s.active.world.saved_this_session = true;
+    }
+    let summary = format!(
+        "saved slot {tag} \"{name}\" to {} ({world_kq}, connor_at={connor_at:?})",
+        dest.display()
+    );
+    Ok((dest, summary))
+}
+
+/// Parses a `save<tag>.vol` archive and queues `WorldChange::restore_save`
+/// (shared by `SubmenuAction::PerformLoad` and the `load` console command).
+fn perform_load_from_path(
+    tag: &str,
+    path: &std::path::Path,
+    name: &str,
+    menu: &mut MenuView,
+    sound: Option<&mut SoundSim>,
+    change: &mut WorldChange,
+) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let pvol = Pvol::parse(bytes).map_err(|e| format!("corrupt PVOL {}: {e}", path.display()))?;
+    let chunk_bytes = |k: &str| -> Option<Vec<u8>> {
+        let e = pvol.find(k)?;
+        pvol.data(e).ok().map(|s| s.to_vec())
+    };
+    let chunk_str = |k: &str| -> String {
+        chunk_bytes(k)
+            .map(|d| {
+                let end = d.iter().position(|&b| b == 0).unwrap_or(d.len());
+                String::from_utf8_lossy(&d[..end]).trim().to_string()
+            })
+            .unwrap_or_default()
+    };
+
+    let version = chunk_str("savedGameVersion");
+    if !version.is_empty() && version != "1.000000" {
+        return Err(format!("save{tag}.vol version mismatch '{version}' != '1.000000'"));
+    }
+
+    let meta_bytes = chunk_bytes("kq8r_meta.txt");
+    let legacy_state = chunk_bytes("kq8r_state.txt");
+    let snapshot_res = if let Some(state_bytes) = legacy_state.as_deref() {
+        SavedWorldSnapshot::parse_kq8r_state(state_bytes)
+    } else {
+        let itl = menu
+            .game
+            .find("GAME/Kq/Invinfo.itl")
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|b| kq8_data::items::ItemTypes::parse(&b).0);
+        let raw = std::fs::read(path).map_err(|e| e.to_string());
+        raw.and_then(|b| kq8_core::save_import::import_original_save(&b, itl.as_ref()))
+            .and_then(|mut s| {
+                if let Some(meta) = meta_bytes.as_deref() {
+                    kq8_core::save_export::apply_kq8r_meta(&mut s, meta)?;
+                }
+                Ok(s)
+            })
+    };
+    let is_original = legacy_state.is_none() && meta_bytes.is_none();
+    let snap = snapshot_res.map_err(|e| format!("failed to load {}: {e}", path.display()))?;
+    let kept: std::collections::BTreeMap<String, KeptWorld> = snap
+        .kept_worlds
+        .into_iter()
+        .map(|(k, kw)| {
+            (
+                k,
+                KeptWorld {
+                    vars: kw.vars,
+                    gone: kw.gone,
+                    came_in: kw.came_in,
+                    states: kw.states,
+                    doors: kw.doors,
+                    chests: kw.chests,
+                    world_items: kw.world_items,
+                    music_stack: kw.music_stack,
+                    current_time: kw.current_time,
+                    pending_events: kw.pending_events,
+                    present_objects: kw.present_objects,
+                    rusted_rivers: kw.rusted_rivers,
+                    alt_lightmaps: kw.alt_lightmaps,
+                    corpses: kw.corpses,
+                    lava_tiles: kw.lava_tiles,
+                    dragon_heads: kw.dragon_heads,
+                    dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
+                    dragon_regrow_spoken: kw.dragon_regrow_spoken,
+                    trap_visitors: kw.trap_visitors,
+                    trap_masks: kw.trap_masks,
+                },
+            )
+        })
+        .collect();
+    let world = snap.world.clone();
+    let connor_at = snap.connor_at;
+    let connor_pos = snap.connor_pos;
+    let items_n = snap.journey.items.len();
+    let maps_n = snap.journey.other_maps.len();
+    let kept_n = kept.len();
+    let kind_label = if is_original { "original" } else { "KQ8R" };
+    change.restore_save(
+        world.clone(),
+        connor_at,
+        RestoreSave {
+            journey: Some(Box::new(snap.journey)),
+            kept,
+            combat_level: None,
+            connor_pos,
+            connor_anim: snap.connor_anim,
+            camera: snap.camera,
+            rope: snap.rope,
+            rope_climb: snap.rope_climb,
+            active_talk: snap.active_talk,
+            tile3: snap.tile3,
+        },
+        format!("Load Game {kind_label} slot {tag} '{name}'"),
+    );
+    if let Some(snd) = sound {
+        snd.fade_menu_theme();
+        snd.set_game_paused(false);
+    }
+    menu.state.open = false;
+    menu.state.has_started_or_loaded = true;
+    menu.state.connor_died = false;
+    menu.saveload_state = None;
+    menu.sl_preview_rgba = None;
+    menu.screen = MenuScreen::MainMenu;
+    menu.last_drawn_key = None;
+    Ok(format!(
+        "loading {kind_label} slot {tag} \"{name}\" -> {world} (connor_pos={connor_pos:?}, {items_n} items, {maps_n} maps, {kept_n} kept world(s); submenus.md rule 11, savefile.md)"
+    ))
+}
+
 /// Every frame: handles Main Menu input, death timer, opening via Escape,
 /// and redraws the menu canvas when needed.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1690,13 +2026,14 @@ pub fn menu_step(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     shared: Res<Shared>,
-    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam): (
+    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves): (
         Option<ResMut<crate::gui_view::Gui>>,
         Option<ResMut<crate::light_view::GroundLight>>,
         ResMut<Assets<crate::ground_haze::GroundMaterial>>,
         Query<&mut Text, With<crate::light_view::LightLabel>>,
         Option<ResMut<crate::shadow_view::ShadowWorld>>,
         Option<ResMut<crate::game_camera::GameCam>>,
+        Option<ResMut<ConsoleSaveRequests>>,
     ),
 ) {
     let Some(mut menu) = menu else { return };
@@ -1709,6 +2046,65 @@ pub fn menu_step(
         if ev.state.is_pressed() {
             if let Some(txt) = &ev.text {
                 typed_chars.extend(txt.chars());
+            }
+        }
+    }
+
+    // Process `save` / `load` console commands whether the menu is open or closed.
+    if let Some(reqs) = console_saves.as_mut() {
+        let pending = std::mem::take(&mut reqs.0);
+        for req in pending {
+            match req {
+                ConsoleSaveRequest::Save { tag, name } => {
+                    match perform_save_to_tag(
+                        &tag,
+                        &name,
+                        &menu,
+                        sound.as_deref(),
+                        sim.as_deref_mut(),
+                        connor.as_deref(),
+                        &change,
+                        game_cam.as_deref(),
+                    ) {
+                        Ok((_, msg)) => {
+                            if tag.parse::<u32>().is_ok() {
+                                menu.state.has_saves = true;
+                            }
+                            println!("console save: {msg}");
+                            menu.summary(&shared, format!("console {msg}"));
+                        }
+                        Err(e) => {
+                            println!("console save: {e}");
+                            menu.summary(&shared, format!("console save: {e}"));
+                        }
+                    }
+                }
+                ConsoleSaveRequest::Load { tag } => {
+                    let user_path = user_save_dir().join(format!("save{tag}.vol"));
+                    let path = if user_path.exists() {
+                        user_path
+                    } else {
+                        MenuView::game_save_dir(&menu.game).join(format!("save{tag}.vol"))
+                    };
+                    let title = format!("Console load {tag}");
+                    match perform_load_from_path(
+                        &tag,
+                        &path,
+                        &title,
+                        &mut menu,
+                        sound.as_deref_mut(),
+                        &mut change,
+                    ) {
+                        Ok(msg) => {
+                            println!("console load: {msg}");
+                            menu.summary(&shared, format!("console {msg}"));
+                        }
+                        Err(e) => {
+                            println!("console load: {e}");
+                            menu.summary(&shared, format!("console load: {e}"));
+                        }
+                    }
+                }
             }
         }
     }
@@ -2521,206 +2917,19 @@ pub fn menu_step(
                 menu.last_drawn_key = None;
             }
             SubmenuAction::PerformSave { slot, name } => {
-                let save_dir = user_save_dir();
-                let world_base = change
-                    .current
-                    .trim()
-                    .trim_end_matches(".kq")
-                    .trim_end_matches(".KQ")
-                    .to_string();
-                let world_kq = if world_base.is_empty() {
-                    "Daventry.kq".to_string()
-                } else {
-                    format!("{world_base}.kq")
-                };
-                let thumb_bytes = menu.current_thumbnail_bin();
-                let difficulty_factor = sim.as_ref().map_or(1.0, |s| s.active.world.combat_level);
-                let next_no_name = sim.as_ref().map_or(1, |s| s.active.world.items.no_name_counter());
-
-                let cur_world_vars: Vec<(String, String)> = sim
-                    .as_ref()
-                    .map(|s| {
-                        s.active
-                            .scripts
-                            .vars
-                            .iter()
-                            .filter(|(k, _)| belongs_to_world(k, &world_base))
-                            .map(|(k, v)| (k.to_string(), v.to_string()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let mut journey = sim
-                    .as_ref()
-                    .map(|s| {
-                        let mut j = Journey::take(&s.active.world, &s.active.scripts.vars, &world_base);
-                        if let Some(m) = &s.active.world.map {
-                            if let Some(i) = m.index {
-                                j.other_maps.insert(
-                                    i,
-                                    (m.file.clone(), m.saved_keys(), format!("saved in {world_base}")),
-                                );
-                            }
-                        }
-                        j
-                    })
-                    .unwrap_or_else(|| Journey {
-                        from: world_base.clone(),
-                        stats: None,
-                        items: Vec::new(),
-                        hand: None,
-                        weapon_ready: None,
-                        weapon_mode: kq8_core::weapons::WeaponMode::None,
-                        last_away_ranged: false,
-                        projectile: None,
-                        shoot_offset: [0.0; 3],
-                        potions: Vec::new(),
-                        pickup_experience: Vec::new(),
-                        flags: Default::default(),
-                        in_temple4: false,
-                        solved_tile3: false,
-                        saved_this_session: false,
-                        immunities: 0,
-                        raw_world_flags: None,
-                        map_marks: ConnorMapMarks::default(),
-                        map_view: START_VIEW,
-                        other_maps: Default::default(),
-                        combat_level: difficulty_factor,
-                        next_no_name,
-                        helps_asked: Default::default(),
-                        connor_tips: [false; 2],
-                        kill_tip: false,
-                        first_kill_remark: false,
-                        not_starting_help: menu.options.not_starting_help,
-                        tip_bits: 0,
-                        god_mode: false,
-                        ai_off: false,
-                        allow_shadows: true,
-                        vars: Vec::new(),
-                    });
-                journey.next_no_name = next_no_name;
-
-                let mut kept_worlds: std::collections::BTreeMap<String, KeptWorldSnapshot> = change
-                    .kept_worlds()
-                    .iter()
-                    .map(|(k, kw)| {
-                        (
-                            k.clone(),
-                            KeptWorldSnapshot {
-                                vars: kw.vars.clone(),
-                                gone: kw.gone.clone(),
-                                came_in: kw.came_in.clone(),
-                                states: kw.states.clone(),
-                                doors: kw.doors.clone(),
-                                chests: kw.chests.clone(),
-                                world_items: kw.world_items.clone(),
-                                music_stack: kw.music_stack.clone(),
-                                current_time: kw.current_time,
-                                pending_events: kw.pending_events.clone(),
-                                present_objects: kw.present_objects.clone(),
-                                rusted_rivers: kw.rusted_rivers.clone(),
-                                alt_lightmaps: kw.alt_lightmaps.clone(),
-                                corpses: kw.corpses.clone(),
-                                lava_tiles: kw.lava_tiles.clone(),
-                                dragon_heads: kw.dragon_heads.clone(),
-                                dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
-                                dragon_regrow_spoken: kw.dragon_regrow_spoken,
-                                trap_visitors: kw.trap_visitors.clone(),
-                                trap_masks: kw.trap_masks.clone(),
-                            },
-                        )
-                    })
-                    .collect();
-                let music_stack = sound.as_ref().and_then(|s| s.music_stack());
-                if let Some(s) = sim.as_ref() {
-                    if !world_base.is_empty() {
-                        kept_worlds.insert(
-                            world_base.to_ascii_lowercase(),
-                            KeptWorldSnapshot {
-                                vars: cur_world_vars,
-                                gone: s.active.world.gone_names().into_iter().collect(),
-                                came_in: s.active.world.came_in_files(),
-                                states: s.active.world.kept_states(),
-                                doors: s.active.world.kept_doors(),
-                                chests: s.active.world.kept_chests(),
-                                world_items: Some(s.active.world.world_items()),
-                                music_stack,
-                                current_time: Some(s.active.world.now()),
-                                pending_events: s.active.world.pending_event_strings(),
-                                present_objects: None,
-                                rusted_rivers: s.active.world.rusted_rivers(),
-                                alt_lightmaps: s.active.world.alt_lightmaps.clone(),
-                                corpses: s.active.world.corpses.clone(),
-                                lava_tiles: s.active.world.kept_lava_tiles(),
-                                dragon_heads: s.active.world.kept_dragon_heads(),
-                                dragon_cauterize_spoken: s.active.world.dragon_cauterize_spoken,
-                                dragon_regrow_spoken: s.active.world.dragon_regrow_spoken,
-                                trap_visitors: s.active.world.kept_trap_visitors(),
-                                trap_masks: s.active.world.kept_trap_masks(),
-                            },
-                        );
-                    }
-                }
-                let connor_at = connor
-                    .as_ref()
-                    .map(|c| [c.mover.position[0], c.mover.position[1], c.walker.heading]);
-                let connor_pos = connor
-                    .as_ref()
-                    .map(|c| (c.mover.position, c.walker.heading));
-                let connor_anim = connor.as_ref().map(|c| c.snapshot_anim());
-                let camera = game_cam.as_ref().map(|c| {
-                    let can_change_fp = sim.as_ref().is_none_or(|s| !s.active.world.is_first_person_locked());
-                    c.snapshot(can_change_fp)
-                });
-                let rope = sim.as_ref().map(|s| s.active.world.rope.clone());
-                let rope_climb = connor.as_ref().and_then(|c| c.rope.clone());
-                let active_talk = sim
-                    .as_ref()
-                    .map_or_else(Vec::new, |s| s.active.world.talk.snapshot_active());
-                let snap = SavedWorldSnapshot {
-                    world: if world_base.is_empty() {
-                        "Daventry".to_string()
-                    } else {
-                        world_base.clone()
-                    },
-                    connor_at,
-                    connor_pos,
-                    connor_anim,
-                    camera,
-                    rope,
-                    rope_climb,
-                    active_talk,
-                    tile3: connor.as_ref().and_then(|c| c.snapshot_tile3()),
-                    journey,
-                    kept_worlds,
-                };
-                let itl = menu
-                    .game
-                    .find("GAME/Kq/Invinfo.itl")
-                    .and_then(|p| std::fs::read(p).ok())
-                    .map(|b| kq8_data::items::ItemTypes::parse(&b).0);
-                let archive = kq8_core::save_export::export_save_vol(
-                    &snap,
+                let tag = slot.to_string();
+                match perform_save_to_tag(
+                    &tag,
                     &name,
-                    &thumb_bytes,
-                    itl.as_ref(),
-                );
-                let dest = save_dir.join(format!("save{slot}.vol"));
-                let write_res = std::fs::create_dir_all(&save_dir).and_then(|()| std::fs::write(&dest, archive));
-                match write_res {
-                    Ok(()) => {
-                        if let Some(s) = sim.as_deref_mut() {
-                            s.active.world.saved_this_session = true;
-                        }
-                        menu.summary(
-                            &shared,
-                            format!(
-                                "saved slot {slot} \"{name}\" to {} ({world_kq}, connor_at={connor_at:?}); returned to Main Menu (submenus.md rule 10)",
-                                dest.display()
-                            ),
-                        );
-                    }
-                    Err(e) => menu.summary(&shared, format!("failed to write {}: {e}", dest.display())),
+                    &menu,
+                    sound.as_deref(),
+                    sim.as_deref_mut(),
+                    connor.as_deref(),
+                    &change,
+                    game_cam.as_deref(),
+                ) {
+                    Ok((_, msg)) => menu.summary(&shared, format!("{msg}; returned to Main Menu (submenus.md rule 10)")),
+                    Err(e) => menu.summary(&shared, e),
                 }
                 menu.state.has_saves = true;
                 menu.saveload_state = None;
@@ -2729,143 +2938,18 @@ pub fn menu_step(
                 menu.last_drawn_key = None;
             }
             SubmenuAction::PerformLoad { slot, path, name } => {
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        menu.summary(&shared, format!("failed to read {}: {e}", path.display()));
-                        continue;
-                    }
-                };
-                let pvol = match Pvol::parse(bytes) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        menu.summary(&shared, format!("corrupt PVOL {}: {e}", path.display()));
-                        continue;
-                    }
-                };
-                let chunk_bytes = |k: &str| -> Option<Vec<u8>> {
-                    let e = pvol.find(k)?;
-                    pvol.data(e).ok().map(|s| s.to_vec())
-                };
-                let chunk_str = |k: &str| -> String {
-                    chunk_bytes(k)
-                        .map(|d| {
-                            let end = d.iter().position(|&b| b == 0).unwrap_or(d.len());
-                            String::from_utf8_lossy(&d[..end]).trim().to_string()
-                        })
-                        .unwrap_or_default()
-                };
-
-                let version = chunk_str("savedGameVersion");
-                if !version.is_empty() && version != "1.000000" {
-                    menu.summary(
-                        &shared,
-                        format!("save{slot}.vol version mismatch '{version}' != '1.000000'"),
-                    );
-                    continue;
+                let tag = slot.to_string();
+                match perform_load_from_path(
+                    &tag,
+                    &path,
+                    &name,
+                    &mut menu,
+                    sound.as_deref_mut(),
+                    &mut change,
+                ) {
+                    Ok(msg) => menu.summary(&shared, msg),
+                    Err(e) => menu.summary(&shared, e),
                 }
-
-                let meta_bytes = chunk_bytes("kq8r_meta.txt");
-                let legacy_state = chunk_bytes("kq8r_state.txt");
-                let snapshot_res = if let Some(state_bytes) = legacy_state.as_deref() {
-                    SavedWorldSnapshot::parse_kq8r_state(state_bytes)
-                } else {
-                    let itl = menu
-                        .game
-                        .find("GAME/Kq/Invinfo.itl")
-                        .and_then(|p| std::fs::read(p).ok())
-                        .map(|b| kq8_data::items::ItemTypes::parse(&b).0);
-                    let raw = std::fs::read(&path).map_err(|e| e.to_string());
-                    raw.and_then(|b| kq8_core::save_import::import_original_save(&b, itl.as_ref()))
-                        .and_then(|mut s| {
-                            if let Some(meta) = meta_bytes.as_deref() {
-                                kq8_core::save_export::apply_kq8r_meta(&mut s, meta)?;
-                            }
-                            Ok(s)
-                        })
-                };
-                let is_original = legacy_state.is_none() && meta_bytes.is_none();
-                match snapshot_res {
-                    Ok(snap) => {
-                        let kept: std::collections::BTreeMap<String, KeptWorld> = snap
-                            .kept_worlds
-                            .into_iter()
-                            .map(|(k, kw)| {
-                                (
-                                    k,
-                                    KeptWorld {
-                                        vars: kw.vars,
-                                        gone: kw.gone,
-                                        came_in: kw.came_in,
-                                        states: kw.states,
-                                        doors: kw.doors,
-                                        chests: kw.chests,
-                                        world_items: kw.world_items,
-                                        music_stack: kw.music_stack,
-                                        current_time: kw.current_time,
-                                        pending_events: kw.pending_events,
-                                        present_objects: kw.present_objects,
-                                        rusted_rivers: kw.rusted_rivers,
-                                        alt_lightmaps: kw.alt_lightmaps,
-                                        corpses: kw.corpses,
-                                        lava_tiles: kw.lava_tiles,
-                                        dragon_heads: kw.dragon_heads,
-                                        dragon_cauterize_spoken: kw.dragon_cauterize_spoken,
-                                        dragon_regrow_spoken: kw.dragon_regrow_spoken,
-                                        trap_visitors: kw.trap_visitors,
-                                        trap_masks: kw.trap_masks,
-                                    },
-                                )
-                            })
-                            .collect();
-                        let world = snap.world.clone();
-                        let connor_at = snap.connor_at;
-                        let connor_pos = snap.connor_pos;
-                        let items_n = snap.journey.items.len();
-                        let maps_n = snap.journey.other_maps.len();
-                        let kept_n = kept.len();
-                        let kind_label = if is_original { "original" } else { "KQ8R" };
-                        change.restore_save(
-                            world.clone(),
-                            connor_at,
-                            RestoreSave {
-                                journey: Some(Box::new(snap.journey)),
-                                kept,
-                                combat_level: None,
-                                connor_pos,
-                                connor_anim: snap.connor_anim,
-                                camera: snap.camera,
-                                rope: snap.rope,
-                                rope_climb: snap.rope_climb,
-                                active_talk: snap.active_talk,
-                                tile3: snap.tile3,
-                            },
-                            format!("Load Game {kind_label} slot {slot} '{name}'"),
-                        );
-                        menu.summary(
-                            &shared,
-                            format!(
-                                "loading {kind_label} slot {slot} \"{name}\" -> {world} (connor_pos={connor_pos:?}, {items_n} items, {maps_n} maps, {kept_n} kept world(s); submenus.md rule 11, savefile.md)"
-                            ),
-                        );
-                    }
-                    Err(e) => {
-                        menu.summary(&shared, format!("failed to load {}: {e}", path.display()));
-                        continue;
-                    }
-                }
-
-                if let Some(snd) = sound.as_mut() {
-                    snd.fade_menu_theme();
-                    snd.set_game_paused(false);
-                }
-                menu.state.open = false;
-                menu.state.has_started_or_loaded = true;
-                menu.state.connor_died = false;
-                menu.saveload_state = None;
-                menu.sl_preview_rgba = None;
-                menu.screen = MenuScreen::MainMenu;
-                menu.last_drawn_key = None;
             }
             SubmenuAction::ReturnToMainMenu => {
                 menu.saveload_state = None;

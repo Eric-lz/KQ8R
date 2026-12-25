@@ -36,6 +36,8 @@ Console commands (not case-sensitive; Up/Down on the typing line recalls earlier
                               e.g. move Connor 3 0 0 2000 (2,000 higher)
  World
   set <variable> <value>      a script variable, e.g. set DeadCity::Paddle::Used 3
+  save [tag] [title]          save to save<tag>.vol (default: test -> savetest.vol)
+  load [tag]                  load save<tag>.vol (default: test -> savetest.vol)
   reload                      take this world down and build it again, Connor where he stands
   goworld <world> [x y turn]  to another world (Connor's things go along), e.g. goworld Swamp
   goworld portal <file>       through a portal file, e.g. goworld portal Davtele.kq

@@ -3,6 +3,25 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add `save` and `load` console commands (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/{menu_view,console,console_words,main}.rs`, `AGENTS.md`, `MODLOG.md`.
+- **Why:** Allows saving and reloading both interactively from the console and automatically via `--console` headless runs without going through the Pause menu or overwriting player save slots. Also added the **Survive saving and loading** rule to `AGENTS.md` under `## How to work`.
+  - Extracted shared `perform_save_to_tag` and `perform_load_from_path` helpers in `menu_view.rs` (used by both `SubmenuAction::PerformSave` / `PerformLoad` and the new console commands).
+  - Added `ConsoleSaveRequest` / `ConsoleSaveRequests` resource (registered in `main.rs`), drained in `menu_step` even when the Pause menu is closed (`save` does not open or switch to the Main Menu).
+  - Wired `save [tag] [title...]` and `load [tag]` in `console.rs` (defaulting to `tag = "test"` -> `savetest.vol`, validating safe `[A-Za-z0-9_-]` tags, falling back to `MASK/save/` on `load`, and holding back subsequent console lines across `load`).
+  - Documented both commands in `console_words.rs` `HELP` and added unit test `console::tests::save_word_parses_defaults_slots_titles_and_rejects_bad_tags`.
+- **Tested how:**
+  - `cargo test -p kq8-viewer -- save_word`
+  - `cargo build --release -p kq8-viewer`
+  - End-to-end headless `IceWorld` save/reload test: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --console "set IceWorld::Queen::Met 1",1 --console "KQMonster::changeAnmFile Dragon Dragqen2.anm",2 --console "save test",5 --console "load test",8 --console "where",15 --frames 500`
+- **Result:**
+  - `save_word` unit test: `1 passed; 0 failed`.
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless `IceWorld` run (`console.log` / `viewer.log`): `save test` (u5) wrote `kq8-artifacts\user\save\savetest.vol`; `load test` (u8) reloaded `IceWorld` with `vol:IceWorld/kq/DragQeen.kq[dragon] uses restored animFile=dragqen2.anm (changeAnmFile)`; `where` (u15) executed cleanly in the reloaded world.
+- **Still broken / Not tested:** Interactive typing in a live terminal window has **not been tested** by hand yet (only `--console` headless runs).
+- **Next:** Run the upfront save-state audit (#3) to list all runtime state currently lost on save/reload.
+
 ## Fix Crystal Dragon save/reload regressions (stale `switched_off` & `changed_anm_file`) (2026-12-25)
 
 - **Changed:** `crates/kq8-core/src/{world/{spawn,save_state,types,tests},save_game,save_export,save_import}.rs`, `crates/kq8-viewer/src/{load,door_view,draw_distance}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

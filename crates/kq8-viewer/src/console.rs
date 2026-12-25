@@ -90,7 +90,11 @@ pub fn console_step(
     console: Option<ResMut<Console>>,
     sim: Option<ResMut<DoorSim>>,
     connor: Option<Res<ConnorSim>>,
-    (mut at, mut change): (ResMut<ConsoleAt>, ResMut<crate::world_build::WorldChange>),
+    (mut at, mut change, mut save_reqs): (
+        ResMut<ConsoleAt>,
+        ResMut<crate::world_build::WorldChange>,
+        Option<ResMut<crate::menu_view::ConsoleSaveRequests>>,
+    ),
 ) {
     let Some(mut console) = console else { return };
     // Lines typed while the world loads wait in the channel until it runs.
@@ -131,6 +135,18 @@ pub fn console_step(
         let updates = sim.as_ref().map_or(0, |s| s.active.world.updates);
         console.say(format!("> {line}  (update {updates})"));
         let Some(sim) = sim.as_mut() else { continue };
+        if let Some((said, triggers_reload)) = save_reqs.as_deref_mut().and_then(|r| save_word(line, r)) {
+            console.say(said);
+            if triggers_reload {
+                for (rest, n) in lines.by_ref() {
+                    match n {
+                        Some(n) => at.0.push((rest, n)),
+                        None => console.waiting.push(rest),
+                    }
+                }
+            }
+            continue;
+        }
         // A world change (M6 6e-2) is asked for here; it happens at the end
         // of the frame (`world_build::world_change_step`).
         if let Some(said) = world_word(line, &mut change, connor.as_deref()) {
@@ -161,6 +177,53 @@ pub fn console_step(
     if ended {
         console.closed = true;
         console.say("console: the terminal input was closed; no more commands");
+    }
+}
+
+fn is_safe_save_tag(tag: &str) -> bool {
+    !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// `save [tag] [title...]` and `load [tag]`: queues a save/load request for
+/// `menu_step` using the exact same archive pipeline as the Pause menu.
+/// Returns `(message, triggers_reload)`.
+fn save_word(line: &str, reqs: &mut crate::menu_view::ConsoleSaveRequests) -> Option<(String, bool)> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let first = words.first()?.to_ascii_lowercase();
+    match first.as_str() {
+        "save" => {
+            let tag = words.get(1).copied().unwrap_or("test");
+            if !is_safe_save_tag(tag) {
+                return Some((
+                    format!("save: invalid tag '{tag}' (use letters, digits, '_' or '-', e.g. 'save test' or 'save 1 My Save')"),
+                    false,
+                ));
+            }
+            let name = if words.len() > 2 {
+                words[2..].join(" ")
+            } else {
+                format!("Console save {tag}")
+            };
+            reqs.0.push(crate::menu_view::ConsoleSaveRequest::Save {
+                tag: tag.to_string(),
+                name: name.clone(),
+            });
+            Some((format!("save: queued save to save{tag}.vol (\"{name}\")"), false))
+        }
+        "load" => {
+            let tag = words.get(1).copied().unwrap_or("test");
+            if !is_safe_save_tag(tag) {
+                return Some((
+                    format!("load: invalid tag '{tag}' (use letters, digits, '_' or '-', e.g. 'load test' or 'load 1')"),
+                    false,
+                ));
+            }
+            reqs.0.push(crate::menu_view::ConsoleSaveRequest::Load {
+                tag: tag.to_string(),
+            });
+            Some((format!("load: queued load from save{tag}.vol"), true))
+        }
+        _ => None,
     }
 }
 
@@ -383,5 +446,38 @@ mod screen {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu_view::{ConsoleSaveRequest, ConsoleSaveRequests};
+
+    #[test]
+    fn save_word_parses_defaults_slots_titles_and_rejects_bad_tags() {
+        let mut reqs = ConsoleSaveRequests::default();
+        let (msg, reload) = save_word("save", &mut reqs).expect("save default");
+        assert!(!reload && msg.contains("savetest.vol"), "{msg}");
+        assert!(matches!(&reqs.0[0], ConsoleSaveRequest::Save { tag, name } if tag == "test" && name == "Console save test"));
+
+        let (msg, reload) = save_word("save 9 Before Dragon", &mut reqs).expect("save slot + title");
+        assert!(!reload && msg.contains("save9.vol"), "{msg}");
+        assert!(matches!(&reqs.0[1], ConsoleSaveRequest::Save { tag, name } if tag == "9" && name == "Before Dragon"));
+
+        let (msg, reload) = save_word("load", &mut reqs).expect("load default");
+        assert!(reload && msg.contains("savetest.vol"), "{msg}");
+        assert!(matches!(&reqs.0[2], ConsoleSaveRequest::Load { tag } if tag == "test"));
+
+        let (msg, reload) = save_word("load dragon_1", &mut reqs).expect("load tag");
+        assert!(reload && msg.contains("savedragon_1.vol"), "{msg}");
+
+        let (msg, reload) = save_word("save ../evil", &mut reqs).expect("bad save tag");
+        assert!(!reload && msg.contains("invalid tag"), "{msg}");
+        let (msg, reload) = save_word("load ../evil", &mut reqs).expect("bad load tag");
+        assert!(!reload && msg.contains("invalid tag"), "{msg}");
+        assert_eq!(reqs.0.len(), 4, "rejected tags must not enqueue requests");
+
+        assert!(save_word("where", &mut reqs).is_none());
     }
 }

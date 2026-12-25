@@ -816,6 +816,7 @@ fn main() -> ExitCode {
                 .insert_resource(door_view::CommandAt(args.command))
                 .insert_resource(console::Console::start())
                 .insert_resource(console::ConsoleAt(args.console))
+                .init_resource::<menu_view::ConsoleSaveRequests>()
                 .insert_resource(door_view::RightAt(args.right))
                 .init_resource::<object_light::SetHaze>()
                 .init_resource::<ground_anim_view::GroundAsks>()
