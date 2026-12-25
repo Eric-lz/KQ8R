@@ -117,6 +117,28 @@ pub struct KeptWorldSnapshot {
     pub trap_visitors: Vec<(String, Vec<String>)>,
     /// Saved `KQTrap::colliderMask` overrides (`savefile.md` rule 30).
     pub trap_masks: Vec<(String, u32)>,
+    /// Runtime `KQObject::collisionType` overrides on characters and static clickables.
+    pub collision_overrides: BTreeMap<String, u32>,
+    /// Runtime `KQMonster::setHome` overrides.
+    pub custom_homes: BTreeMap<String, [f32; 3]>,
+    /// Runtime `KQObject::setHidden` overrides on placed objects (incl. plain static).
+    pub plain_hidden: BTreeMap<String, bool>,
+    /// Moved placements of pushed non-animated boxes (e.g. Dead City `girlbx.02`).
+    pub pushed_places: BTreeMap<String, Placement>,
+    /// Runtime `KQObject::setAccepts` overrides.
+    pub accepts_overrides: BTreeMap<String, crate::item::Accepts>,
+    /// Changed HP of live non-`KQDragonHead` characters and `world.stats` objects.
+    pub saved_health: BTreeMap<String, i64>,
+    /// Runtime `KQObject::changeBmp` texture swaps.
+    pub bmp_swaps: BTreeMap<String, Vec<(String, String)>>,
+    /// Runtime `KQObject::dither` overrides (including `0`).
+    pub dither_overrides: BTreeMap<String, u8>,
+    /// Runtime `makeTranslucent` overrides on live `AnimObject`s and Connor.
+    pub translucency_overrides: BTreeMap<String, f32>,
+    /// Runtime `setUseGravity` / `setMonUseGravity` overrides on characters.
+    pub gravity_overrides: BTreeMap<String, bool>,
+    /// Runtime `setCanTurn` (`no_turn`) overrides on characters.
+    pub no_turn_overrides: BTreeMap<String, bool>,
 }
 
 /// Complete saved-game snapshot stored in `kq8r_state.txt` inside `save<N>.vol`.
@@ -528,6 +550,60 @@ impl SavedWorldSnapshot {
             }
             for (a, &v) in &kw.alt_lightmaps {
                 out.push_str(&format!("kw_alt\t{}\t{}\t{}\n", esc(wname), esc(a), u8::from(v)));
+            }
+            for (k, &v) in &kw.collision_overrides {
+                out.push_str(&format!("kw_col\t{}\t{}\t{}\n", esc(wname), esc(k), v));
+            }
+            for (k, pos) in &kw.custom_homes {
+                out.push_str(&format!("kw_home\t{}\t{}\t{}\n", esc(wname), esc(k), fmt_f32_slice(pos)));
+            }
+            for (k, &v) in &kw.plain_hidden {
+                out.push_str(&format!("kw_hidden\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(v)));
+            }
+            for (k, pl) in &kw.pushed_places {
+                let rot_flat: Vec<f32> = pl.rotation.iter().flatten().copied().collect();
+                out.push_str(&format!(
+                    "kw_pushed\t{}\t{}\t{}\t{}\n",
+                    esc(wname),
+                    esc(k),
+                    fmt_f32_slice(&pl.position),
+                    fmt_f32_slice(&rot_flat),
+                ));
+            }
+            for (k, acc) in &kw.accepts_overrides {
+                out.push_str(&format!("kw_accepts\t{}\t{}\t{}", esc(wname), esc(k), u8::from(acc.all)));
+                for t in &acc.types {
+                    out.push('\t');
+                    out.push_str(&esc(t));
+                }
+                out.push('\n');
+            }
+            for (k, &hp) in &kw.saved_health {
+                out.push_str(&format!("kw_hp\t{}\t{}\t{}\n", esc(wname), esc(k), hp));
+            }
+            for (k, pairs) in &kw.bmp_swaps {
+                if !pairs.is_empty() {
+                    out.push_str(&format!("kw_bmp\t{}\t{}", esc(wname), esc(k)));
+                    for (old, new) in pairs {
+                        out.push('\t');
+                        out.push_str(&esc(old));
+                        out.push('\t');
+                        out.push_str(&esc(new));
+                    }
+                    out.push('\n');
+                }
+            }
+            for (k, &mode) in &kw.dither_overrides {
+                out.push_str(&format!("kw_dither\t{}\t{}\t{}\n", esc(wname), esc(k), mode));
+            }
+            for (k, &n) in &kw.translucency_overrides {
+                out.push_str(&format!("kw_trans\t{}\t{}\t{}\n", esc(wname), esc(k), n.to_bits()));
+            }
+            for (k, &on) in &kw.gravity_overrides {
+                out.push_str(&format!("kw_grav\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(on)));
+            }
+            for (k, &nt) in &kw.no_turn_overrides {
+                out.push_str(&format!("kw_noturn\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(nt)));
             }
             for st in &kw.states {
                 let rot_flat: Vec<f32> = st.placement.rotation.iter().flatten().copied().collect();
@@ -974,6 +1050,106 @@ impl SavedWorldSnapshot {
                         .alt_lightmaps
                         .insert(unesc(f[2]), parse_bool(f[3]));
                 }
+                "kw_col" if f.len() >= 4 => {
+                    if let Ok(v) = f[3].parse::<u32>() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .collision_overrides
+                            .insert(unesc(f[2]), v);
+                    }
+                }
+                "kw_home" if f.len() >= 4 => {
+                    let pos = parse_f32_hex_or_dec::<3>(f[3])?;
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .custom_homes
+                        .insert(unesc(f[2]), pos);
+                }
+                "kw_hidden" if f.len() >= 4 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .plain_hidden
+                        .insert(unesc(f[2]), parse_bool(f[3]));
+                }
+                "kw_pushed" if f.len() >= 5 => {
+                    let pos = parse_f32_hex_or_dec::<3>(f[3])?;
+                    let rot_flat = parse_f32_hex_or_dec::<9>(f[4])?;
+                    let rotation = [
+                        [rot_flat[0], rot_flat[1], rot_flat[2]],
+                        [rot_flat[3], rot_flat[4], rot_flat[5]],
+                        [rot_flat[6], rot_flat[7], rot_flat[8]],
+                    ];
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .pushed_places
+                        .insert(unesc(f[2]), Placement { rotation, position: pos });
+                }
+                "kw_accepts" if f.len() >= 4 => {
+                    let all = parse_bool(f[3]);
+                    let types = f[4..].iter().map(|s| unesc(s)).collect();
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .accepts_overrides
+                        .insert(unesc(f[2]), crate::item::Accepts { all, types });
+                }
+                "kw_hp" if f.len() >= 4 => {
+                    if let Ok(hp) = f[3].parse::<i64>() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .saved_health
+                            .insert(unesc(f[2]), hp);
+                    }
+                }
+                "kw_bmp" if f.len() >= 5 => {
+                    let pairs: Vec<(String, String)> = f[3..]
+                        .chunks_exact(2)
+                        .map(|c| (unesc(c[0]), unesc(c[1])))
+                        .collect();
+                    if !pairs.is_empty() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .bmp_swaps
+                            .insert(unesc(f[2]), pairs);
+                    }
+                }
+                "kw_dither" if f.len() >= 4 => {
+                    if let Ok(mode) = f[3].parse::<u8>() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .dither_overrides
+                            .insert(unesc(f[2]), mode.min(3));
+                    }
+                }
+                "kw_trans" if f.len() >= 4 => {
+                    let n = parse_f32_bits(f[3])?;
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .translucency_overrides
+                        .insert(unesc(f[2]), n);
+                }
+                "kw_grav" if f.len() >= 4 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .gravity_overrides
+                        .insert(unesc(f[2]), parse_bool(f[3]));
+                }
+                "kw_noturn" if f.len() >= 4 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .no_turn_overrides
+                        .insert(unesc(f[2]), parse_bool(f[3]));
+                }
                 "kw_state" if f.len() >= 9 => {
                     let pos = parse_f32_hex_or_dec::<3>(f[6])?;
                     let rot_flat = parse_f32_hex_or_dec::<9>(f[7])?;
@@ -1168,6 +1344,26 @@ mod tests {
         kept.came_in.push("prhammer.kq".into());
         kept.rusted_rivers.push("river1".into());
         kept.alt_lightmaps.insert("mill".into(), true);
+        kept.collision_overrides.insert("dragon".into(), 0x42 | 64);
+        kept.custom_homes.insert("dragon".into(), [284973.0, 389349.0, 7395.0]);
+        kept.plain_hidden.insert("snodecor".into(), true);
+        kept.pushed_places.insert("girlbx.02".into(), Placement::at([69935.0, 66363.0, 889.0]));
+        kept.accepts_overrides.insert(
+            "snodecor".into(),
+            crate::item::Accepts { all: false, types: vec!["INVITEM_DragonKey".into()] },
+        );
+        kept.saved_health.insert("dragon".into(), 42);
+        kept.saved_health.insert("basket1".into(), 1);
+        kept.bmp_swaps.insert(
+            "snodecor".into(),
+            vec![("cut2.bmp".into(), "rock.bmp".into()), ("a.bmp".into(), "b.bmp".into())],
+        );
+        kept.dither_overrides.insert("snodecor".into(), 1);
+        kept.dither_overrides.insert("other".into(), 0);
+        kept.translucency_overrides.insert("dragon".into(), 128.0);
+        kept.translucency_overrides.insert("connor".into(), 192.0);
+        kept.gravity_overrides.insert("dragon".into(), false);
+        kept.no_turn_overrides.insert("dragon".into(), true);
         kept.states.push(KeptState {
             name: "door01".into(),
             movement: "open".into(),

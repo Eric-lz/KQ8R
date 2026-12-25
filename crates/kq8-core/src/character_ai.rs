@@ -575,6 +575,7 @@ impl WorldState {
                     }
                 }
                 ai.home = home;
+                self.custom_homes.insert(who.to_ascii_lowercase(), home);
                 format!("{at}: KQMonster::setHome: home ({x}, {y}, {}); not moved (rule 13)", home[2])
             }
             None => format!("{at}: KQMonster::setHome: no movement rules; nothing"),

@@ -290,6 +290,9 @@ pub struct Fight {
     pub settings: FightSettings,
     /// Its five stats now: health, hand, ranged, protection, experience.
     pub stats: Stats,
+    /// Starting health (after combat-level scaling if enabled), used to
+    /// detect runtime HP changes worth saving (`kw_hp`).
+    pub start_health: i64,
     /// When its next attack is due (rule 6): 0 at first, [`NEVER`] while
     /// an attack plays.
     pub attack_time: f64,
@@ -623,8 +626,9 @@ pub const KILL_TIP_DELAY: f64 = 1.5;
 impl Fight {
     pub fn new(settings: FightSettings) -> Self {
         let stats = Stats(settings.stats);
+        let start_health = stats.0[0];
         let must_flee = settings.must_flee;
-        Fight { settings, stats, attack_time: 0.0, last_kind: None, must_flee, flinch_end: f64::NEG_INFINITY, flinch_gap: FLINCH_PAUSE, last_ouch: f64::NEG_INFINITY, flinching: None, dying: None, combat_scaled: false, shoot_offset: None, kept_drop: None }
+        Fight { settings, stats, start_health, attack_time: 0.0, last_kind: None, must_flee, flinch_end: f64::NEG_INFINITY, flinch_gap: FLINCH_PAUSE, last_ouch: f64::NEG_INFINITY, flinching: None, dying: None, combat_scaled: false, shoot_offset: None, kept_drop: None }
     }
 
     /// It holds a `LongWeapon` (rule 34).
@@ -2587,6 +2591,7 @@ impl Fight {
         for k in 0..3 {
             self.stats.0[k] = (self.stats.0[k] as f32 * factor) as i64;
         }
+        self.start_health = self.stats.0[0];
         format!("combat level x {factor} (rule 3): {before:?} -> {:?}", self.stats.0)
     }
 }

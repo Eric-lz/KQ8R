@@ -221,6 +221,28 @@ pub struct KeptWorld {
     pub trap_visitors: Vec<(String, Vec<String>)>,
     /// Saved `KQTrap::colliderMask` overrides (`savefile.md` rule 30).
     pub trap_masks: Vec<(String, u32)>,
+    /// Runtime `KQObject::collisionType` overrides on characters and static clickables.
+    pub collision_overrides: std::collections::BTreeMap<String, u32>,
+    /// Runtime `KQMonster::setHome` overrides.
+    pub custom_homes: std::collections::BTreeMap<String, [f32; 3]>,
+    /// Runtime `KQObject::setHidden` overrides on placed objects (incl. plain static).
+    pub plain_hidden: std::collections::BTreeMap<String, bool>,
+    /// Moved placements of pushed non-animated boxes (e.g. Dead City `girlbx.02`).
+    pub pushed_places: std::collections::BTreeMap<String, kq8_core::collide::Placement>,
+    /// Runtime `KQObject::setAccepts` overrides.
+    pub accepts_overrides: std::collections::BTreeMap<String, kq8_core::item::Accepts>,
+    /// Changed HP of live non-`KQDragonHead` characters and `world.stats` objects.
+    pub saved_health: std::collections::BTreeMap<String, i64>,
+    /// Runtime `KQObject::changeBmp` texture swaps.
+    pub bmp_swaps: std::collections::BTreeMap<String, Vec<(String, String)>>,
+    /// Runtime `KQObject::dither` overrides (including `0`).
+    pub dither_overrides: std::collections::BTreeMap<String, u8>,
+    /// Runtime `makeTranslucent` overrides on live `AnimObject`s and Connor.
+    pub translucency_overrides: std::collections::BTreeMap<String, f32>,
+    /// Runtime `setUseGravity` / `setMonUseGravity` overrides on characters.
+    pub gravity_overrides: std::collections::BTreeMap<String, bool>,
+    /// Runtime `setCanTurn` (`no_turn`) overrides on characters.
+    pub no_turn_overrides: std::collections::BTreeMap<String, bool>,
 }
 
 impl WorldChange {
@@ -866,6 +888,17 @@ pub fn world_change_step(world: &mut World) {
                     dragon_regrow_spoken: sim.active.world.dragon_regrow_spoken,
                     trap_visitors: sim.active.world.kept_trap_visitors(),
                     trap_masks: sim.active.world.kept_trap_masks(),
+                    collision_overrides: sim.active.world.collision_overrides.clone(),
+                    custom_homes: sim.active.world.custom_homes.clone(),
+                    plain_hidden: sim.active.world.plain_hidden.clone(),
+                    pushed_places: sim.active.world.pushed_places.clone(),
+                    accepts_overrides: sim.active.world.accepts_overrides.clone(),
+                    saved_health: sim.active.world.kept_health(),
+                    bmp_swaps: sim.active.world.bmp_swaps.clone(),
+                    dither_overrides: sim.active.world.dither_overrides.clone(),
+                    translucency_overrides: sim.active.world.kept_translucency(),
+                    gravity_overrides: sim.active.world.gravity_overrides.clone(),
+                    no_turn_overrides: sim.active.world.no_turn_overrides.clone(),
                 })
             }).flatten();
             if let Some(k) = kept {
@@ -969,6 +1002,17 @@ pub fn world_change_step(world: &mut World) {
                     present_objects: None,
                     extra_item_kinds: Vec::new(),
                     corpses: Vec::new(),
+                    collision_overrides: Default::default(),
+                    custom_homes: Default::default(),
+                    plain_hidden: Default::default(),
+                    pushed_places: Default::default(),
+                    accepts_overrides: Default::default(),
+                    saved_health: Default::default(),
+                    bmp_swaps: Default::default(),
+                    dither_overrides: Default::default(),
+                    translucency_overrides: Default::default(),
+                    gravity_overrides: Default::default(),
+                    no_turn_overrides: Default::default(),
                 })
             } else if journey.is_some() || has_kept || restoring {
                 Some(load::Arrival {
@@ -991,6 +1035,17 @@ pub fn world_change_step(world: &mut World) {
                         .map(|j| j.items.iter().map(|i| i.kind.clone()).collect())
                         .unwrap_or_default(),
                     corpses: kept.corpses.clone(),
+                    collision_overrides: kept.collision_overrides.clone(),
+                    custom_homes: kept.custom_homes.clone(),
+                    plain_hidden: kept.plain_hidden.clone(),
+                    pushed_places: kept.pushed_places.clone(),
+                    accepts_overrides: kept.accepts_overrides.clone(),
+                    saved_health: kept.saved_health.clone(),
+                    bmp_swaps: kept.bmp_swaps.clone(),
+                    dither_overrides: kept.dither_overrides.clone(),
+                    translucency_overrides: kept.translucency_overrides.clone(),
+                    gravity_overrides: kept.gravity_overrides.clone(),
+                    no_turn_overrides: kept.no_turn_overrides.clone(),
                 })
             } else {
                 None

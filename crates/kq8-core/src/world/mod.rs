@@ -167,6 +167,15 @@ pub struct WorldState {
     /// Current terrain `hazeDistance` (default `20,000`), tracked for `KQHazer` activation and ramps.
     pub current_haze_distance: f32,
     pub clickables: Vec<Clickable>,
+    /// Runtime `KQObject::collisionType` overrides on characters and plain
+    /// static clickables (lower-case name -> type bits), persisted across saves.
+    pub collision_overrides: BTreeMap<String, u32>,
+    /// Runtime `KQMonster::setHome` overrides (lower-case name -> home position),
+    /// persisted across saves so moved characters keep their new home.
+    pub custom_homes: BTreeMap<String, [f32; 3]>,
+    /// Runtime `KQObject::setAccepts` overrides (lower-case name -> full `Accepts`
+    /// set), persisted across saves.
+    pub accepts_overrides: BTreeMap<String, Accepts>,
     /// Current placements of pushed non-clickable boxes (e.g. Dead City's
     /// `girlbx.02`), so `checkDistance` / `getLoc` see their moved position.
     pub pushed_places: BTreeMap<String, Placement>,
@@ -219,6 +228,18 @@ pub struct WorldState {
     /// `KQObject::setHidden` on other placed objects (3k-2), by
     /// lower-case name: overrides their file's `hidden=`.
     pub plain_hidden: BTreeMap<String, bool>,
+    /// Runtime `KQObject::dither` overrides (including `0` to override `.kq`
+    /// `dithered=` on reload), persisted across saves.
+    pub dither_overrides: BTreeMap<String, u8>,
+    /// Runtime `KQObject::setUseGravity` / `KQMonster::setMonUseGravity`
+    /// overrides on characters (lower-case name -> on), persisted across saves.
+    pub gravity_overrides: BTreeMap<String, bool>,
+    /// Runtime `KQMonster::setCanTurn` overrides on characters
+    /// (lower-case name -> `no_turn`), persisted across saves.
+    pub no_turn_overrides: BTreeMap<String, bool>,
+    /// Initial health of `self.stats` entries as loaded (lower-case name -> HP),
+    /// used to detect runtime damage worth saving (`kw_hp`).
+    pub start_health: BTreeMap<String, i64>,
     /// Objects prepared for a script's `loadKQ` (3k-4): lower-case file
     /// name → the object's name and script.
     dormant: BTreeMap<String, (String, Option<String>)>,
@@ -994,6 +1015,9 @@ impl Active {
                 hazers: Vec::new(),
                 current_haze_distance: crate::hazer::DEFAULT_HAZE_DISTANCE,
                 clickables,
+                collision_overrides: BTreeMap::new(),
+                custom_homes: BTreeMap::new(),
+                accepts_overrides: BTreeMap::new(),
                 pushed_places: BTreeMap::new(),
                 still_movers: Vec::new(),
                 buildings: Vec::new(),
@@ -1060,6 +1084,10 @@ impl Active {
                 scroll_remark_at: None,
                 stats: BTreeMap::new(),
                 plain_hidden: BTreeMap::new(),
+                dither_overrides: BTreeMap::new(),
+                gravity_overrides: BTreeMap::new(),
+                no_turn_overrides: BTreeMap::new(),
+                start_health: BTreeMap::new(),
                 dormant: BTreeMap::new(),
                 loaded_dormant: BTreeMap::new(),
                 emitter_templates: BTreeMap::new(),
@@ -1241,7 +1269,9 @@ impl Active {
 
     /// An object's starting stats (its `stats=` line).
     pub fn set_stats(&mut self, name: &str, s: Stats) {
-        self.world.stats.insert(name.to_ascii_lowercase(), s);
+        let key = name.to_ascii_lowercase();
+        self.world.start_health.insert(key.clone(), s.0[0]);
+        self.world.stats.insert(key, s);
     }
 
     /// Registers animated objects and characters prepared for a script's

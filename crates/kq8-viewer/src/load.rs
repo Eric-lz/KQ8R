@@ -1880,6 +1880,26 @@ pub struct Objects {
     pub restored_dying: Vec<(String, String, f32)>,
     /// Restored `(lower_name, anm_file)` for characters saved after `KQMonster::changeAnmFile`.
     pub restored_anm_files: Vec<(String, String)>,
+    /// Restored runtime `KQObject::collisionType` overrides on characters and static clickables.
+    pub restored_collision_overrides: BTreeMap<String, u32>,
+    /// Restored runtime `KQMonster::setHome` overrides.
+    pub restored_custom_homes: BTreeMap<String, [f32; 3]>,
+    /// Restored moved placements of pushed non-animated boxes.
+    pub restored_pushed_places: BTreeMap<String, kq8_core::collide::Placement>,
+    /// Restored runtime `KQObject::setAccepts` overrides.
+    pub restored_accepts_overrides: BTreeMap<String, kq8_core::item::Accepts>,
+    /// Restored HP for live non-`KQDragonHead` characters and `world.stats` objects.
+    pub restored_health: BTreeMap<String, i64>,
+    /// Restored runtime `KQObject::changeBmp` texture swaps.
+    pub restored_bmp_swaps: BTreeMap<String, Vec<(String, String)>>,
+    /// Restored runtime `KQObject::dither` overrides (including `0`).
+    pub restored_dither_overrides: BTreeMap<String, u8>,
+    /// Restored runtime `makeTranslucent` overrides on live `AnimObject`s and Connor.
+    pub restored_translucency: BTreeMap<String, f32>,
+    /// Restored runtime `setUseGravity` / `setMonUseGravity` overrides on characters.
+    pub restored_gravity_overrides: BTreeMap<String, bool>,
+    /// Restored runtime `setCanTurn` (`no_turn`) overrides on characters.
+    pub restored_no_turn_overrides: BTreeMap<String, bool>,
     /// `(file, object_name)` pairs re-loaded from `arrival.came_in`.
     pub restored_came_in: Vec<(String, String)>,
     /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6; script `loadKQ`, T4-5).
@@ -2238,6 +2258,28 @@ pub struct Arrival {
     pub extra_item_kinds: Vec<String>,
     /// Restored corpses from a kept world or saved game (`fighting.md` rule 32).
     pub corpses: Vec<kq8_core::fight::Corpse>,
+    /// Restored runtime `KQObject::collisionType` overrides on characters and static clickables.
+    pub collision_overrides: BTreeMap<String, u32>,
+    /// Restored runtime `KQMonster::setHome` overrides.
+    pub custom_homes: BTreeMap<String, [f32; 3]>,
+    /// Restored runtime `KQObject::setHidden` overrides on placed objects (incl. plain static).
+    pub plain_hidden: BTreeMap<String, bool>,
+    /// Restored moved placements of pushed non-animated boxes.
+    pub pushed_places: BTreeMap<String, kq8_core::collide::Placement>,
+    /// Restored runtime `KQObject::setAccepts` overrides.
+    pub accepts_overrides: BTreeMap<String, kq8_core::item::Accepts>,
+    /// Restored HP for live non-`KQDragonHead` characters and `world.stats` objects.
+    pub saved_health: BTreeMap<String, i64>,
+    /// Restored runtime `KQObject::changeBmp` texture swaps.
+    pub bmp_swaps: BTreeMap<String, Vec<(String, String)>>,
+    /// Restored runtime `KQObject::dither` overrides (including `0`).
+    pub dither_overrides: BTreeMap<String, u8>,
+    /// Restored runtime `makeTranslucent` overrides on live `AnimObject`s and Connor.
+    pub translucency_overrides: BTreeMap<String, f32>,
+    /// Restored runtime `setUseGravity` / `setMonUseGravity` overrides on characters.
+    pub gravity_overrides: BTreeMap<String, bool>,
+    /// Restored runtime `setCanTurn` (`no_turn`) overrides on characters.
+    pub no_turn_overrides: BTreeMap<String, bool>,
 }
 
 /// `arrival`: `Some` for a world change: `conStart.cs` is not run (rule
@@ -2330,6 +2372,9 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         restored_plain_hidden: Vec::new(),
         restored_dying: Vec::new(),
         restored_anm_files: Vec::new(),
+        arrival_collision_overrides: arrival.as_ref().map(|a| a.collision_overrides.clone()).unwrap_or_default(),
+        arrival_plain_hidden: arrival.as_ref().map(|a| a.plain_hidden.clone()).unwrap_or_default(),
+        arrival_pushed_places: arrival.as_ref().map(|a| a.pushed_places.clone()).unwrap_or_default(),
         arrival_alt_lightmaps: arrival.as_ref().map(|a| a.alt_lightmaps.clone()).unwrap_or_default(),
         portal_movements,
         rusted_rivers: arrival.as_ref().map(|a| a.rusted_rivers.clone()).unwrap_or_default(),
@@ -2625,7 +2670,21 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     // M6 6e-8 (world-change.md rules 13, 14): a kept world's variables over
     // its own start values, before its objects' Init.
     let mut restored_gone: std::collections::BTreeSet<String> = gone_skipped.into_iter().map(|s| s.to_ascii_lowercase()).collect();
-    let (arrival_music_stack, restored_world_items, restored_corpses) = match arrival {
+    let (
+        arrival_music_stack,
+        restored_world_items,
+        restored_corpses,
+        restored_collision_overrides,
+        restored_custom_homes,
+        restored_pushed_places,
+        restored_accepts_overrides,
+        restored_health,
+        restored_bmp_swaps,
+        restored_dither_overrides,
+        restored_translucency,
+        restored_gravity_overrides,
+        restored_no_turn_overrides,
+    ) = match arrival {
         Some(a) => {
             for (n, v) in &a.kept_vars {
                 objects.vars.set(n, v.clone());
@@ -2633,9 +2692,37 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
             for g in &a.gone {
                 restored_gone.insert(g.to_ascii_lowercase());
             }
-            (a.music_stack, a.world_items, a.corpses)
+            (
+                a.music_stack,
+                a.world_items,
+                a.corpses,
+                a.collision_overrides,
+                a.custom_homes,
+                a.pushed_places,
+                a.accepts_overrides,
+                a.saved_health,
+                a.bmp_swaps,
+                a.dither_overrides,
+                a.translucency_overrides,
+                a.gravity_overrides,
+                a.no_turn_overrides,
+            )
         }
-        None => (None, None, Vec::new()),
+        None => (
+            None,
+            None,
+            Vec::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        ),
     };
     if let Some(stack) = arrival_music_stack {
         if let Some(m) = &mut objects.music {
@@ -2650,6 +2737,16 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     objects.restored_plain_hidden = restored_plain_hidden;
     objects.restored_dying = restored_dying;
     objects.restored_anm_files = restored_anm_files;
+    objects.restored_collision_overrides = restored_collision_overrides;
+    objects.restored_custom_homes = restored_custom_homes;
+    objects.restored_pushed_places = restored_pushed_places;
+    objects.restored_accepts_overrides = restored_accepts_overrides;
+    objects.restored_health = restored_health;
+    objects.restored_bmp_swaps = restored_bmp_swaps;
+    objects.restored_dither_overrides = restored_dither_overrides;
+    objects.restored_translucency = restored_translucency;
+    objects.restored_gravity_overrides = restored_gravity_overrides;
+    objects.restored_no_turn_overrides = restored_no_turn_overrides;
     objects.restored_came_in = restored_came_in;
     objects.items = items;
     objects.item_shapes = item_shapes;
@@ -2730,6 +2827,9 @@ struct Placer<'a> {
     restored_plain_hidden: Vec<(String, bool)>,
     restored_dying: Vec<(String, String, f32)>,
     restored_anm_files: Vec<(String, String)>,
+    arrival_collision_overrides: BTreeMap<String, u32>,
+    arrival_plain_hidden: BTreeMap<String, bool>,
+    arrival_pushed_places: BTreeMap<String, kq8_core::collide::Placement>,
     arrival_alt_lightmaps: BTreeMap<String, bool>,
     /// Portals' own lists' movements for the Special state (M6 6e-7).
     portal_movements: Vec<(String, String)>,
@@ -3967,6 +4067,23 @@ impl Placer<'_> {
                 if k.dying {
                     self.restored_dying.push((key_lc.clone(), k.movement.clone(), k.phase));
                 }
+            }
+            if let Some(&h) = self.arrival_plain_hidden.get(&key_lc) {
+                p.hidden = h;
+                if !self.restored_plain_hidden.iter().any(|(n, _)| n == &key_lc) {
+                    self.restored_plain_hidden.push((key_lc.clone(), h));
+                }
+            }
+            if let Some(&t) = self.arrival_collision_overrides.get(&key_lc) {
+                file[0].entries.retain(|(k, _)| !k.eq_ignore_ascii_case("colliderType"));
+                file[0].entries.push(("colliderType".to_string(), t.to_string()));
+            }
+            if let Some(&pl) = self.arrival_pushed_places.get(&key_lc) {
+                p.position = pl.position;
+                p.angles = kq8_data::objects::angles_of(pl.rotation);
+                p.keep_on_ground = kq8_data::objects::KeepOnGround::Off;
+                p.z_on_ground = None;
+                p.missing_loc = [false; 3];
             }
         }
         let s = &file[0];
@@ -6337,6 +6454,16 @@ impl Placer<'_> {
             restored_plain_hidden: Vec::new(),
             restored_dying: Vec::new(),
             restored_anm_files: Vec::new(),
+            restored_collision_overrides: BTreeMap::new(),
+            restored_custom_homes: BTreeMap::new(),
+            restored_pushed_places: BTreeMap::new(),
+            restored_accepts_overrides: BTreeMap::new(),
+            restored_health: BTreeMap::new(),
+            restored_bmp_swaps: BTreeMap::new(),
+            restored_dither_overrides: BTreeMap::new(),
+            restored_translucency: BTreeMap::new(),
+            restored_gravity_overrides: BTreeMap::new(),
+            restored_no_turn_overrides: BTreeMap::new(),
             restored_came_in: Vec::new(),
             world_name: String::new(),
         }

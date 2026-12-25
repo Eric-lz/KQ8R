@@ -3,6 +3,47 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Persist Save-State Audit Batch B (`saved_health`, `bmp_swaps`, `dither_overrides`, `translucency_overrides`, `gravity_overrides`, `no_turn_overrides`) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{fight,world/{mod,commands,save_state},save_game,save_export}.rs`, `crates/kq8-viewer/src/{world_build,menu_view,load,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Second batch from the read-only save-state audit, keeping runtime-mutable combat/visual/character-switch state intact across both world changes (`KeptWorld`) and save/reload cycles (`kw_hp`, `kw_bmp`, `kw_dither`, `kw_trans`, `kw_grav`, `kw_noturn`, backwards-compatible with older saves):
+  1. `saved_health` (`kw_hp`): changed HP of live non-`KQDragonHead` characters (`Fight::start_health`, updated on `apply_combat_level`) and `world.stats` objects (`WorldState::start_health`).
+  2. `bmp_swaps` (`kw_bmp`): runtime `KQObject::changeBmp` texture swap pairs (supports multi-pair lists).
+  3. `dither_overrides` (`kw_dither`): runtime `KQObject::dither` overrides (including `0`), restored **after** `.kq` `dithered=` defaults in `door_view.rs`.
+  4. `translucency_overrides` (`kw_trans`): runtime `makeTranslucent` overrides on live `AnimObject`s and `"connor"`.
+  5. `gravity_overrides` (`kw_grav`): runtime `KQObject::setUseGravity` / `KQMonster::setMonUseGravity` overrides on characters (restores both `c.gravity` and `c.mon_use_gravity`).
+  6. `no_turn_overrides` (`kw_noturn`): runtime `KQMonster::setCanTurn` (`no_turn`) overrides on characters.
+- **Tested how:**
+  - `cargo test -p kq8-core -- save_game::tests save_export::tests fight::tests`
+  - `cargo build --release -p kq8-viewer`
+  - End-to-end headless `IceWorld` `save test` → `load test` → `save test2` run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --console "KQObject::dither snodecor 1",1 --console "KQObject::changeBmp snodecor cut2.bmp rock.bmp",2 --console "makeTranslucent Dragon 128",3 --console "KQMonster::setMonUseGravity Dragon 0",4 --console "KQMonster::setCanTurn Dragon 1",4 --console "save test",5 --console "load test",8 --console "save test2",15 --frames 600`
+- **Result:**
+  - Targeted `kq8-core` tests: `13 passed; 0 failed` (all 6 Batch B fields round-trip in both `save_game` and `save_export`; combat-level scaling tests pass).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless `IceWorld` run: after `load test`, `viewer.log` logged `dither: {"chainpc": 2, "cryslock": 2, "snodecor": 1, "snowmane": 1} now`; `savetest2.vol` preserved `kw_bmp iceworld snodecor cut2.bmp rock.bmp`, `kw_dither iceworld snodecor 1`, `kw_trans iceworld dragon 1124073472` (`128.0_f32`), `kw_grav iceworld dragon 0`, and `kw_noturn iceworld dragon 0`.
+- **Still broken / Not tested:** `kw_hp` (`saved_health`) was unit-tested only (no headless combat-damage save/reload run yet). Live visual verification of Batch B in play is **not tested** by hand yet.
+- **Next:** User live test (and commit Batch A + B if approved), or remaining audit items (`KQSwampTile`, `Clarity` potion `Reveal True`, `setHaze`, `getEndLoop`/`stateChangeNotify`, `makeActive`/`setGroupsActive3D[Far]`, or compiler exhaustive-field check).
+
+## Persist Save-State Audit Batch A (`collision_overrides`, `custom_homes`, `plain_hidden`, `pushed_places`, `accepts_overrides`) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{world/{mod,commands,save_state},character_ai,save_game,save_export}.rs`, `crates/kq8-viewer/src/{world_build,menu_view,load,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** First high-impact batch from the read-only save-state audit, keeping runtime-mutable world/object/character state intact across both world changes (`KeptWorld`) and save/reload cycles (`kw_col`, `kw_home`, `kw_hidden`, `kw_pushed`, `kw_accepts`, backwards-compatible with older saves):
+  1. `collision_overrides`: runtime `KQObject::collisionType` changes on characters (`anims`) and plain static `clickables`.
+  2. `custom_homes`: runtime `KQMonster::setHome` overrides (stored in `character_ai::set_home` and restored into `ai.home`).
+  3. `plain_hidden`: runtime `KQObject::setHidden` overrides on all placed objects (including plain static meshes/clickables).
+  4. `pushed_places`: moved placements of pushed non-animated boxes (e.g. Dead City's `girlbx.02`).
+  5. `accepts_overrides`: runtime `KQObject::setAccepts` additions.
+- **Tested how:**
+  - `cargo test -p kq8-core -- save_game::tests save_export::tests`
+  - `cargo build --release -p kq8-viewer`
+  - End-to-end headless `IceWorld` `save test` → `load test` → `save test2` run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --console "KQMonster::setHome Dragon 284973 389349 7395",1 --console "KQObject::setHidden snodecor 1",2 --console "KQObject::collisionType Dragon 64",3 --console "KQObject::setAccepts snodecor INVITEM_DragonKey",4 --console "save test",5 --console "load test",8 --console "save test2",15 --frames 600`
+- **Result:**
+  - Targeted `kq8-core` tests: `4 passed; 0 failed` (all 5 Batch A fields round-trip in both `save_game` and `save_export`).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless `IceWorld` run: before reload `placed but hidden at the start: 2 ["WLGuard1", "Henchman"]`; after `load test`, `3 ["snodecor", "WLGuard1", "Henchman"]`; `savetest2.vol` preserved `kw_col iceworld dragon 49250` (`0xc062`), `kw_home iceworld dragon 1217078688,1220418720,1172772864`, `kw_hidden iceworld snodecor 1`, and `kw_accepts iceworld snodecor 0 INVITEM_DragonKey`.
+- **Still broken / Not tested:** `kw_pushed` (`pushed_places`) was unit-tested only (no headless Dead City `girlbx.02` push+save+reload run yet). Live visual verification of Batch A in play is **not tested** by hand yet.
+- **Next:** Save-State Audit Batch B (monster HP, `bmp_swaps`/`dithered`, `makeTranslucent`, `gravity`/`no_turn`) or live check of Batch A.
+
 ## Add `save` and `load` console commands (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/{menu_view,console,console_words,main}.rs`, `AGENTS.md`, `MODLOG.md`.

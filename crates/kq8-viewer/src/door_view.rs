@@ -1091,6 +1091,10 @@ pub fn spawn_doors(
     for (name, anm) in std::mem::take(&mut objects.restored_anm_files) {
         active.world.restore_changed_anm_file(&name, &anm);
     }
+    active.world.restore_collision_overrides(&objects.restored_collision_overrides);
+    active.world.restore_custom_homes(&objects.restored_custom_homes);
+    active.world.restore_pushed_places(&objects.restored_pushed_places);
+    active.world.restore_accepts_overrides(&objects.restored_accepts_overrides);
     active.world.seed_came_in(std::mem::take(&mut objects.restored_came_in));
     active.world.projectiles = std::mem::take(&mut objects.projectiles);
     active.world.set_connor_fight(objects.connor_fight.clone());
@@ -1098,6 +1102,14 @@ pub fn spawn_doors(
         active.world.dithered.insert(name.to_ascii_lowercase(), mode);
         main_log.summary(format!("{name}: dithered={mode} from its file (objects.md \"Dithered objects\" rule 8)"));
     }
+    active.world.restore_health(&objects.restored_health);
+    active.world.restore_bmp_swaps(&objects.restored_bmp_swaps);
+    active.world.restore_dither_overrides(&objects.restored_dither_overrides);
+    active.world.restore_translucency(&objects.restored_translucency);
+    active.world.restore_character_switches(
+        &objects.restored_gravity_overrides,
+        &objects.restored_no_turn_overrides,
+    );
     // DESIGN "Connor's levels checked" (L-1): what `conStart.cs` gives
     // him (items put on, his level, a stats event), in script order.
     let start = std::mem::take(&mut objects.connor_start);

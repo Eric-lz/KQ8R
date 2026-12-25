@@ -262,12 +262,20 @@ impl WorldState {
         } else if let Some(c) = self.live_clickable(name).map(|i| &mut self.clickables[i]) {
             let old = c.collision_type;
             c.collision_type = change(old);
-            (old, c.collision_type)
+            let new = c.collision_type;
+            if old != new {
+                self.collision_overrides.insert(name.to_ascii_lowercase(), new);
+            }
+            (old, new)
         } else if let Some(i) = self.character_index(name) {
             let c = self.anims[i].character.as_deref_mut().unwrap();
             let old = c.collision_type;
             c.collision_type = change(old);
-            (old, c.collision_type)
+            let new = c.collision_type;
+            if old != new {
+                self.collision_overrides.insert(name.to_ascii_lowercase(), new);
+            }
+            (old, new)
         } else {
             let why = if self.known.contains(&name.to_ascii_lowercase()) { "object kind not tracked yet" } else { "unknown object" };
             self.note(format!("{at}: collisionType {name} {bits}: {why}; not changed"));
@@ -659,7 +667,9 @@ impl WorldState {
         let types = self.items.types.clone();
         let entry = self.accepts_entry(name);
         let unknown = entry.read(&value.join(" "), &types);
+        let updated = entry.clone();
         let now = describe_accepts(entry);
+        self.accepts_overrides.insert(name.to_ascii_lowercase(), updated);
         let skipped = if unknown.is_empty() { String::new() } else { format!("; skipped unknown {unknown:?}") };
         self.note(format!("{at}: KQObject::setAccepts {name} {}: now accepts {now}{skipped}", value.join(" ")));
         "0".into()
@@ -1190,10 +1200,12 @@ impl WorldState {
             return "1".into();
         }
         let mode = (number_value(v) as i64).clamp(0, 3) as u8;
+        let key = name.to_ascii_lowercase();
+        self.dither_overrides.insert(key.clone(), mode);
         if mode == 0 {
-            self.dithered.remove(&name.to_ascii_lowercase());
+            self.dithered.remove(&key);
         } else {
-            self.dithered.insert(name.to_ascii_lowercase(), mode);
+            self.dithered.insert(key, mode);
         }
         let look = match mode {
             0 => "as before (texture loaded again, no colour key)",
@@ -2154,9 +2166,12 @@ impl WorldState {
         };
         let a = &mut self.anims[i];
         let c = a.character.as_mut().unwrap();
+        let mut gravity_override = None;
+        let mut no_turn_override = None;
         let line = match words[0].as_str() {
             "KQMonster::setCanTurn" => {
                 c.no_turn = !on;
+                no_turn_override = Some(c.no_turn);
                 format!("setCanTurn {}: noTurn now {} (used from 4d-4)", u8::from(on), u8::from(c.no_turn))
             }
             "KQMonster::changeAnmFile" => c.change_anm_file(&mut a.player, value, &self.alt_anms),
@@ -2165,10 +2180,18 @@ impl WorldState {
                 if other == "KQMonster::setMonUseGravity" {
                     c.mon_use_gravity = on;
                 }
+                gravity_override = Some(on);
                 format!("{other} {}: gravity {} (used from 4d-6)", u8::from(on), if on { "on" } else { "off" })
             }
         };
         let name = a.player.name.clone();
+        let key = name.to_ascii_lowercase();
+        if let Some(g) = gravity_override {
+            self.gravity_overrides.insert(key.clone(), g);
+        }
+        if let Some(nt) = no_turn_override {
+            self.no_turn_overrides.insert(key, nt);
+        }
         self.character_note(&name, format!("{at}: {line}"));
         "0".into()
     }

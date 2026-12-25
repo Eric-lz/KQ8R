@@ -491,4 +491,173 @@ impl WorldState {
         }
     }
 
+    /// Restores runtime `KQMonster::setHome` overrides from a kept world or saved game.
+    pub fn restore_custom_homes(&mut self, homes: &BTreeMap<String, [f32; 3]>) {
+        for (k, &pos) in homes {
+            self.custom_homes.insert(k.to_ascii_lowercase(), pos);
+            if let Some(i) = self.character_index(k) {
+                if let Some(ai) = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()) {
+                    ai.home = pos;
+                }
+            }
+        }
+    }
+
+    /// Restores runtime `KQObject::setAccepts` overrides from a kept world or saved game.
+    pub fn restore_accepts_overrides(&mut self, overrides: &BTreeMap<String, Accepts>) {
+        for (k, acc) in overrides {
+            let key = k.to_ascii_lowercase();
+            self.accepts.insert(key.clone(), acc.clone());
+            self.accepts_overrides.insert(key, acc.clone());
+        }
+    }
+
+    /// Restores runtime `KQObject::collisionType` overrides on characters and plain static clickables.
+    pub fn restore_collision_overrides(&mut self, overrides: &BTreeMap<String, u32>) {
+        for (k, &col) in overrides {
+            let key = k.to_ascii_lowercase();
+            self.collision_overrides.insert(key.clone(), col);
+            if let Some(i) = self.live_clickable(&key) {
+                self.clickables[i].collision_type = col;
+            }
+            if let Some(i) = self.character_index(&key) {
+                if let Some(c) = self.anims[i].character.as_deref_mut() {
+                    c.collision_type = col;
+                }
+            }
+        }
+    }
+
+    /// Restores moved positions of pushed non-animated boxes (e.g. Dead City's `girlbx.02`).
+    pub fn restore_pushed_places(&mut self, places: &BTreeMap<String, Placement>) {
+        for (k, &pl) in places {
+            self.pushed_places.insert(k.to_ascii_lowercase(), pl);
+        }
+    }
+
+    /// Current HP of live non-`KQDragonHead` characters and `self.stats` entries
+    /// whose HP differs from their initial loaded value (`kw_hp`).
+    pub fn kept_health(&self) -> BTreeMap<String, i64> {
+        let mut out = BTreeMap::new();
+        for a in &self.anims {
+            if a.gone {
+                continue;
+            }
+            let Some(c) = a.character.as_deref() else { continue };
+            if c.dragon_head.is_some() {
+                continue;
+            }
+            let Some(f) = c.fight.as_ref() else { continue };
+            if f.dying.is_none() && f.stats.0[0] != f.start_health {
+                out.insert(a.player.name.to_ascii_lowercase(), f.stats.0[0]);
+            }
+        }
+        for (k, s) in &self.stats {
+            if self.deleted.contains(k) {
+                continue;
+            }
+            let start = self.start_health.get(k).copied().unwrap_or(0);
+            if s.0[0] != start {
+                out.insert(k.clone(), s.0[0]);
+            }
+        }
+        out
+    }
+
+    /// Current runtime `makeTranslucent` overrides on live `AnimObject`s and Connor (`kw_trans`).
+    pub fn kept_translucency(&self) -> BTreeMap<String, f32> {
+        let mut out = BTreeMap::new();
+        for a in &self.anims {
+            if a.gone {
+                continue;
+            }
+            if let Some(n) = a.translucency {
+                out.insert(a.player.name.to_ascii_lowercase(), n);
+            }
+        }
+        if let Some(n) = self.connor_translucency {
+            out.insert(crate::talk::CONNOR.to_ascii_lowercase(), n);
+        }
+        out
+    }
+
+    /// Restores saved HP for live non-`KQDragonHead` characters and `self.stats` objects (`kw_hp`).
+    pub fn restore_health(&mut self, map: &BTreeMap<String, i64>) {
+        for (k, &hp) in map {
+            if let Some(i) = self.character_index(k) {
+                if let Some(c) = self.anims[i].character.as_deref_mut() {
+                    if c.dragon_head.is_none() {
+                        if let Some(f) = c.fight.as_mut() {
+                            if f.dying.is_none() {
+                                f.stats.0[0] = hp;
+                            }
+                        }
+                    }
+                }
+            } else {
+                let key = k.to_ascii_lowercase();
+                if !self.deleted.contains(&key) {
+                    self.stats.entry(key).or_default().0[0] = hp;
+                }
+            }
+        }
+    }
+
+    /// Restores runtime `KQObject::changeBmp` texture swaps (`kw_bmp`).
+    pub fn restore_bmp_swaps(&mut self, swaps: &BTreeMap<String, Vec<(String, String)>>) {
+        for (k, pairs) in swaps {
+            self.bmp_swaps.insert(k.to_ascii_lowercase(), pairs.clone());
+        }
+    }
+
+    /// Restores runtime `KQObject::dither` overrides (call after loading `.kq` `dithered=` defaults).
+    pub fn restore_dither_overrides(&mut self, overrides: &BTreeMap<String, u8>) {
+        for (k, &mode) in overrides {
+            let key = k.to_ascii_lowercase();
+            self.dither_overrides.insert(key.clone(), mode);
+            if mode == 0 {
+                self.dithered.remove(&key);
+            } else {
+                self.dithered.insert(key, mode);
+            }
+        }
+    }
+
+    /// Restores runtime `makeTranslucent` overrides on live `AnimObject`s and Connor (`kw_trans`).
+    pub fn restore_translucency(&mut self, map: &BTreeMap<String, f32>) {
+        for (k, &n) in map {
+            if k.eq_ignore_ascii_case(crate::talk::CONNOR) {
+                self.connor_translucency = Some(n);
+            } else if let Some(i) = self.anims.iter().position(|a| !a.gone && a.player.name.eq_ignore_ascii_case(k)) {
+                self.anims[i].translucency = Some(n);
+            }
+        }
+    }
+
+    /// Restores runtime `setUseGravity` / `setMonUseGravity` and `setCanTurn` overrides on characters.
+    pub fn restore_character_switches(
+        &mut self,
+        gravity: &BTreeMap<String, bool>,
+        no_turn: &BTreeMap<String, bool>,
+    ) {
+        for (k, &on) in gravity {
+            let key = k.to_ascii_lowercase();
+            self.gravity_overrides.insert(key.clone(), on);
+            if let Some(i) = self.character_index(&key) {
+                if let Some(c) = self.anims[i].character.as_deref_mut() {
+                    c.gravity = on;
+                    c.mon_use_gravity = on;
+                }
+            }
+        }
+        for (k, &nt) in no_turn {
+            let key = k.to_ascii_lowercase();
+            self.no_turn_overrides.insert(key.clone(), nt);
+            if let Some(i) = self.character_index(&key) {
+                if let Some(c) = self.anims[i].character.as_deref_mut() {
+                    c.no_turn = nt;
+                }
+            }
+        }
+    }
 }
