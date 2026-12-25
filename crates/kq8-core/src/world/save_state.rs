@@ -30,21 +30,23 @@ impl WorldState {
     pub fn kept_states(&self) -> Vec<KeptState> {
         let anims = self.anims.iter().filter(|a| !a.gone).map(|a| {
             let dying = a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
-            (&a.player, None, true, dying)
+            let anim_file = a.character.as_deref().and_then(|c| c.changed_anm_file.clone());
+            (&a.player, None, true, dying, anim_file)
         });
-        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false));
+        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false, None));
         anims
             .chain(objects)
-            .filter(|(p, collision_type, _, dying)| {
+            .filter(|(p, collision_type, _, dying, anim_file)| {
                 let key = p.name.to_ascii_lowercase();
                 *dying
+                    || anim_file.is_some()
                     || self.prior_kept_states.contains(&key)
                     || self.plain_hidden.contains_key(&key)
                     || self.start_states.get(&key).is_some_and(|(movement, placement, start_type)| {
                         !p.movement_name().eq_ignore_ascii_case(movement) || p.base != *placement || collision_type != start_type
                     })
             })
-            .map(|(p, collision_type, is_anim, dying)| {
+            .map(|(p, collision_type, is_anim, dying, anim_file)| {
                 let key = p.name.to_ascii_lowercase();
                 let hidden = if is_anim {
                     self.plain_hidden.get(&key).copied()
@@ -60,9 +62,24 @@ impl WorldState {
                     collision_type,
                     hidden,
                     dying,
+                    anim_file,
                 }
             })
             .collect()
+    }
+
+    /// Restores a character's `KQMonster::changeAnmFile` override loaded from
+    /// a kept world or saved game so future swaps and saves keep using it.
+    pub fn restore_changed_anm_file(&mut self, name: &str, anm_file: &str) {
+        let Some(i) = self.anims.iter().position(|a| !a.gone && a.player.name.eq_ignore_ascii_case(name)) else {
+            return;
+        };
+        let a = &mut self.anims[i];
+        let Some(c) = a.character.as_deref_mut() else {
+            return;
+        };
+        c.changed_anm_file = Some(anm_file.to_ascii_lowercase());
+        a.player.loops_move_base = true;
     }
 
     /// Restores a character saved mid-death-animation so it finishes its die

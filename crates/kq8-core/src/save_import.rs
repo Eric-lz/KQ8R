@@ -103,6 +103,7 @@ fn anim_to_kept_state(ao: &KqAnimObject) -> KeptState {
         collision_type: Some(ao.object.collider_type),
         hidden: Some(ao.object.visible.hidden != 0),
         dying: false,
+        anim_file: None,
     }
 }
 
@@ -866,6 +867,7 @@ fn apply_ascii_section(
                 collision_type: col,
                 hidden,
                 dying: false,
+                anim_file: None,
             });
         }
     }

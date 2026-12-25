@@ -3,6 +3,54 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Crystal Dragon save/reload regressions (stale `switched_off` & `changed_anm_file`) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{world/{spawn,save_state,types,tests},save_game,save_export,save_import}.rs`, `crates/kq8-viewer/src/{load,door_view,draw_distance}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Follow-up to the user's live save/reload test of IceWorld 7.1 (logs in `kq8-artifacts/logs/{viewer,doors}.log`):
+  1. **Can't click Dragon to fly South → North after reloading on the North shore and flying back:** `Box1`–`Box6` restored via `arrival.came_in` still had `DistanceTest` entities after `deleteObject Box1..Box6` (`update 7152`), so they switched `Far`/`Off` mid-flight (`viewer.log:12822–12852`) and inserted `"box1"`–`"box6"` into `WorldState::switched_off`. Respawned South-shore boxes (`update 7655`) never cleared `switched_off` and had no `DistanceTest`, so `pick()` ignored them. Cleared `self.switched_off.remove(...)` alongside every `self.deleted.remove(...)` in `spawn.rs`, removed `DistanceTest` in `door_view::hide_deleted`, and skipped all `is_deleted` objects in `draw_distance::apply_collider_switches`.
+  2. **Wrong head-turn animation after save/reload:** `KeptState` did not persist `Character::changed_anm_file` (`Dragqen2.anm`), so reloading put `Dragon` back on `DragQeen.anm` (`viewer.log:14616`). Added `anim_file: Option<String>` to `KeptState`, captured and restored it in `world/save_state.rs` (`restore_changed_anm_file`), serialized it in `save_game.rs` (`kw_state` column 11, backwards-compatible on read) and `save_export.rs` (`kw_anm` in `kq8r_meta.txt`), defaulted `None` in `save_import.rs`, loaded the overridden `.anm` in `load.rs::Placer::place`, and synced core state via `door_view.rs`.
+- **Tested how:**
+  - `cargo test -p kq8-core -- respawned_clickable save_game::tests save_export::tests`
+  - `cargo build --release -p kq8-viewer`
+- **Result:**
+  - Targeted `kq8-core` tests: `5 passed; 0 failed` (covering `switched_off` cleared on respawn + `pick()`/`click()`, `save_game` round-trip, and `save_export` `kw_anm` round-trip).
+  - Release build: succeeded with `0` errors and `0` warnings.
+- **Still broken / Not tested:** Live interactive save/reload round-trip on the North shore and back across the lake is **not tested** by hand yet. (Existing saves created before this fix will not contain `kw_anm` yet — save fresh after flying over.)
+- **Next:** User live test of saving on the far shore, reloading that new save, flying back South, and flying North again.
+
+## Keep Crystal Dragon translucency after `changeAnmFile` (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/anim_view.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Follow-up to the user's live test of IceWorld 7.1: `Dragon` turned opaque after flying across the lake. `sim.alt_anms` preloads alternate `.anm` files (like `Dragqen2.anm`) once with shared opaque materials (`opacity = 1.0`), so `swap_playing_set` replaced `Dragon`'s translucent materials with opaque ones during `KQMonster::changeAnmFile Dragon Dragqen2.anm`.
+  - Stored `haze_solid` and `haze_multiplier` on `Playing` (initialized from `p.haze_solid` / `p.haze_multiplier` in `spawn_animated`, and `false` / `1.0` in `spawn_copy`).
+  - Added `apply_object_look: bool` to `swap_playing_set`: when swapping to a shared `sim.alt_anms` set (`true`), wraps each slot material through `object_light::for_object(materials, h, p.opacity_shown, p.haze_solid, p.haze_multiplier)`; when restoring `p.own_set` (`false`), keeps its already-customized materials as-is.
+  - Logged `, opacity {:.3}` on the `changeAnmFile` / `AnimListOn` line when `p.opacity_shown < 1.0`.
+- **Tested how:**
+  - `cargo build --release -p kq8-viewer`
+  - Headless `IceWorld` run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "set IceWorld::Queen::Met 1",1 --command "KQMonster::changeAnmFile Dragon Dragqen2.anm",2 --command "sendEvent 0 Dragon KQAnimPlayEvent cdsc6",3 --command "move Connor 0 334000 326000 23500 0 0 -0.8",5 --frames 150`
+- **Result:**
+  - Release build succeeded with `0` errors and `0` warnings.
+  - `kq8-artifacts/logs/characters.log`: `update 5: Dragon: changeAnmFile -> 'dragqen2.anm' (31 movement(s), opacity 0.784) (characters.md rule 22, Q214)` (`200 / 255 = 0.784`).
+- **Still broken / Not tested:** Live visual check of the Dragon staying translucent after flying across the lake is **not tested** by hand yet.
+- **Next:** User live playtest of IceWorld 7.1 round-trip flight.
+
+## Fix IceWorld Crystal Dragon `crysleep` startup and translucent depth writes (`Q221`, `Q222`) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/character.rs`, `crates/kq8-viewer/src/object_light.rs`, `docs/provenance/README.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Implementation Session B follow-up to Study Session A's answers for `Q221` and `Q222` (`docs/behaviour/crystal-dragon.md`, `characters.md` rule 13, `objects.md` "See-through objects (Q14)" rule 5):
+  1. **`Q221` (Dragon sitting up instead of sleeping):** Chose Option 2 under "Do not reproduce" in `crystal-dragon.md` (narrower and safer than aliasing `isActive3D=1` to `active3DFlag=1` across all `.kq` files). In `Character::wait_due`, when transitioning from `State::None` into `State::Wait` with a non-`Stop` movement active, enter `State::Wait` while keeping that movement instead of overwriting it with `Stop`. Added unit test `character::tests::startup_wait_keeps_non_stop_movement_like_crysleep`.
+  2. **`Q222` (back parts drawing over front parts on translucent models):** In `ObjectMaterial::specialize`, set `ds.depth_write_enabled = Some(true)` on `descriptor.depth_stencil` (Bevy 0.20's `Option<bool>` field) while keeping `AlphaMode::Blend` for translucent models so they still render in the post-opaque transparent pass with standard alpha blending and depth writes enabled, matching Glide and Direct3D.
+- **Tested how:**
+  - `cargo test -p kq8-core -- character::tests`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `IceWorld` run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --command "set IceWorld::Queen::Met 1",1 --command "move Connor 0 334000 326000 23500 0 0 -0.8",15 --frames 200`
+- **Result:**
+  - `character::tests`: `28 passed; 0 failed` (including `startup_wait_keeps_non_stop_movement_like_crysleep`).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless logs (`doors.log` / `characters.log`): at `update 3`, `Dragon` handled `KQAnimPlayEvent crysleep`, ran `start-up`, entered `Wait`, and logged `keeps non-Stop movement 'crysleep' instead of asking for Stop (crystal-dragon.md "Do not reproduce", Q221)`. At `update 16` (first update in range), `start-up` was already done and `Dragon` stayed on `crysleep` (never switched to `stop`). `Dragon` landed on `Cdragon` at `z 23253` (`update 19`).
+- **Still broken / Not tested:** Live interactive visual check of the Crystal Dragon sleeping pose (`crysleep`), waking cutscene, and translucent body occlusion from multiple angles is **not tested** by hand yet. (Also check that `AlphaMode::Blend` + `depth_write_enabled = Some(true)` looks clean on other translucent models/particles; double-blending is still possible if a farther triangle submits before a closer one, as in the original renderers.)
+- **Next:** User live playtest of IceWorld 7.1 (`DragQeen` → `cryslock`).
+
 ## Study IceWorld Crystal Dragon startup and translucent rendering (`Q221`, `Q222`) (2026-12-25)
 
 - **Changed:** `docs/behaviour/crystal-dragon.md` (new), `docs/behaviour/characters.md`, `docs/behaviour/objects.md`, `docs/behaviour/QUESTIONS.md`, `STATUS.md`, `MODLOG.md`, `re/crystal-dragon-scratch.md` (new, untracked).

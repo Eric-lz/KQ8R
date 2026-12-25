@@ -944,7 +944,25 @@ impl Character {
         self.wait_at = None;
         let mut notes = vec![format!("Wait begins (rule 12, birthDelay {} s)", self.birth_delay)];
         notes.extend(self.attack_cut_short(now));
-        self.enter_wait(player, &mut notes);
+        if self.state == State::None && !player.movement_name().eq_ignore_ascii_case(STOP) {
+            // Option 2 in crystal-dragon.md "Do not reproduce" (Q221): keep a non-Stop
+            // initial/scripted movement (e.g. IceWorld Dragon's `crysleep`) instead of
+            // overwriting it with `Stop` when start-up's `Wait` fires.
+            self.restore_special_anim_list(player, &mut notes);
+            self.state = State::Wait;
+            self.start_up_in_state(player, &mut notes);
+            self.special.clear();
+            self.special_playing = None;
+            self.special_anim_list = None;
+            self.special_hold = false;
+            self.snap_home_if_dragon(player);
+            notes.push(format!(
+                "state Wait: keeps non-Stop movement '{}' instead of asking for Stop (crystal-dragon.md \"Do not reproduce\", Q221)",
+                player.movement_name()
+            ));
+        } else {
+            self.enter_wait(player, &mut notes);
+        }
         Some(notes.join("; "))
     }
 
@@ -2027,5 +2045,29 @@ pub(crate) mod tests {
             vec![(3, "a".to_string()), (7, "b".to_string()), (9, "c".to_string())],
             "each clip should advance on the update immediately after the previous finishes"
         );
+    }
+
+    #[test]
+    fn startup_wait_keeps_non_stop_movement_like_crysleep() {
+        // crystal-dragon.md "Do not reproduce" option 2 (Q221): when start-up's
+        // Wait fires at t = 0.2 s on a character in State::None playing a non-Stop
+        // movement (like IceWorld Dragon's `crysleep`), Wait keeps it instead of
+        // overwriting it with `Stop`.
+        let mut c = Character::new(true, 0x20, 0.0, false, false, true, 1);
+        c.in_range = false;
+        let ms = vec![
+            movement("stop", 0.0, 1.0, true, true, vec![]),
+            movement("crysleep", 0.0, 1.0, true, true, vec![]),
+        ];
+        let base = crate::collide::Placement { rotation: crate::door::identity().m, position: [0.0; 3] };
+        let mut p = NamedAnimPlayer::new("Dragon", ms, 1, base).with_stop_names(Some("crysleep"), None);
+        let start = c.start_up(&mut p, 0.2, "KQAnimPlayEvent crysleep").unwrap();
+        assert!(start.contains("Wait queued in 0 s"), "{start}");
+        p.request("crysleep");
+        assert_eq!(p.movement_name(), "crysleep");
+        let wait = c.wait_due(&mut p, 0.2).unwrap();
+        assert!(wait.contains("keeps non-Stop movement 'crysleep'"), "{wait}");
+        assert_eq!(c.state, State::Wait);
+        assert_eq!(p.movement_name(), "crysleep");
     }
 }

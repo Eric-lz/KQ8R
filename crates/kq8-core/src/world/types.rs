@@ -380,6 +380,9 @@ pub struct KeptState {
     /// True while a character is mid-death-animation (`f.dying.is_some()`),
     /// so loading restores its dying state and lets its `Die` script finish.
     pub dying: bool,
+    /// `KQMonster::changeAnmFile` override (e.g. `Some("dragqen2.anm")`),
+    /// persisted so reloading restores the swapped movement list.
+    pub anim_file: Option<String>,
 }
 
 /// Saved/kept state of a `KQDoor` (`savefile.md` rule 25, M4 step 4h-2).

@@ -102,6 +102,8 @@ struct Playing {
     casts: bool,
     shadow_mask: u32,
     translucency: f32,
+    haze_solid: bool,
+    haze_multiplier: f32,
     shadow: Option<crate::shadow_view::ShadowSlot>,
     /// A character: whether its body is shown now (underground,
     /// `character-movement.md` rules 28, 30, M5 5a-8; or hidden at the end
@@ -327,6 +329,8 @@ impl AnimSim {
             casts: false,
             shadow_mask: 0,
             translucency: 256.0,
+            haze_solid: false,
+            haze_multiplier: 1.0,
             shadow: None,
             birth_shown: None,
             new_draw,
@@ -363,10 +367,31 @@ fn swap_playing_set(
     set: &AltAnmSet,
     gpu: Option<&crate::anim_gpu::AnimGpu>,
     materials: &mut Assets<ObjectMaterial>,
+    apply_object_look: bool,
 ) {
     if let Some(old_nd) = p.new_draw.take() {
         commands.entity(old_nd.root()).despawn();
     }
+    let slot_materials: SlotMaterials = if apply_object_look {
+        set.slots
+            .1
+            .iter()
+            .map(|(k, h)| {
+                (
+                    *k,
+                    crate::object_light::for_object(
+                        materials,
+                        h,
+                        p.opacity_shown,
+                        p.haze_solid,
+                        p.haze_multiplier,
+                    ),
+                )
+            })
+            .collect()
+    } else {
+        set.slots.1.clone()
+    };
     p.new_draw = gpu.and_then(|g| {
         crate::anim_gpu::Slots::spawn(
             commands,
@@ -374,7 +399,7 @@ fn swap_playing_set(
             g,
             crate::anim_gpu::List::Objects,
             set.slots.0.clone(),
-            set.slots.1.clone(),
+            slot_materials,
             materials,
             &mut Default::default(),
         )
@@ -926,6 +951,8 @@ pub fn spawn_animated(
             casts: a.character.as_ref().is_some_and(|c| c.keys.shadow_mask != 0 && p.translucency >= 256.0),
             shadow_mask: a.character.as_ref().map_or(0, |c| c.keys.shadow_mask),
             translucency: p.translucency,
+            haze_solid: p.haze_solid,
+            haze_multiplier: p.haze_multiplier,
             shadow: None,
             birth_shown: a.character.is_some().then_some(!unborn),
             new_draw,
@@ -1261,14 +1288,19 @@ pub fn anim_draw(
             let msg = match &wanted_list {
                 Some(key) => match sim.alt_anms.get(key) {
                     Some(set) => {
-                        swap_playing_set(&mut commands, p, set, gpu.as_deref(), &mut materials);
-                        format!("{label} -> '{key}' ({} movement(s))", set.drawn_movements.len())
+                        swap_playing_set(&mut commands, p, set, gpu.as_deref(), &mut materials, true);
+                        let look = if p.opacity_shown < 1.0 {
+                            format!(", opacity {:.3}", p.opacity_shown)
+                        } else {
+                            String::new()
+                        };
+                        format!("{label} -> '{key}' ({} movement(s){look})", set.drawn_movements.len())
                     }
                     None => format!("{label} -> '{key}' (not in sim.alt_anms; unchanged)"),
                 },
                 None => match p.own_set.clone() {
                     Some(own) => {
-                        swap_playing_set(&mut commands, p, &own, gpu.as_deref(), &mut materials);
+                        swap_playing_set(&mut commands, p, &own, gpu.as_deref(), &mut materials, false);
                         "AnimListOff -> restored own movement list".to_string()
                     }
                     None => "AnimListOff (no saved own_set; unchanged)".to_string(),

@@ -238,6 +238,12 @@ impl Material for ObjectMaterial {
         if let Some(f) = descriptor.fragment.as_mut() {
             f.shader_defs.push(def);
         }
+        // objects.md "See-through objects (Q14)" rule 5, crystal-dragon.md rule 14 (Q222):
+        // both Glide and Direct3D keep depth-buffer writes enabled for translucent
+        // (translucency < 256) 3D models so closer parts occlude back parts.
+        if let Some(ds) = descriptor.depth_stencil.as_mut() {
+            ds.depth_write_enabled = Some(true);
+        }
         Ok(())
     }
 }

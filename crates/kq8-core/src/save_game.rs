@@ -539,7 +539,7 @@ impl SavedWorldSnapshot {
                 };
                 let dying_s = if st.dying { "1" } else { "0" };
                 out.push_str(&format!(
-                    "kw_state\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    "kw_state\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     esc(wname),
                     esc(&st.name),
                     esc(&st.movement),
@@ -550,6 +550,7 @@ impl SavedWorldSnapshot {
                     col_s,
                     hidden_s,
                     dying_s,
+                    fmt_opt_str(&st.anim_file),
                 ));
             }
             for d in &kw.doors {
@@ -988,6 +989,7 @@ impl SavedWorldSnapshot {
                         _ => None,
                     });
                     let dying = f.get(10).is_some_and(|s| *s == "1");
+                    let anim_file = f.get(11).and_then(|s| parse_opt_str(s));
                     kept_worlds.entry(unesc(f[1])).or_default().states.push(KeptState {
                         name: unesc(f[2]),
                         movement: unesc(f[3]),
@@ -997,6 +999,7 @@ impl SavedWorldSnapshot {
                         collision_type,
                         hidden,
                         dying,
+                        anim_file,
                     });
                 }
                 "kw_door" if f.len() >= 10 => {
@@ -1174,6 +1177,7 @@ mod tests {
             collision_type: Some(0x20),
             hidden: Some(true),
             dying: true,
+            anim_file: Some("dragqen2.anm".into()),
         });
         kept.doors.push(KeptDoorState {
             name: "Condoor".into(),

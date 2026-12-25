@@ -1088,6 +1088,9 @@ pub fn spawn_doors(
     for (name, movement, phase) in std::mem::take(&mut objects.restored_dying) {
         active.world.restore_dying_character(&name, &movement, phase);
     }
+    for (name, anm) in std::mem::take(&mut objects.restored_anm_files) {
+        active.world.restore_changed_anm_file(&name, &anm);
+    }
     active.world.seed_came_in(std::mem::take(&mut objects.restored_came_in));
     active.world.projectiles = std::mem::take(&mut objects.projectiles);
     active.world.set_connor_fight(objects.connor_fight.clone());
@@ -2930,6 +2933,7 @@ pub fn hide_deleted(mut commands: Commands, mut deleted: ResMut<Deleted>, mut ta
         if names.iter().any(|n| n.eq_ignore_ascii_case(&name.0)) {
             *v = Visibility::Hidden;
             commands.entity(e).remove::<crate::terrain_view::ShownWithH>();
+            commands.entity(e).remove::<crate::draw_distance::DistanceTest>();
         }
     }
 }

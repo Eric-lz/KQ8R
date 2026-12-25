@@ -19,7 +19,9 @@ impl WorldState {
         let key = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
         // T4-5: runtime `loadKQ` of a preloaded `KQEmitter` (`lucfire.kq`).
         if let Some(emitter_name) = self.emitter_templates.get(&key).cloned() {
-            self.deleted.remove(&emitter_name.to_ascii_lowercase());
+            let emitter_lc = emitter_name.to_ascii_lowercase();
+            self.deleted.remove(&emitter_lc);
+            self.switched_off.remove(&emitter_lc);
             self.note(format!("{at}: loadKQ {file}: runtime emitter [{emitter_name}] spawned (T4-5)"));
             self.requests.push(Request::SpawnEmitter { file: key, follow: String::new(), at: at.to_string() });
             return "0".into();
@@ -54,6 +56,7 @@ impl WorldState {
         self.loaded_dormant.insert(lower.clone(), (key.clone(), name.clone(), script.clone()));
         self.prior_gone.remove(&lower);
         self.deleted.remove(&lower);
+        self.switched_off.remove(&lower);
         if !self.came_in.iter().any(|(_, n)| n.eq_ignore_ascii_case(&name)) {
             self.came_in.push((key.clone(), name.clone()));
         }
@@ -123,6 +126,7 @@ impl WorldState {
         let p = self.dormant_monsters.iter().find(|m| m.name.eq_ignore_ascii_case(&proto)).map_or([0.0; 3], |m| m.position);
         self.known.insert(lower.clone());
         self.deleted.remove(&lower);
+        self.switched_off.remove(&lower);
         self.prior_gone.remove(&lower);
         let mut extra = Vec::new();
         if let Some(c) = self.clickables.iter().find(|c| c.name.eq_ignore_ascii_case(&proto)).cloned() {
@@ -167,6 +171,7 @@ impl WorldState {
             return "1".into();
         }
         self.deleted.remove(&lower);
+        self.switched_off.remove(&lower);
         self.known.insert(lower.clone());
         keys.name = name.clone();
         self.note(format!("{at}: loadKQ {key}: the portal {name} to {:?} (magic-map.md rule 39); $ObjectName = {name}", keys.world));
@@ -217,6 +222,7 @@ impl WorldState {
         // A world object by that name now (`deleteObject` finds it).
         let key = name.to_ascii_lowercase();
         self.deleted.remove(&key);
+        self.switched_off.remove(&key);
         self.known.insert(key);
         self.note(format!(
             "{at}: loadObject {name} {file}: a still plain object at ({:.0}, {:.0}, {:.0}) turned ({:.3}, {:.3}, {:.3}); no script, not solid, not clickable (anim-scripts.md rule 34)",
@@ -389,6 +395,7 @@ impl WorldState {
         player.waiting = None;
         player.started_this_update = true;
         self.deleted.remove(&lower);
+        self.switched_off.remove(&lower);
         self.known.insert(lower);
         self.anims.push(AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None, push_tile: None });
         self.vars_out.push(("ObjectName".into(), name.clone()));
@@ -448,6 +455,7 @@ impl WorldState {
         player.waiting = None;
         player.started_this_update = true;
         self.deleted.remove(&lower);
+        self.switched_off.remove(&lower);
         self.known.insert(lower);
         self.anims.push(AnimObject { player, script: None, gone: false, character: None, translucency: None, boulder: None, lava_tile: None, push_tile: None });
         self.requests.push(Request::Spawn { file: key.into(), name: name.clone(), placement, at: at.to_string() });
@@ -466,6 +474,7 @@ impl WorldState {
     fn spawn_prepared_copy(&mut self, key: &str, t: Template, name: &str, placement: Placement, at: &str, set_object_name: bool) {
         let lower = name.to_ascii_lowercase();
         self.deleted.remove(&lower);
+        self.switched_off.remove(&lower);
         // objects.md "Dithered objects" rule 8 (Q165): every class applies
         // its file's `dithered=` when it is added to the world.
         if t.dithered != 0 {

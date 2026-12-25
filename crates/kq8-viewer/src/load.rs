@@ -1878,6 +1878,8 @@ pub struct Objects {
     pub restored_plain_hidden: Vec<(String, bool)>,
     /// Restored `(lower_name, movement, phase)` for characters saved mid-death.
     pub restored_dying: Vec<(String, String, f32)>,
+    /// Restored `(lower_name, anm_file)` for characters saved after `KQMonster::changeAnmFile`.
+    pub restored_anm_files: Vec<(String, String)>,
     /// `(file, object_name)` pairs re-loaded from `arrival.came_in`.
     pub restored_came_in: Vec<(String, String)>,
     /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6; script `loadKQ`, T4-5).
@@ -2327,6 +2329,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         kept_applied: Vec::new(),
         restored_plain_hidden: Vec::new(),
         restored_dying: Vec::new(),
+        restored_anm_files: Vec::new(),
         arrival_alt_lightmaps: arrival.as_ref().map(|a| a.alt_lightmaps.clone()).unwrap_or_default(),
         portal_movements,
         rusted_rivers: arrival.as_ref().map(|a| a.rusted_rivers.clone()).unwrap_or_default(),
@@ -2614,6 +2617,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     placer.log.detail(format!("archive entries unpacked more than once (most first): {:?}", crate::timeline::most_repeated(crate::timeline::Counter::Unpack, 25)));
     let restored_plain_hidden = std::mem::take(&mut placer.restored_plain_hidden);
     let restored_dying = std::mem::take(&mut placer.restored_dying);
+    let restored_anm_files = std::mem::take(&mut placer.restored_anm_files);
     let mut objects = placer.finish();
     objects.scripts = scripts;
     objects.vars = script.vars;
@@ -2645,6 +2649,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     objects.restored_kept_names = kept_applied.into_iter().map(|s| s.to_ascii_lowercase()).collect();
     objects.restored_plain_hidden = restored_plain_hidden;
     objects.restored_dying = restored_dying;
+    objects.restored_anm_files = restored_anm_files;
     objects.restored_came_in = restored_came_in;
     objects.items = items;
     objects.item_shapes = item_shapes;
@@ -2724,6 +2729,7 @@ struct Placer<'a> {
     kept_applied: Vec<String>,
     restored_plain_hidden: Vec<(String, bool)>,
     restored_dying: Vec<(String, String, f32)>,
+    restored_anm_files: Vec<(String, String)>,
     arrival_alt_lightmaps: BTreeMap<String, bool>,
     /// Portals' own lists' movements for the Special state (M6 6e-7).
     portal_movements: Vec<(String, String)>,
@@ -3839,8 +3845,29 @@ impl Placer<'_> {
         let character_keys = file.first().and_then(kq8_data::characters::CharacterKeys::from_section);
         let mut character_list = None;
         if let Some(keys) = &character_keys {
-            match keys.anim_file.as_deref().map(|a| (a, self.read_anm(a))) {
-                Some((_, Ok(list))) => {
+            let eff_lc = self
+                .pending_line
+                .as_ref()
+                .map(|l| l.line.name.as_str())
+                .unwrap_or_else(|| match &load.name {
+                    kq8_data::world_script::LoadName::Rename(n) => n.as_str(),
+                    _ => file[0].name.as_str(),
+                })
+                .to_ascii_lowercase();
+            let restored_anm = (!unused)
+                .then(|| self.kept_states.get(&eff_lc).and_then(|k| k.anim_file.clone()))
+                .flatten();
+            let anm_to_load = restored_anm.as_deref().or(keys.anim_file.as_deref());
+            match anm_to_load.map(|a| (a, self.read_anm(a))) {
+                Some((anm, Ok(list))) => {
+                    if let Some(over) = restored_anm {
+                        self.log.summary(format!(
+                            "world change: kept world: {label}[{eff_lc}] uses restored animFile={over} (changeAnmFile)"
+                        ));
+                        self.restored_anm_files.push((eff_lc, over));
+                    } else {
+                        let _ = anm;
+                    }
                     file[0].entries.insert(0, ("animLoops".to_string(), list.list.name.clone()));
                     file.extend(kq_text::parse(&list.bytes));
                     character_list = Some(list.list);
@@ -6309,6 +6336,7 @@ impl Placer<'_> {
             restored_kept_names: Vec::new(),
             restored_plain_hidden: Vec::new(),
             restored_dying: Vec::new(),
+            restored_anm_files: Vec::new(),
             restored_came_in: Vec::new(),
             world_name: String::new(),
         }

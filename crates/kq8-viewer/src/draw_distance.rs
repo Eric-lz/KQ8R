@@ -536,7 +536,7 @@ pub fn apply_collider_switches(
     for (name, on, activity, distance) in std::mem::take(&mut switches.0) {
         let key = name.to_ascii_lowercase();
         if let Some(s) = sim.as_mut() {
-            if on && s.active.world.is_deleted(&name) {
+            if s.active.world.is_deleted(&name) {
                 continue;
             }
             s.active.switch_collider(&name, on);

@@ -4027,7 +4027,17 @@ fn respawned_clickable_can_be_clicked_and_deleted_again() {
     assert_eq!(a.world.clickables.iter().filter(|c| c.name == "Box1" && !c.gone).count(), 0);
     // Real game runs loadKQ in a later event (EndLoop cdsc13), after deleted_this_event clears.
     a.world.deleted_this_event.clear();
+    // Simulate a deleted DistanceTest entity switching Box1 off mid-flight before respawn.
+    assert!(a.switch_collider("Box1", false));
     a.world.load_kq(&load, "test2");
+    assert!(
+        !a.world.is_switched_off("Box1"),
+        "respawned Box1 must clear stale switched_off state"
+    );
+    assert!(
+        a.pick([0.0, -500.0, 0.0], [0.0, 1.0, 0.0]).is_some(),
+        "respawned Box1 should be hit by pick()"
+    );
     let res = a.click("Box1", [0.0; 3], 500.0, None);
     assert!(matches!(res, ClickResult::Script(_)), "respawned Box1 should be clickable: {res:?} log={:?}", a.take_log());
     assert!(a.world.delete_one("Box1", "test delete 2"));

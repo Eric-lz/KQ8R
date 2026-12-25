@@ -745,6 +745,16 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
             if st.dying && !st.name.is_empty() {
                 out.push_str(&format!("kw_dying\t{}\t{}\n", esc(wname), esc(&st.name)));
             }
+            if let Some(anm) = &st.anim_file {
+                if !st.name.is_empty() && !anm.is_empty() {
+                    out.push_str(&format!(
+                        "kw_anm\t{}\t{}\t{}\n",
+                        esc(wname),
+                        esc(&st.name),
+                        esc(anm)
+                    ));
+                }
+            }
         }
         for (a, &v) in &kw.alt_lightmaps {
             if !v {
@@ -1160,6 +1170,19 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                         .find(|s| s.name.eq_ignore_ascii_case(&target))
                     {
                         st.dying = true;
+                    }
+                }
+            }
+            "kw_anm" if f.len() >= 4 => {
+                let target = unesc(f[2]);
+                let anm = unesc(f[3]);
+                if let Some(kw) = snap.kept_worlds.get_mut(&unesc(f[1])) {
+                    if let Some(st) = kw
+                        .states
+                        .iter_mut()
+                        .find(|s| s.name.eq_ignore_ascii_case(&target))
+                    {
+                        st.anim_file = Some(anm);
                     }
                 }
             }
@@ -1652,6 +1675,7 @@ mod tests {
                 collision_type: Some(0x28),
                 hidden: Some(true),
                 dying: true,
+                anim_file: Some("dragqen2.anm".into()),
             }],
             doors: vec![KeptDoorState {
                 name: "Condoor".into(),
@@ -2092,6 +2116,11 @@ mod tests {
             .find(|s| s.name.eq_ignore_ascii_case("HayBale"))
             .expect("HayBale state");
         assert!(hay.dying, "dying flag must round-trip through save<N>.vol");
+        assert_eq!(
+            hay.anim_file.as_deref(),
+            Some("dragqen2.anm"),
+            "changed anim_file must round-trip through save<N>.vol"
+        );
         assert_eq!(dv.rusted_rivers, dv_kept.rusted_rivers);
         assert_eq!(dv.alt_lightmaps, dv_kept.alt_lightmaps);
         assert_eq!(dv.corpses, dv_kept.corpses);
