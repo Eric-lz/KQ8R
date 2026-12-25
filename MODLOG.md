@@ -3,6 +3,17 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Study IceWorld Crystal Dragon startup and translucent rendering (`Q221`, `Q222`) (2026-12-25)
+
+- **Changed:** `docs/behaviour/crystal-dragon.md` (new), `docs/behaviour/characters.md`, `docs/behaviour/objects.md`, `docs/behaviour/QUESTIONS.md`, `STATUS.md`, `MODLOG.md`, `re/crystal-dragon-scratch.md` (new, untracked).
+- **Why:** Study Session A investigation of the Crystal Dragon (`IceWorld`, `Dragon`, `DragQeen.kq`, `KQGeometryTalker`) to answer open questions `Q221` and `Q222` in `docs/behaviour/QUESTIONS.md`.
+- **Tested how:** Traced in `Mask.exe` with Ghidra MCP (no Rust code written, no game binary execution) and cross-checked against IceWorld data files (`DragQeen.kq`, `DragQeen.anm`, `DragQeen.cs`, `DragTrap.kq`, `DragTrap.cs`, `newWorld.cs`, `WorldVar.cs`, `TERRAIN.KQ`, `BOUNDS.KQ`).
+- **Result:**
+  - **`Q221`:** No special Crystal Dragon or `KQGeometryTalker` rule exists for `Wait`, `start-up`, `flags=32`, or non-`Stop` `currAnimName`. `DragQeen.kq` uses `isActive3D=1` (a typo for `active3DFlag=1`, which does not exist in `Mask.exe` and is ignored) and spawns `~34,402` units from Connor (minus `~820` bounding radius, `>= 27,000` `visibleDistance`). With purging on by default, start-up waits until `DragQeen.cs` `Init`'s `sendEvent 0.2 Dragon KQAnimPlayEvent crysleep` runs at `t = 0.2 s`; start-up begins `crysleep`, sees `Dragon` in "no state" with no `Birth` loop, queues `Wait` for `t = 0.2 + 0.0`, and `Wait` immediately overwrites `crysleep` (`cut_short=1`) with `Stop` (`crystp1.kqs`) in the same queue drain. On a saved-game reload (`RestoreWorld`), `Dragon` is already in `Wait`, so `crysleep` sticks. Options for KQ8R are documented under "Do not reproduce" in `docs/behaviour/crystal-dragon.md`.
+  - **`Q222`:** Both Glide and Direct3D render `translucency < 256` 3D models with **depth-buffer writes kept enabled**, standard alpha blending (source alpha, inverse source alpha), no triangle/part sorting, and no depth pre-pass. Glide submits translucent triangles directly in mesh order with depth mask on; Direct3D puts translucent polygons into a separate list flushed after all opaque polygons in submission order with depth writes explicitly kept on.
+- **Still broken / Not tested:** Live verification of both findings in the running original `Mask.exe` is **not tested** by hand (traced in Ghidra and checked against data files only). `docs/behaviour/crystal-dragon.md` is ready for Session B to implement fixes for `Q221` and `Q222`.
+- **Next:** Session B to implement `Q221` (choosing between the two documented options in `crystal-dragon.md`) and `Q222` (keeping depth writes enabled or adding a depth pre-pass for translucent 3D models).
+
 ## Fix IceWorld Crystal Dragon mid-air camera, round-trip clicks, and log `Q221` (2026-12-25)
 
 - **Changed:** `crates/kq8-core/src/world/{click,spawn,tests}.rs`, `crates/kq8-viewer/src/{game_camera,main}.rs`, `docs/behaviour/QUESTIONS.md`, `docs/provenance/README.md`, `MODLOG.md`.

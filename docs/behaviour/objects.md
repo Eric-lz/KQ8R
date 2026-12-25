@@ -328,6 +328,22 @@ All traced in `Mask.exe` unless marked otherwise.
    [inferred]. **Confirmed by the user's screenshot of the original
    (2026-10-22):** the pad is solid; the stone ring with signs and the
    red-orange swirl with a black centre, nothing behind shows through.
+5. **Depth-buffer writes stay enabled for translucent 3D models** (traced
+   2026-12-25, Q222; `crystal-dragon.md`). Neither the Glide renderer nor
+   the Direct3D renderer sorts triangles/mesh parts back-to-front or runs
+   a depth pre-pass for `translucency < 256` models:
+   - **Glide:** Depth compare is less-or-equal and depth-buffer writes
+     remain on throughout all 3D object groups (the depth-mask toggle is
+     never turned off while drawing meshes). Translucent triangles are
+     submitted directly in mesh order with standard alpha blending
+     (source alpha, one minus source alpha).
+   - **Direct3D:** Translucent polygons are split into a separate list
+     flushed after all opaque polygons in submission order (not depth
+     sorted), with standard alpha blending and depth-buffer writes
+     explicitly kept **on**.
+   So closer triangles occlude farther triangles of the same model and
+   back parts do not overwrite front parts (though a farther triangle
+   submitted earlier can still blend twice if a closer one follows).
 
 ### Dithered objects (traced 2026-10-22, Q144)
 

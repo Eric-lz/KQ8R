@@ -356,6 +356,12 @@ Words used here:
     plays at a **random speed from 0.9 to 1.1** (the same random part as
     `anim-scripts.md` rule 3, bit 8). So a field of chickens or goblins
     does not breathe in step.
+    - **No special exception for `KQGeometryTalker`, `flags=32`, or a
+      non-`Stop` `currAnimName` (traced 2026-12-25, Q221):** `Wait`
+      always asks for `Stop` when entered from "no state". On a fresh
+      load of IceWorld, `Dragon` (`DragQeen.kq`) hits this exact path
+      at `0.2 s` because `isActive3D=1` is a typo for `active3DFlag=1`;
+      see `crystal-dragon.md`.
 14. **Every Daventry character starts on `stop`** (corrected 2026-10-19,
     from rule 12's `Stop` default; data): movement 0 (`attack` in most
     lists, the Lady's `down`) is **not** shown at the start. Characters
