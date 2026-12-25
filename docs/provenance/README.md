@@ -4657,6 +4657,13 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 | `Character::apply_anm_file` keeps `player.loops_move_base = true` because every `Character` already applies root motion via `movement_step`; clearing it caused `anim_view.rs` to add `pose.p` a second time (2× visual run speed + snap back) | `docs/behaviour/character-movement.md` rule 1; `MASK/data/IceWorld/kq.vol:icelord.anm` | unit test `world::talk_tests::change_anm_file_applies_immediately_when_interruptable_and_defers_until_non_interruptable_end` |
 | `Active::set_dormant` skips removing `name` from `world.known` when a live object with that section name already exists; `WorldState::delete_one` explicitly marks live `AnimObject`s; `load.rs` records every `!unused` first placement in `used_no_place` for `playing_templates`; animated template `recipes` and `template_players` are keyed by lower-case `.kq` filename so `gwings.kq` (`grk_wstp.kqs`) and `gwings2.kq` (`grb_wstp.kqs`) stay distinct | `docs/behaviour/objects.md` "Where a world's objects come from" rules 2, 6; `docs/behaviour/clicking.md` rule 22; `MASK/data/IceWorld/kq.vol:{NEWWORLD,lrdjail1}.cs`, `{gwings,gwings2}.kq` | unit test `world::talk_tests::set_dormant_does_not_hide_live_object_with_same_section_name_from_delete_object`; headless `IceWorld` run |
 
+## Keep mouse cursor visible during Azriel's Hammer throw (2026-12-25) — `kq8-viewer` `gui_view.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Added `Gui::hide_pointer` and `screen_hands_off(hands_off, throwing_hammer)` in `crates/kq8-viewer/src/gui_view.rs`; `gui_step` sets `gui.hide_pointer` and `gui.panels.hands_off(...)` from `screen_hands_off`, and `pointer_draw` uses `!gui.hide_pointer` (logging transitions to `gui.log`) so the cursor stays visible during Azriel's Hammer throw while `gui.hands_off` continues blocking inputs and cutscenes still hide the cursor | `docs/behaviour/azriel-hammer.md` rule 3 (`Q148 e`) | unit test `gui_view::tests::screen_hands_off_keeps_pointer_only_during_hammer_throw`; headless `Daventry` run (throw u25–u67 kept cursor visible; `handsOff 1/0` at u71/u91 hid/restored cursor); live visual check confirmed by user (2026-12-25) |
+
+
 
 
 

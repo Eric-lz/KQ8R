@@ -411,6 +411,10 @@ pub struct Gui {
     /// Connor's stats events already sent (rule 24).
     stats_events: Option<u64>,
     hands_off: bool,
+    /// Whether screen chrome (panels, spinning mask, mouse pointer) is hidden
+    /// for `handsOff`. False during Azriel's Hammer throw (`azriel-hammer.md`
+    /// rule 3, Q148 e), which keeps panels and the pointer visible.
+    hide_pointer: bool,
     /// The status icon places (M5 5g-3), `IDCTL_TIMER_1` first.
     status: [Option<StatusShown>; kq8_core::potions::ICON_PLACES],
     /// What each drawn picture was last made from.
@@ -591,6 +595,7 @@ pub fn load_gui(game: &GameDir, world: &crate::load::World, main: &mut Log) -> O
         corners: false,
         stats_events: None,
         hands_off: false,
+        hide_pointer: false,
         status: Default::default(),
         last: HashMap::new(),
         log,
@@ -1555,10 +1560,12 @@ pub fn gui_step(
     // Rule 15: handsOff going on or off.
     let hands_off = connor.as_ref().is_some_and(|c| c.hands_off);
     gui.hands_off = hands_off;
-    // azriel-hammer.md rule 3 (M6 6b-3): the hammer throw's handsOff
-    // leaves the panels as they are (STAND-IN, Q148 e); clicks on them are
-    // still ignored (`gui.hands_off`).
-    gui.panels.hands_off(connor.as_ref().is_some_and(|c| c.hands_off && c.throw.is_none()));
+    // azriel-hammer.md rule 3 (Q148 e): the hammer throw's handsOff is the
+    // "pointer kept" form — it blocks keys and clicks (`gui.hands_off`)
+    // while leaving the panels, spinning mask, and mouse pointer visible.
+    let screen_off = connor.as_ref().is_some_and(|c| screen_hands_off(c.hands_off, c.throw.is_some()));
+    gui.hide_pointer = screen_off;
+    gui.panels.hands_off(screen_off);
     // M5 5g-3 (potions.md rule 35): the spinning mask takes a status icon
     // place like a potion (STAND-IN, Q143: first free).
     {
@@ -2207,9 +2214,14 @@ pub fn pointer_draw(
     }
     let Some(mut gui) = gui else { return };
     let Ok((entity, _, mut cursor_options)) = window.single_mut() else { return };
-    let want_visible = !gui.hands_off;
+    let want_visible = !gui.hide_pointer;
     if cursor_options.visible != want_visible {
         cursor_options.visible = want_visible;
+        let line = format!(
+            "pointer visibility -> {want_visible} (hands_off={}, hide_pointer={})",
+            gui.hands_off, gui.hide_pointer
+        );
+        gui.note(line);
     }
     if !want_visible {
         return;
@@ -2739,5 +2751,26 @@ pub fn popup_step(
         }
     } else if let Some(how) = close_how {
         close_help_popup(gui, &mut sim, &shared, how);
+    }
+}
+
+/// Whether `handsOff` should hide screen chrome (panels, spinning mask,
+/// mouse pointer). Azriel's Hammer throw uses the "pointer kept" form
+/// (`azriel-hammer.md` rule 3, Q148 e), which still blocks keys/clicks
+/// (`gui.hands_off`) but leaves panels and pointer visible.
+fn screen_hands_off(hands_off: bool, throwing_hammer: bool) -> bool {
+    hands_off && !throwing_hammer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screen_hands_off;
+
+    #[test]
+    fn screen_hands_off_keeps_pointer_only_during_hammer_throw() {
+        assert!(!screen_hands_off(false, false));
+        assert!(screen_hands_off(true, false));
+        assert!(!screen_hands_off(true, true));
+        assert!(!screen_hands_off(false, true));
     }
 }

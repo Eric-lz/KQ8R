@@ -3,6 +3,20 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Keep mouse cursor visible during Azriel's Hammer throw (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/gui_view.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Throwing Azriel's Hammer sets `ConnorSim::hands_off = true` (which blocks keys and clicks via `gui.hands_off`), but per `docs/behaviour/azriel-hammer.md` rule 3 (`Q148 e`) it is the "pointer kept" form of `handsOff`: panels, no spinning mask, and the mouse pointer must remain visible. `gui_step` already kept panels/mask during throws, but `pointer_draw` checked `!gui.hands_off` and hid the cursor. Added `Gui::hide_pointer` and pure helper `screen_hands_off(hands_off, throwing_hammer)`, drove both `gui.hide_pointer` and `gui.panels.hands_off(...)` from it in `gui_step`, updated `pointer_draw` to check `!gui.hide_pointer` (logging visibility transitions to `gui.log`), and added unit test `screen_hands_off_keeps_pointer_only_during_hammer_throw`.
+- **Tested how:**
+  - `cargo test -p kq8-viewer screen_hands_off`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `Daventry` run: `.\target\release\kq8r.exe --world Daventry --skip-menu --sound off --no-ai --god --at 193200,198300,0 --command "give AzrielHammer 1",1 --command "KQConner::setDoMode 1",5 --aim-point 193200,205000,10000,25 --command "handsOff 1",70 --command "handsOff 0",90 --frames 1200`
+- **Result:** Unit test passed (`1 passed; 0 failed`), release build succeeded with `0` warnings. Headless logs confirm:
+  - Hammer throw ran from `update 25` to `update 67` (`2.80 s`, `handsOff` on for input lock), with **no** `pointer visibility -> false` and no spinning mask in `gui.log`.
+  - Cutscene-style `handsOff 1` (`update 71`) logged `pointer visibility -> false (hands_off=true, hide_pointer=true)` and `handsOff 0` (`update 91`) logged `pointer visibility -> true (hands_off=false, hide_pointer=false)`.
+- **Still broken / Not tested:** None. Live visual check confirmed by user (2026-12-25): cutscenes hide the cursor while throwing Azriel's Hammer keeps it visible.
+- **Next:** None.
+
 ## Study session A: answer open questions `Q214`, `Q215`, `Q218`, `Q219`, `Q220` (2026-12-24)
 
 - **Changed:** Updated `docs/behaviour/characters.md`, `docs/behaviour/script-commands.md`, `docs/behaviour/anim-scripts.md`, `docs/behaviour/wandering-spirits.md`, `docs/behaviour/camera.md`, `docs/behaviour/character-movement.md`, `docs/behaviour/QUESTIONS.md`, `STATUS.md`, and `MODLOG.md`; scratch notes in `re/q214-220-scratch.md` (untracked). No Rust code changed.
