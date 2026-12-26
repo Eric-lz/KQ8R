@@ -3,6 +3,41 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Locate and verify cutscene audit #5 (`Barren/Shaftman.cs`, `IceWorld/snoqseat.cs`) (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md`, `MODLOG.md`.
+- **Why:** Located the triggers for the final two unrun cutscenes (`Barren/Shaftman.cs` at `FrghillmanInfo` spot `(75942, 93273, 11744)`, and `IceWorld/snoqseat.cs` via instance `snoqseat.01` / hidden `snownym.cs` + `click14.cs` easter egg), verified both with `--turbo --audit-watchdog`, and recorded the user's in-game verification.
+- **Tested how:**
+  - `.\target\release\kq8r.exe --world Barren --turbo --audit-watchdog --no-ai --god --console "set Barren::Stone::Returned True",2 --console "set Barren::Seller::puzzleState neither",3 --console "move Connor 0 75942 93273 11744 0 0 3.14",4 --click Frghillman,20`
+  - `.\target\release\kq8r.exe --world IceWorld --turbo --audit-watchdog --no-ai --god --console "move Connor 0 318630 271545 17640 0 0 -2.1",4 --console "sendEvent 0 snoqseat.01 KQCueEvent 1 0",20`
+  - User verified both in-game.
+- **Result:** Both `PASS UNLOCK` (`Barren_shaftman`: `557` u; `IceWorld_snoqseat`: `719` u; `0` errors, `0` warnings). All 5 sections of `docs/CUTSCENE-AUDIT-ISSUES.md` are now triaged and verified with **0 KQ8R-specific cutscene bugs**.
+- **Still broken / Next:** `Swamp/chest1.cs` missing-`rise` remains documented as a known original-game bug. Optional follow-up: `save_reload = true` sweep over passing cutscenes, or move on to the next task.
+
+## Mark cutscene audit #3 as harmless and #4 as working as intended (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md`, `MODLOG.md`.
+- **Why:** The user verified #3 (`Gnome/armorgnm.cs` and `IceWorld/control.cs` — harmless original-script `ERROR` log noise) and #4 (`Daventry/rooftrap.cs`, `Barren/basilisk.cs`, `Barren/bastrap.cs`, `Barren/bastrap1.cs`, `IceWorld/killorc.cs` — `Choice`-state cutscenes where the camera is supposed to stay fixed) are working properly in-game.
+- **Tested how:** Docs-only change; no code or tests run.
+- **Result:** Updated sections 3 and 4 of `docs/CUTSCENE-AUDIT-ISSUES.md`.
+- **Still broken / Next:** Only item #5 (`Barren/Shaftman.cs`, `IceWorld/snoqseat.cs` — not yet triggered in automation) remains to check.
+
+## Mark `Gnome/gnometlk.cs` timing race as non-issue (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md`, `MODLOG.md`.
+- **Why:** Marked item #2 (`Gnome/gnometlk.cs`) as a non-issue / test-harness artifact: `Init` schedules `Cue 1` only once per gnome and sets persistent flags (`Gnome::Dig::One`–`Eight = true`), and Connor spawns far from all digging gnomes on first entry, so it is impossible in normal play.
+- **Tested how:** Docs-only change; no code or tests run.
+- **Result:** Updated section 2 of `docs/CUTSCENE-AUDIT-ISSUES.md`.
+- **Still broken / Next:** Inspect items #3–#5 in `docs/CUTSCENE-AUDIT-ISSUES.md`.
+
+## Record `Swamp/chest1.cs` missing-`rise` softlock as a known bug (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md`, `MODLOG.md`.
+- **Why:** The user verified in the original game that opening `Swamp`'s `Chest1` with `Fists` equipped freezes right after the Henchman's line with `KQAnimObject::playAnim: 'Connor' could not load anim 'rise'` and crashes. Recorded it as a known original-game bug left unfixed for now (unreachable in normal progression up through Swamp, since the player must have at least `SmallAx`).
+- **Tested how:** Docs-only change; no code or tests run.
+- **Result:** Updated section 1 of `docs/CUTSCENE-AUDIT-ISSUES.md` with original-game behavior, affected weapons from `MASK/GAME/con*.anm`, impact, and the possible future fix in `connor_view.rs`.
+- **Still broken / Next:** Left unfixed intentionally; inspect the remaining items in `docs/CUTSCENE-AUDIT-ISSUES.md`.
+
 ## Cutscene audit issues summary document (2026-12-26)
 
 - **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md` (new), `docs/CUTSCENE-AUDIT.md` (1-line link at top), `MODLOG.md`.
