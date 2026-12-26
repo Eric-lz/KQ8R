@@ -176,7 +176,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Use `Ladle` (from 4.3 `fienchst`) on `kettle` → Lucreto/Witch & Snail cutscenes play, `swpgate5` spawns, and control returns.
 
-- **[ ] 4.6 Exit portal** (`swpgate5` → `Gnome`)
+- **[x] 4.6 Exit portal** (`swpgate5` → `Gnome`)
   - *Required for:* Entering `Gnome` (needed for 5.2 `BlackDiamond`, 5.3 `CrystalPyramid`, and 5.4 `poolport`).
   ```powershell
   .\target\release\kq8r.exe --world Swamp --skip-menu --command "move Connor 0 160000 17200 6180 0 0 3.14",2
@@ -194,8 +194,8 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Rotate bridge and cross cleanly; then push `boulder` (`103894, 90758, 20540`) into `bouldtp2` (`100100, 109250, 17470`) to trigger `brikwall` opening.
 
-- **[ ] 5.2 Fusebox lights & Dragon boss** (`fusebox` → `Dragon` → `BlackDiamond`)
-  - *Required for:* `fusebox` switches on tunnel lights and enables `Dragon` collision (`+64`); killing `Dragon` (`100117, 138250, 14901`) drops `BlackDiamond` (needed for 6.3 `Pike`).
+- **[x] 5.2 Fusebox lights & Dragon boss** (`fusebox` → `Dragon` → `BlackDiamond` and `Lodestone`)
+  - *Required for:* `fusebox` switches on tunnel lights and enables `Dragon` collision (`+64`); killing `Dragon` (`100117, 138250, 14901`) drops `BlackDiamond` (needed for 6.3 `Pike`). In the same room, the player collects the Lodestone (needed for 5.4).
   ```powershell
   .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 97000 127000 15525 0 0 1.57",2 --command "give ShardFuse 1",1 --command "give BroadSword 1",1 --god
   ```
@@ -208,12 +208,19 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Pick up `CrystalPyramid` from `gcplode1`.
 
-- **[x] 5.4 Pool Portal** (`poolport` → `Barren`)
+- **[!] 5.4 Barren Teleport Unlock** (`Lodestone` → `Barren`)
+  - *Required for:* Entering `Barren` (needed for 5.5 Enter Barren).
+  ```powershell
+  .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 40395 102000 19019 0 0 3.14",2
+  ```
+  *Check:* Enter the room and give `Lodestone` to `Sage` → cutscene → unlocks `Barren` teleport.
+
+- **[!] 5.5 Enter Barren** (`poolport` → `Barren`)
   - *Required for:* Entering `Barren` (needed for 6.5 `Piece3` & `DragonKey`, and 6.6 `IceWorld`).
   ```powershell
-  .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 103825 35200 17675 0 0 3.14",2
+  .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 32378 101544 18875 0 0 3.14",2
   ```
-  *Check:* Step into `poolport` → loads `Barren`.
+  *Check:* After 5.4, go to the teleport, open MagicMap and select The Barren Region, then click on the teleport button. `Barren` should load and the Connor says his remark about "scorching land".
 
 ---
 
@@ -265,7 +272,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 7. Frozen Reaches (`IceWorld`) (6)
 
-- **[ ] 7.1 Crystal Dragon & Crystal Door** (`DragQeen` → `cryslock`)
+- **[x] 7.1 Crystal Dragon & Crystal Door** (`DragQeen` → `cryslock`)
   - *Required for:* Opens `crysdor1`–`crysdor6` leading into the Ice Lord fortress (7.2–7.5).
   ```powershell
   .\target\release\kq8r.exe --world IceWorld --skip-menu --command "move Connor 0 334000 326000 23500 0 0 -0.8",2 --command "give DragonKey 1",1 --god
@@ -279,7 +286,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Walk south onto grate → full Lucreto/Icelord/Sentry cutscene completes with no hang or blink, +50,000 XP, control returns → grate drop spawns `IceShard`.
 
-- **[ ] 7.3 Ice Pool lock door** (`ildorlok`)
+- **[x] 7.3 Ice Pool lock door** (`ildorlok`)
   - *Required for:* `ildorlok.cs` unlocks `ildoorlf`/`ildoorrt` and executes `loadKQ icewater.kq` (needed for 7.4).
   ```powershell
   .\target\release\kq8r.exe --world IceWorld --skip-menu --command "move Connor 0 270785 486200 31641 0 0 3.14",2 --god --no-ai
