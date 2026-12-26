@@ -1903,6 +1903,8 @@ pub struct Objects {
     pub restored_gravity_overrides: BTreeMap<String, bool>,
     /// Restored runtime `setCanTurn` (`no_turn`) overrides on characters.
     pub restored_no_turn_overrides: BTreeMap<String, bool>,
+    /// Lower-case names of characters whose `AlarmMsg`…`AlarmEnd` line was already spoken.
+    pub restored_alarm_spoken: std::collections::BTreeSet<String>,
     /// `(file, object_name)` pairs re-loaded from `arrival.came_in`.
     pub restored_came_in: Vec<(String, String)>,
     /// Preloaded `KQEmitter` templates for runtime spawning (`KQDragonHead::fireFile`, Batch 6; script `loadKQ`, T4-5).
@@ -2283,6 +2285,8 @@ pub struct Arrival {
     pub gravity_overrides: BTreeMap<String, bool>,
     /// Restored runtime `setCanTurn` (`no_turn`) overrides on characters.
     pub no_turn_overrides: BTreeMap<String, bool>,
+    /// Lower-case names of characters whose `AlarmMsg`…`AlarmEnd` line was already spoken.
+    pub alarm_spoken: std::collections::BTreeSet<String>,
 }
 
 /// `arrival`: `Some` for a world change: `conStart.cs` is not run (rule
@@ -2688,6 +2692,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         restored_translucency,
         restored_gravity_overrides,
         restored_no_turn_overrides,
+        restored_alarm_spoken,
     ) = match arrival {
         Some(a) => {
             for (n, v) in &a.kept_vars {
@@ -2710,6 +2715,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
                 a.translucency_overrides,
                 a.gravity_overrides,
                 a.no_turn_overrides,
+                a.alarm_spoken,
             )
         }
         None => (
@@ -2726,6 +2732,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
             BTreeMap::new(),
             BTreeMap::new(),
             BTreeMap::new(),
+            std::collections::BTreeSet::new(),
         ),
     };
     if let Some(stack) = arrival_music_stack {
@@ -2751,6 +2758,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
     objects.restored_translucency = restored_translucency;
     objects.restored_gravity_overrides = restored_gravity_overrides;
     objects.restored_no_turn_overrides = restored_no_turn_overrides;
+    objects.restored_alarm_spoken = restored_alarm_spoken;
     objects.restored_came_in = restored_came_in;
     objects.items = items;
     objects.item_shapes = item_shapes;
@@ -6563,6 +6571,7 @@ impl Placer<'_> {
             restored_translucency: BTreeMap::new(),
             restored_gravity_overrides: BTreeMap::new(),
             restored_no_turn_overrides: BTreeMap::new(),
+            restored_alarm_spoken: std::collections::BTreeSet::new(),
             restored_came_in: Vec::new(),
             world_name: String::new(),
         }

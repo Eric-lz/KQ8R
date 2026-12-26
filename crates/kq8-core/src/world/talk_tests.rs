@@ -3596,6 +3596,7 @@ fn icelord_guard_uses_standard_walk_run_coin_across_seeds_q220() {
                 can_always_see: false,
                 wander_and_stop: false,
                 do_mode: 0,
+                alarm_line: None,
                 from: "test".to_string(),
             },
             [0.0; 3],
@@ -3818,4 +3819,100 @@ fn kept_states_preserves_character_collider_type_across_save_and_load() {
     let re = sw.states.iter().find(|s| s.name.eq_ignore_ascii_case("Whsprweeds")).expect("Whsprweeds re-imported");
     assert_eq!(re.collision_type, Some(0xC021), "0xC021 must survive export/import");
     assert_ne!(re.collision_type.unwrap() & crate::click::CLICKABLE, 0, "clickable bit 0x20 must survive");
+}
+
+#[test]
+fn alarm_line_speaks_once_and_respects_restore_alarm_spoken() {
+    use crate::door::{identity, DoorMovement};
+    let make_mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    // character-movement.md rule 23: Swamp/kq/swmpwich.kq (3000 4 0 24 1 2).
+    let mut a = active("", &[]);
+    let l1 = Line { tuple: Tuple::new(3000, 4, 0, 24, 1), talker: 9, raw: "Die, toad!!".into() };
+    let l2 = Line { tuple: Tuple::new(3000, 4, 0, 24, 2), talker: 4, raw: "Not me, witch!".into() };
+    a.world.talk.book.add("data/Swamp/English", MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![l1, l2] }, 3000);
+    a.world.talk.book.talkers = Talkers::parse(b"(define CONNOR 4)\n(define SWMPWICH 9)\n");
+    a.world.talk.voices = Some(Box::new(|folder, t| Some(Voice { path: format!("{folder}/{}", t.voice_name()), seconds: 0.4, mouths: vec![] })));
+    a.world.monsters.push(crate::world::Monster { name: "Swmpwich".into(), position: [0.0, 0.0, 0.0], script: None, goodbye: None, welcome_back: None });
+
+    let mut ai_settings = kq8_data::characters::AiSettings::from_keys(
+        &kq8_data::characters::CharacterKeys::from_section(
+            &kq8_data::kq_text::parse(b"[Swmpwich]\nclassType=KQMonster\nalarmRadius=20000\nAlarmMsg=3000\nAlarmNoun=4\nAlarmVerb=0\nAlarmCase=24\nAlarmSeq=1\nAlarmEnd=2\n")[0],
+        )
+        .unwrap(),
+    );
+    ai_settings.alarm_radius = 20_000.0;
+    let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 0);
+    ch.bounds = Some(([-200.0, -200.0, 0.0], [200.0, 200.0, 1500.0]));
+    ch.ai = Some(crate::character_ai::Ai::new(ai_settings, [0.0, 0.0, 0.0], 1000.0, false));
+    a.add_anims([AnimObject {
+        player: NamedAnimPlayer::new("Swmpwich", vec![make_mv("stop")], 0, Placement::at([0.0, 0.0, 0.0])),
+        script: None,
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+    a.world.connor_at = Some([0.0, 5000.0, 0.0]);
+    a.world.characters_in_range.insert("swmpwich".into());
+
+    // First alarm queues 3000 4 0 24 1..2 and records alarm_spoken.
+    a.world.alarm(0, "test alarm 1", false, 1.0);
+    assert!(a.world.alarm_spoken.contains("swmpwich"));
+    assert!(a.world.anims[0].character.as_deref().unwrap().ai.as_ref().unwrap().alarm_spoken);
+    let log1 = a.world.talk.log.join("\n");
+    assert!(log1.contains("3000 4 0 24 1…2"), "{log1}");
+
+    // Second alarm must NOT repeat the line.
+    a.world.talk.log.clear();
+    a.world.anims[0].character.as_deref_mut().unwrap().ai.as_mut().unwrap().alarmed = false;
+    a.world.alarm(0, "test alarm 2", false, 2.0);
+    assert!(a.world.talk.log.is_empty(), "alarm line must only speak once: {:?}", a.world.talk.log);
+
+    // Restoring alarm_spoken before the first alarm suppresses it too.
+    let mut b = active("", &[]);
+    let l1 = Line { tuple: Tuple::new(3000, 4, 0, 24, 1), talker: 9, raw: "Die, toad!!".into() };
+    let l2 = Line { tuple: Tuple::new(3000, 4, 0, 24, 2), talker: 4, raw: "Not me, witch!".into() };
+    b.world.talk.book.add("data/Swamp/English", MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![l1, l2] }, 3000);
+    b.world.talk.book.talkers = Talkers::parse(b"(define CONNOR 4)\n(define SWMPWICH 9)\n");
+    b.world.talk.voices = Some(Box::new(|folder, t| Some(Voice { path: format!("{folder}/{}", t.voice_name()), seconds: 0.4, mouths: vec![] })));
+    b.world.monsters.push(crate::world::Monster { name: "Swmpwich".into(), position: [0.0, 0.0, 0.0], script: None, goodbye: None, welcome_back: None });
+    let mut ai_settings = kq8_data::characters::AiSettings::from_keys(
+        &kq8_data::characters::CharacterKeys::from_section(
+            &kq8_data::kq_text::parse(b"[Swmpwich]\nclassType=KQMonster\nalarmRadius=20000\nAlarmMsg=3000\nAlarmNoun=4\nAlarmVerb=0\nAlarmCase=24\nAlarmSeq=1\nAlarmEnd=2\n")[0],
+        )
+        .unwrap(),
+    );
+    ai_settings.alarm_radius = 20_000.0;
+    let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 0);
+    ch.bounds = Some(([-200.0, -200.0, 0.0], [200.0, 200.0, 1500.0]));
+    ch.ai = Some(crate::character_ai::Ai::new(ai_settings, [0.0, 0.0, 0.0], 1000.0, false));
+    b.add_anims([AnimObject {
+        player: NamedAnimPlayer::new("Swmpwich", vec![make_mv("stop")], 0, Placement::at([0.0, 0.0, 0.0])),
+        script: None,
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+    b.world.connor_at = Some([0.0, 5000.0, 0.0]);
+    b.world.restore_alarm_spoken(&["Swmpwich".to_string()].into_iter().collect());
+    b.world.alarm(0, "test alarm after load", false, 1.0);
+    assert!(b.world.talk.log.is_empty(), "restored alarm_spoken must suppress line: {:?}", b.world.talk.log);
 }

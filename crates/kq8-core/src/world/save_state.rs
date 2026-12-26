@@ -681,6 +681,20 @@ impl WorldState {
         }
     }
 
+    /// Restores characters that have already spoken their `AlarmMsg`…`AlarmEnd`
+    /// line (`character-movement.md` rule 23; `savefile.md` `SaidAlarmMessage`).
+    pub fn restore_alarm_spoken(&mut self, names: &BTreeSet<String>) {
+        for n in names {
+            let key = n.to_ascii_lowercase();
+            self.alarm_spoken.insert(key.clone());
+            if let Some(i) = self.character_index(&key) {
+                if let Some(ai) = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()) {
+                    ai.alarm_spoken = true;
+                }
+            }
+        }
+    }
+
     /// Runtime `KQSwampTile` states that have been revealed or touched (`kw_swamp`).
     pub fn kept_swamp_tiles(&self) -> Vec<(String, bool, Option<f64>)> {
         self.swamp_tiles
@@ -808,6 +822,7 @@ fn _assert_world_state_save_classification(w: &WorldState) {
         dither_overrides,
         gravity_overrides,
         no_turn_overrides,
+        alarm_spoken,
         came_in,
         prior_kept_states,
         dithered,

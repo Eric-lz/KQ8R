@@ -3,6 +3,35 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Study session A: `collisionShape=2` (Q224) and `KQWorld::MaxMonsters` eviction (Q225) (2026-12-26)
+
+- **Changed:** `docs/behaviour/connor-collision.md` (rules 17a–17b), `docs/behaviour/character-movement.md` (rule 20), `docs/behaviour/QUESTIONS.md` (`Q224`, `Q225`), `STATUS.md`, `MODLOG.md`; scratch notes in gitignored `re/q224-q225-scratch.md`. No Rust code changed.
+- **Why:** Answer the two open Swamp questions (`Q224` `Protree` invisible wall, `Q225` `swmpbb1a`–`4a` active-list starvation) from `Mask.exe` so Session B can implement fixes.
+- **Tested how:** Traced `Mask.exe` in Ghidra (decompilation and x86 disassembly of `collisionShape` persistence/setup/dispatch/raycast and `KQMonster` active-list insertion/eviction callers) and checked Swamp monster data in `MASK/GAME/Kq/Monstats.mtl` and `character-verify.log`. **Not tested** by hand in the running original game.
+- **Result:**
+  - **`Q224` (`connor-collision.md` rules 17a–17b):** `collisionShape` values are `0` (none / skipped by exact rays, box in pair dispatch), `1` (ball stack / upright cylinder; default for `KQMonster`, `KQGeometryTalker`, `KQProjectile`), `2` (rotated `BOUNDS.KQ` box, no ball stack; default for `KQObject`, `KQAnimObject`, `KQTrap`/`RiverControl`), `3` (`.dig` BSP; default for `KQInterior`). Pair collision dispatches strictly on `collisionShape`, never class: movers/projectiles (`1`) against a `collisionShape=2` character like `Protree` run the same swept ball-stack-vs-rotated-box test as plain `KQObject`s (placing `Protree`'s south wall at `Y = 92,892`, clear of `profinfo.kq` at `91,400`).
+  - **`Q225` (`character-movement.md` rule 20):** All near, visible `KQMonster`s in Wait (including `wanders=0`, `alarmRadius=0`, `weedtype`, `frog`) are eligible for the active list, and `swmpbub` has no special rule. Instead, joining carries a **force-evict** flag: in `KQMonster` Wait it is on when (`doMode == 0` melee AND 3D distance `< attackDist + 500`) OR (3D distance `< 2,000`); always on for damage / team alarm; `< 1,500` for `KQTowerSkeleton` / `KQLucreto`; always off in `Unborn`. When the active list is full (`>= MaxMonsters`), a character with a `team` OR force-evict on evicts the **first** non-team entry from the active list and takes its slot. `swmpbb1a`–`4a` (melee `attackDist = 3,000`) thus force-evict distant `weed*`/`frog*` monsters at `< 3,500` units.
+- **Still broken / Next:** Ready for Implementation session (B) to implement `Q224` and `Q225` fixes in `kq8-core`.
+
+## Implement monster alarm speech lines (`AlarmMsg`…`AlarmEnd`, Swamp `Swmpwich`) (2026-12-26)
+
+- **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/{character_ai,save_game,save_export,save_import}.rs`, `crates/kq8-core/src/world/{mod,save_state,talk_tests}.rs`, `crates/kq8-viewer/src/{load,door_view,menu_view,world_build}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** `Swmpwich` (`Swamp/kq/swmpwich.kq`) defines `AlarmMsg=3000 / AlarmNoun=4 / AlarmVerb=0 / AlarmCase=24 / AlarmSeq=1 / AlarmEnd=2` (`"Die, toad!!"` → `"Not me, witch...you!!"`), documented in `docs/behaviour/character-movement.md` rule 23 and `savefile.md` (`SaidAlarmMessage`). Previously `kq8-data` did not parse the `Alarm*` keys and `character_ai.rs` skipped them.
+  - Added `alarm_line: Option<(Tuple, u8)>` to `CharacterKeys` and `AiSettings`.
+  - Added `alarm_spoken: bool` on `Ai` and `alarm_spoken: BTreeSet<String>` on `WorldState`; `WorldState::alarm` now queues `KQMonster::speak <name> Connor <file> <noun> <verb> <case> <seq> <end>` once and records it in `alarm_spoken`.
+  - Persisted `alarm_spoken` (`kw_alarm_spoken`) across world changes and save/load (`save_game.rs`, `save_export.rs`, `save_import.rs` reading `SaidAlarmMessage`, `load.rs`, `door_view.rs`, `menu_view.rs`, `world_build.rs`).
+- **Tested how:**
+  - `cargo test -p kq8-data characters::`
+  - `cargo test -p kq8-core alarm_line`
+  - `cargo test -p kq8-core save_export::`
+  - `cargo test -p kq8-core save_game::`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --god --at 159699,24000,0 --frames 90`
+- **Result:**
+  - Unit tests: `kq8-data` `20 passed`, `alarm_line` `1 passed`, `save_export::` `1 passed`, `save_game::` `3 passed`. Release build clean.
+  - Headless Swamp: `characters.log` shows `Swmpwich: alarmed ... alarm line 3000 4 0 24 1..2`; `talk.log` shows `A2BC0400.0O1` (`" Die, toad!!"`, 1.374 s) followed by Connor's `A2BC0400.0O2` (`" Not me, witch...you!!"`, 1.890 s), both completing cleanly with lip-sync.
+- **Still broken / Next:** Live in-game check and in-game save/load check (`Swmpwich` stays silent after reloading a save made after she spoke) **not tested** yet. `Q224` and `Q225` are now answered by Session A and ready to implement.
+
 ## Fix Swamp `Whsprweeds` save/load (`WeedGarbledSound` & `colliderType`) (2026-12-26)
 
 - **Changed:** `crates/kq8-core/src/world/{commands,mod,save_state,talk_tests}.rs`, `crates/kq8-viewer/src/load.rs`, `docs/provenance/README.md`, `MODLOG.md`.

@@ -619,6 +619,9 @@ pub struct CharacterKeys {
     pub goodbye: Option<crate::msg::Tuple>,
     /// `WBMsg`…`WBSeq`: the welcome-back line (rule 20).
     pub welcome_back: Option<crate::msg::Tuple>,
+    /// `AlarmMsg`…`AlarmEnd`: spoken once when first alarmed
+    /// (`character-movement.md` rule 23; second element is `AlarmEnd`, 0 if omitted).
+    pub alarm_line: Option<(crate::msg::Tuple, u8)>,
     /// `homeRadius=`, `chaseRadius=`, `attackDist=`, if given
     /// (`character-movement.md` rules 25, 27).
     pub home_radius: Option<f32>,
@@ -715,6 +718,7 @@ impl CharacterKeys {
             collider_mask: number("colliderMask").map_or(CHARACTER_MASK, |v| v as i64 as u32),
             goodbye: line_keys(s, "GB"),
             welcome_back: line_keys(s, "WB"),
+            alarm_line: alarm_line_keys(s),
             home_radius: number("homeRadius").map(|v| v as f32),
             chase_radius: number("chaseRadius").map(|v| v as f32),
             attack_dist: number("attackDist").map(|v| v as f32),
@@ -777,6 +781,12 @@ fn line_keys(s: &Section, p: &str) -> Option<crate::msg::Tuple> {
     let n = |k: &str| s.number(&format!("{p}{k}")).and_then(Result::ok).unwrap_or(0.0) as i64;
     let t = crate::msg::Tuple::new(n("Msg") as u16, n("Noun") as u8, n("Verb") as u8, n("Case") as u8, n("Seq") as u8);
     (t.file != 0 || t.noun != 0).then_some(t)
+}
+
+fn alarm_line_keys(s: &Section) -> Option<(crate::msg::Tuple, u8)> {
+    let first = line_keys(s, "Alarm")?;
+    let end = s.number("AlarmEnd").and_then(Result::ok).unwrap_or(0.0) as i64 as u8;
+    Some((first, end))
 }
 
 /// The mouth (rule 25): the face texture and `lip0`…`lip7`.
@@ -882,6 +892,9 @@ pub struct AiSettings {
     pub can_always_see: bool,
     pub wander_and_stop: bool,
     pub do_mode: i32,
+    /// `AlarmMsg`…`AlarmEnd` from the character's `.kq` file
+    /// (`character-movement.md` rule 23).
+    pub alarm_line: Option<(crate::msg::Tuple, u8)>,
     /// Where each value came from, for the log.
     pub from: String,
 }
@@ -903,6 +916,7 @@ impl AiSettings {
             can_always_see: keys.can_always_see,
             wander_and_stop: keys.wander_and_stop,
             do_mode: keys.do_mode,
+            alarm_line: keys.alarm_line,
             from: "its .kq keys".into(),
         }
         .tower_alarm(keys)
@@ -1559,6 +1573,17 @@ useDynamicLighting 1
         let k = CharacterKeys::from_section(&file[0]).unwrap();
         assert_eq!(k.goodbye, Some(crate::msg::Tuple::new(1000, 4, 0, 7, 1)));
         assert_eq!(k.welcome_back, None);
+        assert_eq!(k.alarm_line, None);
+    }
+
+    #[test]
+    fn alarm_line_keys_parse_swmpwich_tuple_and_end() {
+        // character-movement.md rule 23: Swamp/kq/swmpwich.kq.
+        let file = kq_text::parse(b"[Swmpwich]\nclassType=KQMonster\nAlarmMsg=3000\nAlarmNoun=4\nAlarmVerb=0\nAlarmCase=24\nAlarmSeq=1\nAlarmEnd=2\n");
+        let k = CharacterKeys::from_section(&file[0]).unwrap();
+        assert_eq!(k.alarm_line, Some((crate::msg::Tuple::new(3000, 4, 0, 24, 1), 2)));
+        let ai = AiSettings::from_keys(&k);
+        assert_eq!(ai.alarm_line, k.alarm_line);
     }
 
     #[test]

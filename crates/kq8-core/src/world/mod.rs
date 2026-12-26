@@ -245,6 +245,10 @@ pub struct WorldState {
     /// Runtime `KQMonster::setCanTurn` overrides on characters
     /// (lower-case name -> `no_turn`), persisted across saves.
     pub no_turn_overrides: BTreeMap<String, bool>,
+    /// Lower-case names of characters that have already spoken their
+    /// `AlarmMsg`…`AlarmEnd` line (`character-movement.md` rule 23;
+    /// `savefile.md` `SaidAlarmMessage`).
+    pub alarm_spoken: BTreeSet<String>,
     /// Initial health of `self.stats` entries as loaded (lower-case name -> HP),
     /// used to detect runtime damage worth saving (`kw_hp`).
     pub start_health: BTreeMap<String, i64>,
@@ -1105,6 +1109,7 @@ impl Active {
                 dither_overrides: BTreeMap::new(),
                 gravity_overrides: BTreeMap::new(),
                 no_turn_overrides: BTreeMap::new(),
+                alarm_spoken: BTreeSet::new(),
                 start_health: BTreeMap::new(),
                 dormant: BTreeMap::new(),
                 loaded_dormant: BTreeMap::new(),

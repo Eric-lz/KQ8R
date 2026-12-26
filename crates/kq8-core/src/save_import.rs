@@ -623,8 +623,12 @@ fn apply_pers_world_object(
         PersObject::KqMonster { data: m, .. } => {
             let st = anim_to_kept_state(&m.anim_object);
             if !st.name.is_empty() {
+                let lower = st.name.to_ascii_lowercase();
                 if let Some(p) = &mut kw.present_objects {
-                    p.insert(st.name.to_ascii_lowercase());
+                    p.insert(lower.clone());
+                }
+                if m.said_alarm_message != 0 {
+                    kw.alarm_spoken.insert(lower);
                 }
                 kw.states.push(st);
             }

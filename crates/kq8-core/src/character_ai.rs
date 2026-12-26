@@ -106,11 +106,14 @@ pub struct Ai {
     /// Hit while not alarmed, with no team (`fighting.md` rule 28): it
     /// runs about with no target, toward a point beside Connor.
     pub hunting: bool,
+    /// `AlarmMsg`…`AlarmEnd` already spoken once (`character-movement.md`
+    /// rule 23, `savefile.md` `SaidAlarmMessage`).
+    pub alarm_spoken: bool,
 }
 
 impl Ai {
     pub fn new(settings: AiSettings, home: [f32; 3], eye: f32, has_hide: bool) -> Self {
-        Ai { settings, home, eye, has_hide, active: false, sees: false, blocked_by: None, checked: false, unseen: 0, on_way_home: false, has_birth: false, route: None, point: 0, closest: f32::MAX, wander_done: false, idle_due: 0.0, fidget: None, alarmed: false, react_at: 0.0, chase_until: 0.0, last_seen: None, go_home: false, rise_at: None, retaking: false, following: false, sinking: false, hit_count: 0, hunting: false }
+        Ai { settings, home, eye, has_hide, active: false, sees: false, blocked_by: None, checked: false, unseen: 0, on_way_home: false, has_birth: false, route: None, point: 0, closest: f32::MAX, wander_done: false, idle_due: 0.0, fidget: None, alarmed: false, react_at: 0.0, chase_until: 0.0, last_seen: None, go_home: false, rise_at: None, retaking: false, following: false, sinking: false, hit_count: 0, hunting: false, alarm_spoken: false }
     }
 
     /// Alarmed and past its reaction delay: the chase rules drive it, not
@@ -857,7 +860,7 @@ impl WorldState {
     }
 
     /// Rule 23: alarmed (`told`: by another, rule 24, no distance test).
-    fn alarm(&mut self, i: usize, why: &str, told: bool, now: f64) {
+    pub(crate) fn alarm(&mut self, i: usize, why: &str, told: bool, now: f64) {
         if self.ai_off {
             let name = self.anims[i].player.name.clone();
             self.character_note(&name, format!("not alarmed ({why}): the AI is switched off (test switch, ours)"));
@@ -889,9 +892,33 @@ impl WorldState {
         ai.last_seen = connor;
         ai.react_at = now + delay;
         ai.chase_until = now + CHASE_TIME;
-        let line = format!("alarmed: {why}; reacts in {delay:.2} s (rule 23); chase timer {CHASE_TIME} s; no alarm line in its file (Daventry has none)");
+        let alarm_line = (!ai.alarm_spoken).then_some(ai.settings.alarm_line).flatten();
+        let alarm_note = match (alarm_line, ai.alarm_spoken, ai.settings.alarm_line) {
+            (Some((t, end)), _, _) => {
+                ai.alarm_spoken = true;
+                format!("alarm line {} {} {} {} {}..{end}", t.file, t.noun, t.verb, t.case, t.seq)
+            }
+            (None, true, Some(_)) => "alarm line already spoken".into(),
+            _ => "no alarm line in its file".into(),
+        };
+        let line = format!("alarmed: {why}; reacts in {delay:.2} s (rule 23); chase timer {CHASE_TIME} s; {alarm_note}");
         let team = ai.settings.team.clone();
         self.character_note(&name, line);
+        if let Some((first, end)) = alarm_line {
+            self.alarm_spoken.insert(name.to_ascii_lowercase());
+            let words = [
+                "KQMonster::speak".to_string(),
+                name.clone(),
+                "Connor".to_string(),
+                first.file.to_string(),
+                first.noun.to_string(),
+                first.verb.to_string(),
+                first.case.to_string(),
+                first.seq.to_string(),
+                end.to_string(),
+            ];
+            self.speak(&words, &format!("alarm {name}"));
+        }
         if !told && (!is_tree || now > 0.0) {
             self.spread_alarm(i, &name, team.as_deref(), now);
         }
