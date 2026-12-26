@@ -3,6 +3,26 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix `temple3` sliding puzzle (`KQPushTile`) double-slide and save/reload softlock (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/push_tile.rs`, `crates/kq8-core/src/world/save_state.rs`, `crates/kq8-core/src/world/tests.rs`, `crates/kq8-viewer/src/load.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:**
+  1. **Double-slide:** `order01`–`order09` (`KQPushTile`) use play-once root-motion animations (`cboxf`/`cboxb`/`cboxl`/`cboxr.kqs`, `780` units each), so `anim_view.rs` sets `loops_move_base = true`. `world/update.rs` already moves each tile `+780` during playback, and `push_tile_end_loop` added `pending_delta` (`+780`) a second time when the animation ended (`+1560` total). Renamed `pending_delta` to `target_pos` (the exact `start + axis.step` destination) and snapped `base.position = target` on `EndLoop` (then synced the live clickable's placement), so tiles move exactly one slot whether root motion is enabled or not.
+  2. **Save/reload `tilepos` & `colliderType` softlock:** Reloading kept `KQPushTile` objects updated their world coordinates without updating `tilepos`, and `WorldState::kept_states()` passed `collision_type: None` for all `self.anims` entries so `save_export.rs` fell back to `DEFAULT_TYPE` (`0x41` = `65`), making reloaded puzzle tiles unpushable. Updated `load.rs::apply_kept_fields` to recompute `tilepos` from `dcol`/`drow` (`PUSH_TILE_STEP = 780.0`) over the base `.kq` `tilepos`, and updated `WorldState::kept_states()` to preserve the live clickable's `collision_type` (`0x10101` unsolved, `1` solved) for `KQPushTile` entries.
+- **Tested how:**
+  - `cargo test -p kq8-core -- push_tile`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `temple3` push + save/reload: `.\target\release\kq8r.exe --world temple3 --skip-menu --sound off --no-ai --god --console "move Connor 0 99220 129100 4000 0 0 3.14159",5 --hold 1,0,0,7,25 --console "save test",120 --console "load test",130 --frames 2500`
+  - Headless `temple3` push + save/reload + post-reload push against north border: `.\target\release\kq8r.exe --world temple3 --skip-menu --sound off --no-ai --god --console "move Connor 0 99220 129100 4000 0 0 3.14159",5 --hold 1,0,0,7,25 --console "save test",120 --console "load test",130 --console "move Connor 0 99220 129880 4000 0 0 3.14159",145 --hold 1,0,0,147,185 --frames 3200`
+- **Result:**
+  - Unit tests: `2 passed; 0 failed` (`push_tile_with_root_motion_moves_exactly_one_slot` and `batch7_kq_push_tile_chain_push_border_block_and_solve`).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless push: `order03` moved `(99220, 129970, 4000)` → `(99220, 130750, 4000)` (`+780`), `order01` → `(99220, 131530, 4000)` (`+780`), `order05` → `(99220, 132310, 4000)` (`+780`); `update 39` `tilepos now 21`; `update 40` `handsOff false`, `colliderType [order03] -> 0x10101`.
+  - Reload (`load test`): all 9 `KQPushTile` objects loaded at exact coordinates with `colliderType=65793 (0x10101)` (was `65 (0x41)` before the `save_state.rs` fix).
+  - Post-reload push (`update 270`, `update 302`): pushing `order03` north after reload fired `KQPushTile push`, detected `order05` at the north border from the recalculated `tilepos`, played `tempush.anm/trypush`, restored `colliderType=0x10101`, and cleared `handsOff false`.
+- **Still broken / Not tested:** Live in-game visual check (and solving the puzzle through to `door03a` opening) is **not tested** by hand yet. (Also noticed in `traps.log` that pushing `order03` with `move Connor` snaps him onto `temple_d` at `z=3610` on `update 20` — wait, left untouched as unrelated to the double-slide/reload bug unless seen in-game.)
+- **Next:** User tests the `temple3` sliding puzzle live (pushing rows/columns, saving/reloading, and pushing again).
+
 ## Fix `temple2` `masktrap` / `gldchest.cs` cutscene softlock (`setDoMode` clobbering `Special`) (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/connor_view.rs`, `docs/provenance/README.md`, `MODLOG.md`. (Also committed the previous `temple1`/`temple2` fixes as `dfd58b8`.)

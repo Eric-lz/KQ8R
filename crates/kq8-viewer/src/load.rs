@@ -3846,6 +3846,15 @@ impl Placer<'_> {
         placement: &kq8_core::collide::Placement,
         collision_type: Option<u32>,
     ) {
+        let restored_tilepos = s
+            .get("classType")
+            .is_some_and(|c| c.trim().eq_ignore_ascii_case(kq8_core::push_tile::PUSH_TILE_CLASS))
+            .then(|| {
+                let dcol = ((placement.position[0] - p.position[0]) / kq8_core::push_tile::PUSH_TILE_STEP).round() as i32;
+                let drow = ((p.position[1] - placement.position[1]) / kq8_core::push_tile::PUSH_TILE_STEP).round() as i32;
+                let base_tilepos = s.number("tilepos").and_then(Result::ok).unwrap_or(0.0) as i32;
+                (base_tilepos / 10 + drow) * 10 + (base_tilepos % 10 + dcol)
+            });
         let mut set = |key: &str, value: String| {
             s.entries.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
             s.entries.push((key.to_string(), value));
@@ -3855,6 +3864,9 @@ impl Placer<'_> {
         set("animPos", phase.to_string());
         if let Some(t) = collision_type {
             set("colliderType", t.to_string());
+        }
+        if let Some(tp) = restored_tilepos {
+            set("tilepos", tp.to_string());
         }
         p.position = placement.position;
         p.angles = kq8_data::objects::angles_of(placement.rotation);

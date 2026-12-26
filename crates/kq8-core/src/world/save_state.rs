@@ -31,7 +31,14 @@ impl WorldState {
         let anims = self.anims.iter().filter(|a| !a.gone).map(|a| {
             let dying = a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
             let anim_file = a.character.as_deref().and_then(|c| c.changed_anm_file.clone());
-            (&a.player, None, true, dying, anim_file)
+            let collision_type = a.push_tile.map(|_| {
+                self.clickables
+                    .iter()
+                    .find(|c| !c.gone && c.name.eq_ignore_ascii_case(&a.player.name))
+                    .map(|c| c.collision_type)
+                    .unwrap_or(crate::push_tile::PUSH_TILE_TYPE)
+            });
+            (&a.player, collision_type, true, dying, anim_file)
         });
         let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false, None));
         anims

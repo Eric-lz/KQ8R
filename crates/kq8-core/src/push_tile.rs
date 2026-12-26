@@ -42,13 +42,14 @@ pub struct PushTile {
     pub tile_pos: i32,
     /// True on the tile Connor pushed directly until its slide finishes.
     pub initiator: bool,
-    /// Pending world-space translation `(dx, dy, 0)` applied to `base.position` on `EndLoop`.
-    pub pending_delta: Option<[f32; 3]>,
+    /// Exact world-space destination `(start + delta)` snapped on `EndLoop`
+    /// so play-once root-motion steps (`loops_move_base = true`) are not double-added.
+    pub target_pos: Option<[f32; 3]>,
 }
 
 impl PushTile {
     pub fn new(tile_pos: i32) -> Self {
-        PushTile { tile_pos, initiator: false, pending_delta: None }
+        PushTile { tile_pos, initiator: false, target_pos: None }
     }
 }
 
@@ -140,7 +141,7 @@ impl WorldState {
             }
             if let Some(hit) = tile_at(&self.anims, cur) {
                 // Avoid pushing if any tile in the chain is currently sliding.
-                if self.anims[hit].push_tile.is_some_and(|p| p.pending_delta.is_some()) {
+                if self.anims[hit].push_tile.is_some_and(|p| p.target_pos.is_some()) {
                     break false;
                 }
                 chain.push(hit);
@@ -188,9 +189,14 @@ impl WorldState {
         let moved_names: Vec<String> = chain.iter().map(|&idx| self.anims[idx].player.name.clone()).collect();
         self.anims[i].push_tile.as_mut().unwrap().initiator = true;
         for idx in chain {
+            let cur_pos = self.anims[idx].player.base.position;
             if let Some(pt) = self.anims[idx].push_tile.as_mut() {
                 pt.tile_pos += axis.delta;
-                pt.pending_delta = Some(axis.step);
+                pt.target_pos = Some([
+                    cur_pos[0] + axis.step[0],
+                    cur_pos[1] + axis.step[1],
+                    cur_pos[2] + axis.step[2],
+                ]);
             }
             let st = self.anims[idx].player.start(axis.movement);
             if st.unknown {
@@ -212,10 +218,12 @@ impl WorldState {
         let Some(mut pt) = self.anims[i].push_tile else { return };
         let name = self.anims[i].player.name.clone();
         let at = format!("{name} ({PUSH_TILE_CLASS} EndLoop, pushing.md 13e)");
-        if let Some(d) = pt.pending_delta.take() {
-            for k in 0..3 {
-                self.anims[i].player.base.position[k] += d[k];
-            }
+        if let Some(target) = pt.target_pos.take() {
+            self.anims[i].player.base.position = target;
+        }
+        let now_at = self.anims[i].player.placement();
+        if let Some(c) = self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&name)) {
+            c.placement = now_at;
         }
         self.anims[i].player.start(STOP_NAME);
         let was_initiator = std::mem::take(&mut pt.initiator);

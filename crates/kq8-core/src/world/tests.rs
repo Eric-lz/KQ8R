@@ -4131,3 +4131,45 @@ fn connor_change_anm_file_emits_request() {
         .collect();
     assert_eq!(got, vec!["hallight.anm", "conner.anm"], "{:?}", a.world.requests);
 }
+
+#[test]
+fn push_tile_with_root_motion_moves_exactly_one_slot() {
+    let mut a = with_object("x\n", "x");
+    let step = crate::push_tile::PUSH_TILE_STEP;
+    let mut up = crate::named_anim::tests::movement("up", 0.0, 1.0, false, false, vec![]);
+    up.play_time = 0.5;
+    // Play-once root motion summing to exactly (0, +780, 0).
+    let per_frame = step / 10.0;
+    up.frame_steps = std::iter::once(crate::door::identity())
+        .chain((0..10).map(|_| shape_transform_step([0.0, per_frame, 0.0])))
+        .collect();
+    let stop = crate::named_anim::tests::movement("stop", 0.0, 0.0, true, true, vec![]);
+    let start_pos = [99_220.0, 129_970.0, 4_000.0];
+    let mut player = crate::named_anim::NamedAnimPlayer::new("order03", vec![stop, up], 0, Placement::at(start_pos));
+    player.loops_move_base = true;
+    a.add_anims([AnimObject {
+        player,
+        script: None,
+        gone: false,
+        character: None,
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: Some(crate::push_tile::PushTile::new(31)),
+    }]);
+    assert!(a.push_call_with_normal("order03", [0.0, -1.0, 0.0]));
+    for _ in 0..20 {
+        a.update();
+    }
+    let tile = &a.world.anims[0];
+    assert_eq!(tile.push_tile.unwrap().tile_pos, 21);
+    assert_eq!(tile.push_tile.unwrap().target_pos, None);
+    let pos = tile.player.base.position;
+    assert!((pos[0] - start_pos[0]).abs() < 1e-3, "x moved: {pos:?}");
+    assert!((pos[1] - (start_pos[1] + step)).abs() < 1e-3, "expected exactly +780, got {pos:?}");
+    assert!((pos[2] - start_pos[2]).abs() < 1e-3, "z moved: {pos:?}");
+}
+
+fn shape_transform_step(p: [f32; 3]) -> kq8_data::shape::Transform {
+    kq8_data::shape::Transform { flags: 0, m: crate::door::identity().m, p }
+}
