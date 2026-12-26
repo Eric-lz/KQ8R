@@ -3,6 +3,21 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add compile-time exhaustive-field save/load guards (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/world/save_state.rs`, `crates/kq8-core/src/save_game.rs`, `crates/kq8-core/src/save_export.rs`, `MODLOG.md`.
+- **Why:** Prevents future `WorldState` or `KeptWorldSnapshot` fields from silently being skipped by save/load:
+  - Added `_assert_world_state_save_classification(w: &WorldState)` in `world/save_state.rs` (exhaustive destructure with no `..`), grouping every `WorldState` field into persisted per-world, persisted on Connor, static world-loaded, or ephemeral/transient.
+  - Added exhaustive `let KeptWorldSnapshot { ... } = kw;` destructures (no `..`) in both `save_game.rs::format_kq8r_state` and `save_export.rs::format_kq8r_meta` so adding any field to `KeptWorldSnapshot` forces both save formats to serialize it.
+- **Tested how:**
+  - `cargo test -p kq8-core -- save_game::tests save_export::tests`
+  - `cargo check -p kq8-viewer`
+- **Result:**
+  - `save_game::tests` / `save_export::tests`: `4 passed; 0 failed` (0 warnings).
+  - `cargo check -p kq8-viewer`: succeeded with `0` errors and `0` warnings.
+- **Still broken / Not tested:** Compile-time check only (no runtime behaviour changed).
+- **Next:** Return to main quest / gameplay work.
+
 ## Fix potion timers burning elapsed world time on save/reload (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/world_build.rs`, `crates/kq8-core/src/journey.rs`, `MODLOG.md`.

@@ -735,6 +735,48 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
     }
 
     for (wname, kw) in &snap.kept_worlds {
+        // Exhaustive guard (no `..`): adding a field to `KeptWorldSnapshot`
+        // fails to compile here until it is serialized in `kq8r_meta.txt`.
+        let crate::save_game::KeptWorldSnapshot {
+            vars: _,
+            gone: _,
+            came_in: _,
+            states: _,
+            doors: _,
+            chests: _,
+            world_items: _,
+            music_stack: _,
+            current_time: _,
+            pending_events: _,
+            present_objects: _,
+            rusted_rivers: _,
+            alt_lightmaps: _,
+            corpses: _,
+            lava_tiles: _,
+            dragon_heads: _,
+            dragon_cauterize_spoken: _,
+            dragon_regrow_spoken: _,
+            trap_visitors: _,
+            trap_masks: _,
+            collision_overrides: _,
+            custom_homes: _,
+            plain_hidden: _,
+            pushed_places: _,
+            accepts_overrides: _,
+            saved_health: _,
+            bmp_swaps: _,
+            dither_overrides: _,
+            translucency_overrides: _,
+            gravity_overrides: _,
+            no_turn_overrides: _,
+            swamp_tiles: _,
+            saved_haze: _,
+            end_loop_listeners: _,
+            notify_listeners: _,
+            make_active_overrides: _,
+            groups_near_overrides: _,
+            groups_far_overrides: _,
+        } = kw;
         for g in &kw.gone {
             out.push_str(&format!("kw_gone\t{}\t{}\n", esc(wname), esc(g)));
         }
