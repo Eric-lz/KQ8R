@@ -1001,9 +1001,9 @@ impl crate::world::WorldState {
             return;
         }
         let mut notes = Vec::new();
-        // 22.2: active if it was not (if there is room).
+        // 22.2: active if it was not (force-evict non-team on damage, Q225).
         if !self.anims[j].character.as_deref().and_then(|c| c.ai.as_ref()).is_some_and(|ai| ai.active) {
-            self.join_active_pub(j, now);
+            self.join_active_pub(j, true, now);
         }
         let connor = self.connor_at;
         let a = &mut self.anims[j];
@@ -1461,8 +1461,10 @@ impl crate::world::WorldState {
         }
         use crate::connor_mover::MoverWorld;
         let characters = self.character_colliders.clone();
+        let character_boxes = self.character_box_colliders.clone();
         let mut scene = crate::connor_mover::Scene::new(ground, buildings, objects);
         scene.characters = &characters;
+        scene.character_boxes = &character_boxes;
         for c in std::mem::take(&mut self.laid_checks) {
             let Some(at) = self.items.get(&c.item).and_then(|o| o.placement()).map(|p| p.position) else {
                 self.item_note(format!("{}: {} no longer in the world: no line test (rule 31a)", c.owner, c.item));

@@ -257,6 +257,14 @@ impl WorldState {
                 && ai.settings.alarm_radius > 0.0
                 && !ai.go_home
                 && connor.is_some_and(|at| distance(at, a.player.base.position) < ai.settings.alarm_radius);
+            let force_evict = connor.is_some_and(|at| {
+                let d = distance(at, a.player.base.position);
+                if c.tower.is_some() || c.lucreto.is_some() {
+                    d < 1500.0
+                } else {
+                    (ai.settings.do_mode == 0 && d < ai.settings.attack_dist + 500.0) || d < 2000.0
+                }
+            });
             if check {
                 lines.push(status_line(&a.player, c, connor));
             }
@@ -264,11 +272,11 @@ impl WorldState {
                 self.character_note(&name, l);
             }
             if wants_in {
-                self.join_active(i, now);
+                self.join_active(i, force_evict, now);
             }
             self.sunk(i, now, None);
             if rises {
-                self.join_active(i, now);
+                self.join_active(i, false, now);
                 self.wake(i, now);
             }
             self.rise(i, now);
@@ -452,27 +460,48 @@ impl WorldState {
         }
     }
 
-    /// Rule 20: joins the active list if there is room; a character with a
-    /// team may take the place of the first one without a team.
-    fn join_active(&mut self, i: usize, now: f64) {
+    /// Rule 20 (refined 2026-12-26, Q225): joins the active list if there is
+    /// room; when full, a character with a team or `force_evict` evicts the
+    /// first non-team entry. If every active entry has a team, only a team
+    /// member may still join (exceeding `MaxMonsters`).
+    fn join_active(&mut self, i: usize, force_evict: bool, now: f64) {
         let name = self.anims[i].player.name.clone();
         let team = self.anims[i].character.as_deref().and_then(|c| c.ai.as_ref()).and_then(|ai| ai.settings.team.clone());
         let max = self.max_monsters;
         if self.active_list.len() >= max {
-            let Some(team) = team else { return };
-            let untimed = self.active_list.iter().position(|n| {
+            if team.is_none() && !force_evict {
+                return;
+            }
+            let unteamed = self.active_list.iter().position(|n| {
                 self.character_index(n).and_then(|j| self.anims[j].character.as_deref()).and_then(|c| c.ai.as_ref()).is_some_and(|ai| ai.settings.team.is_none())
             });
-            let Some(k) = untimed else { return };
-            let out = self.active_list[k].clone();
-            if let Some(j) = self.character_index(&out) {
-                self.lose_active(j, &format!("pushed off the active list by {name} (team {team})"), now);
+            match unteamed {
+                Some(k) => {
+                    let out = self.active_list[k].clone();
+                    if let Some(j) = self.character_index(&out) {
+                        let why = match &team {
+                            Some(t) => format!("pushed off the active list by {name} (team {t})"),
+                            None => format!("force-evicted from the active list by {name} (Q225)"),
+                        };
+                        self.lose_active(j, &why, now);
+                    }
+                }
+                None => {
+                    if team.is_none() {
+                        return;
+                    }
+                }
             }
         }
         self.active_list.push(name.to_ascii_lowercase());
         let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
         ai.active = true;
-        let line = format!("joins the active list (rule 20): {} of {max} ({})", self.active_list.len(), self.active_list.join(", "));
+        let line = format!(
+            "joins the active list (rule 20{}): {} of {max} ({})",
+            if force_evict { ", force-evict" } else { "" },
+            self.active_list.len(),
+            self.active_list.join(", ")
+        );
         self.character_note(&name, line);
     }
 
@@ -849,8 +878,8 @@ impl WorldState {
 
     /// For the fight (M5 5c-6): rule 20's join, rule 23's alarm (with its
     /// spread, rule 24), rule 26's team test.
-    pub(crate) fn join_active_pub(&mut self, i: usize, now: f64) {
-        self.join_active(i, now);
+    pub(crate) fn join_active_pub(&mut self, i: usize, force_evict: bool, now: f64) {
+        self.join_active(i, force_evict, now);
     }
     pub(crate) fn alarm_pub(&mut self, i: usize, why: &str, now: f64) {
         self.alarm(i, why, false, now);
@@ -944,7 +973,7 @@ impl WorldState {
         let d = distance(pos, connor);
         if !alarmed && radius > 0.0 && sees && d < radius {
             if !active {
-                self.join_active(i, now);
+                self.join_active(i, true, now);
                 if let Some(ai) = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()) {
                     if !ai.active {
                         self.active_list.push(name.to_ascii_lowercase());
@@ -1476,7 +1505,7 @@ impl WorldState {
                         lines.push(line);
                     } else if !ai.active {
                         self.flush(&name, lines);
-                        self.join_active(i, now);
+                        self.join_active(i, true, now);
                         return;
                     } else if s.alarm_radius > 0.0 && d < s.alarm_radius {
                         ai.react_at = now;

@@ -55,17 +55,36 @@ impl WorldState {
             let objs = by_mask.entry(mask).or_insert_with(|| objects.iter().filter(|o| obstacle(o.kind.collision_type)).cloned().collect());
             // The others where they stand now (those already moved in this
             // pass, at their new place).
-            let mut others: Vec<CylinderCollider> = self
+            let mut others: Vec<CylinderCollider> = Vec::new();
+            let mut other_boxes: Vec<crate::collide::BoxCollider> = Vec::new();
+            for (_, a) in self
                 .anims
                 .iter()
                 .enumerate()
                 .filter(|(j, a)| *j != i && !a.gone && self.characters_solid.contains(&a.player.name.to_ascii_lowercase()))
-                .filter_map(|(_, a)| {
-                    let o = a.character.as_deref()?;
-                    let (min, max) = o.bounds?;
-                    (!o.unborn && obstacle(o.collision_type)).then(|| CylinderCollider::from_box(&a.player.name, a.player.base.position, min, max, o.collision_type, o.collision_mask))
-                })
-                .collect();
+            {
+                let Some(o) = a.character.as_deref() else { continue };
+                let Some((min, max)) = o.bounds else { continue };
+                if o.unborn || !obstacle(o.collision_type) {
+                    continue;
+                }
+                if o.collision_shape == 1 {
+                    others.push(CylinderCollider::from_box(&a.player.name, a.player.base.position, min, max, o.collision_type, o.collision_mask));
+                } else {
+                    other_boxes.push(crate::collide::BoxCollider {
+                        name: a.player.name.clone(),
+                        min,
+                        max,
+                        placement: a.player.base,
+                        kind: crate::collide::ColliderKind {
+                            collision_type: o.collision_type,
+                            collision_mask: o.collision_mask,
+                            ball_stack: false,
+                            keep_on_ground: false,
+                        },
+                    });
+                }
+            }
             // Q132 (c) stand-in: Connor as the same cylinder, from his box.
             if let (true, Some(at)) = (obstacle(crate::collide::CONNOR_TYPE), self.connor_at) {
                 let (min, max) = crate::connor_mover::CONNOR_BOX;
@@ -74,6 +93,7 @@ impl WorldState {
             let mut world = crate::connor_mover::Scene::new(ground, if hits_buildings { buildings } else { &[] }, if mask == 0 { &[] } else { objs });
             if mask != 0 {
                 world.characters = &others;
+                world.character_boxes = &other_boxes;
             }
             let a = &mut self.anims[i];
             let Some(c) = a.character.as_deref_mut() else { continue };
@@ -106,6 +126,7 @@ impl WorldState {
     /// it is a wall for him). Logs each change to solid / not solid.
     pub fn update_character_colliders(&mut self) {
         let mut now = Vec::new();
+        let mut now_boxes = Vec::new();
         let mut why_not = Vec::new();
         for a in &self.anims {
             let Some(c) = a.character.as_deref() else { continue };
@@ -125,12 +146,33 @@ impl WorldState {
                 None
             };
             match (why, c.bounds) {
-                (None, Some((min, max))) => now.push(crate::collide::CylinderCollider::from_box(name, a.player.base.position, min, max, c.collision_type, c.collision_mask)),
+                (None, Some((min, max))) if c.collision_shape == 1 => {
+                    now.push(crate::collide::CylinderCollider::from_box(name, a.player.base.position, min, max, c.collision_type, c.collision_mask));
+                }
+                (None, Some((min, max))) => {
+                    now_boxes.push(crate::collide::BoxCollider {
+                        name: name.clone(),
+                        min,
+                        max,
+                        placement: a.player.base,
+                        kind: crate::collide::ColliderKind {
+                            collision_type: c.collision_type,
+                            collision_mask: c.collision_mask,
+                            ball_stack: false,
+                            keep_on_ground: false,
+                        },
+                    });
+                }
                 (None, None) => why_not.push((name.clone(), "no box (rule 9)")),
                 (Some(w), _) => why_not.push((name.clone(), w)),
             }
         }
-        let was: Vec<String> = self.character_colliders.iter().map(|c| c.name.clone()).collect();
+        let was: Vec<String> = self
+            .character_colliders
+            .iter()
+            .map(|c| c.name.clone())
+            .chain(self.character_box_colliders.iter().map(|b| b.name.clone()))
+            .collect();
         for c in now.iter().filter(|c| !was.contains(&c.name)) {
             let p = c.position;
             let line = format!(
@@ -146,10 +188,19 @@ impl WorldState {
             );
             self.character_note(&c.name.clone(), line);
         }
+        for b in now_boxes.iter().filter(|b| !was.contains(&b.name)) {
+            let p = b.placement.position;
+            let line = format!(
+                "solid for Connor: rotated box ({:.0}, {:.0}, {:.0})..({:.0}, {:.0}, {:.0}) at ({:.0}, {:.0}, {:.0}); type {:#x} mask {:#x} (connor-collision.md rules 17a-17b, Q224)",
+                b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], p[0], p[1], p[2], b.kind.collision_type, b.kind.collision_mask
+            );
+            self.character_note(&b.name.clone(), line);
+        }
         for (name, why) in why_not.into_iter().filter(|(n, _)| was.contains(n)) {
             self.character_note(&name, format!("not solid for Connor: {why}"));
         }
         self.character_colliders = now;
+        self.character_box_colliders = now_boxes;
     }
 
     /// Steps runtime-spawned still copies with `useGravity=1` (e.g. Dead City's

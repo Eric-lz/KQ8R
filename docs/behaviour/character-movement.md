@@ -280,14 +280,48 @@ Words used here:
       `basilisk`, `sprigan2`, `shadow` and the 0xC021 talking
       characters, **do** block other characters' lines.) `canAlwaysSeeConner=1` skips the test (always
       sees him).
-    - In Wait, a character that is not active and can see Connor joins
-      the **active list**, if there is room: at most
-      `KQWorld::MaxMonsters` (Daventry's `world.cs` sets **6**; Ice World
-      10). A character with a `team` (Daventry: `windguys`, `ruinguards`)
-      may take the place of one without a team. The rest stay inactive
-      and try again each update.
-    - Chickens and the pig (alarm radius 0) become active too and use up
-      places (data and traced).
+    - In Wait, a character that is not active and can see Connor tries to
+      join the **active list**, which has a soft limit of
+      `KQWorld::MaxMonsters` (Daventry and Swamp `world.cs` set **6**;
+      Ice World 10). **Eligibility and eviction (refined 2026-12-26,
+      answers Q225):**
+      - **No class, type, or flag exclusion:** every near, visible
+        `KQMonster` in Wait — including `wanders=0` and `alarmRadius=0`
+        characters such as Daventry's chickens/pig and Swamp's
+        `Whsprweeds`/`weed2`–`8` and `frog0`–`10` — is eligible and takes
+        a slot if there is room. `swmpbub` has no special class or rule.
+      - **Force-eviction flag:** each request to join carries a
+        force-evict flag:
+        - in ordinary `KQMonster` Wait: **on** when `doMode == 0`
+          (melee) and 3D distance to Connor is **less than
+          `attackDist + 500`**, **or** when 3D distance to Connor is
+          **less than `2,000`** (covers ranged `doMode == 1` and melee
+          with `attackDist < 1,500`); **off** otherwise;
+        - in `KQTowerSkeleton` and `KQLucreto` Wait: **on** when 3D
+          distance to Connor is **less than `1,500`**, else **off**;
+        - when taking damage or being alarmed by a team: always **on**;
+        - in `Unborn` (`Birth`): always **off**.
+      - **When the list is full** (at least `KQWorld::MaxMonsters`
+        entries):
+        - a character with **no `team`** and force-evict **off** is
+          rejected (stays inactive and tries again each update);
+        - a character with a **`team`** **or** with force-evict **on**
+          scans the active list from its **first** entry and **evicts the
+          first active character that has no `team`** (running the full
+          removal of rule 21: forgets target, resets home if beyond
+          twice its alarm radius, switches Move → Wait), then joins the
+          list;
+        - if **every** active character has a `team`, nobody is evicted:
+          a joining character with a `team` is still added (exceeding
+          `MaxMonsters`), while one without a `team` is not added.
+      - **Why Swamp's `swmpbb1a`–`4a` are not starved:** they are melee
+        (`doMode = 0`) with `attackDist = 3,000`, so as soon as Connor
+        comes within `3,500` units and they can see him, force-evict is
+        **on**: they evict the first non-team character on the active
+        list (`Whsprweeds`/`weed*`/`frog*`/`fiend*`/`slime*`/`bat*`) and
+        take its slot. Because the evicted distant character is beyond
+        its own `max(attackDist + 500, 2,000)` threshold, its next
+        request has force-evict **off** and cannot steal the slot back.
     - Between checks the character keeps the last result. It counts the
       updates since it last saw Connor (used in rule 26).
 21. **Losing active** (traced, new): when a character goes **off**

@@ -185,6 +185,46 @@ Ball stacks are Connor, monsters and any object with `collisionShape=1`
 (the rolling rocks: box ±900 × ±900 × 0–1,750 → one ball, radius 900,
 centre 900 above the object's position).
 
+### Collision shapes (`collisionShape`, traced 2026-12-26, answers Q224)
+
+17a. **Valid values and per-class defaults** (`.kq` key `collisionShape`,
+     a single byte):
+     - **`0` (none / ray-skipped):** treated like `2` (box) if it ever
+       reaches pair collision, but **skipped** by exact ray tests (sight
+       lines, clicks, camera wall-avoidance). No class defaults to `0`.
+     - **`1` (ball stack / upright cylinder):** builds the vertical ball
+       stack from `BOUNDS.KQ` (and its enclosing cylinder for other ball
+       stacks to test against). **Default** for `KQMonster` (including
+       Connor and `KQGeometryTalker`) and `KQProjectile`.
+     - **`2` (bounding box):** does **not** build a ball stack; uses the
+       object's `BOUNDS.KQ` box rotated by its transform. **Default** for
+       `KQObject`, `KQAnimObject` (doors, chests, items, scenery), and
+       `KQTrap` / `RiverControl`.
+     - **`3` (interior BSP):** uses the building's `.dig` BSP. **Default**
+       for `KQInterior` (never moves).
+
+17b. **A character with `collisionShape=2` (e.g. Swamp's `Protree`,
+     `KQGeometryTalker`):**
+     - Pair collision dispatches strictly on each object's `collisionShape`,
+       never on its class (`KQMonster` vs `KQObject`).
+     - When Connor's ball stack, another character's ball stack, or a
+       projectile's ball stack (`collisionShape=1`) moves against a
+       character with `collisionShape=2`, the game runs the **exact same
+       swept ball-stack-against-rotated-box test** used against plain
+       `KQObject`s (`connor-physics.md` "Walls"): each ball is swept in the
+       character's rotated local space against its `BOUNDS.KQ` box enlarged
+       by the ball's radius, pulled back 25 units on hit.
+     - Exact ray tests (sight lines, clicks, camera wall-avoidance) test
+       both `collisionShape=1` and `collisionShape=2` against the object's
+       rotated `BOUNDS.KQ` box. The camera's wall-avoidance ray uses mask
+       `0x1808` (buildings, terrain, camera blockers), so `Protree`
+       (`colliderType=49185` = `0xC021`) does not block the camera at all.
+     - **Effect on Swamp's `Protree`:** at `(129535, 93732, 6868)` with
+       `BOUNDS.KQ` `(-4400, -640, 0)..(4400, 4600, 5840)`, `collisionShape=2`
+       puts its south collision face at `Y = 93,732 − 640 − 200 = 92,892`
+       (well north of the conversation spot `profinfo.kq` at `Y = 91,400`),
+       instead of a radius-4,400 cylinder reaching south to `Y = 89,132`.
+
 18. When a ball-stack object moves and the other is also a ball stack,
     **each of the mover's balls** (its centre's path from old to new
     position) is tested against an **upright cylinder** around the other

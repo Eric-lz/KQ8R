@@ -4173,3 +4173,54 @@ fn push_tile_with_root_motion_moves_exactly_one_slot() {
 fn shape_transform_step(p: [f32; 3]) -> kq8_data::shape::Transform {
     kq8_data::shape::Transform { flags: 0, m: crate::door::identity().m, p }
 }
+
+#[test]
+fn protree_collision_shape_2_uses_rotated_box_collider() {
+    // connor-collision.md rules 17a–17b (Q224): Swamp's Protree (KQGeometryTalker).
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    let mut ch = crate::character::Character::new(true, 0x10, 0.0, false, true, false, 1);
+    ch.collision_type = 0xC021;
+    ch.collision_mask = 0;
+    ch.collision_shape = 2;
+    ch.bounds = Some(([-4400.0, -640.0, 0.0], [4400.0, 4600.0, 5840.0]));
+    a.add_anims([AnimObject {
+        player: NamedAnimPlayer::new("Protree", vec![crate::named_anim::tests::still_then_open("Protree").movements.remove(0)], 0, Placement::at([129_535.0, 93_732.0, 6_868.0])),
+        script: Some("protree.cs".into()),
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+    a.world.characters_solid.insert("protree".into());
+    a.world.update_character_colliders();
+
+    assert!(a.world.character_colliders.is_empty(), "collisionShape=2 must not build a cylinder");
+    assert_eq!(a.world.character_box_colliders.len(), 1);
+    assert_eq!(a.world.character_box_colliders[0].name, "Protree");
+
+    struct Flat(f32);
+    impl crate::connor_mover::GroundLookup for Flat {
+        fn ground(&self, _: f32, _: f32) -> Option<(f32, [f32; 3])> {
+            Some((self.0, [0.0, 0.0, 1.0]))
+        }
+    }
+    let ground = Flat(6_868.0);
+    let mut scene = crate::connor_mover::Scene::new(&ground, &[], &[]);
+    scene.characters = &a.world.character_colliders;
+    scene.character_boxes = &a.world.character_box_colliders;
+
+    use crate::connor_mover::MoverWorld;
+    let balls = crate::collide::BallStack::from_box(crate::connor_mover::CONNOR_BOX.0, crate::connor_mover::CONNOR_BOX.1);
+    // Conversation spot profinfo.kq (128800, 91400) is clear (old radius-4400 cylinder blocked at Y=89,132).
+    assert!(
+        scene.sweep(&balls, [128_800.0, 88_000.0, 6_868.0], [128_800.0, 91_400.0, 6_868.0]).is_none(),
+        "path to Protree conversation spot must be clear"
+    );
+    // Moving north into Protree hits its south face at Y = 93732 - 640 - 200 = 92892 (pulled back 25).
+    let hit = scene.sweep(&balls, [129_535.0, 91_400.0, 6_868.0], [129_535.0, 94_000.0, 6_868.0]).expect("should hit Protree south face");
+    assert_eq!(hit.what, "Protree");
+    assert!((hit.touch[1] - 92_892.0).abs() < 1.0, "expected touch Y ~92892, got {:?}", hit.touch);
+    assert!((hit.position[1] - 92_867.0).abs() < 1.0, "expected pull-back Y ~92867, got {:?}", hit.position);
+}

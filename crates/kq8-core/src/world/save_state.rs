@@ -955,6 +955,7 @@ fn _assert_world_state_save_classification(w: &WorldState) {
         frozen,
         characters_solid,
         character_colliders,
+        character_box_colliders,
         character_log,
         fight_log,
         active_list,

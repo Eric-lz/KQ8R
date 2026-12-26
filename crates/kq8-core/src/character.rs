@@ -191,6 +191,10 @@ pub struct Character {
     /// `colliderMask`, default 0x42 / 0x281F), set by the loader.
     pub collision_type: u32,
     pub collision_mask: u32,
+    /// `collisionShape` (`connor-collision.md` rules 17a–17b, Q224): `1` =
+    /// upright cylinder / ball stack (default), `2` = rotated box (e.g.
+    /// `Protree`), `0` = box in pair collision / skipped by rays.
+    pub collision_shape: u8,
     /// Its `BOUNDS.KQ` box (rule 9), set by the loader; `None` = no box
     /// (never solid).
     pub bounds: Option<([f32; 3], [f32; 3])>,
@@ -337,6 +341,7 @@ impl Character {
             hits_buildings: false,
             collision_type: kq8_data::characters::CHARACTER_TYPE,
             collision_mask: kq8_data::characters::CHARACTER_MASK,
+            collision_shape: 1,
             bounds: None,
             falling_from: None,
             mover_started: false,

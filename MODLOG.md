@@ -3,6 +3,29 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement `Q224` (`collisionShape=2` on characters) and `Q225` (`MaxMonsters` force-eviction) (2026-12-26)
+
+- **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/{character,character_ai,connor_mover,fight}.rs`, `crates/kq8-core/src/world/{mod,save_state,update,tests,talk_tests}.rs`, `crates/kq8-viewer/src/{anim_view,door_view,connor_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:**
+  - **`Q224` (`Protree` invisible wall):** `docs/behaviour/connor-collision.md` rules 17a–17b establish that `collisionShape=2` uses the character's rotated `BOUNDS.KQ` box (never a cylinder), while `1` is the default ball stack/cylinder for `KQMonster`/`KQGeometryTalker`. Previously all characters were turned into cylinders, so `Protree`'s radius-4,400 cylinder reached south to `Y = 89,132` and blocked its conversation spot (`91,400`).
+    - Parsed `collisionShape` in `CharacterKeys` (default `1`), stored `collision_shape` on `Character`, partitioned characters with `collision_shape != 1` into `WorldState::character_box_colliders` / `Scene::character_boxes` (swept and line-tested identically to `KQObject` boxes), and plumbed `CharacterColliders::boxes` into Connor's scene (`door_view.rs`, `connor_view.rs`) and `laid_checks_step` (`fight.rs`).
+    - Save/load: `collisionShape` is static from the `.kq` file and character placement is already preserved by `kept_states()`.
+  - **`Q225` (`swmpbb1a`–`4a` active-list starvation):** `docs/behaviour/character-movement.md` rule 20 (refined 2026-12-26) specifies a force-evict flag on `join_active`: in ordinary `KQMonster` Wait, on when `(doMode == 0 && d < attackDist + 500) || d < 2000`; `< 1500` for `KQTowerSkeleton`/`KQLucreto`; always on for damage / team alarm; off when rising from `Birth`. When full, a team member or force-evict request evicts the first non-team active entry (and if all active entries have teams, only a team member may still join).
+- **Tested how:**
+  - `cargo test -p kq8-data characters::`
+  - `cargo test -p kq8-core protree_collision_shape_2`
+  - `cargo test -p kq8-core force_evict_active_list`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --no-ai --god --at 128800,91400,0 --click Protree,10 --frames 45`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --god --at 178103,60000,0 --frames 90`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --god --at 140620,100000,0 --frames 90`
+- **Result:**
+  - Unit tests: `kq8-data` `21 passed`, `protree_collision_shape_2` `1 passed`, `force_evict_active_list` `1 passed`. Release build clean.
+  - `Protree` (`Q224`): `characters.log` shows `Protree: solid for Connor: rotated box (-4400, -640, 0)..(4400, 4600, 5840) at (129535, 93732, 6868)`; `conversation.log` shows Connor stands at `(128800, 91400, 6630)` (`60` from the spot, `in start area`) and starts `ProtreeConv` (`3000 1 14 1 1…10`).
+  - `swmpbb2a` (`Q225`): `characters.log` shows `Whsprweeds: leaves the active list: force-evicted ... by swmpbb2a` → `swmpbb2a: joins the active list (rule 20, force-evict): 6 of 6` → `alarmed` → `walk` → `attack (rule 7, moving): Connor 2074 away (closer than 3000)`.
+  - `swmpbb4a` (`Q225`): `characters.log` shows `fiend16: leaves the active list: force-evicted ... by swmpbb4a` → `swmpbb4a: joins the active list (rule 20, force-evict): 6 of 6` → `alarmed` → `walk`.
+- **Still broken / Next:** Live in-game verification of `Protree` and `swmpbb1a`–`4a` **not tested** yet. No `git commit` run for `Q224`/`Q225` yet.
+
 ## Study session A: `collisionShape=2` (Q224) and `KQWorld::MaxMonsters` eviction (Q225) (2026-12-26)
 
 - **Changed:** `docs/behaviour/connor-collision.md` (rules 17a–17b), `docs/behaviour/character-movement.md` (rule 20), `docs/behaviour/QUESTIONS.md` (`Q224`, `Q225`), `STATUS.md`, `MODLOG.md`; scratch notes in gitignored `re/q224-q225-scratch.md`. No Rust code changed.

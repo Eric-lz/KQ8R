@@ -613,6 +613,11 @@ pub struct CharacterKeys {
     /// defaults 0x42 / 0x281F (rule 8, Q122).
     pub collider_type: u32,
     pub collider_mask: u32,
+    /// `collisionShape=`: `1` (ball stack / upright cylinder, default for
+    /// `KQMonster` / `KQGeometryTalker`), `2` (rotated box, e.g. Swamp's
+    /// `Protree`), or `0` (skipped by rays, box in pair dispatch).
+    /// (`connor-collision.md` rules 17a–17b, Q224.)
+    pub collision_shape: u8,
     /// `GBMsg`, `GBNoun`, `GBVerb`, `GBCase`, `GBSeq`: the goodbye line
     /// (`conversation.md` rule 20); `None` when file and noun are both 0
     /// (a missing key counts as 0).
@@ -716,6 +721,7 @@ impl CharacterKeys {
             step_down: number("stepDownAmount").map(|v| v as f32),
             collider_type: number("colliderType").map_or(default_type, |v| v as i64 as u32),
             collider_mask: number("colliderMask").map_or(CHARACTER_MASK, |v| v as i64 as u32),
+            collision_shape: number("collisionShape").map_or(1, |v| v as u8),
             goodbye: line_keys(s, "GB"),
             welcome_back: line_keys(s, "WB"),
             alarm_line: alarm_line_keys(s),
@@ -1584,6 +1590,15 @@ useDynamicLighting 1
         assert_eq!(k.alarm_line, Some((crate::msg::Tuple::new(3000, 4, 0, 24, 1), 2)));
         let ai = AiSettings::from_keys(&k);
         assert_eq!(ai.alarm_line, k.alarm_line);
+        assert_eq!(k.collision_shape, 1, "KQMonster defaults to collisionShape=1 (Q224)");
+    }
+
+    #[test]
+    fn collision_shape_parses_protree_box() {
+        // connor-collision.md rules 17a–17b (Q224): Swamp/kq/protree.kq.
+        let file = kq_text::parse(b"[Protree]\nclassType=KQGeometryTalker\ncollisionShape=2\ncolliderType=49185\ncolliderMask=0\n");
+        let k = CharacterKeys::from_section(&file[0]).unwrap();
+        assert_eq!(k.collision_shape, 2);
     }
 
     #[test]

@@ -278,6 +278,10 @@ pub struct Scene<'a> {
     /// (`connor-collision.md` rules 18–19; M4 4d-12-2), tested after the
     /// objects; empty unless the caller sets it.
     pub characters: &'a [CylinderCollider],
+    /// Solid characters with `collisionShape != 1` (e.g. Swamp's `Protree`,
+    /// `collisionShape=2`): tested with the exact same rotated-box sweep
+    /// and ray test as plain `KQObject`s (`connor-collision.md` rules 17a–17b, Q224).
+    pub character_boxes: &'a [BoxCollider],
 }
 
 impl<'a> Scene<'a> {
@@ -293,14 +297,15 @@ impl<'a> Scene<'a> {
             not_pushable: Vec::new(),
             order: None,
             characters: &[],
+            character_boxes: &[],
         }
     }
 
     /// The objects in the order they entered the world.
     fn in_order(&self) -> Box<dyn Iterator<Item = &BoxCollider> + '_> {
         match self.order {
-            Some(order) => Box::new(order.iter().filter_map(|&i| self.objects.get(i))),
-            None => Box::new(self.objects.iter()),
+            Some(order) => Box::new(order.iter().filter_map(|&i| self.objects.get(i)).chain(self.character_boxes.iter())),
+            None => Box::new(self.objects.iter().chain(self.character_boxes.iter())),
         }
     }
 
@@ -446,7 +451,7 @@ impl MoverWorld for Scene<'_> {
                 }
             }
         }
-        for o in self.objects.iter().filter(|o| o.kind.collision_type & mask != 0 && !o.name.eq_ignore_ascii_case(skip)) {
+        for o in self.objects.iter().chain(self.character_boxes.iter()).filter(|o| o.kind.collision_type & mask != 0 && !o.name.eq_ignore_ascii_case(skip)) {
             if let Some(p) = o.line_hit(from, to) {
                 keep(p, &format!("object {}", o.name));
             }

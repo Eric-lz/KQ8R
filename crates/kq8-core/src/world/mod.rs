@@ -491,6 +491,10 @@ pub struct WorldState {
     /// The characters solid for Connor where they stand now, rebuilt by
     /// [`WorldState::characters_gravity`] (M4 4d-12-2).
     pub character_colliders: Vec<crate::collide::CylinderCollider>,
+    /// Solid characters with `collisionShape != 1` (e.g. Swamp's `Protree`,
+    /// `collisionShape=2`) as rotated `BOUNDS.KQ` boxes
+    /// (`connor-collision.md` rules 17a–17b, Q224).
+    pub character_box_colliders: Vec<crate::collide::BoxCollider>,
     /// Lines for `characters.log` (M4 4d-3), taken by the caller.
     pub character_log: Vec<String>,
     /// Lines for `fight.log` (M5 5c), taken by the caller.
@@ -1154,6 +1158,7 @@ impl Active {
                 frozen: BTreeSet::new(),
                 characters_solid: BTreeSet::new(),
                 character_colliders: Vec::new(),
+                character_box_colliders: Vec::new(),
                 character_log: Vec::new(),
                 fight_log: Vec::new(),
                 active_list: Vec::new(),

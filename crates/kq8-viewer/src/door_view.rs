@@ -2326,6 +2326,7 @@ pub fn character_gravity(
     // M4 4d-12-3: the characters solid for Connor where they stand now,
     // for his scene; his hits on them since the last update to the log.
     solid.list = sim.active.world.character_colliders.clone();
+    solid.boxes = sim.active.world.character_box_colliders.clone();
     let hits = std::mem::take(&mut solid.hits);
     sim.active.world.character_log.extend(hits);
 }
@@ -2336,6 +2337,7 @@ pub fn character_gravity(
 #[derive(Resource, Default)]
 pub struct CharacterColliders {
     pub list: Vec<kq8_core::collide::CylinderCollider>,
+    pub boxes: Vec<kq8_core::collide::BoxCollider>,
     pub hits: Vec<String>,
 }
 

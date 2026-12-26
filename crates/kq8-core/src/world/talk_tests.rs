@@ -3916,3 +3916,101 @@ fn alarm_line_speaks_once_and_respects_restore_alarm_spoken() {
     b.world.alarm(0, "test alarm after load", false, 1.0);
     assert!(b.world.talk.log.is_empty(), "restored alarm_spoken must suppress line: {:?}", b.world.talk.log);
 }
+
+#[test]
+fn force_evict_active_list_follows_q225_rules() {
+    use crate::character_ai::Ai;
+    use crate::door::{identity, DoorMovement};
+    use kq8_data::characters::{AiSettings, Wander};
+    let make_mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let make_char = |name: &str, team: Option<&str>, pos: [f32; 3], attack_dist: f32| {
+        let mut ch = crate::character::Character::new(false, 0x10, 0.0, false, false, true, 0);
+        ch.state = crate::character::State::Wait;
+        ch.bounds = Some(([-200.0, -200.0, 0.0], [200.0, 200.0, 1000.0]));
+        ch.ai = Some(Ai::new(
+            AiSettings {
+                wander: Wander::None,
+                wanders: false,
+                alarm_radius: 5000.0,
+                home_radius: 0.0,
+                chase_radius: 0.0,
+                attack_dist,
+                team: team.map(str::to_string),
+                can_always_see: true,
+                wander_and_stop: false,
+                do_mode: 0,
+                alarm_line: None,
+                from: "test".into(),
+            },
+            pos,
+            1000.0,
+            false,
+        ));
+        AnimObject {
+            player: NamedAnimPlayer::new(name, vec![make_mv("stop")], 0, Placement::at(pos)),
+            script: None,
+            gone: false,
+            character: Some(Box::new(ch)),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        }
+    };
+
+    // Case 1: 6 non-team monsters fill MaxMonsters=6; distant non-team monster rejected;
+    // force_evict evicts the first non-team entry (weed0).
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.world.max_monsters = 6;
+    a.world.connor_at = Some([0.0, 0.0, 0.0]);
+    for k in 0..6 {
+        a.add_anims([make_char(&format!("weed{k}"), None, [10_000.0, 0.0, 0.0], 1250.0)]);
+        a.world.characters_in_range.insert(format!("weed{k}"));
+        a.world.join_active_pub(k, false, 0.0);
+    }
+    a.add_anims([make_char("swmpbb2a", None, [3_200.0, 0.0, 0.0], 3_000.0)]);
+    a.world.characters_in_range.insert("swmpbb2a".into());
+
+    a.world.join_active_pub(6, false, 1.0);
+    assert!(!a.world.active_list.contains(&"swmpbb2a".to_string()), "non-team without force_evict must be rejected");
+    assert_eq!(a.world.active_list.len(), 6);
+
+    a.world.join_active_pub(6, true, 1.0);
+    assert!(a.world.active_list.contains(&"swmpbb2a".to_string()), "force_evict must join");
+    assert!(!a.world.active_list.contains(&"weed0".to_string()), "first non-team entry must be evicted");
+    assert_eq!(a.world.active_list.len(), 6);
+
+    // Case 2: All 6 active entries have a team. Non-team force_evict is rejected;
+    // a team member still joins (exceeding MaxMonsters).
+    let mut b = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    b.world.max_monsters = 6;
+    b.world.connor_at = Some([0.0, 0.0, 0.0]);
+    for k in 0..6 {
+        b.add_anims([make_char(&format!("guard{k}"), Some("alpha"), [5_000.0, 0.0, 0.0], 1250.0)]);
+        b.world.characters_in_range.insert(format!("guard{k}"));
+        b.world.join_active_pub(k, false, 0.0);
+    }
+    b.add_anims([make_char("solo", None, [1_000.0, 0.0, 0.0], 1250.0)]);
+    b.add_anims([make_char("teammate", Some("beta"), [8_000.0, 0.0, 0.0], 1250.0)]);
+
+    b.world.join_active_pub(6, true, 1.0);
+    assert!(!b.world.active_list.contains(&"solo".to_string()), "non-team cannot join when all active have teams");
+    assert_eq!(b.world.active_list.len(), 6);
+
+    b.world.join_active_pub(7, false, 1.0);
+    assert!(b.world.active_list.contains(&"teammate".to_string()), "team member joins even exceeding MaxMonsters");
+    assert_eq!(b.world.active_list.len(), 7);
+}

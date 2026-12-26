@@ -2909,7 +2909,9 @@ pub fn connor_step(
     scene.order = order.as_ref().map(|o| &o.0[..]);
     // M4 4d-12-3: the characters solid for him now.
     let solid = characters.list.clone();
+    let solid_boxes = characters.boxes.clone();
     scene.characters = &solid;
+    scene.character_boxes = &solid_boxes;
     if let Some((_, what)) = sim.repeat.filter(|_| !sim.hands_off) {
         let cleared = sim.walker.key_event(what, true);
         if cleared != (false, false) {
