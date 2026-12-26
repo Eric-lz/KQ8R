@@ -873,6 +873,7 @@ pub fn spawn_doors(
     main_log.summary(format!("river controls: {} RiverControl boxes", river_controls.len()));
     active.add_river_controls(river_controls);
     active.world.current_haze_distance = light.haze.start;
+    active.world.start_haze_distance = light.haze.start;
     let hazers = std::mem::take(&mut objects.hazers);
     main_log.summary(format!("hazers: {} KQHazer proximity haze zone(s) (initial hazeDistance {:.0})", hazers.len(), light.haze.start));
     active.add_hazers(hazers);

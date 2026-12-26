@@ -243,6 +243,20 @@ pub struct KeptWorld {
     pub gravity_overrides: std::collections::BTreeMap<String, bool>,
     /// Runtime `setCanTurn` (`no_turn`) overrides on characters.
     pub no_turn_overrides: std::collections::BTreeMap<String, bool>,
+    /// Runtime `KQSwampTile` states (`(name, revealed, last_touch)`).
+    pub swamp_tiles: Vec<(String, bool, Option<f64>)>,
+    /// Runtime `setHaze` distance if changed from the world's initial haze distance.
+    pub saved_haze: Option<f32>,
+    /// `getEndLoop` listeners (lower-case source -> target).
+    pub end_loop_listeners: std::collections::BTreeMap<String, String>,
+    /// `KQMonster::stateChangeNotify` listeners (lower-case issuer -> recipients).
+    pub notify_listeners: std::collections::BTreeMap<String, Vec<String>>,
+    /// Runtime `makeActive <name> 0|1` overrides.
+    pub make_active_overrides: std::collections::BTreeMap<String, bool>,
+    /// Runtime `KQObject::setGroupsActive3D <name> <flags>` overrides.
+    pub groups_near_overrides: std::collections::BTreeMap<String, u32>,
+    /// Runtime `KQObject::setGroupsActive3DFar <name> <flags>` overrides.
+    pub groups_far_overrides: std::collections::BTreeMap<String, u32>,
 }
 
 impl WorldChange {
@@ -899,6 +913,13 @@ pub fn world_change_step(world: &mut World) {
                     translucency_overrides: sim.active.world.kept_translucency(),
                     gravity_overrides: sim.active.world.gravity_overrides.clone(),
                     no_turn_overrides: sim.active.world.no_turn_overrides.clone(),
+                    swamp_tiles: sim.active.world.kept_swamp_tiles(),
+                    saved_haze: sim.active.world.kept_haze(),
+                    end_loop_listeners: sim.active.world.end_loop_listeners.clone(),
+                    notify_listeners: sim.active.world.notify.clone(),
+                    make_active_overrides: sim.active.world.make_active_overrides.clone(),
+                    groups_near_overrides: sim.active.world.groups_near_overrides.clone(),
+                    groups_far_overrides: sim.active.world.groups_far_overrides.clone(),
                 })
             }).flatten();
             if let Some(k) = kept {
@@ -1164,9 +1185,9 @@ pub fn world_change_step(world: &mut World) {
             }
             world.resource_mut::<PendingWorld>().0 = Some((read, opts));
             build_pending(world);
-            give_journey(world, journey.as_deref(), &request.world, &log);
-            // Restore saved simulation clock/events before re-applying Barren lava tiles
-            // and IceWorld dragon heads so regrow timers match saved `now()`.
+            // Restore saved simulation clock BEFORE `give_journey` so restored
+            // potion `next_tick` (`w.updates + until`) and `pickup_experience`
+            // (`w.now() + t`) are anchored to the restored clock instead of 0.
             if let Some(apply) = restore_apply.as_ref() {
                 if apply.current_time.is_some()
                     || !apply.pending_events.is_empty()
@@ -1188,6 +1209,7 @@ pub fn world_change_step(world: &mut World) {
                     }
                 }
             }
+            give_journey(world, journey.as_deref(), &request.world, &log);
             let kept_world = world
                 .resource::<WorldChange>()
                 .kept
@@ -1200,6 +1222,13 @@ pub fn world_change_step(world: &mut World) {
                     || kw.dragon_regrow_spoken
                     || !kw.trap_visitors.is_empty()
                     || !kw.trap_masks.is_empty()
+                    || !kw.swamp_tiles.is_empty()
+                    || kw.saved_haze.is_some()
+                    || !kw.end_loop_listeners.is_empty()
+                    || !kw.notify_listeners.is_empty()
+                    || !kw.make_active_overrides.is_empty()
+                    || !kw.groups_near_overrides.is_empty()
+                    || !kw.groups_far_overrides.is_empty()
                 {
                     if let Some(mut sim) = world.get_resource_mut::<crate::door_view::DoorSim>() {
                         if !kw.lava_tiles.is_empty() {
@@ -1220,6 +1249,25 @@ pub fn world_change_step(world: &mut World) {
                         }
                         if !kw.trap_visitors.is_empty() {
                             sim.active.world.apply_pending_trap_visitors(&kw.trap_visitors);
+                        }
+                        if !kw.swamp_tiles.is_empty() {
+                            sim.active.world.restore_swamp_tiles(&kw.swamp_tiles);
+                        }
+                        if let Some(h) = kw.saved_haze {
+                            sim.active.world.restore_haze(h);
+                        }
+                        if !kw.end_loop_listeners.is_empty() || !kw.notify_listeners.is_empty() {
+                            sim.active.world.restore_listeners(&kw.end_loop_listeners, &kw.notify_listeners);
+                        }
+                        if !kw.make_active_overrides.is_empty()
+                            || !kw.groups_near_overrides.is_empty()
+                            || !kw.groups_far_overrides.is_empty()
+                        {
+                            sim.active.world.restore_active_rules(
+                                &kw.make_active_overrides,
+                                &kw.groups_near_overrides,
+                                &kw.groups_far_overrides,
+                            );
                         }
                     }
                 }

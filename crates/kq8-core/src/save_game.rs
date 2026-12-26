@@ -139,6 +139,20 @@ pub struct KeptWorldSnapshot {
     pub gravity_overrides: BTreeMap<String, bool>,
     /// Runtime `setCanTurn` (`no_turn`) overrides on characters.
     pub no_turn_overrides: BTreeMap<String, bool>,
+    /// Runtime `KQSwampTile` states (`(name, revealed, last_touch)`).
+    pub swamp_tiles: Vec<(String, bool, Option<f64>)>,
+    /// Runtime `setHaze` distance if changed from the world's initial haze distance.
+    pub saved_haze: Option<f32>,
+    /// `getEndLoop` listeners (lower-case source -> target).
+    pub end_loop_listeners: BTreeMap<String, String>,
+    /// `KQMonster::stateChangeNotify` listeners (lower-case issuer -> recipients).
+    pub notify_listeners: BTreeMap<String, Vec<String>>,
+    /// Runtime `makeActive <name> 0|1` overrides.
+    pub make_active_overrides: BTreeMap<String, bool>,
+    /// Runtime `KQObject::setGroupsActive3D <name> <flags>` overrides.
+    pub groups_near_overrides: BTreeMap<String, u32>,
+    /// Runtime `KQObject::setGroupsActive3DFar <name> <flags>` overrides.
+    pub groups_far_overrides: BTreeMap<String, u32>,
 }
 
 /// Complete saved-game snapshot stored in `kq8r_state.txt` inside `save<N>.vol`.
@@ -604,6 +618,41 @@ impl SavedWorldSnapshot {
             }
             for (k, &nt) in &kw.no_turn_overrides {
                 out.push_str(&format!("kw_noturn\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(nt)));
+            }
+            for (name, revealed, last_touch) in &kw.swamp_tiles {
+                let touch_s = last_touch.map_or_else(|| "-".into(), |t| t.to_bits().to_string());
+                out.push_str(&format!(
+                    "kw_swamp\t{}\t{}\t{}\t{}\n",
+                    esc(wname),
+                    esc(name),
+                    u8::from(*revealed),
+                    touch_s
+                ));
+            }
+            if let Some(haze) = kw.saved_haze {
+                out.push_str(&format!("kw_haze\t{}\t{}\n", esc(wname), haze.to_bits()));
+            }
+            for (from, to) in &kw.end_loop_listeners {
+                out.push_str(&format!("kw_endloop\t{}\t{}\t{}\n", esc(wname), esc(from), esc(to)));
+            }
+            for (issuer, recipients) in &kw.notify_listeners {
+                if !recipients.is_empty() {
+                    out.push_str(&format!("kw_notify\t{}\t{}", esc(wname), esc(issuer)));
+                    for r in recipients {
+                        out.push('\t');
+                        out.push_str(&esc(r));
+                    }
+                    out.push('\n');
+                }
+            }
+            for (k, &on) in &kw.make_active_overrides {
+                out.push_str(&format!("kw_active\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(on)));
+            }
+            for (k, &flags) in &kw.groups_near_overrides {
+                out.push_str(&format!("kw_gnear\t{}\t{}\t{}\n", esc(wname), esc(k), flags));
+            }
+            for (k, &flags) in &kw.groups_far_overrides {
+                out.push_str(&format!("kw_gfar\t{}\t{}\t{}\n", esc(wname), esc(k), flags));
             }
             for st in &kw.states {
                 let rot_flat: Vec<f32> = st.placement.rotation.iter().flatten().copied().collect();
@@ -1150,6 +1199,66 @@ impl SavedWorldSnapshot {
                         .no_turn_overrides
                         .insert(unesc(f[2]), parse_bool(f[3]));
                 }
+                "kw_swamp" if f.len() >= 5 => {
+                    let last_touch = if f[4] == "-" {
+                        None
+                    } else {
+                        Some(parse_f64_bits(f[4])?)
+                    };
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .swamp_tiles
+                        .push((unesc(f[2]), parse_bool(f[3]), last_touch));
+                }
+                "kw_haze" if f.len() >= 3 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .saved_haze = Some(parse_f32_bits(f[2])?);
+                }
+                "kw_endloop" if f.len() >= 4 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .end_loop_listeners
+                        .insert(unesc(f[2]), unesc(f[3]));
+                }
+                "kw_notify" if f.len() >= 4 => {
+                    let recipients: Vec<String> = f[3..].iter().map(|s| unesc(s)).collect();
+                    if !recipients.is_empty() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .notify_listeners
+                            .insert(unesc(f[2]), recipients);
+                    }
+                }
+                "kw_active" if f.len() >= 4 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .make_active_overrides
+                        .insert(unesc(f[2]), parse_bool(f[3]));
+                }
+                "kw_gnear" if f.len() >= 4 => {
+                    if let Ok(flags) = f[3].parse::<u32>() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .groups_near_overrides
+                            .insert(unesc(f[2]), flags);
+                    }
+                }
+                "kw_gfar" if f.len() >= 4 => {
+                    if let Ok(flags) = f[3].parse::<u32>() {
+                        kept_worlds
+                            .entry(unesc(f[1]))
+                            .or_default()
+                            .groups_far_overrides
+                            .insert(unesc(f[2]), flags);
+                    }
+                }
                 "kw_state" if f.len() >= 9 => {
                     let pos = parse_f32_hex_or_dec::<3>(f[6])?;
                     let rot_flat = parse_f32_hex_or_dec::<9>(f[7])?;
@@ -1364,6 +1473,14 @@ mod tests {
         kept.translucency_overrides.insert("connor".into(), 192.0);
         kept.gravity_overrides.insert("dragon".into(), false);
         kept.no_turn_overrides.insert("dragon".into(), true);
+        kept.swamp_tiles.push(("tile02".into(), true, Some(12.5)));
+        kept.swamp_tiles.push(("tile03".into(), false, None));
+        kept.saved_haze = Some(12000.0);
+        kept.end_loop_listeners.insert("dragon".into(), "snodecor".into());
+        kept.notify_listeners.insert("dragon".into(), vec!["snodecor".into(), "guard1".into()]);
+        kept.make_active_overrides.insert("dragon".into(), true);
+        kept.groups_near_overrides.insert("snodecor".into(), 7);
+        kept.groups_far_overrides.insert("snodecor".into(), 3);
         kept.states.push(KeptState {
             name: "door01".into(),
             movement: "open".into(),

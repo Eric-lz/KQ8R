@@ -3,6 +3,41 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix potion timers burning elapsed world time on save/reload (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/world_build.rs`, `crates/kq8-core/src/journey.rs`, `MODLOG.md`.
+- **Why:** In `world_build.rs`, `give_journey(...)` ran while `w.updates == 0`, *before* `sim.active.world.set_current_time(t)` restored the saved simulation clock. That anchored restored potion `next_tick` (`w.updates + until`) and `pickup_experience` (`w.now() + t`) to `0`, so on the very first tick after reload `Running::tick` burned `t` whole seconds off every active potion — explaining why potions expired or lost random chunks of time depending on how long the world had been running before saving.
+  - Moved the `set_current_time` / `restore_event_strings` / `talk.restore_active` block directly before `give_journey(...)` in `world_build.rs`.
+  - Added regression test `journey::tests::potions_keep_remaining_time_when_clock_restored_before_give`.
+- **Tested how:**
+  - `cargo test -p kq8-core -- journey::tests`
+  - `cargo build --release -p kq8-viewer`
+- **Result:**
+  - `journey::tests`: `6 passed; 0 failed` (including `potions_keep_remaining_time_when_clock_restored_before_give`).
+  - Release build: succeeded with `0` errors and `0` warnings.
+- **Still broken / Not tested:** Live in-game save/reload test with multiple active potions is **not tested** yet (waiting for user retest).
+- **Next:** User retests saving/reloading with active potions; commit Batch C + this fix if approved.
+
+## Persist Save-State Audit Batch C (`Clarity` Reveal, `KQSwampTile`, `setHaze`, listeners, `makeActive`, `setGroupsActive3D[Far]`) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/{journey,save_export,save_game,world/{commands,mod,save_state,update}}.rs`, `crates/kq8-viewer/src/{door_view,menu_view,world_build}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Final batch from the read-only save-state audit, keeping the remaining runtime-mutable state intact across both world changes (`KeptWorld`) and save/reload cycles (backwards-compatible with older saves):
+  1. **`Clarity` potion `Reveal True` (`journey.rs`):** When `Journey::give` restores an active `INVITEM_Clarity` potion on world arrival/reload, re-queues `(name, true)` in `reveal_calls` for `reveal_objects_here()`.
+  2. **`swamp_tiles` (`kw_swamp`):** Persists `KQSwampTile` `revealed` and `last_touch` state for any revealed or touched tile.
+  3. **`saved_haze` (`kw_haze`):** Tracks `start_haze_distance` (set alongside `current_haze_distance` in `door_view.rs`) and persists `setHaze` overrides, re-queueing `Request::SetHaze` on restore.
+  4. **`end_loop_listeners` (`kw_endloop`) & `notify_listeners` (`kw_notify`):** Persists `getEndLoop` and `KQMonster::stateChangeNotify` listener maps (made both fields `pub` on `WorldState`).
+  5. **`make_active_overrides` (`kw_active`) & `groups_near_overrides`/`groups_far_overrides` (`kw_gnear`, `kw_gfar`):** Persists `makeActive` (including freeze-triggered `on: false` in `update.rs`) and `KQObject::setGroupsActive3D[Far]` overrides, re-queueing requests so viewer `ActiveRules` updates on the next frame.
+- **Tested how:**
+  - `cargo test -p kq8-core -- save_game::tests save_export::tests journey::tests`
+  - `cargo build --release -p kq8-viewer`
+  - End-to-end headless `IceWorld` `save test` → `load test` → `save test2` run: `.\target\release\kq8r.exe --world IceWorld --skip-menu --sound off --no-ai --god --console "setHaze 12000",1 --console "getEndLoop Dragon snodecor 1",2 --console "KQMonster::stateChangeNotify snodecor Dragon",2 --console "makeActive Dragon 1",3 --console "KQObject::setGroupsActive3D snodecor 7",3 --console "KQObject::setGroupsActive3DFar snodecor 3",3 --console "save test",5 --console "load test",8 --console "save test2",15 --frames 600`
+- **Result:**
+  - Targeted `kq8-core` tests: `9 passed; 0 failed` (including new `journey::tests::clarity_potion_requeues_reveal_true_on_arrival` and round-trip assertions for all 7 Batch C fields in both `save_game` and `save_export`).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless `IceWorld` run: after `load test`, `viewer.log` logged `traps: update 7: restore: applied: setHaze 12000 queued for the haze`, `[dragon] always near`, `setGroupsActive3D [snodecor] -> 7 (0x7)`, `setGroupsActive3DFar [snodecor] -> 3 (0x3)`, and `setHaze: haze starts at 12000, full at 15300; ... objects off at 18000 from Connor; shared haze buffer updated`. `savetest2.vol` preserved `kw_haze` (`1178304512`), `kw_endloop` (`dragon`/`snodecor` plus IceWorld's own `elchair`/`control1`), `kw_notify` (`dragon`/`snodecor` plus `snowmane`/`snowmane`), `kw_active` (`dragon`/`1`), `kw_gnear` (`snodecor`/`7`), and `kw_gfar` (`snodecor`/`3`).
+- **Still broken / Not tested:** `kw_swamp` (`swamp_tiles`) and `Clarity` `Reveal True` on reload were unit-tested only (no headless Swamp run yet). Live visual verification of Batch C in play is **not tested** by hand yet.
+- **Next:** User live test (and commit Batch C if approved), or add the Rust compiler exhaustive-field check for future `WorldState` fields.
+
 ## Persist Save-State Audit Batch B (`saved_health`, `bmp_swaps`, `dither_overrides`, `translucency_overrides`, `gravity_overrides`, `no_turn_overrides`) (2026-12-25)
 
 - **Changed:** `crates/kq8-core/src/{fight,world/{mod,commands,save_state},save_game,save_export}.rs`, `crates/kq8-viewer/src/{world_build,menu_view,load,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

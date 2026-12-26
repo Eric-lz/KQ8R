@@ -820,6 +820,41 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
         for (k, &nt) in &kw.no_turn_overrides {
             out.push_str(&format!("kw_noturn\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(nt)));
         }
+        for (name, revealed, last_touch) in &kw.swamp_tiles {
+            let touch_s = last_touch.map_or_else(|| "-".into(), |t| t.to_bits().to_string());
+            out.push_str(&format!(
+                "kw_swamp\t{}\t{}\t{}\t{}\n",
+                esc(wname),
+                esc(name),
+                u8::from(*revealed),
+                touch_s
+            ));
+        }
+        if let Some(haze) = kw.saved_haze {
+            out.push_str(&format!("kw_haze\t{}\t{}\n", esc(wname), haze.to_bits()));
+        }
+        for (from, to) in &kw.end_loop_listeners {
+            out.push_str(&format!("kw_endloop\t{}\t{}\t{}\n", esc(wname), esc(from), esc(to)));
+        }
+        for (issuer, recipients) in &kw.notify_listeners {
+            if !recipients.is_empty() {
+                out.push_str(&format!("kw_notify\t{}\t{}", esc(wname), esc(issuer)));
+                for r in recipients {
+                    out.push('\t');
+                    out.push_str(&esc(r));
+                }
+                out.push('\n');
+            }
+        }
+        for (k, &on) in &kw.make_active_overrides {
+            out.push_str(&format!("kw_active\t{}\t{}\t{}\n", esc(wname), esc(k), u8::from(on)));
+        }
+        for (k, &flags) in &kw.groups_near_overrides {
+            out.push_str(&format!("kw_gnear\t{}\t{}\t{}\n", esc(wname), esc(k), flags));
+        }
+        for (k, &flags) in &kw.groups_far_overrides {
+            out.push_str(&format!("kw_gfar\t{}\t{}\t{}\n", esc(wname), esc(k), flags));
+        }
         if let Some(present) = &kw.present_objects {
             let joined: Vec<String> = present.iter().map(|s| esc(s)).collect();
             out.push_str(&format!("kw_present\t{}\t{}\n", esc(wname), joined.join(",")));
@@ -1346,6 +1381,66 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                     .or_default()
                     .no_turn_overrides
                     .insert(unesc(f[2]), parse_bool(f[3]));
+            }
+            "kw_swamp" if f.len() >= 5 => {
+                let last_touch = if f[4] == "-" {
+                    None
+                } else {
+                    Some(parse_f64_bits(f[4])?)
+                };
+                snap.kept_worlds
+                    .entry(unesc(f[1]))
+                    .or_default()
+                    .swamp_tiles
+                    .push((unesc(f[2]), parse_bool(f[3]), last_touch));
+            }
+            "kw_haze" if f.len() >= 3 => {
+                snap.kept_worlds
+                    .entry(unesc(f[1]))
+                    .or_default()
+                    .saved_haze = Some(parse_f32_bits(f[2])?);
+            }
+            "kw_endloop" if f.len() >= 4 => {
+                snap.kept_worlds
+                    .entry(unesc(f[1]))
+                    .or_default()
+                    .end_loop_listeners
+                    .insert(unesc(f[2]), unesc(f[3]));
+            }
+            "kw_notify" if f.len() >= 4 => {
+                let recipients: Vec<String> = f[3..].iter().map(|s| unesc(s)).collect();
+                if !recipients.is_empty() {
+                    snap.kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .notify_listeners
+                        .insert(unesc(f[2]), recipients);
+                }
+            }
+            "kw_active" if f.len() >= 4 => {
+                snap.kept_worlds
+                    .entry(unesc(f[1]))
+                    .or_default()
+                    .make_active_overrides
+                    .insert(unesc(f[2]), parse_bool(f[3]));
+            }
+            "kw_gnear" if f.len() >= 4 => {
+                if let Ok(flags) = f[3].parse::<u32>() {
+                    snap.kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .groups_near_overrides
+                        .insert(unesc(f[2]), flags);
+                }
+            }
+            "kw_gfar" if f.len() >= 4 => {
+                if let Ok(flags) = f[3].parse::<u32>() {
+                    snap.kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .groups_far_overrides
+                        .insert(unesc(f[2]), flags);
+                }
             }
             "kw_present" if f.len() >= 3 => {
                 let set = f[2]
@@ -1944,6 +2039,15 @@ mod tests {
             translucency_overrides: [("dragon".into(), 128.0), ("connor".into(), 192.0)].into_iter().collect(),
             gravity_overrides: [("dragon".into(), false)].into_iter().collect(),
             no_turn_overrides: [("dragon".into(), true)].into_iter().collect(),
+            swamp_tiles: vec![("tile02".into(), true, Some(12.5)), ("tile03".into(), false, None)],
+            saved_haze: Some(12000.0),
+            end_loop_listeners: [("dragon".into(), "snodecor".into())].into_iter().collect(),
+            notify_listeners: [("dragon".into(), vec!["snodecor".into(), "guard1".into()])]
+                .into_iter()
+                .collect(),
+            make_active_overrides: [("dragon".into(), true)].into_iter().collect(),
+            groups_near_overrides: [("snodecor".into(), 7)].into_iter().collect(),
+            groups_far_overrides: [("snodecor".into(), 3)].into_iter().collect(),
         };
         let mut sw_kept = KeptWorldSnapshot {
             vars: vec![("Swamp::Gate::Open".into(), "1".into())],
@@ -2316,6 +2420,13 @@ mod tests {
         assert_eq!(dv.translucency_overrides, dv_kept.translucency_overrides);
         assert_eq!(dv.gravity_overrides, dv_kept.gravity_overrides);
         assert_eq!(dv.no_turn_overrides, dv_kept.no_turn_overrides);
+        assert_eq!(dv.swamp_tiles, dv_kept.swamp_tiles);
+        assert_eq!(dv.saved_haze, dv_kept.saved_haze);
+        assert_eq!(dv.end_loop_listeners, dv_kept.end_loop_listeners);
+        assert_eq!(dv.notify_listeners, dv_kept.notify_listeners);
+        assert_eq!(dv.make_active_overrides, dv_kept.make_active_overrides);
+        assert_eq!(dv.groups_near_overrides, dv_kept.groups_near_overrides);
+        assert_eq!(dv.groups_far_overrides, dv_kept.groups_far_overrides);
 
         let sw = imported.kept_worlds.get("swamp").expect("swamp kept");
         assert_eq!(sw.doors, sw_kept.doors);

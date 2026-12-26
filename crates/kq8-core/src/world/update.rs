@@ -1528,6 +1528,7 @@ impl Active {
                     b.frozen = true;
                 }
                 self.world.frozen.insert(name.to_ascii_lowercase());
+                self.world.make_active_overrides.insert(name.to_ascii_lowercase(), false);
                 self.world.requests.push(Request::MakeActive {
                     name: name.clone(),
                     on: false,

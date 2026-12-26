@@ -256,6 +256,14 @@ impl Journey {
                 w.status_icons[k] = Some(StatusIcon::Potion(r.item.clone()));
             }
         }
+        if w.potions.iter().any(|r| crate::potions::Effect::of(&r.kind) == crate::potions::Effect::Clarity) {
+            let names = w.reveal_objects_here();
+            w.reveal_calls.extend(names.iter().map(|n| (n.clone(), true)));
+            lines.push(format!(
+                "journey: active Clarity potion re-queues Reveal True for {} object(s): {names:?} (potions.md rule 31)",
+                names.len()
+            ));
+        }
         let now = w.now();
         w.pickup_experience = self.pickup_experience.iter().map(|(t, n, k)| (now + t, *n, k.clone())).collect();
         w.connor_flags = self.flags.clone();
@@ -412,6 +420,47 @@ numItems=2
         assert_eq!((again.stats, &again.items, &again.hand, &again.flags, again.immunities, again.combat_level), (j.stats, &j.items, &j.hand, &j.flags, j.immunities, j.combat_level));
         assert_eq!(again.potions, j.potions);
         assert_eq!(connor_summary(&b.world), connor_summary(&a.world));
+    }
+
+    #[test]
+    fn clarity_potion_requeues_reveal_true_on_arrival() {
+        let mut a = world();
+        a.world.updates = 50;
+        a.world.potions.push(Running {
+            next_tick: 65,
+            left: 20,
+            place: Some(1),
+            ..Running::new("NoName3", "INVITEM_Clarity", 60, 50)
+        });
+        let j = Journey::take(&a.world, &a.scripts.vars, "Daventry");
+
+        let mut b = world();
+        b.world.known.insert("wizchest".into());
+        b.world.reveal_objects.push("wizchest".into());
+        let lines = j.give(&mut b.world, &mut b.scripts.vars);
+        assert_eq!(b.world.reveal_calls, vec![("wizchest".to_string(), true)]);
+        assert!(lines.iter().any(|l| l.contains("Clarity potion re-queues Reveal True")));
+    }
+
+    #[test]
+    fn potions_keep_remaining_time_when_clock_restored_before_give() {
+        let mut a = world();
+        a.world.updates = 900; // 60 s elapsed
+        a.world.potions.push(Running {
+            next_tick: 910,
+            left: 25,
+            place: Some(0),
+            ..Running::new("NoName1", "INVITEM_Strength", 30, 900)
+        });
+        let j = Journey::take(&a.world, &a.scripts.vars, "Daventry");
+
+        let mut b = world();
+        b.world.set_current_time(60.0); // updates = 900
+        j.give(&mut b.world, &mut b.scripts.vars);
+        assert_eq!(b.world.potions[0].next_tick, 910);
+        assert_eq!(b.world.potions[0].tick(901), (vec![], false));
+        assert_eq!(b.world.potions[0].left, 25);
+        assert_eq!(b.world.potions[0].tick(910), (vec![24], false));
     }
 
     #[test]

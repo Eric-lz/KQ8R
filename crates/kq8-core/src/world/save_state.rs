@@ -660,4 +660,92 @@ impl WorldState {
             }
         }
     }
+
+    /// Runtime `KQSwampTile` states that have been revealed or touched (`kw_swamp`).
+    pub fn kept_swamp_tiles(&self) -> Vec<(String, bool, Option<f64>)> {
+        self.swamp_tiles
+            .iter()
+            .filter(|(_, t)| t.revealed || t.last_touch.is_some())
+            .map(|(k, t)| (k.clone(), t.revealed, t.last_touch))
+            .collect()
+    }
+
+    /// Current `hazeDistance` if it differs from the world's initial value (`kw_haze`).
+    pub fn kept_haze(&self) -> Option<f32> {
+        ((self.current_haze_distance - self.start_haze_distance).abs() >= 0.5)
+            .then_some(self.current_haze_distance)
+    }
+
+    /// Restores runtime `KQSwampTile` revealed/last_touch flags (`kw_swamp`).
+    pub fn restore_swamp_tiles(&mut self, tiles: &[(String, bool, Option<f64>)]) {
+        for (k, revealed, last_touch) in tiles {
+            if let Some(t) = self.swamp_tiles.get_mut(&k.to_ascii_lowercase()) {
+                t.revealed = *revealed;
+                t.last_touch = *last_touch;
+            }
+        }
+    }
+
+    /// Restores runtime `setHaze` distance and queues `Request::SetHaze` for the viewer (`kw_haze`).
+    pub fn restore_haze(&mut self, haze: f32) {
+        self.current_haze_distance = haze;
+        self.requests.push(Request::SetHaze {
+            haze,
+            at: "restore".into(),
+            quiet: false,
+        });
+    }
+
+    /// Restores `getEndLoop` and `stateChangeNotify` listener maps (`kw_endloop`, `kw_notify`).
+    pub fn restore_listeners(
+        &mut self,
+        end_loop: &BTreeMap<String, String>,
+        notify: &BTreeMap<String, Vec<String>>,
+    ) {
+        for (k, v) in end_loop {
+            self.end_loop_listeners.insert(k.to_ascii_lowercase(), v.clone());
+        }
+        for (k, v) in notify {
+            self.notify.insert(k.to_ascii_lowercase(), v.clone());
+        }
+    }
+
+    /// Restores `makeActive` and `setGroupsActive3D[Far]` overrides and queues requests
+    /// so `ActiveRules` in the viewer reflects them on the next frame (`kw_active`, `kw_gnear`, `kw_gfar`).
+    pub fn restore_active_rules(
+        &mut self,
+        make_active: &BTreeMap<String, bool>,
+        groups_near: &BTreeMap<String, u32>,
+        groups_far: &BTreeMap<String, u32>,
+    ) {
+        for (k, &on) in make_active {
+            let key = k.to_ascii_lowercase();
+            self.make_active_overrides.insert(key.clone(), on);
+            self.requests.push(Request::MakeActive {
+                name: key,
+                on,
+                at: "restore".into(),
+            });
+        }
+        for (k, &flags) in groups_near {
+            let key = k.to_ascii_lowercase();
+            self.groups_near_overrides.insert(key.clone(), flags);
+            self.requests.push(Request::SetGroupsActive3D {
+                name: key,
+                far: false,
+                flags,
+                at: "restore".into(),
+            });
+        }
+        for (k, &flags) in groups_far {
+            let key = k.to_ascii_lowercase();
+            self.groups_far_overrides.insert(key.clone(), flags);
+            self.requests.push(Request::SetGroupsActive3D {
+                name: key,
+                far: true,
+                flags,
+                at: "restore".into(),
+            });
+        }
+    }
 }

@@ -1373,6 +1373,12 @@ impl WorldState {
             return "0".into();
         };
         let flags = number_value(raw_flags) as i64 as u32;
+        let key = name.to_ascii_lowercase();
+        if far {
+            self.groups_far_overrides.insert(key, flags);
+        } else {
+            self.groups_near_overrides.insert(key, flags);
+        }
         self.note(format!(
             "{at}: {} {name} {flags} (0x{flags:x}): live active groups updated (script-commands.md rule 12f)",
             words[0]
@@ -2279,6 +2285,7 @@ impl WorldState {
             return "1".into();
         }
         let on = number_value(n) != 0.0;
+        self.make_active_overrides.insert(name.to_ascii_lowercase(), on);
         self.note(format!("{at}: makeActive {name} {n}: {} from the next frame", if on { "always near" } else { "back to the distance test" }));
         self.requests.push(Request::MakeActive { name: name.clone(), on, at: at.to_string() });
         "0".into()

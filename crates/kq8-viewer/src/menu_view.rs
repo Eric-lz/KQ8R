@@ -1808,6 +1808,13 @@ fn perform_save_to_tag(
                     translucency_overrides: kw.translucency_overrides.clone(),
                     gravity_overrides: kw.gravity_overrides.clone(),
                     no_turn_overrides: kw.no_turn_overrides.clone(),
+                    swamp_tiles: kw.swamp_tiles.clone(),
+                    saved_haze: kw.saved_haze,
+                    end_loop_listeners: kw.end_loop_listeners.clone(),
+                    notify_listeners: kw.notify_listeners.clone(),
+                    make_active_overrides: kw.make_active_overrides.clone(),
+                    groups_near_overrides: kw.groups_near_overrides.clone(),
+                    groups_far_overrides: kw.groups_far_overrides.clone(),
                 },
             )
         })
@@ -1849,6 +1856,13 @@ fn perform_save_to_tag(
                     translucency_overrides: s.active.world.kept_translucency(),
                     gravity_overrides: s.active.world.gravity_overrides.clone(),
                     no_turn_overrides: s.active.world.no_turn_overrides.clone(),
+                    swamp_tiles: s.active.world.kept_swamp_tiles(),
+                    saved_haze: s.active.world.kept_haze(),
+                    end_loop_listeners: s.active.world.end_loop_listeners.clone(),
+                    notify_listeners: s.active.world.notify.clone(),
+                    make_active_overrides: s.active.world.make_active_overrides.clone(),
+                    groups_near_overrides: s.active.world.groups_near_overrides.clone(),
+                    groups_far_overrides: s.active.world.groups_far_overrides.clone(),
                 },
             );
         }
@@ -1991,6 +2005,13 @@ fn perform_load_from_path(
                     translucency_overrides: kw.translucency_overrides,
                     gravity_overrides: kw.gravity_overrides,
                     no_turn_overrides: kw.no_turn_overrides,
+                    swamp_tiles: kw.swamp_tiles,
+                    saved_haze: kw.saved_haze,
+                    end_loop_listeners: kw.end_loop_listeners,
+                    notify_listeners: kw.notify_listeners,
+                    make_active_overrides: kw.make_active_overrides,
+                    groups_near_overrides: kw.groups_near_overrides,
+                    groups_far_overrides: kw.groups_far_overrides,
                 },
             )
         })

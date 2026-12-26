@@ -166,6 +166,14 @@ pub struct WorldState {
     pub hazers: Vec<crate::hazer::Hazer>,
     /// Current terrain `hazeDistance` (default `20,000`), tracked for `KQHazer` activation and ramps.
     pub current_haze_distance: f32,
+    /// Initial terrain `hazeDistance` as loaded, used to detect runtime `setHaze` changes (`kw_haze`).
+    pub start_haze_distance: f32,
+    /// Runtime `makeActive <name> 0|1` overrides (lower-case name -> always near), persisted across saves.
+    pub make_active_overrides: BTreeMap<String, bool>,
+    /// Runtime `KQObject::setGroupsActive3D <name> <flags>` overrides (lower-case name -> flags).
+    pub groups_near_overrides: BTreeMap<String, u32>,
+    /// Runtime `KQObject::setGroupsActive3DFar <name> <flags>` overrides (lower-case name -> flags).
+    pub groups_far_overrides: BTreeMap<String, u32>,
     pub clickables: Vec<Clickable>,
     /// Runtime `KQObject::collisionType` overrides on characters and plain
     /// static clickables (lower-case name -> type bits), persisted across saves.
@@ -218,7 +226,7 @@ pub struct WorldState {
     accepts: BTreeMap<String, Accepts>,
     /// `getEndLoop <from> <to> 1`: lower-case `<from>` → `<to>` (one
     /// listener per object, `clicking.md` rule 21).
-    pub(crate) end_loop_listeners: BTreeMap<String, String>,
+    pub end_loop_listeners: BTreeMap<String, String>,
     /// Every deleted object, lower case (`deleteObject`, 3g-5): events to
     /// it are dropped.
     pub(crate) deleted: BTreeSet<String>,
@@ -416,7 +424,7 @@ pub struct WorldState {
     pub talk: Talk,
     /// `KQMonster::stateChangeNotify <recipient> <issuer>` (rule 13):
     /// lower-case issuer → its recipients, in the order registered.
-    notify: BTreeMap<String, Vec<String>>,
+    pub notify: BTreeMap<String, Vec<String>>,
     /// Connor can turn to face a listener now: he is in Wait or Move
     /// (`talking.md` rule 7). Set by the caller before scripts run.
     pub connor_can_turn: bool,
@@ -1014,6 +1022,10 @@ impl Active {
                 traps: Vec::new(),
                 hazers: Vec::new(),
                 current_haze_distance: crate::hazer::DEFAULT_HAZE_DISTANCE,
+                start_haze_distance: crate::hazer::DEFAULT_HAZE_DISTANCE,
+                make_active_overrides: BTreeMap::new(),
+                groups_near_overrides: BTreeMap::new(),
+                groups_far_overrides: BTreeMap::new(),
                 clickables,
                 collision_overrides: BTreeMap::new(),
                 custom_homes: BTreeMap::new(),
