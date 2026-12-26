@@ -3,6 +3,25 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Keep script-hidden objects hidden when haze is off (`F8`) (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/draw_distance.rs`, `MODLOG.md`.
+- **Why:** In Gnome, `brikwall.cs` Cue 1 hides the static `brikwall` object with `KQObject::setHidden brikwall 1` (recording `plain_hidden["brikwall"] = true`) and loads `breakwal.kq`. Previously `draw_distance::update_activity` computed `let drawn = !light.haze_on || activity.groups(always, near, far) & DRAW_BITS != 0;`, so with haze turned off (`F8`), `brikwall` stayed rendered on screen even while `Activity::Off` switched its collider out (making it walkable through).
+  - Extracted pure helper `is_drawn(hidden: bool, haze_on: bool, groups: u32) -> bool` returning `(!hidden && !haze_on) || groups & DRAW_BITS != 0` so `F8` shows non-hidden objects regardless of distance while keeping hidden objects hidden unless `groupsAlways` carries a draw bit (`objects.md` Q18).
+  - Updated the module doc comment and added unit test `draw_distance::tests::haze_off_does_not_reveal_hidden_objects`.
+- **Tested how:**
+  - `cargo test -p kq8-viewer -- draw_distance::tests`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Gnome cutscene + save/reload check: `.\target\release\kq8r.exe --world Gnome --skip-menu --sound off --no-ai --god --at 100900,109700,17515 --console "sendEvent 0 brikwall KQCueEvent 1 0",10 --console "save test",125 --console "load test",130 --console "move Connor 0 100000 122000 14915 0 0 0",140 --frames 2000`
+- **Result:**
+  - `draw_distance::tests`: `2 passed; 0 failed` (0 warnings).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless Gnome run (`kq8-artifacts/logs/{viewer,doors,anim}.log`):
+    - Before save: `update 11` logged `draw distance: [brikwall] Near -> Off (not drawn)` and `collider switch: [brikwall] Off at ball distance 21280: collider out (1 box(es) for Connor, 0 view box(es), clicks follow)`; `update 107` logged `object breakwal: movement 'goTwo' finished; stays on its last frame`.
+    - After `save test` / `load test`: `brikwall` restored hidden (`placed but hidden at the start (shown with key H): 15 ["brikwall", ...]`), `breakwal` loaded as left (`currAnimName=goTwo`, `animPos=1.0000`, `anim.log:898` `frame 23` of `24`), `update 126` logged `collider switch: [brikwall] Off at ball distance 14566: collider out`, and after moving Connor to `(100000, 122000, 14915)` `draw distance on:` reported `nearest off [brikwall] ball centre 1963, position 1307`.
+- **Still broken / Not tested:** Live visual verification in Gnome (especially with `F8` haze toggled off and after reloading) is **not tested** by hand yet. If the wall was still rendered with haze **on**, there may be a separate visual cause.
+- **Next:** User tests in Gnome with haze on and with `F8` haze off (and save/reload after the cutscene).
+
 ## Add compile-time exhaustive-field save/load guards (2026-12-25)
 
 - **Changed:** `crates/kq8-core/src/world/save_state.rs`, `crates/kq8-core/src/save_game.rs`, `crates/kq8-core/src/save_export.rs`, `MODLOG.md`.

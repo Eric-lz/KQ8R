@@ -37,8 +37,10 @@
 //! - `setActiveCamera` and `makeActive` (rule 42) arrive from the scripts
 //!   as requests (`ActiveRules`), used from the next frame. With no Connor
 //!   (fly camera), the camera is the reference point (viewer only).
-//! - F8 (haze off) shows every object (so the whole world can be seen);
-//!   the collider switch keeps working (it is a game rule).
+//! - F8 (haze off) shows every non-hidden object regardless of distance
+//!   (so the whole world can be seen); hidden objects (`hidden=1` or
+//!   `KQObject::setHidden ... 1`) stay hidden unless `groupsAlways` has a
+//!   draw bit, and the collider switch keeps working (it is a game rule).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -319,6 +321,10 @@ pub fn add(app: &mut App) {
         .init_resource::<SwitchedOut>();
 }
 
+fn is_drawn(hidden: bool, haze_on: bool, groups: u32) -> bool {
+    (!hidden && !haze_on) || groups & DRAW_BITS != 0
+}
+
 fn game(p: Vec3) -> [f32; 3] {
     let g = p * UNITS_PER_METRE;
     [g.x, -g.z, g.y]
@@ -413,7 +419,7 @@ pub fn update_activity(
         if let Some(&f) = rules.groups_far.get(&lower_name) {
             far = f;
         }
-        let drawn = !light.haze_on || activity.groups(always, near, far) & DRAW_BITS != 0;
+        let drawn = is_drawn(hidden, light.haze_on, activity.groups(always, near, far));
         // U-3 (rule 37): animated objects and characters tick only with
         // bit 0x1 (their class adds it to the near set).
         if test.animated {
@@ -690,5 +696,24 @@ item3=HeroName -150 -150 0 150 150 1500\n",
             balls.test_character(&placement("HeroName"), Some("heroType"), Some("arcstop.kqs")).ball_from,
             "BOUNDS.KQ by the character's type"
         );
+    }
+
+    #[test]
+    fn haze_off_does_not_reveal_hidden_objects() {
+        // Non-hidden, haze on: drawn iff groups carry a draw bit.
+        assert!(!is_drawn(false, true, 6));
+        assert!(is_drawn(false, true, 6 | 0x40));
+
+        // Non-hidden, haze off (F8): drawn even when off by distance.
+        assert!(is_drawn(false, false, 6));
+
+        // Hidden (e.g. brikwall after setHidden 1): not drawn when groups lack draw bits,
+        // whether haze is on or off.
+        assert!(!is_drawn(true, true, 6));
+        assert!(!is_drawn(true, false, 6));
+
+        // Hidden, but groupsAlways carries a draw bit (objects.md Q18): still drawn.
+        assert!(is_drawn(true, false, 0x46));
+        assert!(is_drawn(true, true, 0x46));
     }
 }
