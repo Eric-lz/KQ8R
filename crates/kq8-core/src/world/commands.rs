@@ -1675,12 +1675,14 @@ impl WorldState {
         } else if let Some(p) = self.items.get(who).and_then(|o| o.placement()) {
             Some(p)
         } else {
-            // A box object (a barrel; M5 5c fix 5), or a pushed non-clickable box (`girlbx.02`).
+            // A box object (a barrel; M5 5c fix 5), or a pushed non-clickable box (`girlbx.02`),
+            // or an object deleted earlier in this same event (`clicking.md` rule 22).
             self.clickables
                 .iter()
                 .find(|c| !c.gone && c.name.eq_ignore_ascii_case(who))
                 .map(|c| c.placement)
                 .or_else(|| self.pushed_places.get(&who.to_ascii_lowercase()).copied())
+                .or_else(|| self.deleted_this_event_places.get(&who.to_ascii_lowercase()).copied())
         }
     }
 
@@ -2166,6 +2168,11 @@ impl WorldState {
             self.note(format!("{at}: {} Connor {}: handed to Connor (gravity {})", words[0], u8::from(on), if on { "on" } else { "off" }));
             return "0".into();
         }
+        if who.eq_ignore_ascii_case(crate::talk::CONNOR) && words[0] == "KQMonster::changeAnmFile" {
+            self.requests.push(Request::ConnorChangeAnmFile { file: value.clone(), at: at.to_string() });
+            self.note(format!("{at}: KQMonster::changeAnmFile Connor {value}: handed to Connor (characters.md rule 22, Q214)"));
+            return "0".into();
+        }
         let Some(i) = self.character_index(who) else {
             self.note(format!("{at}: {} {who}: not a character; nothing", words[0]));
             return "1".into();
@@ -2632,6 +2639,7 @@ impl ScriptHost for WorldState {
 
     fn event_done(&mut self) {
         self.deleted_this_event.clear();
+        self.deleted_this_event_places.clear();
     }
 }
 

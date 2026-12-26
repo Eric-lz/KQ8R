@@ -267,6 +267,9 @@ pub struct ConnorSim {
     /// is ready (M5 5c fix, **stand-in**, Q138): his movements come from
     /// it where it has them.
     pub weapon_set: Option<String>,
+    /// Script-selected `.anm` override set by `KQMonster::changeAnmFile Connor <file>`
+    /// (`characters.md` rule 22, Q214); cleared when switched back to `conner.anm`.
+    pub script_anm_set: Option<String>,
     /// The weapon list he is readying or has ready (switched at the click;
     /// `weapon_set` follows when the draw part starts), the switch still
     /// to come (set, list item it waits for), and whether a draw or
@@ -414,9 +417,32 @@ impl ConnorSim {
         self.drawn(name).map(|m| &m.movement_loop)
     }
 
+    /// The active `.anm` movement list override: a script's
+    /// `KQMonster::changeAnmFile Connor` takes precedence over the held weapon set.
+    pub fn active_anm_set(&self) -> Option<&str> {
+        self.script_anm_set.as_deref().or(self.weapon_set.as_deref())
+    }
+
+    /// `KQMonster::changeAnmFile Connor <file>` (`characters.md` rule 22, Q214):
+    /// swaps Connor's active movement list without stopping, resetting, or
+    /// interrupting his currently playing movement.
+    pub fn change_anm_file(&mut self, file: &str, at: &str) -> String {
+        if file.eq_ignore_ascii_case("conner.anm") {
+            self.script_anm_set = None;
+        } else {
+            self.script_anm_set = Some(file.to_string());
+        }
+        let line = match &self.script_anm_set {
+            Some(f) => format!("changeAnmFile -> '{f}' (active movement '{}' untouched)", self.walker.movement),
+            None => format!("changeAnmFile -> default 'conner.anm' (active movement '{}' untouched)", self.walker.movement),
+        };
+        self.log.detail(format!("connor update {}: {line} ({at}; characters.md rule 22, Q214)", self.updates));
+        line
+    }
+
     /// See [`find`].
     fn drawn(&self, name: &str) -> Option<&DrawnMovement> {
-        find(&self.movements, self.weapon_set.as_deref(), name).or_else(|| self.movements.iter().find(|m| m.name.eq_ignore_ascii_case(name)))
+        find(&self.movements, self.active_anm_set(), name).or_else(|| self.movements.iter().find(|m| m.name.eq_ignore_ascii_case(name)))
     }
 
     /// Snapshot of Connor's current animation movement name and phase (`savefile.md` rule 18).
@@ -1264,6 +1290,7 @@ pub fn spawn_connor(
         run_back_at: None,
         moving_aim: None,
         weapon_set: None,
+        script_anm_set: None,
         weapon_target: None,
         pending_set: None,
         readying: false,
@@ -2411,14 +2438,14 @@ impl ConnorSim {
     pub fn start_special(&mut self, items: &str, hold: bool, at: &str) -> String {
         self.force_cut_short = false;
         let movements = &self.movements;
-        let weapon_set = self.weapon_set.as_deref();
+        let active_set = self.active_anm_set();
         let resolve = |list: Option<&str>, word: &str| -> Option<&'static str> {
             match list {
                 Some(l) => {
                     let wanted = kq8_core::connor::special_movement_name(l, word);
                     movements.iter().find(|m| m.name.eq_ignore_ascii_case(&wanted)).map(|m| m.name)
                 }
-                None => find(movements, weapon_set, word)
+                None => find(movements, active_set, word)
                     .or_else(|| movements.iter().find(|m| m.name.eq_ignore_ascii_case(word)))
                     .map(|m| m.name),
             }
@@ -2437,7 +2464,8 @@ impl ConnorSim {
     /// the log.
     pub fn enter_wait(&mut self, at: &str) -> String {
         let movements = &self.movements;
-        let loops = |n: &str| movements.iter().find(|m| m.name == n).map(|m| &m.movement_loop);
+        let active_set = self.script_anm_set.as_deref().or(self.weapon_set.as_deref());
+        let loops = |n: &str| find(movements, active_set, n).map(|m| &m.movement_loop);
         let notes = self.walker.enter_wait(&loops);
         self.log.detail(format!("connor update {}: setState Wait ({at}): {}", self.updates, notes.join("; ")));
         format!("setState Wait: {}; now '{}' phase {:.4}", notes.join("; "), self.walker.movement, self.walker.phase)
@@ -2449,10 +2477,11 @@ impl ConnorSim {
     /// for objects, not checked for his list). Returns a line for the log.
     pub fn script_anim(&mut self, name: &str, at: &str) -> String {
         let movements = &self.movements;
-        let Some(wanted) = movements.iter().find(|m| m.name.eq_ignore_ascii_case(name)).map(|m| m.name) else {
+        let active_set = self.script_anm_set.as_deref().or(self.weapon_set.as_deref());
+        let Some(wanted) = find(movements, active_set, name).or_else(|| movements.iter().find(|m| m.name.eq_ignore_ascii_case(name))).map(|m| m.name) else {
             return format!("KQAnimPlayEvent {name}: not in his movement list; nothing (stand-in)");
         };
-        let loops = |n: &str| movements.iter().find(|m| m.name == n).map(|m| &m.movement_loop);
+        let loops = |n: &str| find(movements, active_set, n).map(|m| &m.movement_loop);
         let before = (self.walker.movement, self.walker.phase);
         let notes = self.walker.script_request(wanted, &loops);
         // A movement switched at once is drawn from its own phase now, not
@@ -2936,8 +2965,9 @@ pub fn connor_step(
     }
     let z_before = sim.mover.position[2];
     let tick = {
-        let ConnorSim { mover, walker, movements, weapon_set, .. } = &mut *sim;
-        let loops = |name: &str| find(movements, weapon_set.as_deref(), name).map(|m| &m.movement_loop);
+        let ConnorSim { mover, walker, movements, weapon_set, script_anm_set, .. } = &mut *sim;
+        let active_set = script_anm_set.as_deref().or(weapon_set.as_deref());
+        let loops = |name: &str| find(movements, active_set, name).map(|m| &m.movement_loop);
         kq8_core::connor_update::tick(mover, walker, intent, jump, &loops, &scene)
     };
     // 5d fix 10: the weapon set switch waiting for its list item.

@@ -587,6 +587,7 @@ impl WorldState {
         if self.deleted.contains(&key) {
             return false;
         }
+        let prev_place = self.place_of(name);
         let same = |n: &str| n.eq_ignore_ascii_case(name);
         // An animated object stops playing; the rest as for its kind.
         let was_anim = if let Some(i) = self.anim_index(name).filter(|&i| !self.anims[i].gone) {
@@ -611,6 +612,9 @@ impl WorldState {
             self.item_note(line);
             self.trap_visitor_deleted(name, "deleteObject");
             self.deleted_this_event.insert(key.clone());
+            if let Some(p) = prev_place {
+                self.deleted_this_event_places.insert(key.clone(), p);
+            }
             self.deleted.insert(key);
             return true;
         } else if let Some(i) = self.object_index(name) {
@@ -659,6 +663,9 @@ impl WorldState {
         self.trap_visitor_deleted(name, "deleteObject");
         self.requests.push(Request::Delete { name: name.to_string(), at: at.to_string() });
         self.deleted_this_event.insert(key.clone());
+        if let Some(p) = prev_place {
+            self.deleted_this_event_places.insert(key.clone(), p);
+        }
         self.deleted.insert(key.clone());
         if let Some((file_key, orig_name, script)) = self.loaded_dormant.get(&key).cloned() {
             self.dormant.entry(file_key).or_insert((orig_name, script));

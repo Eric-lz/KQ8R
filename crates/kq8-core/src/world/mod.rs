@@ -273,6 +273,11 @@ pub struct WorldState {
     /// Names deleted during the event running now: free only once it has
     /// finished (`clicking.md` rule 22, 3l-7).
     deleted_this_event: BTreeSet<String>,
+    /// Last placements of objects deleted during the current event so
+    /// subsequent commands in the same script (e.g. `potcr.cs` running
+    /// `KQObject::tossItems $1` after `deleteObject $1`) can still locate
+    /// them until `event_done` (`clicking.md` rule 22).
+    deleted_this_event_places: BTreeMap<String, Placement>,
     /// Names a script's `loadKQ` brought in that the viewer has not yet
     /// handed over (it does so after the update, in `apply_loads`), lower
     /// case; and the events for them held meanwhile. `objects.md` "Where a
@@ -1107,6 +1112,7 @@ impl Active {
                 came_in: Vec::new(),
                 start_states: BTreeMap::new(),
                 deleted_this_event: BTreeSet::new(),
+                deleted_this_event_places: BTreeMap::new(),
                 loading: BTreeSet::new(),
                 held_for_load: Vec::new(),
                 calls_out: Vec::new(),

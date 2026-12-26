@@ -4043,3 +4043,91 @@ fn respawned_clickable_can_be_clicked_and_deleted_again() {
     assert!(a.world.delete_one("Box1", "test delete 2"));
     assert_eq!(a.world.clickables.iter().filter(|c| c.name == "Box1" && !c.gone).count(), 0);
 }
+
+#[test]
+fn go_home_on_unborn_character_at_home_keeps_it_unborn_until_triggered() {
+    let mut a = with_object("x\n", "x");
+    let (_, mut p) = crate::character::tests::walker(1000.0, 1000.0);
+    p.name = "hench05".into();
+    p.base.position = [1000.0, 1000.0, 0.0];
+    p.movements.push(crate::named_anim::tests::movement("birth", 0.0, 1.0, false, false, vec![]));
+    let mut c = crate::character::Character::new(false, 0x10, 0.0, true, false, true, 3);
+    c.unborn = true;
+    c.bounds = Some(([-350.0, -350.0, 0.0], [350.0, 350.0, 1620.0]));
+    c.mover = Some(Box::new(crate::connor_mover::Mover::character(
+        p.base.position,
+        true,
+        [-350.0, -350.0, 0.0],
+        [350.0, 350.0, 1620.0],
+        (0x42, 0x281F),
+        (325.0, 325.0),
+        -1,
+    )));
+    let kq = kq8_data::kq_text::parse(b"[Shadmon]\nclassType=KQMonster\nanimFile=shadmon.anm\nwanders=0\n");
+    let mut s = kq8_data::characters::AiSettings::from_keys(&kq8_data::characters::CharacterKeys::from_section(&kq[0]).unwrap());
+    (s.alarm_radius, s.attack_dist, s.home_radius, s.chase_radius) = (8000.0, 8000.0, 0.0, 0.0);
+    let mut ai = crate::character_ai::Ai::new(s, p.base.position, 1620.0, false);
+    ai.has_birth = true;
+    c.ai = Some(ai);
+    a.add_anims([AnimObject { player: p, script: None, gone: false, character: Some(Box::new(c)), translucency: None, boulder: None, lava_tile: None, push_tile: None }]);
+
+    // Off-range unborn character receives goHome then goHome 0 (temple1 home1.cs).
+    assert_eq!(a.world.monster_ai_command(&["KQMonster::goHome".into(), "hench05".into()], "home1.cs").as_str(), "0");
+    let ch = a.world.anims[0].character.as_ref().unwrap();
+    assert!(ch.unborn, "must remain unborn after goHome");
+    assert_eq!(ch.state, crate::character::State::None, "must not transition to Wait before first update");
+    assert_eq!(a.world.monster_ai_command(&["KQMonster::goHome".into(), "hench05".into(), "0".into()], "home1.cs").as_str(), "0");
+
+    // Moved near Connor and ticked (trap05.cs): enters Birth, then rises visibly.
+    a.world.anims[0].player.base.position = [94318.0, 73774.0, 5395.0];
+    a.world.anims[0].character.as_deref_mut().unwrap().ai.as_mut().unwrap().home = [94318.0, 73774.0, 5395.0];
+    a.world.characters_in_range.insert("hench05".into());
+    a.world.anims[0].character.as_deref_mut().unwrap().in_range = true;
+    a.world.connor_at = Some([92318.0, 73774.0, 5395.0]);
+    watch(&mut a, &[], 20);
+    let ch = a.world.anims[0].character.as_ref().unwrap();
+    assert!(!ch.unborn, "hench05 must rise once seen near Connor");
+    assert_eq!(ch.state, crate::character::State::Wait);
+}
+
+#[test]
+fn toss_items_works_after_delete_object_in_same_event_only() {
+    // temple1 potcr.cs / potmd.cs: `deleteObject $1` followed by `KQObject::tossItems $1 0 ...`
+    let script = "if test $2 == Die\n deleteObject $1\n KQObject::tossItems $1 0 Crystal,Crystal,Crystal\nendif\n";
+    let mut a = with_object(script, "x");
+    a.world.clickables.push(Clickable::plain(
+        "pot.02".into(),
+        "KQObject".into(),
+        [-50.0, -50.0, 0.0],
+        [50.0, 50.0, 100.0],
+        Placement::at([1234.0, 5678.0, 6049.0]),
+        0x41,
+    ));
+    a.world.known.insert("pot.02".into());
+    a.scripts.call("o.cs", &["pot.02".into(), "Die".into()], &mut a.world);
+    let item_log = a.world.item_log.clone();
+    let log = a.take_log();
+    assert_eq!(a.world.flights.len(), 3, "item_log={item_log:?} log={log:?}");
+    assert!(a.world.flights.iter().all(|f| f.from == [1234.0, 5678.0, 6049.0]));
+
+    // Once event_done() clears the same-event table, `tossItems` sees the object as gone.
+    a.world.world_command(&["KQObject::tossItems".into(), "pot.02".into(), "0".into(), "Crystal".into()], "later");
+    assert_eq!(a.world.flights.len(), 3);
+    assert!(a.take_log().join("\n").contains("ERROR tossItems: no object 'pot.02'; nothing made"));
+}
+
+#[test]
+fn connor_change_anm_file_emits_request() {
+    let mut a = with_trap("if test $2 == On\n KQMonster::changeAnmFile Connor hallight.anm\n KQMonster::changeAnmFile Connor conner.anm\nendif\n");
+    connor_at(&mut a, 0.0);
+    let got: Vec<String> = a
+        .world
+        .requests
+        .iter()
+        .filter_map(|r| match r {
+            Request::ConnorChangeAnmFile { file, .. } => Some(file.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got, vec!["hallight.anm", "conner.anm"], "{:?}", a.world.requests);
+}

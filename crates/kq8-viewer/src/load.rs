@@ -4989,6 +4989,47 @@ impl Placer<'_> {
                 wanted.insert((Some(file.clone()), anim.clone()));
             }
         }
+        // characters.md rule 22 (Q214): preload `.anm` files referenced by
+        // `KQMonster::changeAnmFile Connor <file>` (e.g. temple2 `pushbk2.cs`
+        // loading `hallight.anm`) so `setState Connor Special ...` and `EndLoop`
+        // find their movements.
+        let mut connor_alt_anms: std::collections::BTreeSet<String> = Default::default();
+        for (_, text) in &self.all_scripts {
+            for line in text.lines().map(|l| l.split('#').next().unwrap_or("")) {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                if let [cmd, who, file, ..] = words.as_slice() {
+                    if cmd.eq_ignore_ascii_case("kqmonster::changeanmfile")
+                        && who.eq_ignore_ascii_case("connor")
+                        && !file.eq_ignore_ascii_case("conner.anm")
+                    {
+                        let cleaned = file.trim_matches(|c| c == '"' || c == '\'');
+                        if cleaned.to_ascii_lowercase().ends_with(".anm") {
+                            connor_alt_anms.insert(cleaned.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let mut files: BTreeMap<String, Option<Vec<kq_text::Section>>> = BTreeMap::new();
+        for f in connor_alt_anms {
+            let sections = files.entry(f.clone()).or_insert_with(|| {
+                let bytes = match self.world.load(&f) {
+                    Some(Ok((_, b))) => Some(b),
+                    _ => self.game.find(&format!("GAME/Kq/{f}")).and_then(|p| std::fs::read(p).ok()),
+                };
+                bytes.map(|b| kq_text::parse(&b))
+            });
+            if let Some(secs) = sections {
+                if let Some(head) = secs.iter().find(|s| s.get("classType").is_some_and(|c| c.trim().eq_ignore_ascii_case("KQAnimLoopList"))) {
+                    let count: usize = head.get("nMovement").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                    for i in 0..count {
+                        if let Some(mv) = head.get(&format!("Movement{i}")).map(str::trim).filter(|s| !s.is_empty()) {
+                            wanted.insert((Some(f.clone()), mv.to_string()));
+                        }
+                    }
+                }
+            }
+        }
         // ropeandhook.md rule 13 (M6 6a-3): the rope list, in worlds whose
         // scripts have rope places.
         if self.all_scripts.iter().any(|(_, t)| t.to_ascii_lowercase().contains("kqconner::setrope")) {
@@ -4998,7 +5039,6 @@ impl Placer<'_> {
         }
         let mut loaded = Vec::new();
         let mut problems = Vec::new();
-        let mut files: BTreeMap<String, Option<Vec<kq_text::Section>>> = BTreeMap::new();
         for (file, word) in wanted {
             let (sections, list_name, loaded_name) = match &file {
                 None => {

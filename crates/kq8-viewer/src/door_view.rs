@@ -1697,6 +1697,10 @@ pub fn trap_step(
                 connor.log.detail(format!("connor update {updates}: setUseGravity -> {state} ({at})"));
                 format!("{at}: applied{again}: Connor gravity {state}")
             }
+            Request::ConnorChangeAnmFile { file, at } => {
+                let line = connor.change_anm_file(&file, &at);
+                format!("{at}: applied{again}: Connor {line}")
+            }
             Request::ConnorRepel { position, heading, at } => {
                 let line = connor.repel(position, heading, &at);
                 format!("{at}: applied{again}: Connor {line}")

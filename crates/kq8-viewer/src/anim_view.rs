@@ -1389,6 +1389,9 @@ pub fn anim_draw(
                 if let Ok(mut v) = visibility.get_mut(p.body) {
                     *v = if up { Visibility::Inherited } else { Visibility::Hidden };
                 }
+                if up {
+                    commands.entity(p.body).remove::<ShownWithH>();
+                }
                 p.birth_shown = Some(up);
                 if let Some(log) = sim.characters.as_mut() {
                     log.detail(format!("update {}: {}: {} (character-movement.md rules 28, 30)", sim.updates, p.name, if up { "risen: drawn" } else { "hidden (underground, or the end of a fall): not drawn" }));

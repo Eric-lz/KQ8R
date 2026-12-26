@@ -1020,7 +1020,7 @@ impl WorldState {
         let a = &mut self.anims[i];
         let name = a.player.name.clone();
         let Some(c) = a.character.as_deref_mut() else { return };
-        if c.state == State::Birth {
+        if c.state == State::Birth || c.unborn {
             return;
         }
         let Some(ai) = c.ai.as_mut() else { return };
@@ -1121,9 +1121,14 @@ impl WorldState {
                 return "0".into();
             }
             ("KQMonster::goHome", v) if v.is_none_or(|v| v != 0.0) => {
+                let unborn_or_birth = self.anims[i].character.as_deref().is_some_and(|c| c.state == crate::character::State::Birth || c.unborn);
                 let ai = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()).unwrap();
                 ai.go_home = true;
                 let was = ai.alarmed;
+                if unborn_or_birth {
+                    self.character_note(&name, format!("{at}: KQMonster::goHome: stays unborn/Birth; not alarmed until goHome 0 (rule 29)"));
+                    return "0".into();
+                }
                 self.character_note(&name, format!("{at}: KQMonster::goHome: walks home, not alarmed until goHome 0 (rule 29)"));
                 if was || moving {
                     self.give_up(i, "KQMonster::goHome (rule 29)", now);

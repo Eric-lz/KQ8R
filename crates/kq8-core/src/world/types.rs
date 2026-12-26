@@ -34,6 +34,10 @@ pub enum Request {
     /// Connor 0|1` (`connor-physics.md` "Is gravity on at the start?",
     /// `characters.md` rule 8): switches Connor's mover gravity on or off.
     ConnorGravity { on: bool, at: String },
+    /// `KQMonster::changeAnmFile Connor <file>` (`characters.md` rule 22,
+    /// `Q214`): swaps Connor's active script `.anm` movement list without
+    /// interrupting his currently playing movement.
+    ConnorChangeAnmFile { file: String, at: String },
     /// `KQMonster::preSpecial Connor` (`script-commands.md` rule 12b):
     /// marks Connor's playing movement interruptable and resets wanted to `"Stop"`.
     ConnorPreSpecial { at: String },

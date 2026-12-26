@@ -882,6 +882,7 @@ fn _assert_world_state_save_classification(w: &WorldState) {
         music,
         vars_out,
         deleted_this_event,
+        deleted_this_event_places,
         loading,
         held_for_load,
         calls_out,
