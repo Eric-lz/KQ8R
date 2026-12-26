@@ -3,6 +3,22 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix `temple2` `masktrap` / `gldchest.cs` cutscene softlock (`setDoMode` clobbering `Special`) (2026-12-25)
+
+- **Changed:** `crates/kq8-viewer/src/connor_view.rs`, `docs/provenance/README.md`, `MODLOG.md`. (Also committed the previous `temple1`/`temple2` fixes as `dfd58b8`.)
+- **Why:** `gldchest.cs` Cue 10 calls `KQConner::setDoMode 0` (line 45) immediately before `KQMonster::setState Connor Special 'AnimList=ts_mask.anm,AnimListOn,one,two,three'` (line 46). Because `door_view.rs` drains `world.requests` (`Request::ConnorSpecial`) before `world.weapon_requests` (`setDoMode 0`), `ConnorSim::ready_set` ran while Connor was already playing `ts_mask.anm/one,two,three` in `Mode::Special`, and overwrote it with the swap animation (`away`, `contpswd.anm/out`). As a result, `Cue 300 0 one` never fired and Connor softlocked in `handsOff 1`.
+  - Updated `plays` in `ConnorSim::ready_set` from `script && matches!(self.walker.mode, Mode::Special | Mode::Push | Mode::Talk)` to `script && (self.readying || matches!(self.walker.mode, Mode::Push | Mode::Talk))` so a script's `setDoMode` still plays during `Mode::Free`, an existing weapon swap (`self.readying`), `Push`, or `Talk`, but switches the weapon set immediately without clobbering an active cutscene `Mode::Special`.
+- **Tested how:**
+  - `cargo build --release -p kq8-viewer`
+  - Headless `temple2` full cutscene: `.\target\release\kq8r.exe --world temple2 --skip-menu --sound off --no-ai --god --console "sendEvent 0 gldchest KQCueEvent 10 0 On",5 --frames 6000`
+  - Headless `temple2` cutscene + save/reload: `.\target\release\kq8r.exe --world temple2 --skip-menu --sound off --no-ai --god --console "sendEvent 0 gldchest KQCueEvent 10 0 On",5 --console "save test",405 --console "load test",415 --frames 7000`
+- **Result:**
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Full cutscene (`kq8-artifacts/logs/{doors,connor,viewer}.log`): `ts_mask.anm` (and `tsh_mask.anm`) preloaded; `Cue 10` played `ts_mask.anm/one,two,three` uninterrupted → `Cue 300 0 two` opened `gldchest`, gave `INVITEM_Mask5` and `INVITEM_Piece5`, granted `+50000` XP, spoke `7000 6 14 8 1 1` → `Cue 300 0 three` scheduled `Cue 15` (`update 241`) → played `ts_mask.anm/four,five,six,seven`, spoke `7000 6 0 49 1 1` → `Cue 20` (`update 390`) ran `handsOff 0`, `KQCamera::follow Connor`, `getEndLoop 0`, `setHaze 7000`, `setThirdPerson`, and moved/homed `Mhench1` & `Mhench2`.
+  - Save/reload (`update 405`/`415`): `masktrap` restored `colliderMask 0x0`, `gldchest` restored `open` (`animPos=1.0000`), inventory kept `19` items (`INVITEM_Mask5` + `INVITEM_Piece5`), `Mhench1`/`Mhench2` stayed at `(95725, 87000, 6040)` / `(95725, 86000, 6040)`, and `handsOff` stayed off.
+- **Still broken / Not tested:** Live in-game visual/audio check (including the `Temple2::Armor::Have == true` branch with `tsh_mask.anm`) is **not tested** by hand yet.
+- **Next:** User tests `masktrap` / `gldchest.cs` live in `temple2`.
+
 ## Fix `temple1` (`hench` `goHome`, urn `tossItems`) and `temple2` (`pushbk2` `changeAnmFile Connor`) bugs (2026-12-25)
 
 - **Changed:** `crates/kq8-core/src/{character_ai,world/{mod,types,commands,spawn,save_state,tests}}.rs`, `crates/kq8-viewer/src/{anim_view,load,connor_view,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

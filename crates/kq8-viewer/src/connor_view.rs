@@ -1953,7 +1953,7 @@ impl ConnorSim {
             None => "his own movements again (Conner.anm)".into(),
         };
         let played: Vec<&str> = steps.iter().map(|(m, _)| *m).collect();
-        let plays = self.walker.mode == Mode::Free || (script && matches!(self.walker.mode, Mode::Special | Mode::Push | Mode::Talk));
+        let plays = self.walker.mode == Mode::Free || (script && (self.readying || matches!(self.walker.mode, Mode::Push | Mode::Talk)));
         // Q141 (the user's check in the original, 2026-10-21): a script's
         // request while a scripted walk runs (`ax.cs`: `setDoMode 0`, then
         // `walkTo` in the same event): he stops, the swap plays, then the
