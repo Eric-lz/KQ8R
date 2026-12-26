@@ -3918,6 +3918,137 @@ fn alarm_line_speaks_once_and_respects_restore_alarm_spoken() {
 }
 
 #[test]
+fn ranged_monster_flees_on_must_flee_and_stops_at_far_enough_and_survives_save_load() {
+    use crate::character::State;
+    use crate::character_ai::Ai;
+    use crate::door::{identity, DoorMovement};
+    use crate::fight::Fight;
+    use kq8_data::characters::{AiSettings, FightSettings};
+
+    let make_mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+
+    let mut a = active("", &[]);
+    let ai_settings = AiSettings {
+        wander: kq8_data::characters::Wander::None,
+        wanders: false,
+        alarm_radius: 9000.0,
+        home_radius: 3000.0,
+        chase_radius: 6000.0,
+        attack_dist: 5000.0,
+        team: None,
+        can_always_see: false,
+        wander_and_stop: false,
+        do_mode: 1,
+        alarm_line: None,
+        from: "test".into(),
+    };
+
+    let fs = FightSettings {
+        type_name: "slime".into(),
+        stats: [100, 20, 20, 20, 5000],
+        attack_delay: 1.5,
+        ranged_weapon: Some("INVITEM_SlmSlime".into()),
+        projectile: None,
+        fire: false,
+        drops: Vec::new(),
+        attack_more: Some([0.4, 3.0]),
+        dead_dts: None,
+        ided_kqs: None,
+        projd_kqs: None,
+        ouch_sound: None,
+        normal_react_percent: None,
+        special_react_anim: None,
+        special_react_percent: None,
+        likely_to_flee: Some(0.75),
+        must_flee: true,
+        shoot_offsets: Vec::new(),
+        from: "test".into(),
+    };
+
+    let mut ch = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 0);
+    ch.state = State::Wait;
+    ch.bounds = Some(([-200.0, -200.0, 0.0], [200.0, 200.0, 1500.0]));
+    let mut ai = Ai::new(ai_settings, [10_000.0, 10_000.0, 0.0], 1000.0, false);
+    ai.active = true;
+    ai.alarmed = true;
+    ai.sees = true;
+    ai.react_at = 0.0;
+    ai.chase_until = 100.0;
+    ch.ai = Some(ai);
+    ch.fight = Some(Fight::new(fs));
+
+    a.add_anims([AnimObject {
+        player: NamedAnimPlayer::new(
+            "slime1",
+            vec![make_mv("stop"), make_mv("walk"), make_mv("run")],
+            0,
+            Placement::at([10_000.0, 10_000.0, 0.0]),
+        ),
+        script: None,
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+
+    // Connor is straight south of slime1 (distance 1500 < 0.4 * 5000).
+    a.world.connor_at = Some([10_000.0, 8_500.0, 0.0]);
+    a.world.characters_in_range.insert("slime1".into());
+
+    // Save/load round-trip preserves must_flee before fleeing begins.
+    let saved = a.world.kept_must_flee();
+    assert!(saved.contains("slime1"));
+    a.world.anims[0].character.as_deref_mut().unwrap().fight.as_mut().unwrap().must_flee = false;
+    a.world.restore_must_flee(&saved);
+    assert!(a.world.anims[0].character.as_deref().unwrap().fight.as_ref().unwrap().must_flee);
+
+    // Update at t=1.0: starts keeping distance, runs, clears must_flee, steers straight north (away from Connor).
+    a.world.alarm_rules_for_test(0, 1.0);
+    {
+        let c = a.world.anims[0].character.as_deref().unwrap();
+        let ai = c.ai.as_ref().unwrap();
+        assert_eq!(c.state, State::Move);
+        assert!(ai.keeping_distance);
+        assert!(!c.fight.as_ref().unwrap().must_flee);
+        assert_eq!(c.walk.steer, Some([10_000.0, 11_500.0]));
+    }
+
+    // While still closer than farEnough * attackDist (3.0 * 5000 = 15000), keeps fleeing.
+    a.world.connor_at = Some([10_000.0, 0.0, 0.0]);
+    a.world.alarm_rules_for_test(0, 1.1);
+    {
+        let c = a.world.anims[0].character.as_deref().unwrap();
+        assert_eq!(c.state, State::Move);
+        assert!(c.ai.as_ref().unwrap().keeping_distance);
+        assert_eq!(c.walk.steer, Some([10_000.0, 20_000.0]));
+    }
+
+    // Once Connor is farther than 15000 (16000 away), stops and returns to Wait.
+    a.world.connor_at = Some([10_000.0, -6_000.0, 0.0]);
+    a.world.alarm_rules_for_test(0, 1.2);
+    {
+        let c = a.world.anims[0].character.as_deref().unwrap();
+        assert_eq!(c.state, State::Wait);
+        assert!(!c.ai.as_ref().unwrap().keeping_distance);
+    }
+}
+
+#[test]
 fn force_evict_active_list_follows_q225_rules() {
     use crate::character_ai::Ai;
     use crate::door::{identity, DoorMovement};

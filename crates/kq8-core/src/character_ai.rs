@@ -109,11 +109,15 @@ pub struct Ai {
     /// `AlarmMsg`…`AlarmEnd` already spoken once (`character-movement.md`
     /// rule 23, `savefile.md` `SaidAlarmMessage`).
     pub alarm_spoken: bool,
+    /// Ranged character currently fleeing straight away from Connor (`fighting.md` rule 37).
+    pub keeping_distance: bool,
+    /// Game time of the next once-a-second flee check while standing (`fighting.md` rule 37).
+    pub next_flee_at: f64,
 }
 
 impl Ai {
     pub fn new(settings: AiSettings, home: [f32; 3], eye: f32, has_hide: bool) -> Self {
-        Ai { settings, home, eye, has_hide, active: false, sees: false, blocked_by: None, checked: false, unseen: 0, on_way_home: false, has_birth: false, route: None, point: 0, closest: f32::MAX, wander_done: false, idle_due: 0.0, fidget: None, alarmed: false, react_at: 0.0, chase_until: 0.0, last_seen: None, go_home: false, rise_at: None, retaking: false, following: false, sinking: false, hit_count: 0, hunting: false, alarm_spoken: false }
+        Ai { settings, home, eye, has_hide, active: false, sees: false, blocked_by: None, checked: false, unseen: 0, on_way_home: false, has_birth: false, route: None, point: 0, closest: f32::MAX, wander_done: false, idle_due: 0.0, fidget: None, alarmed: false, react_at: 0.0, chase_until: 0.0, last_seen: None, go_home: false, rise_at: None, retaking: false, following: false, sinking: false, hit_count: 0, hunting: false, alarm_spoken: false, keeping_distance: false, next_flee_at: 0.0 }
     }
 
     /// Alarmed and past its reaction delay: the chase rules drive it, not
@@ -518,6 +522,7 @@ impl WorldState {
         let Some(ai) = c.ai.as_mut() else { return };
         ai.active = false;
         ai.alarmed = false;
+        ai.keeping_distance = false;
         self.active_list.retain(|n| !n.eq_ignore_ascii_case(&name));
         let far = connor.map(|at| distance(at, a.player.base.position));
         let limit = 2.0 * ai.settings.alarm_radius;
@@ -626,6 +631,10 @@ pub const CHASE_TIME: f64 = 5.0;
 pub const LAST_SEEN_AIM: f32 = 500.0;
 /// Rule 28: home is reached within this in x and in y.
 pub const HOME_REACHED: f32 = 100.0;
+/// `fighting.md` rule 37: default `attackTooClose` fraction of reach.
+pub const DEFAULT_ATTACK_TOO_CLOSE: f32 = 0.25;
+/// `fighting.md` rule 37: default `attackFarEnough` fraction of reach.
+pub const DEFAULT_ATTACK_FAR_ENOUGH: f32 = 0.75;
 
 /// The distance in x and y only.
 fn flat_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -794,75 +803,137 @@ impl WorldState {
         let mut fight_lines = Vec::new();
         match state {
             State::Wait => {
+                c.ai.as_mut().unwrap().keeping_distance = false;
                 if let Some(p) = aim2 {
                     if c.turn_to.is_none() && !c.no_turn {
                         c.ask_turn(p);
                     }
                 }
-                // fighting.md rule 7 (M5 5c-3): standing, it attacks when it
-                // can see him, he is closer than its reach (ranged 1.25 ×),
-                // the attack is due and its movement can be cut short.
-                if c.dragon_head.is_some() {
-                    fight_lines.extend(dragon_head_attack_now(&mut a.player, c, sees, d, now, &mut self.requests));
-                } else {
-                    fight_lines.extend(attack_now(&mut a.player, c, sees, d, connor, back_key, now, false));
+                // fighting.md rule 37: once a second while standing with a target,
+                // a ranged character with chaseRadius > 0 flees if mustFlee or
+                // (with probability likelyToFlee) when Connor is closer than
+                // attackTooClose * attackDist.
+                let mut started_fleeing = false;
+                if s.do_mode == 1 && s.chase_radius > 0.0 && now + 1e-6 >= c.ai.as_ref().unwrap().next_flee_at {
+                    c.ai.as_mut().unwrap().next_flee_at = now + 1.0;
+                    let (too_close, likely, must_flee) = c.fight.as_ref().map_or(
+                        (DEFAULT_ATTACK_TOO_CLOSE, crate::fight::LIKELY_TO_FLEE, false),
+                        |f| {
+                            (
+                                f.settings.attack_more.map_or(DEFAULT_ATTACK_TOO_CLOSE, |m| m[0]),
+                                f.settings.likely_to_flee.unwrap_or(crate::fight::LIKELY_TO_FLEE),
+                                f.must_flee,
+                            )
+                        },
+                    );
+                    let trigger = must_flee || (d < too_close * s.attack_dist && c.random() < likely);
+                    if trigger {
+                        if let Some(f) = c.fight.as_mut() {
+                            f.must_flee = false;
+                        }
+                        c.ai.as_mut().unwrap().keeping_distance = true;
+                        let away = [2.0 * pos[0] - connor[0], 2.0 * pos[1] - connor[1]];
+                        let why = if must_flee {
+                            "keeping distance: must flee (fighting.md rule 37)"
+                        } else {
+                            "keeping distance: Connor too close (fighting.md rule 37)"
+                        };
+                        let line = c.enter_move(&mut a.player, now, true, why);
+                        c.walk.steer = Some(away);
+                        lines.push(format!(
+                            "{line}; heading straight away from Connor toward ({:.0}, {:.0})",
+                            away[0], away[1]
+                        ));
+                        started_fleeing = true;
+                    }
                 }
-                // Rule 25: ranged (doMode 1) start beyond 1.25 ×. During a
-                // zombie's `birth` its walk waits for `birth` to end (rule
-                // 30), and its stuck check for the walk (rule 7).
-                let start = if s.do_mode == 1 { 1.25 * s.attack_dist } else { s.attack_dist };
-                if (!sees || d > start) && s.chase_radius > 0.0 {
-                    // Rule 3, fighting.md rule 22.4: hit twice, it always runs.
-                    let hits = c.ai.as_ref().map_or(0, |ai| ai.hit_count);
-                    let run = hits >= 2 || c.random() < 0.5;
-                    let why = if hits >= 2 {
-                        "after Connor, running (hit twice: always, fighting.md rule 22.4)"
-                    } else if run {
-                        "after Connor, running (the coin, rule 3)"
+                if !started_fleeing {
+                    // fighting.md rule 7 (M5 5c-3): standing, it attacks when it
+                    // can see him, he is closer than its reach (ranged 1.25 ×),
+                    // the attack is due and its movement can be cut short.
+                    if c.dragon_head.is_some() {
+                        fight_lines.extend(dragon_head_attack_now(&mut a.player, c, sees, d, now, &mut self.requests));
                     } else {
-                        "after Connor, walking (the coin, rule 3)"
-                    };
-                    let line = c.enter_move(&mut a.player, now, run, why);
-                    c.walk.steer = aim2;
-                    lines.push(line);
+                        fight_lines.extend(attack_now(&mut a.player, c, sees, d, connor, back_key, now, false));
+                    }
+                    // Rule 25: ranged (doMode 1) start beyond 1.25 ×. During a
+                    // zombie's `birth` its walk waits for `birth` to end (rule
+                    // 30), and its stuck check for the walk (rule 7).
+                    let start = if s.do_mode == 1 { 1.25 * s.attack_dist } else { s.attack_dist };
+                    if (!sees || d > start) && s.chase_radius > 0.0 {
+                        // Rule 3, fighting.md rule 22.4: hit twice, it always runs.
+                        let hits = c.ai.as_ref().map_or(0, |ai| ai.hit_count);
+                        let run = hits >= 2 || c.random() < 0.5;
+                        let why = if hits >= 2 {
+                            "after Connor, running (hit twice: always, fighting.md rule 22.4)"
+                        } else if run {
+                            "after Connor, running (the coin, rule 3)"
+                        } else {
+                            "after Connor, walking (the coin, rule 3)"
+                        };
+                        let line = c.enter_move(&mut a.player, now, run, why);
+                        c.walk.steer = aim2;
+                        lines.push(line);
+                    }
                 }
             }
             State::Move => {
-                c.walk.steer = aim2;
-                // Rule 25 (Q133 b): a melee character within reach stops only
-                // while Connor has no forward / back key; else it follows him
-                // at reach. Ranged (doMode 1): stops within 0.75 ×.
-                let ranged = s.do_mode == 1;
-                let reach = if ranged { 0.75 * s.attack_dist } else { s.attack_dist };
-                let moving = self.connor_move_key;
-                if c.attack_playing(&a.player) {
-                    // fighting.md rule 11b, Do instead (the user's decision):
-                    // while its `Attack` plays, no stop rule; it stays in
-                    // Move, steering at him.
-                } else if let Some(line) = attack_now(&mut a.player, c, sees, d, connor, back_key, now, true) {
-                    // fighting.md rule 7 (M5 5c-3): moving, it attacks when
-                    // it can see him, he is closer than its reach (1 ×,
-                    // ranged too) and the attack is due, whatever he does.
-                    c.ai.as_mut().unwrap().following = false;
-                    fight_lines.push(line);
-                } else {
-                    let ai = c.ai.as_mut().unwrap();
-                    if sees && d <= reach && (ranged || !moving) {
-                        ai.following = false;
+                let keeping = c.ai.as_ref().is_some_and(|ai| ai.keeping_distance);
+                if keeping {
+                    let far_enough = c
+                        .fight
+                        .as_ref()
+                        .and_then(|f| f.settings.attack_more)
+                        .map_or(DEFAULT_ATTACK_FAR_ENOUGH, |m| m[1]);
+                    if d > far_enough * s.attack_dist {
+                        c.ai.as_mut().unwrap().keeping_distance = false;
                         let w = c.set_state(&mut a.player, "Wait", &[], now);
-                        lines.push(format!(
-                            "Connor {d:.0} away, within its {} {reach:.0}{}: stops, facing him ({w}); its attack is not due yet (rule 25; fighting.md rule 7)",
-                            if ranged { "stop distance" } else { "attack distance" },
-                            if ranged { " (doMode 1)" } else { ", and he has no forward / back key" }
-                        ));
                         c.ask_turn([connor[0], connor[1]]);
-                    } else if sees && d <= reach {
-                        if !ai.following {
-                            ai.following = true;
-                            lines.push(format!("Connor {d:.0} away, within reach but moving (forward / back key): it follows him at reach (rule 25)"));
-                        }
+                        lines.push(format!(
+                            "keeping distance done: Connor {d:.0} away (> {:.0}): stops, facing him ({w}) (fighting.md rule 37)",
+                            far_enough * s.attack_dist
+                        ));
                     } else {
-                        ai.following = false;
+                        let away = [2.0 * pos[0] - connor[0], 2.0 * pos[1] - connor[1]];
+                        c.walk.steer = Some(away);
+                    }
+                } else {
+                    c.walk.steer = aim2;
+                    // Rule 25 (Q133 b): a melee character within reach stops only
+                    // while Connor has no forward / back key; else it follows him
+                    // at reach. Ranged (doMode 1): stops within 0.75 ×.
+                    let ranged = s.do_mode == 1;
+                    let reach = if ranged { 0.75 * s.attack_dist } else { s.attack_dist };
+                    let moving = self.connor_move_key;
+                    if c.attack_playing(&a.player) {
+                        // fighting.md rule 11b, Do instead (the user's decision):
+                        // while its `Attack` plays, no stop rule; it stays in
+                        // Move, steering at him.
+                    } else if let Some(line) = attack_now(&mut a.player, c, sees, d, connor, back_key, now, true) {
+                        // fighting.md rule 7 (M5 5c-3): moving, it attacks when
+                        // it can see him, he is closer than its reach (1 ×,
+                        // ranged too) and the attack is due, whatever he does.
+                        c.ai.as_mut().unwrap().following = false;
+                        fight_lines.push(line);
+                    } else {
+                        let ai = c.ai.as_mut().unwrap();
+                        if sees && d <= reach && (ranged || !moving) {
+                            ai.following = false;
+                            let w = c.set_state(&mut a.player, "Wait", &[], now);
+                            lines.push(format!(
+                                "Connor {d:.0} away, within its {} {reach:.0}{}: stops, facing him ({w}); its attack is not due yet (rule 25; fighting.md rule 7)",
+                                if ranged { "stop distance" } else { "attack distance" },
+                                if ranged { " (doMode 1)" } else { ", and he has no forward / back key" }
+                            ));
+                            c.ask_turn([connor[0], connor[1]]);
+                        } else if sees && d <= reach {
+                            if !ai.following {
+                                ai.following = true;
+                                lines.push(format!("Connor {d:.0} away, within reach but moving (forward / back key): it follows him at reach (rule 25)"));
+                            }
+                        } else {
+                            ai.following = false;
+                        }
                     }
                 }
             }
@@ -886,6 +957,10 @@ impl WorldState {
     }
     pub(crate) fn team_sees_pub(&self, i: usize, team: Option<&str>) -> bool {
         self.team_sees(i, team)
+    }
+    #[cfg(test)]
+    pub(crate) fn alarm_rules_for_test(&mut self, i: usize, now: f64) {
+        self.alarm_rules(i, now);
     }
 
     /// Rule 23: alarmed (`told`: by another, rule 24, no distance test).
@@ -1052,6 +1127,7 @@ impl WorldState {
         let Some(c) = a.character.as_deref_mut() else { return };
         let Some(ai) = c.ai.as_mut() else { return };
         ai.alarmed = false;
+        ai.keeping_distance = false;
         ai.on_way_home = true;
         let mut line = format!("gives up: {why}; on its way home (rule 28)");
         if ai.has_hide {

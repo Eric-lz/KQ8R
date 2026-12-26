@@ -251,6 +251,8 @@ pub struct KeptWorld {
     pub no_turn_overrides: std::collections::BTreeMap<String, bool>,
     /// Lower-case names of characters whose `AlarmMsg`…`AlarmEnd` line was already spoken.
     pub alarm_spoken: std::collections::BTreeSet<String>,
+    /// Lower-case names of characters with `mustFlee` set (`fighting.md` rules 22.5, 37).
+    pub must_flee: std::collections::BTreeSet<String>,
     /// Runtime `KQSwampTile` states (`(name, revealed, last_touch)`).
     pub swamp_tiles: Vec<(String, bool, Option<f64>)>,
     /// Runtime `setHaze` distance if changed from the world's initial haze distance.
@@ -951,6 +953,7 @@ pub fn world_change_step(world: &mut World) {
                     gravity_overrides: sim.active.world.gravity_overrides.clone(),
                     no_turn_overrides: sim.active.world.no_turn_overrides.clone(),
                     alarm_spoken: sim.active.world.alarm_spoken.clone(),
+                    must_flee: sim.active.world.kept_must_flee(),
                     swamp_tiles: sim.active.world.kept_swamp_tiles(),
                     saved_haze: sim.active.world.kept_haze(),
                     end_loop_listeners: sim.active.world.end_loop_listeners.clone(),
@@ -1073,6 +1076,7 @@ pub fn world_change_step(world: &mut World) {
                     gravity_overrides: Default::default(),
                     no_turn_overrides: Default::default(),
                     alarm_spoken: Default::default(),
+                    must_flee: Default::default(),
                 })
             } else if journey.is_some() || has_kept || restoring {
                 Some(load::Arrival {
@@ -1107,6 +1111,7 @@ pub fn world_change_step(world: &mut World) {
                     gravity_overrides: kept.gravity_overrides.clone(),
                     no_turn_overrides: kept.no_turn_overrides.clone(),
                     alarm_spoken: kept.alarm_spoken.clone(),
+                    must_flee: kept.must_flee.clone(),
                 })
             } else {
                 None

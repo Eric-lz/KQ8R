@@ -141,6 +141,8 @@ pub struct KeptWorldSnapshot {
     pub no_turn_overrides: BTreeMap<String, bool>,
     /// Lower-case character names whose `AlarmMsg`…`AlarmEnd` line was already spoken.
     pub alarm_spoken: BTreeSet<String>,
+    /// Lower-case character names with `mustFlee` set (`fighting.md` rules 22.5, 37).
+    pub must_flee: BTreeSet<String>,
     /// Runtime `KQSwampTile` states (`(name, revealed, last_touch)`).
     pub swamp_tiles: Vec<(String, bool, Option<f64>)>,
     /// Runtime `setHaze` distance if changed from the world's initial haze distance.
@@ -586,6 +588,7 @@ impl SavedWorldSnapshot {
                 gravity_overrides: _,
                 no_turn_overrides: _,
                 alarm_spoken: _,
+                must_flee: _,
                 swamp_tiles: _,
                 saved_haze: _,
                 end_loop_listeners: _,
@@ -666,6 +669,9 @@ impl SavedWorldSnapshot {
             }
             for name in &kw.alarm_spoken {
                 out.push_str(&format!("kw_alarm_spoken\t{}\t{}\n", esc(wname), esc(name)));
+            }
+            for name in &kw.must_flee {
+                out.push_str(&format!("kw_must_flee\t{}\t{}\n", esc(wname), esc(name)));
             }
             for (name, revealed, last_touch) in &kw.swamp_tiles {
                 let touch_s = last_touch.map_or_else(|| "-".into(), |t| t.to_bits().to_string());
@@ -1254,6 +1260,13 @@ impl SavedWorldSnapshot {
                         .alarm_spoken
                         .insert(unesc(f[2]).to_ascii_lowercase());
                 }
+                "kw_must_flee" if f.len() >= 3 => {
+                    kept_worlds
+                        .entry(unesc(f[1]))
+                        .or_default()
+                        .must_flee
+                        .insert(unesc(f[2]).to_ascii_lowercase());
+                }
                 "kw_swamp" if f.len() >= 5 => {
                     let last_touch = if f[4] == "-" {
                         None
@@ -1529,6 +1542,7 @@ mod tests {
         kept.gravity_overrides.insert("dragon".into(), false);
         kept.no_turn_overrides.insert("dragon".into(), true);
         kept.alarm_spoken.insert("swmpwich".into());
+        kept.must_flee.insert("slime1".into());
         kept.swamp_tiles.push(("tile02".into(), true, Some(12.5)));
         kept.swamp_tiles.push(("tile03".into(), false, None));
         kept.saved_haze = Some(12000.0);

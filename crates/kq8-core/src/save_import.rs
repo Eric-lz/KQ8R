@@ -628,7 +628,10 @@ fn apply_pers_world_object(
                     p.insert(lower.clone());
                 }
                 if m.said_alarm_message != 0 {
-                    kw.alarm_spoken.insert(lower);
+                    kw.alarm_spoken.insert(lower.clone());
+                }
+                if m.must_flee != 0 {
+                    kw.must_flee.insert(lower);
                 }
                 kw.states.push(st);
             }

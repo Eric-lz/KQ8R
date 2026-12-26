@@ -1117,6 +1117,7 @@ pub fn spawn_doors(
         &objects.restored_no_turn_overrides,
     );
     active.world.restore_alarm_spoken(&objects.restored_alarm_spoken);
+    active.world.restore_must_flee(&objects.restored_must_flee);
     // DESIGN "Connor's levels checked" (L-1): what `conStart.cs` gives
     // him (items put on, his level, a stats event), in script order.
     let start = std::mem::take(&mut objects.connor_start);

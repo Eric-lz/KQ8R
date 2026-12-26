@@ -770,6 +770,7 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
             gravity_overrides: _,
             no_turn_overrides: _,
             alarm_spoken: _,
+            must_flee: _,
             swamp_tiles: _,
             saved_haze: _,
             end_loop_listeners: _,
@@ -865,6 +866,9 @@ fn format_kq8r_meta(snap: &SavedWorldSnapshot) -> Vec<u8> {
         }
         for name in &kw.alarm_spoken {
             out.push_str(&format!("kw_alarm_spoken\t{}\t{}\n", esc(wname), esc(name)));
+        }
+        for name in &kw.must_flee {
+            out.push_str(&format!("kw_must_flee\t{}\t{}\n", esc(wname), esc(name)));
         }
         for (name, revealed, last_touch) in &kw.swamp_tiles {
             let touch_s = last_touch.map_or_else(|| "-".into(), |t| t.to_bits().to_string());
@@ -1433,6 +1437,13 @@ pub fn apply_kq8r_meta(snap: &mut SavedWorldSnapshot, bytes: &[u8]) -> Result<()
                     .entry(unesc(f[1]))
                     .or_default()
                     .alarm_spoken
+                    .insert(unesc(f[2]).to_ascii_lowercase());
+            }
+            "kw_must_flee" if f.len() >= 3 => {
+                snap.kept_worlds
+                    .entry(unesc(f[1]))
+                    .or_default()
+                    .must_flee
                     .insert(unesc(f[2]).to_ascii_lowercase());
             }
             "kw_swamp" if f.len() >= 5 => {
@@ -2093,6 +2104,7 @@ mod tests {
             gravity_overrides: [("dragon".into(), false)].into_iter().collect(),
             no_turn_overrides: [("dragon".into(), true)].into_iter().collect(),
             alarm_spoken: ["swmpwich".into()].into_iter().collect(),
+            must_flee: ["slime1".into()].into_iter().collect(),
             swamp_tiles: vec![("tile02".into(), true, Some(12.5)), ("tile03".into(), false, None)],
             saved_haze: Some(12000.0),
             end_loop_listeners: [("dragon".into(), "snodecor".into())].into_iter().collect(),
@@ -2475,6 +2487,7 @@ mod tests {
         assert_eq!(dv.gravity_overrides, dv_kept.gravity_overrides);
         assert_eq!(dv.no_turn_overrides, dv_kept.no_turn_overrides);
         assert_eq!(dv.alarm_spoken, dv_kept.alarm_spoken);
+        assert_eq!(dv.must_flee, dv_kept.must_flee);
         assert_eq!(dv.swamp_tiles, dv_kept.swamp_tiles);
         assert_eq!(dv.saved_haze, dv_kept.saved_haze);
         assert_eq!(dv.end_loop_listeners, dv_kept.end_loop_listeners);

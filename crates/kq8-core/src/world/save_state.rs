@@ -695,6 +695,34 @@ impl WorldState {
         }
     }
 
+    /// Lower-case names of non-gone characters whose `must_flee` flag is set
+    /// (`fighting.md` rules 22.5, 37).
+    pub fn kept_must_flee(&self) -> BTreeSet<String> {
+        self.anims
+            .iter()
+            .filter(|a| {
+                !a.gone
+                    && a.character
+                        .as_deref()
+                        .and_then(|c| c.fight.as_ref())
+                        .is_some_and(|f| f.must_flee)
+            })
+            .map(|a| a.player.name.to_ascii_lowercase())
+            .collect()
+    }
+
+    /// Restores `must_flee` flags on matching characters (`fighting.md` rules 22.5, 37).
+    pub fn restore_must_flee(&mut self, names: &BTreeSet<String>) {
+        for n in names {
+            let key = n.to_ascii_lowercase();
+            if let Some(i) = self.character_index(&key) {
+                if let Some(f) = self.anims[i].character.as_deref_mut().and_then(|c| c.fight.as_mut()) {
+                    f.must_flee = true;
+                }
+            }
+        }
+    }
+
     /// Runtime `KQSwampTile` states that have been revealed or touched (`kw_swamp`).
     pub fn kept_swamp_tiles(&self) -> Vec<(String, bool, Option<f64>)> {
         self.swamp_tiles

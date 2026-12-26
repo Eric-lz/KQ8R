@@ -3,6 +3,24 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement ranged fleeing (`fighting.md` rule 37) and file `Q226`/`Q227` (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/{character_ai,save_game,save_export,save_import}.rs`, `crates/kq8-core/src/world/{save_state,talk_tests}.rs`, `crates/kq8-viewer/src/{door_view,load,menu_view,world_build}.rs`, `docs/behaviour/QUESTIONS.md`, `docs/provenance/README.md`, `MODLOG.md`. (Committed `Q224`/`Q225` first as `fdbf39d`.)
+- **Why:**
+  - **Ranged fleeing / keeping distance (`slime` and all `doMode == 1` characters with `chaseRadius > 0`):** `docs/behaviour/fighting.md` rule 37 was previously only half-wired (`must_flee` was set on hit when `likelyToFlee > 0.5`, and `attack_more` / `likely_to_flee` were parsed, but never read by AI). Added `DEFAULT_ATTACK_TOO_CLOSE` (`0.25`), `DEFAULT_ATTACK_FAR_ENOUGH` (`0.75`), `Ai::keeping_distance`, and `Ai::next_flee_at`. Once a second while standing alarmed, if `must_flee` or (`d < tooClose * attackDist` and `random < likelyToFlee`), clears `must_flee`, sets `keeping_distance`, enters `Move` (`run`), and steers straight away from Connor (`2 * pos - connor`). Stops back in `Wait` facing Connor once `d > farEnough * attackDist`; cleared in `lose_active` and `give_up`.
+  - **Save/load persistence:** Persisted `Fight::must_flee` across world transitions and save/load as `kw_must_flee` in `save_game.rs` / `save_export.rs` (via `kept_must_flee()` / `restore_must_flee()`), and read `KqMonster::must_flee` when importing original saves in `save_import.rs`.
+  - **Questions for Session A:** Logged `Q226` (`swmpbub` `specialConnorReactAnim=pullunder`) and `Q227` (`swmpbub` `bubbles.aud` silent gap after `Attack` when `Wait` starts `Stop` at a random frame) in `docs/behaviour/QUESTIONS.md`.
+- **Tested how:**
+  - `cargo test -p kq8-core ranged_monster_flees`
+  - `cargo test -p kq8-core save_game::`
+  - `cargo test -p kq8-core save_export::`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --frames 120 --at 168074,72500,0`
+- **Result:**
+  - Unit tests: `ranged_monster_flees_on_must_flee_and_stops_at_far_enough_and_survives_save_load` `1 passed`, `save_game::` `3 passed`, `save_export::` `1 passed`. Release build clean.
+  - Headless Swamp: `slime1` enters `Move` (`keeping distance: Connor too close`) at `update 27` steering straight away toward `(168074, 75422)`, flees past `15000` (`15109` at `update 79`), stops and turns back toward Connor at `update 80`, then triggers the chase-radius leash at `update 90` (`14430 > 6000`).
+- **Still broken / Next:** Live in-game check of `slime` fleeing **not tested** yet; `swmpbub` `pullunder` (`Q226`) and `bubbles.aud` gap (`Q227`) are waiting on Session A. Changes are uncommitted.
+
 ## Implement `Q224` (`collisionShape=2` on characters) and `Q225` (`MaxMonsters` force-eviction) (2026-12-26)
 
 - **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/{character,character_ai,connor_mover,fight}.rs`, `crates/kq8-core/src/world/{mod,save_state,update,tests,talk_tests}.rs`, `crates/kq8-viewer/src/{anim_view,door_view,connor_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
