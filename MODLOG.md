@@ -3,6 +3,37 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Close M6 small parity/polish items & mark M6 Done (2026-12-26)
+
+- **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/{help,magic_map,fight,named_anim,connor,sound}.rs`, `crates/kq8-core/src/world/{mod,save_state,talk_tests}.rs`, `crates/kq8-viewer/src/{anim_view,connor_view,sound_view,load,effects_view,item_view}.rs`, `docs/provenance/README.md`, `STATUS.md`, `README.md`, `docs/DESIGN.md`, `docs/FEATURES.md`, `MODLOG.md`.
+- **Why:**
+  - Verified the remaining M6 checklist before marking M6 Done. Confirmed **scenery animation sound cues** were already working (moved into `kq8-core` in M3 3i-4; `STATUS.md` and `FEATURES.md` were stale).
+  - Implemented all 7 remaining small missing items:
+    1. **Unlit Magic Map "Go" button help popup (`magic-map.md` rule 38):** Added `HelpState::open_immediate` so clicking unlit Go opens `500.MSG` #151 immediately (OK button only) instead of logging only.
+    2. **`Q170` dropped-weapon line mask (`fighting.md` rule 31a.2):** Changed `LAID_LINE_MASK` from `u32::MAX` to `0x1 | 0x8` so default `0x42` characters and items no longer block the line test.
+    3. **`Q130` Connor shadow cast test (`characters.md` rule 36):** Suppressed Connor's shadow when `connor_translucency < 256.0`.
+    4. **`Q81 c` forward-wrap transition cue skip (`objects.md` "Loops" rule 4):** Cleared cues in `NamedAnimPlayer::advance` and skipped Connor cues via `Step::transition_wrap` when a waiting transition is taken across a forward wrap.
+    5. **`KQAudibleObject` `makeActive` / `setActiveCamera` (`sound.md` rules 46–47, `object-lighting.md` rule 42):** Added `Audible::update_with_ref` and wired `ActiveRules` (`always_near` → `f32::INFINITY`, `camera` → `ears.view.position`) in `sound_view.rs`.
+    6. **Projectile `emitter=` spark trails (`ranged-weapons.md` rule 26, `emitters.md` rule 11):** Parsed `emitter=` in `ProjectileKeys`, carried `Bolt::emitter`, preloaded templates in `load_projectile` (`firebits.kq` / `icebits.kq`), added `Target::Bolt` / `EmitterAsk::SpawnBolt` in `effects_view.rs`, and triggered spawning in `item_view::bolt_draw`. Verified via archive scan across all 12 worlds that only `PRfarrow.kq` (`firebits.kq`) and `PRicycle.kq` (`icebits.kq`) use `emitter=`.
+    7. **`Surprise*` lines (`fighting.md` rule 25):** Archive scan across all 12 worlds found 5 non-tower-skeleton characters in `DeadCity` (`SKEL2`, `SKELBOW`, `SKELBS`, `SKELETON`, `SKELKING`). Parsed `SurpriseMsg`…`SurpriseNSeq` into `CharacterKeys`/`FightSettings` and triggered them when hit while `!ai.sees` with a 20 s game-wide cooldown (`WorldState::last_surprise_at`, registered in `save_state.rs` transient field guard).
+  - Updated `STATUS.md`, `README.md`, `docs/DESIGN.md`, and `docs/FEATURES.md` to mark **M6 Done** and remove stale M3/M4 "not built" notes.
+- **Tested how:**
+  - Archive scan across all 12 `MASK/data/<World>/kq.vol` files for `SurpriseMsg` and `emitter=` (temporary test removed after reading output).
+  - `cargo test -p kq8-data characters::`
+  - `cargo test -p kq8-core magic_map::`
+  - `cargo test -p kq8-core named_anim::`
+  - `cargo test -p kq8-core connor::`
+  - `cargo test -p kq8-core sound::`
+  - `cargo test -p kq8-core fight::`
+  - `cargo test -p kq8-core laid_line_mask_skips_default_characters_and_blocks_bit_0x1_q170`
+  - `cargo test -p kq8-core surprise_line_fires_when_hit_unseen_with_20s_global_cooldown`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world IceWorld --turbo --no-ai --god --key left:IDCTL_INVBAR_LONG,4 --aim-point 330000,320000,25000,30 --frames 90`
+- **Result:**
+  - All targeted unit tests pass: `kq8-data characters::` `24 passed`, `magic_map::` `17 passed`, `named_anim::` `22 passed`, `connor::` `49 passed`, `sound::` `28 passed`, `fight::` `9 passed`, `laid_line_mask_...` `1 passed`, `surprise_line_...` `1 passed`. Release build clean (`0` errors, `0` warnings).
+  - Headless `IceWorld` `FlameBow` shot: `viewer.log` confirms `firebits.kq` and `icebits.kq` preload cleanly; `effects.log` confirms `projectile bolt1: spawned runtime emitter [firebits.kq] following [bolt1] part None (4 particles)`.
+- **Still broken / Next:** Live eye/ear verification of these 7 items is **not tested** yet. M6 is marked **Done**; remaining work is bug fixing from live playthroughs (Dead City `rat1`, Daventry waterfall pool) and M7 improvements (`docs/M7-IDEAS.md`).
+
 ## Implement `Q226` (`specialConnorReactAnim=pullunder`) and close `Q227` (`bubbles.aud` gap) (2026-12-26)
 
 - **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/fight.rs`, `crates/kq8-core/src/world/{types,talk_tests}.rs`, `crates/kq8-viewer/src/{load,connor_view,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.

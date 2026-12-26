@@ -990,6 +990,7 @@ fn _assert_world_state_save_classification(w: &WorldState) {
         connor_move_key,
         connor_back_key,
         connor_dying,
+        last_surprise_at,
         fight_rng,
         weapon_requests,
         movie_requests,

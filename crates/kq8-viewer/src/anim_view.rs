@@ -1590,11 +1590,16 @@ pub fn shadow_draw(
         )
     };
     let height_above = |p: shadow::V3| p[2] - ground.0.height_at(p[0], p[1]).map_or(f32::NAN, |g| g.height);
-    // Connor (the user's check: he casts one; his own cast test is not in
-    // the notes, Q130): while his body is shown and world mask bit 0x01 is on.
+    // Connor (`characters.md` rule 36, Q130): his shadowMask is 1 (world
+    // mask bit 0x01), off when allowShadows is 0, hidden, translucent (< 256),
+    // or in first-person mode.
     let world_mask = shadow_world.as_ref().map_or(0x0F, |w| w.mask);
+    let connor_translucent = doors
+        .as_ref()
+        .and_then(|d| d.active.world.connor_translucency)
+        .is_some_and(|t| t < 256.0);
     if let Some(c) = connor.as_ref() {
-        if world_mask & 0x01 == 0 || c.first_person {
+        if world_mask & 0x01 == 0 || c.first_person || connor_translucent {
             crate::shadow_view::show_shadow(&[], &mut connor_shadow, &mut commands, &mut meshes, &material);
         } else {
             let body = connor_body.iter().next();

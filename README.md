@@ -28,7 +28,7 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 | M3 | Daventry comes alive | ✅ Done |
 | M4 | Talk, listen, use the menus | ✅ Done |
 | M5 | Fight | ✅ Done |
-| M6 | Match the original | 🟡 Under way |
+| M6 | Match the original | ✅ Done |
 | M7 | Improve on the original | ⬜ Not started |
 
 ### Done
@@ -45,14 +45,14 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
   NPCs and conversations, help popups, main menu and submenus, saving and loading, and video cutscenes.
 - **M5 – Fight.** Creature AI, weapons, melee and ranged combat, item drops, corpses,
   health itemsm, and timed potions work.
-- **M6 – So far.** Rope climbing, the magic map, world travel
-  with persistent world state, world-specific puzzles and scripts, and bosses
-  across the other worlds are implemented.
+- **M6 – Match the original.** All 12 worlds, puzzles, bosses, rope climbing, magic map,
+  world travel, first-person mode, movies, saving/loading, and official 1.03 patches are
+  implemented and the full main quest from intro to credits works.
 
 ### Next
 
-- **M6 – Match the original:** Implement remaining scripts/puzzles across all 12 worlds,
-  fix save/load bugs, and complete a live playthrough, checking for bugs and missed details.
+- **Bug fixing & playthrough verification:** Fix edge-case bugs found during live playthroughs
+  and complete remaining eye/ear checks across all worlds.
 
 ### Later
 
@@ -103,12 +103,7 @@ cargo play
 ```
 
 This opens the main menu (pick **New** and a difficulty to start in
-Daventry with its opening scene). To skip the menu and jump straight into
-Daventry, add `--skip-menu`:
-
-```sh
-cargo play --skip-menu
-```
+Daventry with its opening scene).
 
 To spawn Connor directly in a specific world, e.g. in the Swamp, run:
 

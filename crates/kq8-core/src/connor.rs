@@ -607,6 +607,9 @@ pub struct Step {
     /// A play-once movement reached its end in this update (for
     /// `getEndLoop` listeners, `clicking.md` rule 21).
     pub ended: Option<&'static str>,
+    /// `objects.md` "Loops" rule 4 (Q81 c): a waiting transition was taken
+    /// across a forward wrap in this update, so no cues fire for it.
+    pub transition_wrap: bool,
 }
 
 impl Walker {
@@ -1358,6 +1361,7 @@ impl Walker {
             own_step: [0.0; 3],
             notes: Vec::new(),
             ended: None,
+            transition_wrap: false,
         };
         let finish = |mut step: Step, walker: &Walker, notes: Vec<String>| {
             step.changed = (walker.movement != start).then_some((start, walker.movement));
@@ -1424,6 +1428,7 @@ impl Walker {
             }
         });
         let own = if let Some(d) = reach.filter(|d| *d <= share) {
+            let start_phase = self.phase;
             let own = if l.repeat {
                 let (to, own) = l.repeat_advance(self.phase, d);
                 self.phase = to;
@@ -1435,6 +1440,7 @@ impl Walker {
             };
             step.played_to = self.phase;
             let t = self.waiting.take().expect("reach comes from waiting");
+            step.transition_wrap = l.repeat && l.speed > 0.0 && t.from >= 0.0 && t.from < start_phase;
             notes.push(format!("{played} reached phase {:.4}: {} starts", self.phase, t.via));
             self.playing = Some(t);
             self.movement = t.via;

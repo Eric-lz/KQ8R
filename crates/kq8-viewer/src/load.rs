@@ -3547,8 +3547,11 @@ impl Placer<'_> {
                             self.load_targets.insert(f.to_ascii_lowercase());
                         }
                     }
+                    if let Some(em) = &k.emitter {
+                        self.load_runtime_emitter(em);
+                    }
                     self.character_lines.push(format!(
-                        "[{who}]: shoots {file}: shape {:?} (box {:?}), speed {}, range {}, mask 0x{:X}, weaponType {:?}, part {:?} (ranged-weapons.md rule 26){}{}",
+                        "[{who}]: shoots {file}: shape {:?} (box {:?}), speed {}, range {}, mask 0x{:X}, weaponType {:?}, part {:?}, emitter {:?} (ranged-weapons.md rule 26){}{}",
                         k.shape,
                         k.bounds,
                         k.speed,
@@ -3556,6 +3559,7 @@ impl Placer<'_> {
                         k.collider_mask,
                         k.weapon_type,
                         k.mesh_name,
+                        k.emitter,
                         if k.hammer { format!("; KQHammer: modifier {}, minDamage {}, maxDamage {} (azriel-hammer.md rule 6)", k.modifier, k.min_damage, k.max_damage) } else { String::new() },
                         k.weep.as_ref().map_or(String::new(), |w| format!("; KQWeepBolt: duration {}s, suck {:?}/{:?}, sound {:?}, anims {:?}/{:?}/{:?}, offsets {}/{}", w.duration, w.suck_file, w.suck_end, w.suck_sound, w.fire_anim, w.hurt_anim, w.done_anim, w.shoot_offset, w.hit_offset))
                     ));

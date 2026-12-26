@@ -119,6 +119,17 @@ impl HelpState {
         true
     }
 
+    /// Opens a help popup immediately (e.g. clicking the unlit Magic Map Go
+    /// button, `magic-map.md` rule 38) if no help popup is already open.
+    pub fn open_immediate(&mut self, text_number: u32, show_checkbox: bool) -> bool {
+        if self.open.is_some() {
+            return false;
+        }
+        self.open = Some(HelpPopup::Normal { text_number, show_checkbox });
+        self.just_opened = true;
+        true
+    }
+
     /// Steps left (`-1`) or right (`+1`) in F1 Help Book mode, wrapping `0 <-> 23` (`rule 56`).
     pub fn page_book(&mut self, delta: isize) -> Option<usize> {
         let len = HELP_BOOK_ENTRIES.len() as isize;

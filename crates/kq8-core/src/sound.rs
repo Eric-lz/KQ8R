@@ -924,10 +924,27 @@ impl Audible {
         deleted: bool,
         file: &mut dyn FnMut(&str) -> Result<Found, String>,
     ) {
+        self.update_with_ref(system, ears, ears.listener, visible, deleted, file);
+    }
+
+    /// Like [`Audible::update`], measuring activation distance from
+    /// `distance_from` (e.g. the camera after `setActiveCamera 1`,
+    /// `object-lighting.md` rule 42) while keeping `ears` as the 3D audio
+    /// listener for panning and loudness. Passing `f32::INFINITY` for
+    /// `visible` keeps the sound active (`makeActive 1`).
+    pub fn update_with_ref(
+        &mut self,
+        system: &mut SoundSystem,
+        ears: &Ears,
+        distance_from: [f32; 3],
+        visible: f32,
+        deleted: bool,
+        file: &mut dyn FnMut(&str) -> Result<Found, String>,
+    ) {
         if self.deleted || self.dormant {
             return;
         }
-        let d = length(sub(self.position, ears.listener));
+        let d = length(sub(self.position, distance_from));
         if deleted {
             self.deleted = true;
             if let Some(id) = self.playing.take() {
@@ -935,15 +952,24 @@ impl Audible {
             }
             return;
         }
-        let active = self.is_active(ears.listener, visible);
+        let active = if visible.is_infinite() {
+            true
+        } else {
+            self.is_active(distance_from, visible)
+        };
         match (active, self.playing) {
             (true, None) if !self.failed => {
+                let why = if visible.is_infinite() {
+                    format!("{} switched on: makeActive 1 (always near)", self.name)
+                } else {
+                    format!("{} switched on: distance {d:.0} - {AUDIBLE_RADIUS:.0} < {visible:.0}", self.name)
+                };
                 let start = Start {
                     name: self.file.clone(),
                     placed: self.placed.then_some(Placed { position: self.position, min: self.min, max: self.max }),
                     looping: true,
                     group: GROUP_EFFECTS,
-                    why: format!("{} switched on: distance {d:.0} - {AUDIBLE_RADIUS:.0} < {visible:.0}", self.name),
+                    why,
                 };
                 self.playing = system.start(&start, file(&self.file), ears);
                 self.failed = self.playing.is_none();
@@ -1184,6 +1210,26 @@ mod tests {
         w.update(&mut s, &at(1_000.0), 27_000.0, false, &mut file);
         assert!(!w.is_playing() && s.playing_count() == 0);
         assert!(s.log.iter().any(|l| l.contains("WaterfallSound deleted")));
+    }
+
+    #[test]
+    fn audible_respects_make_active_and_set_active_camera() {
+        let mut s = SoundSystem::default();
+        let mut w = Audible::new("Hum", "hum.aud", true, 1_500.0, 35_000.0, [0.0; 3]);
+        let mut file = |_: &str| found(5.0);
+        let far_connor = Ears { listener: [0.0, 40_000.0, 0.0], view: ears().view };
+        // Without makeActive or camera ref: far Connor keeps it off.
+        w.update_with_ref(&mut s, &far_connor, far_connor.listener, 27_000.0, false, &mut file);
+        assert!(!w.is_playing());
+        // With setActiveCamera (distance_from = camera at origin): switches on.
+        w.update_with_ref(&mut s, &far_connor, [0.0; 3], 27_000.0, false, &mut file);
+        assert!(w.is_playing());
+        // Back to Connor distance: switches off.
+        w.update_with_ref(&mut s, &far_connor, far_connor.listener, 27_000.0, false, &mut file);
+        assert!(!w.is_playing());
+        // With makeActive 1 (visible = INFINITY): stays on even beyond draw distance.
+        w.update_with_ref(&mut s, &far_connor, far_connor.listener, f32::INFINITY, false, &mut file);
+        assert!(w.is_playing());
     }
 
     #[test]

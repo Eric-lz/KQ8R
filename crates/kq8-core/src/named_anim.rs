@@ -487,16 +487,20 @@ impl NamedAnimPlayer {
             let travel = speed * dt * rate;
             if let Some(ahead) = self.reaches_from_point(&t, travel) {
                 let cut_dt = if t.from < 0.0 || rate <= 0.0 { dt } else { ahead / (rate * speed.abs()) };
-                let step = {
+                let (wrapped_forward, step) = {
                     let Some(m) = self.movement() else { return out };
-                    match m.step_frames(self.phase, cut_dt, speed).filter(|_| frame_rule) {
+                    let wrapped = m.repeat && speed > 0.0 && t.from >= 0.0 && t.from < self.phase;
+                    let step = match m.step_frames(self.phase, cut_dt, speed).filter(|_| frame_rule) {
                         Some((step, _)) => step,
                         None => m.step_with(self.phase, cut_dt, speed),
-                    }
+                    };
+                    (wrapped, step)
                 };
                 let at = if t.from < 0.0 { step.to } else { t.from };
                 out.to = at;
-                out.cues = step.cues;
+                // objects.md "Loops" rule 4 (Q81 c): on a forward wrap where
+                // a waiting transition is taken, no cues fire for that update.
+                out.cues = if wrapped_forward { Vec::new() } else { step.cues };
                 self.chosen = None;
                 // Rule 5: the transition movement from phase 0 at speed 1, once.
                 let mut st = self.start(&t.via);
@@ -1111,5 +1115,54 @@ pub(crate) mod tests {
             }
         }
         assert!(q_ended && q.phase == 0.0 && !q.playing);
+    }
+
+    #[test]
+    fn forward_wrap_transition_suppresses_cues_q81c() {
+        // Loop with cues near end (0.96) and start (0.04), and a transition to
+        // "idle" at phase 0.02. Starting at 0.90 and stepping +0.15 wraps
+        // across 1.0 -> 0.05, reaching 0.02 across a forward wrap.
+        let mut walk = movement("walk", 0.0, 1.0, true, true, vec![
+            Cue { phase: 0.96, action: "footstep".into() },
+            Cue { phase: 0.04, action: "playsound step".into() },
+        ]);
+        walk.play_time = 1.0;
+        walk.transitions.push(kq8_data::objects::TransitionLine {
+            from: 0.02,
+            to: "idle".into(),
+            to_phase: 0.0,
+            via: "trans".into(),
+        });
+        let trans = movement("trans", 0.0, 1.0, false, false, vec![]);
+        let idle = movement("idle", 0.0, 1.0, true, true, vec![]);
+        let mut p = NamedAnimPlayer::new("gob", vec![walk, trans, idle], 0, Placement::at([0.0; 3]));
+        p.phase = 0.90;
+        assert!(matches!(p.request("idle"), Request::Transition(_)));
+        let step = p.advance(0.15);
+        assert!(step.transition.is_some(), "transition must trigger across forward wrap");
+        assert!(step.cues.is_empty(), "forward-wrap transition must suppress cues (Q81 c): {:?}", step.cues);
+
+        // Non-wrapping transition still fires cues passed before `from`.
+        let mut walk2 = movement("walk", 0.0, 1.0, true, true, vec![
+            Cue { phase: 0.25, action: "footstep".into() },
+        ]);
+        walk2.play_time = 1.0;
+        walk2.transitions.push(kq8_data::objects::TransitionLine {
+            from: 0.30,
+            to: "idle".into(),
+            to_phase: 0.0,
+            via: "trans".into(),
+        });
+        let mut p2 = NamedAnimPlayer::new(
+            "gob2",
+            vec![walk2, movement("trans", 0.0, 1.0, false, false, vec![]), movement("idle", 0.0, 1.0, true, true, vec![])],
+            0,
+            Placement::at([0.0; 3]),
+        );
+        p2.phase = 0.20;
+        assert!(matches!(p2.request("idle"), Request::Transition(_)));
+        let step2 = p2.advance(0.15);
+        assert!(step2.transition.is_some());
+        assert_eq!(step2.cues, ["footstep"], "non-wrapping transition keeps cues before from");
     }
 }

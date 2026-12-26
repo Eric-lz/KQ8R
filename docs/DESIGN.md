@@ -1889,7 +1889,7 @@ Steps (one commit each):
    Connor, then `handsOff 1`: it gives up within ~3 s; `handsOff 0`: it
    can see him again.
 
-### M6 — The whole game
+### M6 — The whole game (done)
 
 Save/load, moving between worlds, all 12 worlds, cutscene videos, music,
 options. A and B as needed per topic.

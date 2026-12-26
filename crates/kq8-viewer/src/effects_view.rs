@@ -59,10 +59,11 @@ struct Tracker {
     hidden_ticks: u32,
 }
 
-/// Runtime emitter spawns requested by `KQDragonHead` fire breath (`fighting.md` 7c, Batch 6).
-/// Runtime emitter commands queued by scripts (`KQDragonHead::fireFile`, `loadKQ`/`deleteObject` on `KQEmitter`).
+/// Runtime emitter commands queued by scripts (`KQDragonHead::fireFile`, `loadKQ`/`deleteObject` on `KQEmitter`)
+/// or by projectiles with `emitter=` (`firebits.kq`, `icebits.kq`).
 pub enum EmitterAsk {
     Spawn { file: String, follow: String, at: String },
+    SpawnBolt { file: String, bolt: String, at: String },
     Stop { name: String, at: String },
 }
 
@@ -81,6 +82,8 @@ pub enum Target {
     Fixed([f32; 3], [f32; 3]),
     /// An animated object/character (`KQDragonHead`) and optional `followMesh` part (`emitters.md` rule 11a).
     AnimMesh { name: String, part: Option<String> },
+    /// A flying projectile (`Bolt`, e.g. `prfarrow.kq` / `pricycle.kq`).
+    Bolt(String),
 }
 
 /// Finds a following emitter's target by name: what it is, its position
@@ -336,6 +339,11 @@ fn anim_target_pose(door_sim: Option<&crate::door_view::DoorSim>, name: &str, pa
     }
 }
 
+fn bolt_target_pose(door_sim: Option<&crate::door_view::DoorSim>, name: &str) -> Option<([f32; 3], [f32; 3])> {
+    let b = door_sim?.active.world.bolts.iter().find(|b| b.name == name)?;
+    Some((b.position, [b.pitch, 0.0, b.heading]))
+}
+
 /// One update of every emitter (15 per second), particles in list order.
 #[allow(clippy::too_many_arguments)]
 pub fn effects_step(
@@ -354,7 +362,7 @@ pub fn effects_step(
     };
     let sim = &mut *sim;
     for ask in asks.0.drain(..) {
-        let (file, follow, at) = match ask {
+        let (file, target_override, follow, at) = match ask {
             EmitterAsk::Stop { name, at } => {
                 let mut stopped = 0usize;
                 let mut i = 0;
@@ -387,7 +395,8 @@ pub fn effects_step(
                 sim.log.detail(line);
                 continue;
             }
-            EmitterAsk::Spawn { file, follow, at } => (file, follow, at),
+            EmitterAsk::Spawn { file, follow, at } => (file, None, follow, at),
+            EmitterAsk::SpawnBolt { file, bolt, at } => (file, Some(Target::Bolt(bolt.clone())), bolt, at),
         };
         let key = file.rsplit(['/', '\\']).next().unwrap_or(&file).to_ascii_lowercase();
         let Some(a) = sim.templates.get(&key).cloned() else {
@@ -399,16 +408,28 @@ pub fn effects_step(
         let Some(shape) = a.shape else { continue };
         let s = &a.settings;
         let part = s.follow_mesh_part.clone();
-        let follow_name = s.follow.clone().filter(|f| !f.is_empty()).unwrap_or(follow);
-        let target = if follow_name.is_empty() {
-            None
-        } else {
-            Some(Target::AnimMesh { name: follow_name.clone(), part: part.clone() })
-        };
-        let (init_pos, init_angles) = if follow_name.is_empty() {
-            (a.position, [0.0; 3])
-        } else {
-            anim_target_pose(door_sim.as_deref(), &follow_name, part.as_deref()).unwrap_or((a.position, [0.0; 3]))
+        let (target, follow_name, init_pos, init_angles) = match target_override {
+            Some(Target::Bolt(bolt_name)) => {
+                let Some((pos, ang)) = bolt_target_pose(door_sim.as_deref(), &bolt_name) else {
+                    continue;
+                };
+                (Some(Target::Bolt(bolt_name.clone())), bolt_name, pos, ang)
+            }
+            Some(other) => (Some(other), follow, a.position, [0.0; 3]),
+            None => {
+                let follow_name = s.follow.clone().filter(|f| !f.is_empty()).unwrap_or(follow);
+                let target = if follow_name.is_empty() {
+                    None
+                } else {
+                    Some(Target::AnimMesh { name: follow_name.clone(), part: part.clone() })
+                };
+                let (init_pos, init_angles) = if follow_name.is_empty() {
+                    (a.position, [0.0; 3])
+                } else {
+                    anim_target_pose(door_sim.as_deref(), &follow_name, part.as_deref()).unwrap_or((a.position, [0.0; 3]))
+                };
+                (target, follow_name, init_pos, init_angles)
+            }
         };
         let emitter = if follow_name.is_empty() {
             Emitter::new(&a.name, init_pos, s.clone(), &mut sim.rng)
@@ -467,6 +488,14 @@ pub fn effects_step(
                 Some(pose) => Some(pose),
                 None => {
                     // emitters.md rule 11a / rule 10: part/target gone -> emitter dies and finishes remaining particles.
+                    d.emitter.dying = true;
+                    d.target = None;
+                    None
+                }
+            },
+            Some(Target::Bolt(name)) => match bolt_target_pose(door_sim.as_deref(), name) {
+                Some(pose) => Some(pose),
+                None => {
                     d.emitter.dying = true;
                     d.target = None;
                     None

@@ -3191,8 +3191,11 @@ pub fn connor_step(
     // M3 3h-4: the cues his movement passed this update (doors.md rule 9,
     // sound.md rules 34-39).
     if let Some(s) = &step {
-        let fired: Vec<String> =
-            sim.movement_loop(s.played).map(|l| l.cues_between(s.played_from, s.played_to).into_iter().map(String::from).collect()).unwrap_or_default();
+        let fired: Vec<String> = if s.transition_wrap {
+            Vec::new()
+        } else {
+            sim.movement_loop(s.played).map(|l| l.cues_between(s.played_from, s.played_to).into_iter().map(String::from).collect()).unwrap_or_default()
+        };
         for cue in fired {
             let mut words = cue.split_whitespace();
             let action = words.next().unwrap_or("").to_ascii_lowercase();

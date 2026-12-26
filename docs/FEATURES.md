@@ -1327,40 +1327,11 @@ An "update" is one step of the game's rules, the same step each time you
 run the test. Unknown options and bad values stop the viewer with a
 message that shows the usage.
 
-## What doesn't work yet
+## What doesn't work yet / known issues
 
-- **Not playable:** there is no full inventory screen yet (though the top/bottom bars, item pointer, and saved games work); the story's scenes run only as far as the built parts allow.
-- **Characters:** the fight is a first version (M5 5c): Connor's
-  controls are partly stand-ins; not
-  compared with the original by eye. Their shadows on buildings
-  follow the traced rule (Q135, 4d-7b-5), without the original's cut
-  shadows (the user's decision); checked by the user.
-- **Not drawn:** fire and ice arrow sparks and
-  the dragon fire (they come with fighting), the teleport pad's look.
-- **Sound:** music doesn't pause (no pause yet); monsters have no
-  footsteps (there are no monsters yet); scenery
-  animations (signs, the mill wheel's own movement) make no sound.
-- **Clicking:** doors, chests, items, scripted objects, buildings and the
-  characters with a script react; nothing else does.
-- **Animated objects:** scripts switch them (M3 step 3i), but most
-  Daventry scripts that do it start from things not built yet (fights,
-  talking, `loadKQ` with a name or place). In Gnome (a later world, not
-  part of M3), a rolling rock that runs into Connor does nothing to him
-  yet (in the original he stumbles and takes damage).
-- **Jumping into things:** a standing jump into a tree or wall makes
-  Connor stumble (the crash and its sound), as the user saw in the
-  original; when he starts falling the stumble is cut short and the
-  falling animation takes over (also the user's check). The rule behind
-  it is now A's (Q82). A back flip into a wall slides along it with
-  gravity off until the flip ends (Q84 a, 3l-5; unit test only).
-- **Conversations:** not checked by eye yet; the horn on the beast,
-  `clearSpeak` on a partner and a real mouse drag during a talk were
-  not run.
-- **Camera:** no first person view (F2); the camera's roll is not drawn;
-  the mouse's recentring near the window's edges is not built.
-- **Cutscenes:** the windmill tumble (`miltrap1.cs`) plays the
-  no-weapon version (`KQConner::getDoMode` answers empty hands, 2026-10-18; checked by eye by the user;
-  weapons come with M5).
-- **Water:** no damage yet (poison, lava, swamp).
-- **Collision:** some objects have no box in the game's table and stay
-  walk-through (as in the original, if we read it right).
+- **Known bugs:** Dead City's `rat1` walks off the world's south edge in its first second; walking into Daventry's waterfall leaves Connor `submerged` in its pool where turn/back keys no longer move him.
+- **Original-game bug kept as-is:** Opening Swamp's `Chest1` while carrying `Fists` (or a weapon lacking `rise`) softlocks in `handsOff 1`, matching the original game's crash (unreachable in normal progression).
+- **Low-priority parity details (non-blocking):** `setState Connor Wait` from jump/push/rope/talk/throw, camera far plane following `setHaze`, deleted/far building walls staying solid, point lights lighting non-visible surfaces of a drawn building, `--smooth` shadows/some transitions, and mouse recentring near window edges.
+- **Intentionally deferred:** Barren lava `ontop` sinking (barely works in original), monster liquid/poison damage (monsters don't die in poison/lava in original), and minor easter eggs (`KQCueEvent 9877`, `offej.cs` `KQObject::setGroupsAlways`).
+- **Untested live:** Full start-to-finish live playthrough, Linux build/runtime, and live eye/ear checks of the final M6 parity items (unlit Magic Map Go popup `151`, `Q170`, `Q130`, `Q81 c`, `KQAudibleObject` `makeActive`/`setActiveCamera`, `firebits.kq`/`icebits.kq` projectile sparks, Dead City skeleton `Surprise*` lines, `Q224`–`Q226`, and ranged fleeing).
+- **Collision:** some objects have no box in the game's table and stay walk-through (as in the original).

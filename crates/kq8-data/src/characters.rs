@@ -627,6 +627,9 @@ pub struct CharacterKeys {
     /// `AlarmMsg`…`AlarmEnd`: spoken once when first alarmed
     /// (`character-movement.md` rule 23; second element is `AlarmEnd`, 0 if omitted).
     pub alarm_line: Option<(crate::msg::Tuple, u8)>,
+    /// `SurpriseMsg`…`SurpriseNSeq`: spoken when hit while unable to see Connor,
+    /// at most once every 20 s game-wide (`fighting.md` rule 25; second element is `SurpriseNSeq`).
+    pub surprise_line: Option<(crate::msg::Tuple, u8)>,
     /// `homeRadius=`, `chaseRadius=`, `attackDist=`, if given
     /// (`character-movement.md` rules 25, 27).
     pub home_radius: Option<f32>,
@@ -727,6 +730,7 @@ impl CharacterKeys {
             goodbye: line_keys(s, "GB"),
             welcome_back: line_keys(s, "WB"),
             alarm_line: alarm_line_keys(s),
+            surprise_line: surprise_line_keys(s),
             home_radius: number("homeRadius").map(|v| v as f32),
             chase_radius: number("chaseRadius").map(|v| v as f32),
             attack_dist: number("attackDist").map(|v| v as f32),
@@ -796,6 +800,13 @@ fn alarm_line_keys(s: &Section) -> Option<(crate::msg::Tuple, u8)> {
     let first = line_keys(s, "Alarm")?;
     let end = s.number("AlarmEnd").and_then(Result::ok).unwrap_or(0.0) as i64 as u8;
     Some((first, end))
+}
+
+fn surprise_line_keys(s: &Section) -> Option<(crate::msg::Tuple, u8)> {
+    let first = line_keys(s, "Surprise")?;
+    let count = s.number("SurpriseNSeq").and_then(Result::ok).unwrap_or(1.0) as i64;
+    let n_seq = count.clamp(1, u8::MAX as i64) as u8;
+    Some((first, n_seq))
 }
 
 /// The mouth (rule 25): the face texture and `lip0`…`lip7`.
@@ -1030,6 +1041,8 @@ pub struct FightSettings {
     pub special_react_percent: Option<f32>,
     /// `specialConnorReactAnim` (`fighting.md` rule 29b, `swamp-bubble.md`).
     pub special_connor_react_anim: Option<String>,
+    /// `SurpriseMsg`…`SurpriseNSeq` (`fighting.md` rule 25): `(first_tuple, n_seq)`.
+    pub surprise_line: Option<(crate::msg::Tuple, u8)>,
     pub likely_to_flee: Option<f32>,
     pub must_flee: bool,
     pub shoot_offsets: Vec<(String, [f32; 3])>,
@@ -1091,6 +1104,7 @@ impl FightSettings {
             special_react_anim: keys.special_react_anim.clone(),
             special_react_percent: keys.special_react_percent,
             special_connor_react_anim: keys.special_connor_react_anim.clone(),
+            surprise_line: keys.surprise_line,
             likely_to_flee: keys.likely_to_flee,
             must_flee: keys.must_flee,
             shoot_offsets: keys.shoot_offsets.clone(),
@@ -1169,6 +1183,9 @@ pub struct ProjectileKeys {
     pub must_react: bool,
     /// `ouchSound=`: sound played on rock removal (`prrock.kq` = `rock.aud`, `Q201`).
     pub ouch_sound: Option<String>,
+    /// `emitter=`: trailing particle emitter `.kq` file (e.g. `firebits.kq`,
+    /// `icebits.kq`; `ranged-weapons.md` rule 26, `emitters.md` rule 11).
+    pub emitter: Option<String>,
     /// `classType=KQWeepBolt` (U-11, `ranged-weapons.md` 9): Dead City's
     /// weeper draining bolt (`PRweeper.kq`).
     pub weep: Option<WeepBoltKeys>,
@@ -1240,6 +1257,7 @@ impl ProjectileKeys {
             script: text("script"),
             must_react: number("mustReact").is_some_and(|v| v != 0.0),
             ouch_sound: text("ouchSound"),
+            emitter: text("emitter").filter(|v| !v.eq_ignore_ascii_case("none")),
             weep,
         })
     }
@@ -1747,5 +1765,23 @@ useDynamicLighting 1
         let none = kq_text::parse(b"[goblin]\nclassType=KQMonster\nspecialConnorReactAnim=none\n");
         let nk = CharacterKeys::from_section(&none[0]).unwrap();
         assert_eq!(nk.special_connor_react_anim, None);
+    }
+
+    #[test]
+    fn surprise_line_keys_parse_dead_city_skeleton() {
+        let skel = kq_text::parse(b"[skeleton]\nclassType=KQMonster\nSurpriseMsg=2000\nSurpriseNoun=65\nSurpriseVerb=0\nSurpriseCase=98\nSurpriseSeq=1\nSurpriseNSeq=4\n");
+        let k = CharacterKeys::from_section(&skel[0]).unwrap();
+        assert_eq!(k.surprise_line, Some((crate::msg::Tuple::new(2000, 65, 0, 98, 1), 4)));
+    }
+
+    #[test]
+    fn projectile_keys_parses_emitter() {
+        let sec = kq_text::parse(b"[Arrow]\nclassType=KQProjectile\nshapeName=frarrow1.kqs\nvelocity=6000\nmaxDistance=12000\nweaponType=2\nemitter=firebits.kq\n");
+        let pk = ProjectileKeys::from_section(&sec[0]).unwrap();
+        assert_eq!(pk.emitter.as_deref(), Some("firebits.kq"));
+
+        let none = kq_text::parse(b"[Arrow]\nclassType=KQProjectile\nemitter=none\n");
+        let npk = ProjectileKeys::from_section(&none[0]).unwrap();
+        assert_eq!(npk.emitter, None);
     }
 }

@@ -249,6 +249,8 @@ pub struct WorldState {
     /// `AlarmMsg`…`AlarmEnd` line (`character-movement.md` rule 23;
     /// `savefile.md` `SaidAlarmMessage`).
     pub alarm_spoken: BTreeSet<String>,
+    /// Global cooldown timestamp for `Surprise*` lines when hit unseen (`fighting.md` rule 25).
+    pub last_surprise_at: Option<f64>,
     /// Initial health of `self.stats` entries as loaded (lower-case name -> HP),
     /// used to detect runtime damage worth saving (`kw_hp`).
     pub start_health: BTreeMap<String, i64>,
@@ -1114,6 +1116,7 @@ impl Active {
                 gravity_overrides: BTreeMap::new(),
                 no_turn_overrides: BTreeMap::new(),
                 alarm_spoken: BTreeSet::new(),
+                last_surprise_at: None,
                 start_health: BTreeMap::new(),
                 dormant: BTreeMap::new(),
                 loaded_dormant: BTreeMap::new(),

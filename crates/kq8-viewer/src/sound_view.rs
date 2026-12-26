@@ -281,6 +281,7 @@ pub fn sound_step(
     camera: Query<&Transform, With<Camera3d>>,
     light: Option<Res<ObjectLight>>,
     speech: Option<ResMut<crate::talk_view::Speech>>,
+    rules: Option<Res<crate::draw_distance::ActiveRules>>,
     time: Res<Time<Real>>,
 ) {
     let Some(mut sim) = sim else { return };
@@ -385,12 +386,20 @@ pub fn sound_step(
             sim.voices.retain(|_, id| system.is_playing(*id));
         }
         // Sound objects (M3 3h-3): on while near or far (rules 46-47), stopped
-        // by deleteObject (rule 48).
-        let visible = light.map_or(kq8_data::haze::NO_TERRAIN_VISIBLE_DISTANCE, |l| l.haze.visible);
+        // by deleteObject (rule 48). Respects `makeActive` and `setActiveCamera`
+        // (`object-lighting.md` rule 42).
+        let base_visible = light.map_or(kq8_data::haze::NO_TERRAIN_VISIBLE_DISTANCE, |l| l.haze.visible);
+        let distance_from = if rules.as_ref().is_some_and(|r| r.camera) {
+            ears.view.position
+        } else {
+            ears.listener
+        };
         for a in &mut sim.audibles {
             let deleted = doors.as_ref().is_some_and(|d| d.active.world.is_deleted(&a.name));
+            let always_near = rules.as_ref().is_some_and(|r| r.always_near.contains(&a.name.to_ascii_lowercase()));
+            let visible = if always_near { f32::INFINITY } else { base_visible };
             let (cache, decoded) = (&mut sim.cache, &mut decoded);
-            a.update(&mut sim.system, &ears, visible, deleted, &mut |name| {
+            a.update_with_ref(&mut sim.system, &ears, distance_from, visible, deleted, &mut |name| {
                 let file = load(cache, game, world, name);
                 if let Ok((snd, _)) = &file {
                     decoded.insert(name.to_string(), snd.clone());

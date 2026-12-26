@@ -1447,6 +1447,7 @@ fn dying_character_survives_save_and_runs_die_script_after_restore() {
             special_react_anim: None,
             special_react_percent: None,
             special_connor_react_anim: None,
+            surprise_line: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: Vec::new(),
@@ -1800,6 +1801,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
             special_react_anim: None,
             special_react_percent: None,
             special_connor_react_anim: None,
+            surprise_line: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: vec![],
@@ -1839,6 +1841,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
         special_react_anim: None,
         special_react_percent: None,
         special_connor_react_anim: None,
+        surprise_line: None,
         likely_to_flee: None,
         must_flee: false,
         shoot_offsets: vec![],
@@ -2164,6 +2167,7 @@ fn batch7_kq_lucreto_zero_hit_taunt_move_time_and_swap() {
         special_react_anim: None,
         special_react_percent: None,
         special_connor_react_anim: None,
+        surprise_line: None,
         likely_to_flee: None,
         must_flee: false,
         shoot_offsets: vec![],
@@ -2489,6 +2493,7 @@ fn dragon_head_save_restore_preserves_cauterized_and_severed_regrowth() {
             special_react_anim: None,
             special_react_percent: None,
             special_connor_react_anim: None,
+            surprise_line: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: vec![],
@@ -3978,6 +3983,7 @@ fn ranged_monster_flees_on_must_flee_and_stops_at_far_enough_and_survives_save_l
         special_react_anim: None,
         special_react_percent: None,
         special_connor_react_anim: None,
+        surprise_line: None,
         likely_to_flee: Some(0.75),
         must_flee: true,
         shoot_offsets: Vec::new(),
@@ -4092,6 +4098,7 @@ fn special_connor_react_anim_triggers_pullunder_without_cooldown() {
         special_react_anim: None,
         special_react_percent: None,
         special_connor_react_anim: special_connor.map(str::to_string),
+        surprise_line: None,
         likely_to_flee: None,
         must_flee: false,
         shoot_offsets: Vec::new(),
@@ -4258,4 +4265,143 @@ fn force_evict_active_list_follows_q225_rules() {
     b.world.join_active_pub(7, false, 1.0);
     assert!(b.world.active_list.contains(&"teammate".to_string()), "team member joins even exceeding MaxMonsters");
     assert_eq!(b.world.active_list.len(), 7);
+}
+
+#[test]
+fn laid_line_mask_skips_default_characters_and_blocks_bit_0x1_q170() {
+    use crate::collide::CylinderCollider;
+    use crate::connor_mover::MoverWorld;
+    struct FlatFloor;
+    impl crate::connor_mover::GroundLookup for FlatFloor {
+        fn ground(&self, _x: f32, _y: f32) -> Option<(f32, [f32; 3])> {
+            Some((0.0, [0.0, 0.0, 1.0]))
+        }
+    }
+    let g = FlatFloor;
+    let make_cc = |name: &str, ctype: u32| CylinderCollider {
+        name: name.to_string(),
+        position: [500.0, 0.0, 0.0],
+        collision_type: ctype,
+        collision_mask: 0x1F,
+        radius: 200.0,
+        height: 2000.0,
+    };
+    let mut scene = crate::connor_mover::Scene::new(&g, &[], &[]);
+    // Default character (0x42) does NOT block LAID_LINE_MASK (0x1 | 0x8).
+    let chars_42 = vec![make_cc("goblin", 0x42)];
+    scene.characters = &chars_42;
+    assert_eq!(
+        scene.line_blocked([0.0, 0.0, 1000.0], [1000.0, 0.0, 1000.0], crate::fight::LAID_LINE_MASK, "dead"),
+        None,
+        "default 0x42 character must not block laid weapon line test (Q170)"
+    );
+    // Character/object with bit 0x1 (e.g. 0x41) DOES block.
+    let chars_41 = vec![make_cc("sprigan2", 0x41)];
+    scene.characters = &chars_41;
+    assert!(
+        scene.line_blocked([0.0, 0.0, 1000.0], [1000.0, 0.0, 1000.0], crate::fight::LAID_LINE_MASK, "dead").is_some(),
+        "0x41 character/object must block laid weapon line test (Q170)"
+    );
+    // Dying character itself is excluded even with bit 0x1.
+    assert_eq!(
+        scene.line_blocked([0.0, 0.0, 1000.0], [1000.0, 0.0, 1000.0], crate::fight::LAID_LINE_MASK, "sprigan2"),
+        None,
+        "dying character itself must be excluded"
+    );
+}
+
+#[test]
+fn surprise_line_fires_when_hit_unseen_with_20s_global_cooldown() {
+    use crate::door::DoorMovement;
+    use crate::fight::{Fight, HitKind};
+    let make_mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![],
+        first_in_file: true,
+        frame_parts: vec![],
+        cues: vec![],
+        transitions: vec![],
+    };
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.world.connor_at = Some([0.0, 0.0, 0.0]);
+    let make_skel = |name: &str| {
+        let mut ch = crate::character::Character::new(false, 0x10, 0.0, false, false, true, 1);
+        ch.state = crate::character::State::Wait;
+        ch.ai = Some(crate::character_ai::Ai::new(
+            kq8_data::characters::AiSettings {
+                wanders: false,
+                alarm_radius: 1000.0,
+                home_radius: 1000.0,
+                chase_radius: 2000.0,
+                attack_dist: 1000.0,
+                team: None,
+                can_always_see: false,
+                wander_and_stop: false,
+                wander: kq8_data::characters::Wander::None,
+                do_mode: 0,
+                alarm_line: None,
+                from: "test".into(),
+            },
+            [0.0; 3],
+            1000.0,
+            false,
+        ));
+        ch.ai.as_mut().unwrap().sees = false;
+        ch.fight = Some(Fight::new(kq8_data::characters::FightSettings {
+            type_name: "skeleton".into(),
+            stats: [100, 10, 0, 0, 50],
+            attack_delay: 1.0,
+            ranged_weapon: None,
+            projectile: None,
+            fire: false,
+            drops: vec![],
+            attack_more: None,
+            dead_dts: None,
+            ided_kqs: None,
+            projd_kqs: None,
+            ouch_sound: None,
+            normal_react_percent: None,
+            special_react_anim: None,
+            special_react_percent: None,
+            special_connor_react_anim: None,
+            surprise_line: Some((kq8_data::msg::Tuple::new(2000, 65, 0, 98, 1), 4)),
+            likely_to_flee: None,
+            must_flee: false,
+            shoot_offsets: vec![],
+            from: "test".into(),
+        }));
+        AnimObject {
+            player: NamedAnimPlayer::new(name, vec![make_mv("stop")], 0, Placement::at([0.0; 3])),
+            script: None,
+            gone: false,
+            character: Some(Box::new(ch)),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        }
+    };
+    a.add_anims([make_skel("skel1"), make_skel("skel2")]);
+    // At t = 1.0 s (15 updates), first unseen hit fires a surprise line (seq 1..=4).
+    a.world.updates = 15;
+    a.world.hit_character(0, "Connor", 5, HitKind::Normal);
+    assert_eq!(a.world.last_surprise_at, Some(1.0));
+    assert!(a.world.fight_log.iter().any(|l| l.contains("hit unseen: surprise line 2000 65 0 98 ")));
+    assert_eq!(a.world.fight_log.iter().filter(|l| l.contains("hit unseen: surprise line")).count(), 1);
+    // At t = 10.0 s (within 20 s), second unseen hit on a DIFFERENT skeleton is suppressed.
+    a.world.updates = 150;
+    a.world.hit_character(1, "Connor", 5, HitKind::Normal);
+    assert_eq!(a.world.last_surprise_at, Some(1.0));
+    assert_eq!(a.world.fight_log.iter().filter(|l| l.contains("hit unseen: surprise line")).count(), 1);
+    // At t = 21.0 s (20 s elapsed), cooldown expires and it fires again.
+    a.world.updates = 315;
+    a.world.hit_character(1, "Connor", 5, HitKind::Normal);
+    assert_eq!(a.world.last_surprise_at, Some(21.0));
+    assert_eq!(a.world.fight_log.iter().filter(|l| l.contains("hit unseen: surprise line")).count(), 2);
 }

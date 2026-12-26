@@ -344,11 +344,12 @@ pub const LAID_FALLBACK_UP: f32 = 750.0;
 /// Rule 31a.2: the line test runs from this far above the item to this
 /// far above the character's feet.
 pub const LAID_LINE_UP: f32 = 1000.0;
-/// Rule 31a.2: what blocks the line: the terrain and "any solid object
-/// other than the dying character". Which collision types count as
-/// solid was not given: **stand-in**, every type (asked: QUESTIONS
-/// Q170).
-pub const LAID_LINE_MASK: u32 = u32::MAX;
+/// Rule 31a.2 (Q170): what blocks the line test is the drawn surface and
+/// objects/characters whose `colliderType` has bit 0x1 or 0x8 (same test
+/// as a character's sight line, `character-movement.md` rule 20): plain
+/// and animated objects (0x41), doors, buildings, and characters with
+/// bit 0x1 set — never default `0x42` characters, Connor (4), or items.
+pub const LAID_LINE_MASK: u32 = 0x1 | 0x8;
 
 /// A drop entry as compared with the model's part names (rule 31): the
 /// quotes and an `INVITEM_` prefix taken off.
@@ -410,6 +411,9 @@ pub struct Bolt {
     pub hammer: Option<HammerFlight>,
     /// A thrown rock (`ranged-weapons.md` 8c, U-9b): its arc.
     pub rock: Option<RockFlight>,
+    /// Trailing particle emitter `.kq` file from the projectile (`firebits.kq`,
+    /// `icebits.kq`; `ranged-weapons.md` rule 26).
+    pub emitter: Option<String>,
     /// Dead City's weeper draining bolt (`KQWeepBolt`, `ranged-weapons.md` 9, U-11).
     pub weep: Option<kq8_data::characters::WeepBoltKeys>,
 }
@@ -1026,6 +1030,7 @@ impl crate::world::WorldState {
         let a = &mut self.anims[j];
         let c = a.character.as_deref_mut().unwrap();
         let had_target = c.ai.as_ref().is_some_and(|ai| ai.alarmed);
+        let could_see = c.ai.as_ref().is_some_and(|ai| ai.sees);
         let standing = c.state == crate::character::State::Wait;
         if let Some(ai) = c.ai.as_mut() {
             // 22.3, 22.4.
@@ -1111,7 +1116,37 @@ impl crate::world::WorldState {
         self.fight_note(&name, format!("{line}; {}", notes.join("; ")));
         // 22.10: the alarm with "run" (rule 26).
         let told = self.run_alarm(&name, now);
-        // Rule 25: no Daventry character has Surprise lines (not built).
+        // Rule 25: hit while it could not see Connor -> may say one of its
+        // Surprise* lines, at most once every 20 s game-wide.
+        if !could_see && self.last_surprise_at.is_none_or(|t| now - t >= 20.0) {
+            let surprise = self.anims[j]
+                .character
+                .as_deref()
+                .and_then(|c| c.fight.as_ref())
+                .and_then(|f| f.settings.surprise_line);
+            if let Some((first, n_seq)) = surprise {
+                let offset = if n_seq > 1 {
+                    (self.fight_rng.fraction() * f32::from(n_seq)) as u8
+                } else {
+                    0
+                };
+                let seq = first.seq.saturating_add(offset.min(n_seq.saturating_sub(1)));
+                self.last_surprise_at = Some(now);
+                let words = [
+                    "KQMonster::speak".to_string(),
+                    name.clone(),
+                    "Connor".to_string(),
+                    first.file.to_string(),
+                    first.noun.to_string(),
+                    first.verb.to_string(),
+                    first.case.to_string(),
+                    seq.to_string(),
+                    "0".to_string(),
+                ];
+                self.fight_note(&name, format!("hit unseen: surprise line {} {} {} {} {seq} (fighting.md rule 25)", first.file, first.noun, first.verb, first.case));
+                self.speak(&words, &format!("surprise {name}"));
+            }
+        }
         // Rule 28: it had no target when hit and is still not alarmed.
         let still = self.anims[j].character.as_deref().and_then(|c| c.ai.as_ref()).is_some_and(|ai| !ai.alarmed);
         if !had_target && standing && still {
@@ -1810,6 +1845,7 @@ impl crate::world::WorldState {
             updates: 0,
             hammer,
             rock: None,
+            emitter: if p.weep.is_some() { None } else { p.emitter.clone() },
             weep: p.weep.clone(),
         };
         let shape = match &bolt.balls {
@@ -2137,6 +2173,7 @@ impl crate::world::WorldState {
             updates: 0,
             hammer: None,
             rock: Some(rock),
+            emitter: None,
             weep: None,
         });
     }
@@ -2657,6 +2694,7 @@ pub(crate) mod tests {
             special_react_anim: None,
             special_react_percent: None,
             special_connor_react_anim: None,
+            surprise_line: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: Vec::new(),

@@ -978,15 +978,18 @@ impl crate::world::WorldState {
 }
 
 impl crate::world::Active {
-    /// Rules 38, 39: a click on the "Go" button. Unlit: the teleporting
-    /// help (popup 151; help popups are not built: logged). Lit: the
-    /// current world's `TeleportScript` runs with `$1` = the shown world's
-    /// `TeleportPortalKQ`.
+    /// Rules 38, 39: a click on the "Go" button. Unlit: opens help popup
+    /// 151 ("TELEPORTING: ...") with an OK button. Lit: the current world's
+    /// `TeleportScript` runs with `$1` = the shown world's `TeleportPortalKQ`.
     pub fn map_go(&mut self, how: &str) {
         let w = &mut self.world;
         let Some(map) = w.map.as_ref() else { return };
         if !map.go_lit {
-            w.map_log.push(format!("{how}: the Go button is not lit: help popup {GO_HELP} (\"TELEPORTING: ...\"; rule 38; help popups are not built: logged only)"));
+            let opened = w.help.open_immediate(GO_HELP, false);
+            w.map_log.push(format!(
+                "{how}: the Go button is not lit: help popup {GO_HELP} {} (magic-map.md rule 38)",
+                if opened { "opened" } else { "skipped (another popup is already open)" }
+            ));
             return;
         }
         let script = map.keys.teleport_script.clone();
@@ -1295,7 +1298,10 @@ mod tests {
         a.world.map_page(1, "t");
         assert!(!a.world.map.as_ref().unwrap().go_lit);
         a.map_go("t");
-        assert!(a.world.map_log.iter().any(|l| l.contains("help popup 151")));
+        assert!(a.world.map_log.iter().any(|l| l.contains("help popup 151 opened")));
+        assert_eq!(a.world.help.open, Some(crate::help::HelpPopup::Normal { text_number: GO_HELP, show_checkbox: false }));
+        assert!(a.world.help.just_opened);
+        a.world.help.close();
         a.test_command("onTeleport", "t");
         assert!(a.world.map.as_ref().unwrap().go_lit, "on the pad: lit");
         a.map_go("t");

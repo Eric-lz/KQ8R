@@ -176,7 +176,14 @@ pub fn corpse_draw(
 /// its shape where it is, turned to its heading and pitch with its
 /// model's front (+y) along its flight (`ranged-weapons.md` rule 27; M5
 /// 5f-1); removed when it is gone.
-pub fn bolt_draw(mut commands: Commands, sim: Option<Res<DoorSim>>, draw: Option<ResMut<CorpseDraw>>, mut transforms: Query<&mut Transform>, fixed: Res<Time<Fixed>>) {
+pub fn bolt_draw(
+    mut commands: Commands,
+    sim: Option<Res<DoorSim>>,
+    draw: Option<ResMut<CorpseDraw>>,
+    mut emitter_asks: Option<ResMut<crate::effects_view::EmitterAsks>>,
+    mut transforms: Query<&mut Transform>,
+    fixed: Res<Time<Fixed>>,
+) {
     let (Some(sim), Some(mut draw)) = (sim, draw) else { return };
     let draw = &mut *draw;
     let (update, a) = (sim.active.world.updates, fixed.overstep_fraction());
@@ -207,6 +214,13 @@ pub fn bolt_draw(mut commands: Commands, sim: Option<Res<DoorSim>>, draw: Option
                 let mut glide = crate::smooth_view::Glide::default();
                 glide.drawn(update, place, a);
                 draw.bolts.insert(b.name.clone(), (body, glide));
+                if let (Some(em), Some(asks)) = (&b.emitter, emitter_asks.as_deref_mut()) {
+                    asks.0.push(crate::effects_view::EmitterAsk::SpawnBolt {
+                        file: em.clone(),
+                        bolt: b.name.clone(),
+                        at: format!("projectile {}", b.name),
+                    });
+                }
             }
         }
     }
