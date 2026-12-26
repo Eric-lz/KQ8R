@@ -3,6 +3,22 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add Linux `/proc/self/status` memory stats in `memory.rs` (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/memory.rs`, `MODLOG.md`. (Also committed previous Brightness slider work as `3782aea`.)
+- **Why:** `memory::usage()` only reported process RAM on Windows (`K32GetProcessMemoryInfo`); elsewhere it returned `None` (`memory: not known`).
+  - Added pure helper `parse_proc_status(text: &str) -> Option<(usize, usize)>` reading `VmRSS:` (working set) and `RssAnon:` (private resident anonymous memory, falling back to `VmData:`, then `VmRSS:`) in kB converted to bytes.
+  - Added `#[cfg(target_os = "linux")] fn usage()` reading `/proc/self/status`; other non-Windows targets keep returning `None`.
+  - Added unit tests covering `VmRSS`/`RssAnon`, `VmData`/`VmRSS` fallbacks, missing `VmRSS`, and Windows `line()` formatting.
+- **Tested how:**
+  - `cargo test -p kq8-viewer -- memory::tests`
+  - `cargo check -p kq8-viewer`
+- **Result:**
+  - `memory::tests`: `4 passed; 0 failed`.
+  - `cargo check -p kq8-viewer`: succeeded with `0` errors and `0` warnings on Windows.
+- **Still broken / Not tested:** Live Linux runtime execution (and `#[cfg(target_os = "linux")]` compilation on a Linux toolchain) is **not tested** yet.
+- **Next:** Commit if approved, or pick the next bug/M7 item (e.g. Daventry waterfall pool, Dead City `rat1`, or `STATUS.md` cleanup).
+
 ## Implement Graphics Brightness slider (`setBrightness`) in 3D shaders (2026-12-26)
 
 - **Changed:** `crates/kq8-viewer/src/{object_light,light_view,main,menu_view,world_build}.rs`, `crates/kq8-viewer/src/{object_light,ground_haze,building_light}.wesl`, `docs/provenance/README.md`, `MODLOG.md`. (Also committed previous `setMonUseGravity` work as `071b7e8`.)
