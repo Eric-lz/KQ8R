@@ -418,6 +418,26 @@ Words used here:
       `firedie` / `icedie` for fire and ice (not followed further: game
       over is another study).
 
+29b. **Attacker's `specialConnorReactAnim` (traced 2026-12-26, Q226;
+    full details in `swamp-bubble.md`):** a `KQMonster`'s `.kq` file may
+    set `specialConnorReactAnim=<movement>` (default none; only
+    `vol:Swamp/kq/swmpbub.kq` sets it, to `pullunder`, and no script
+    command changes it). When that monster lands a non-zero-damage hit
+    on Connor (via `KQAttackEvent`, e.g. `swmpbub`'s melee `Do` cue — no
+    proximity or water check), Connor's `specialReactAnim` is
+    temporarily set to that movement and his `specialReactPercent` to
+    his own `normalReactPercent` (`0.5`) for the duration of the hit
+    handler, then restored immediately afterward. Thus, whenever a
+    surviving normal hit passes Connor's standard flinch check (`R >
+    0.5 × D`, interruptable, cooldown expired), he plays `pullunder`
+    (`c_drdn.kqs` / weapon `*_drdn.kqs`, 69 frames = `4.533 s`,
+    non-interruptable, zero root motion, `under.aud`; short `fp_react`
+    in first person) instead of `React`. Because `specialReactAnim` is
+    restored before `pullunder` finishes, its end does **not** set the
+    2-second flinch immunity timer. (Do not reproduce the original's
+    use-after-free when saving/restoring an already-set
+    `specialReactAnim`.)
+
 ### 7. Dying
 
 30. **Entering the dying state** (traced), at once when health falls

@@ -3,6 +3,16 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Study session A: Swamp bubble monster `specialConnorReactAnim` (`Q226`) and `bubbles.aud` gap (`Q227`) (2026-12-26)
+
+- **Changed:** `docs/behaviour/swamp-bubble.md` (new), `docs/behaviour/fighting.md` (rule 29b), `docs/behaviour/characters.md` (rule 18), `docs/behaviour/QUESTIONS.md` (`Q226`, `Q227`), `STATUS.md`, `MODLOG.md`; scratch notes in gitignored `re/q226-q227-scratch.md`. No Rust code changed.
+- **Why:** Answer open Swamp questions `Q226` (`swmpbub`'s `specialConnorReactAnim=pullunder`) and `Q227` (`swmpbub`'s `bubbles.aud` silent gap after `Attack`) from `Mask.exe` and game data so Session B can implement `Q226` and confirm `Q227`.
+- **Tested how:** Traced `Mask.exe` in Ghidra (decompilation of `KQMonster` persistence/constructor/getters/setters, `KQMonster::onAttackEvent`, `KQConner::onAttackEvent`, `KQStateWait::onHit`, `KQState::onEndLoop`, `KQStateWait::onEndLoop`, `KQStateMove::onEndLoop`, and animation seek/cue firing), scanned all 182 character `.kq` files across all 12 worlds plus all loose `.kq`/`.cs`/`.anm`/`.mtl` files in `MASK/`, and inspected `c_drdn.kqs` root motion and `swmpbub.{kq,anm}` / `monsters.kq`. **Not tested** by hand in the running original game.
+- **Result:**
+  - **`Q226` (`swamp-bubble.md`, `fighting.md` rule 29b):** Triggered on any non-zero-damage `KQAttackEvent` from a `KQMonster` with `specialConnorReactAnim` set (no proximity or water check). Temporarily sets Connor's `specialReactAnim` to that movement and `specialReactPercent` to Connor's own `normalReactPercent` (`0.5`) during Connor's state hit handler, then restores them immediately after. Any surviving normal hit that passes Connor's standard flinch check (`R > 0.5 × D`, ~2/3 of hits, interruptable, cooldown expired) plays `pullunder` (`c_drdn.kqs` / weapon `*_drdn.kqs`, 69 frames = `4.533 s`, non-interruptable `0 0`, zero root motion, `under.aud`; short `fp_react` in first person) instead of `React`, with no 2 s post-flinch immunity afterward (because `specialReactAnim` was already restored). Only `vol:Swamp/kq/swmpbub.kq` sets it across the whole game; no script command sets it.
+  - **`Q227` (`swamp-bubble.md`, `characters.md` rule 18):** Exact original `Mask.exe` behaviour — `Wait`'s end-of-movement handler unconditionally seeks `Stop` to a random frame `0..25` at speed `0.9..1.1` without firing cues, so `cue0=0.000000 playsound bubbles` is skipped 25/26 of the time until `Stop` wraps to frame `0` (up to `~1.85 s` silent gap). No special handling for `swmpbub` or `bubbles.aud` exists.
+- **Still broken / Next:** Ready for Implementation session (B) to implement `specialConnorReactAnim` (`Q226`); no code change needed for `Q227`.
+
 ## Implement ranged fleeing (`fighting.md` rule 37) and file `Q226`/`Q227` (2026-12-26)
 
 - **Changed:** `crates/kq8-core/src/{character_ai,save_game,save_export,save_import}.rs`, `crates/kq8-core/src/world/{save_state,talk_tests}.rs`, `crates/kq8-viewer/src/{door_view,load,menu_view,world_build}.rs`, `docs/behaviour/QUESTIONS.md`, `docs/provenance/README.md`, `MODLOG.md`. (Committed `Q224`/`Q225` first as `fdbf39d`.)

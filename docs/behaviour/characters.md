@@ -421,6 +421,13 @@ Words used here:
     - then, **unless the movement that ended was `Stop` or a gesture**
       (`gesture…`), Wait asks for `Stop` again, at a **random frame and
       speed 0.9–1.1** (for every character, whatever its `flags`).
+      Seeking `Stop` to that random frame does **not** fire phase-`0.0`
+      cues (`Q227`, traced 2026-12-26; see `swamp-bubble.md`): cues only
+      fire when the per-tick phase advance crosses them, so a character
+      like Swamp's `swmpbub` (`cue0=0.000000 playsound bubbles` on
+      `stop`) skips `bubbles.aud` until `Stop` wraps to frame `0`
+      (25/26 of the time, leaving up to a `~1.85 s` silent gap in the
+      original too).
     So `sendEvent 0 Wizard KQAnimPlayEvent wizmap1` plays the map movement
     once and the Wizard then stands again; `wizard.cs` also sends
     `KQAnimPlayEvent stop` itself after `wizmap3`, which restarts `Stop`
