@@ -183,6 +183,19 @@ pub fn run(line: &str, sim: &mut DoorSim, connor: Option<&ConnorSim>) -> Option<
             Some(name) => vec![kill(sim, name)],
             None => vec!["usage: kill <name> | kill near [distance]".into()],
         },
+        "run" => match words.get(1) {
+            Some(script) => {
+                let args: Vec<String> = words[2..].iter().map(|w| (*w).to_string()).collect();
+                let before = sim.active.world.log.len();
+                let ok = sim.active.run_script(script, &args);
+                let mut out: Vec<String> = sim.active.world.log.get(before..).unwrap_or_default().iter().map(|w| format!("  {w}")).collect();
+                if !ok {
+                    out.push(format!("  unknown script '{script}'"));
+                }
+                out
+            }
+            None => vec!["usage: run <script.cs> [args...]".into()],
+        },
         _ => return None,
     })
 }
@@ -191,7 +204,7 @@ pub fn run(line: &str, sim: &mut DoorSim, connor: Option<&ConnorSim>) -> Option<
 /// result.
 pub fn script(sim: &mut DoorSim, line: &str) -> Vec<String> {
     let before = sim.active.world.log.len();
-    let result = sim.active.test_command(line, "console");
+    let result = sim.active.command_event(line, "console");
     let mut out: Vec<String> = sim.active.world.log.get(before..).unwrap_or_default().iter().map(|w| format!("  {w}")).collect();
     let first = line.split_whitespace().next().unwrap_or("");
     out.push(match result {

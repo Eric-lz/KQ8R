@@ -3,6 +3,71 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Cutscene audit issues summary document (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md` (new), `docs/CUTSCENE-AUDIT.md` (1-line link at top), `MODLOG.md`.
+- **Why:** Provide a short, plain-language handoff list of every problematic cutscene found across the 12-world audit so they can be inspected manually in a future session.
+- **Tested how:** Docs-only change; no code or tests run.
+- **Result:** Summarized 1 confirmed softlock (`Swamp/chest1.cs`), 1 timing race (`Gnome/gnometlk.cs`), 2 harmless original-script `ERROR` log items (`Gnome/armorgnm.cs`, `IceWorld/control.cs`), 5 camera-not-following `WARN`s, and 2 not-yet-triggered scenarios (`Barren/Shaftman.cs`, `IceWorld/snoqseat.cs`).
+- **Still broken / Next:** No fixes applied yet; inspect the listed items in a new session.
+
+## Option 2 Batch 3 cutscene coverage (`IceWorld`, `Snowexit`, `temple1`–`temple4`) (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`. (No Rust code changed; manifests live in gitignored `kq8-artifacts/scratch/curated-batch3.ini`, `batch3-tail*.ini`, `check-vortrap.ini`.)
+- **Why:** Complete Option 2 dynamic cutscene coverage across the final worlds (`IceWorld`, `Snowexit`, `temple1`–`temple4`), including the `temple4` death and credits endings.
+- **Tested how:**
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\curated-batch3.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\batch3-tail.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\batch3-tail2.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\batch3-tail3.ini`
+- **Result:**
+  - `curated-batch3.ini` (`24` scenarios, `1m35s`): `13 passed, 11 failed`.
+  - `batch3-tail.ini` (`7` scenarios, `16 s`): `1 passed, 6 failed` (`temple2_cauldtp` PASS).
+  - `batch3-tail2.ini` (`3` scenarios, `8 s`): `2 passed, 1 failed` (`temple4_vortrap_finale` **PASS `CREDITS`**, `IceWorld_icewater_gem` **PASS `UNLOCK`**).
+  - `batch3-tail3.ini` (`3` scenarios, `8.5 s`): `3 passed, 0 failed` (`temple4_vortrap_connor` **PASS `DEATH`**, `IceWorld_cryslock` **PASS `UNLOCK`**, `IceWorld_grifnymp_trap` **PASS `UNLOCK`**).
+  - Combined: **`19 / 22` runnable Batch 3 scenarios PASS** (`0` new softlocks!), `2` superseded/redundant (`IceWorld_icefttp`, `IceWorld_choice_left`), `2` original-script `ERROR` noise (`IceWorld_control_empty`/`full`), `1` not yet triggered (`IceWorld_snoqseat`).
+- **Still broken / Not tested:** No engine fixes applied yet. Combined 22-scenario `curated-batch3.ini` was not re-run in one pass after the tail edits. `IceWorld_snoqseat` and `Barren_shaftman` remain not yet triggered; `save_reload = true` pass not run yet.
+- **Next:** Decide whether to address the single confirmed softlock (`Swamp_chest1` via `docs/behaviour/QUESTIONS.md`), quiet the 2 harmless `ERROR` logs (`Gnome_armorgnm_greet`, `IceWorld_control`), or run the `save_reload = true` sweep next.
+
+## Option 2 Batch 2 cutscene coverage (`Swamp`, `Gnome`, `Barren`) (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`. (No Rust code changed; manifests live in gitignored `kq8-artifacts/scratch/curated-batch2.ini`, `batch2-tail.ini`, `batch2-tail2.ini`, `repro-swchest.ini`.)
+- **Why:** Expand dynamic cutscene audit coverage to all 25 previously uncovered Batch 2 scripts (plus `Swamp_chest1`, `Swamp_kettle`, `Barren_altar1`, `Gnome_gnometlk` at `u20`).
+- **Tested how:**
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\curated-batch2.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\batch2-tail.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\batch2-tail2.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\repro-swchest.ini`
+- **Result:**
+  - `curated-batch2.ini` (`33` scenarios, `3m24s`): `24 passed, 9 failed`.
+  - `batch2-tail.ini` (`6` setup fixes, `29 s`): `5 passed, 1 failed`.
+  - `batch2-tail2.ini` (`2` scenarios, `8 s`): `1 passed, 1 failed` (`Barren_razetta_with_bridge` PASS).
+  - Combined: **`30 / 33` PASS (`UNLOCK`)** (`Swamp_kettle` `1,616` u, `Gnome_gcpsw_crystal` `1,643` u, `Gnome_gnometlk_u20` `292` u, `Barren_altar1` `351` u, `Barren_archon` `1,161` u, `Barren_tw_weird_greet` `1,218` u all PASS).
+  - **Confirmed softlock found — `Swamp_chest1` (`repro-swchest.ini`):** Passes solo (`363` u) when Connor starts with `SkelKingSword` (`conkng.anm`, which has `rise`), but times out locked in `handsOff 1` when Connor carries `Fists` (batch mode resets to New-Game `Fists`-only inventory without `conStart.cs`): `setDoMode 0 rise` falls back to `confists.anm/draw`, so `chest1.cs` line 83 (`$5 == rise`) never fires.
+  - **Log noise found — `Gnome_armorgnm_greet`:** `armorgnm.cs` passes `0` for empty armor slots to `checkInventory`; KQ8R returns `0` cleanly but logs `ERROR checkInventory Connor 0: no such item type; 0`.
+- **Still broken / Not tested:** No engine fixes applied yet. Combined 33-scenario `curated-batch2.ini` was not re-run in one pass after the tail edits. `Barren_shaftman` still needs `FrghillmanInfo`'s conversation area coordinates. Batch 3 (`IceWorld`, `Snowexit`, `temple1`–`temple4`) is not started yet.
+- **Next:** Decide whether to investigate/fix `Swamp_chest1` (and `Gnome_armorgnm_greet`) now or complete Batch 3 first for the full 12-world list.
+
+## Option 2 Batch 1 cutscene coverage (`Daventry`, `CastleD`, `DeadCity`) (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/audit_view.rs`, `crates/kq8-viewer/src/console_words.rs`, `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`. (Manifests live in gitignored `kq8-artifacts/scratch/curated-batch1.ini` and `batch1-tail.ini`.)
+- **Why:** Expand dynamic cutscene audit coverage to all 35 previously uncovered scripts (`NO_TRIGGER`, manual stubs, and `Daventry_henchman`) across `Daventry`, `CastleD`, and `DeadCity`.
+  - `audit_view.rs`: added `connor_talking` to `WatchSample` (`Mode::Talk || talk.is_busy()`) so `NO_TRIGGER` is deferred during conversation-first cutscenes (`Daventry_wizard_map`, `Daventry_wizard_ring`) before `TalkComplete` calls `handsOff 1`; added unit test coverage.
+  - `console_words.rs`: switched console script commands from `Active::test_command` to `Active::command_event` so `console: loadKQ` / `setScript` flush `Init` calls just like in-script calls; added `run <script.cs> [args...]` calling `Active::run_script` for `Push`/`Die`/`On`/`Exit` triggers that can't be fired by clicking alone.
+- **Tested how:**
+  - `cargo test -p kq8-viewer -- audit_view`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\curated-batch1.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\batch1-tail.ini`
+- **Result:**
+  - `audit_view`: `3 passed; 0 failed` (`0` warnings); release build clean.
+  - `curated-batch1.ini` (`38` scenarios, `3m33s`): `33 passed, 5 failed` (`BATCH1_EXIT=1`).
+  - `batch1-tail.ini` (`4` fixed scenarios: `Daventry_ravengrv`, `DeadCity_ddoor4`, `DeadCity_laser2`, `DeadCity_sylph_spell`, `22 s`): `4 passed, 0 failed` (`TAIL_EXIT=0`).
+  - Combined: `37 / 37` runnable Batch 1 scenarios pass (`UNLOCK`), `0` confirmed softlocks, `0` engine errors.
+  - Original-game quirks noted: `DeadCity/azriel.cs` `left` branch relies on `scale.cs` holding `handsOff 1` (commented out `DeadCity_azriel_left`, covered by `DeadCity_scale_left`); `DeadCity/portrap2..5.kq` and `portrp2b..5b.kq` start with `colliderMask=0` until `portrap6..9.cs` enable them (`+4`); `DeadCity/azrieltp.cs` → `Death.cs` takes ~137 s (`2,054` u).
+- **Still broken / Not tested:** The combined 37-scenario `curated-batch1.ini` was not re-run in one pass after the 4-scenario tail edits and commenting out `DeadCity_azriel_left`. Option 2 Batch 2 (`Swamp`, `Gnome`, `Barren`) and Batch 3 (`IceWorld`, `Snowexit`, `temple1`–`temple4`) are not started yet.
+- **Next:** Proceed to Option 2 Batch 2 (`Swamp`, `Gnome`, `Barren`).
+
 ## Fix watchdog false `SOFTLOCK` on `KQAnimPlayEvent` characters & triage Option 1 (2026-12-26)
 
 - **Changed:** `crates/kq8-viewer/src/audit_view.rs`, `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`.

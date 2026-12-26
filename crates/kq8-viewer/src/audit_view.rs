@@ -280,6 +280,7 @@ pub struct WatchSample {
     pub updates: u64,
     pub hands_off: bool,
     pub connor_free: bool,
+    pub connor_talking: bool,
     pub camera_following: bool,
     pub quiescent: bool,
     /// Horizontal distance to `walkTo` target, if `AutoKind::Walk` is active.
@@ -388,7 +389,7 @@ impl WatchdogState {
                 } else {
                     self.settle_updates = 0;
                 }
-            } else if s.require_trigger && s.updates > s.last_trigger_update + NO_TRIGGER_GRACE {
+            } else if !s.connor_talking && s.require_trigger && s.updates > s.last_trigger_update + NO_TRIGGER_GRACE {
                 return Some(Verdict::Fail(
                     "NO_TRIGGER",
                     format!("handsOff never engaged by update {}", s.updates),
@@ -947,6 +948,7 @@ pub fn audit_step(
         updates,
         hands_off,
         connor_free: connor.walker.mode == Mode::Free,
+        connor_talking: connor.walker.mode == Mode::Talk || sim.active.world.talk.is_busy(),
         camera_following: game_cam.as_ref().is_some_and(|c| c.following),
         quiescent,
         walk_dist,
@@ -1155,6 +1157,7 @@ expect = unlock
             updates,
             hands_off: false,
             connor_free: true,
+            connor_talking: false,
             camera_following: true,
             quiescent: false,
             walk_dist: None,
@@ -1196,6 +1199,15 @@ expect = unlock
             wd.tick(&base_sample(5 + NO_TRIGGER_GRACE + 1)),
             Some(Verdict::Fail("NO_TRIGGER", _))
         ));
+
+        // No trigger deferred while Connor is talking (conversation-first cutscenes)
+        let mut wd = WatchdogState::default();
+        let mut talking = base_sample(5 + NO_TRIGGER_GRACE + 10);
+        talking.connor_talking = true;
+        assert!(wd.tick(&talking).is_none());
+        let mut done_talking = base_sample(5 + NO_TRIGGER_GRACE + 11);
+        done_talking.connor_talking = false;
+        assert!(matches!(wd.tick(&done_talking), Some(Verdict::Fail("NO_TRIGGER", _))));
 
         // Walk stuck
         let mut wd = WatchdogState::default();

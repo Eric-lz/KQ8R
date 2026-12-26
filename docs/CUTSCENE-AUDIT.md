@@ -2,6 +2,8 @@
 
 How to systematically find cutscenes that get stuck, softlock, or fail cleanly across all 12 worlds without manually playing through the entire game.
 
+For the short list of problematic cutscenes to investigate manually, see [CUTSCENE-AUDIT-ISSUES.md](CUTSCENE-AUDIT-ISSUES.md).
+
 ## How KQ8 Cutscenes Work (Relay-Race Model)
 
 Almost every cutscene in *King's Quest: Mask of Eternity* is driven by a `.cs` script acting like a relay race:
@@ -105,9 +107,75 @@ All 3 Step 3 polish fixes were applied first (`has_busy_scripted_anim` checks `e
 | `temple4_vortrap` | temple4 | No trigger | `hands_off=false` (`expect=credits` skips `NO_TRIGGER`). |
 
 **Next steps:**
-1. Triage and fix any confirmed real softlocks from the table above (`Barren_altar1`, `Daventry_ugly`, `Swamp_chest1`, `Gnome_gnometlk`, `IceWorld_grate`/`iceluctp`, `Daventry_henchman`, `IceWorld_control`).
-2. Add curated triggers for the `59` `NO_TRIGGER` auto-manifest misses and `16` `# NEEDS_MANUAL_TRIGGER` stubs (see **Continuing with Option 2** below).
-3. Re-run with `save_reload = true` on passing cutscenes to catch post-cutscene reload softlocks.
+1. Expand dynamic coverage via Option 2 world-by-world (Batch 1 done below; Batch 2 is `Swamp`, `Gnome`, `Barren`; Batch 3 is `IceWorld`, `Snowexit`, `temple1`–`temple4`).
+2. Re-run with `save_reload = true` on passing cutscenes to catch post-cutscene reload softlocks.
+
+## Option 2 Coverage Progress
+
+### Batch 1 — `Daventry`, `CastleD`, `DeadCity` (Done, 2026-12-26)
+
+All **35** previously uncovered Batch 1 scripts (`2` `CastleD` + `18` `Daventry` + `15` `DeadCity`, including the `6` manual stubs and `Daventry_henchman`) were curated in `kq8-artifacts/scratch/curated-batch1.ini` (**37** runnable scenarios, including extra branches like `wizard_map` vs `wizard_ring`, `wizbook_write` vs `wizbook_rip`, and `henchman_ax` vs `henchman_die`).
+
+- **Harness fixes made for Batch 1:**
+  - `crates/kq8-viewer/src/audit_view.rs`: defer `NO_TRIGGER` while `connor_talking` is true (`Mode::Talk` or `talk.is_busy()`), so conversation-first cutscenes (`Daventry_wizard_map`, `Daventry_wizard_ring`) aren't cut off before `TalkComplete` calls `handsOff 1`.
+  - `crates/kq8-viewer/src/console_words.rs`: run console script commands via `Active::command_event` (instead of `test_command`) so `console: loadKQ` / `setScript` flush `Init` calls just like in-script calls; added `run <script.cs> [args...]` calling `Active::run_script`.
+- **Results:**
+  - Full batch run (`38` scenarios, `3m33s`): **`33 passed, 5 failed`**.
+  - Follow-up tail run (`batch1-tail.ini`, `4` fixed triggers, `22 s`): **`4 passed, 0 failed`** (`Daventry_ravengrv`, `DeadCity_ddoor4`, `DeadCity_laser2`, `DeadCity_sylph_spell`).
+  - Combined Batch 1 result: **37 / 37 runnable scenarios PASS (`UNLOCK`)**, **`0` confirmed softlocks**, **`0` engine errors**. (Full 37-scenario combined manifest not re-run together after the 4-line edit.)
+- **Notable findings (all original-game quirks or setup facts, no KQ8R softlocks):**
+  - `DeadCity/azriel.cs` `left` branch never calls `handsOff 1` (only `right` does), relying on `scale.cs` (`Cue 1`) already holding `handsOff 1` — covered inside `DeadCity_scale_left` (`DeadCity_azriel_left` commented out).
+  - `DeadCity/portrap2..5.kq` and `portrp2b..5b.kq` start with `colliderMask=0` until `portrap6..9.cs` enable them (`+4`); all 8 pass cleanly once collision is enabled.
+  - `DeadCity/azrieltp.cs` → `Death.cs` is a ~137 s cutscene (`2,054` u); needs `timeout = 240`.
+  - `Daventry/girl.cs` (`kneelstop`) and `DeadCity/Girl.CS` both pass dynamically despite the static `looping-under-endloop` `HIGH` flag.
+  - `DeadCity/ddoor4.cs` expects `DeadHal2` already deleted (done by `dhalltrp.cs` during normal play), and `DeadCity/laser2.cs` already calls `loadKQ laserctr.kq` on `Init`.
+  - `Daventry/sprgnbow.cs` (`ax` branch) passes cleanly when triggered outside `roofTrap`; firing during `roofTrap`'s `Choice` state correctly refuses `setState Special`.
+
+### Batch 2 — `Swamp`, `Gnome`, `Barren` (Done, 2026-12-26)
+
+All **25** uncovered Batch 2 scripts (`3` `Swamp`, `7` `Gnome`, `14` `Barren` + `gnometlk.cs` at `u20`, plus Option 1 triage items `Swamp_chest1`, `Swamp_kettle`, `Barren_altar1`) were curated in `kq8-artifacts/scratch/curated-batch2.ini` (**33** scenarios; `Barren/tw_pike.cs` is unused/superseded by `Barren/tw_weird.cs` Cue 100).
+
+- **Results:**
+  - First run (`curated-batch2.ini`, `33` scenarios, `3m24s`): **`24 passed, 9 failed`**.
+  - Tail run 1 (`batch2-tail.ini`, `6` setup fixes, `29 s`): **`5 passed, 1 failed`** (`Barren_elevator_lidup`, `Gnome_apothgnm_suntzu`, `Barren_tw_weird_pike`, `Barren_bastrap`, `Gnome_gcpsw_dark` all PASS).
+  - Tail run 2 (`batch2-tail2.ini`, `2` scenarios, `8 s`): **`1 passed, 1 failed`** (`Barren_razetta_with_bridge` PASS after `run bridge.cs 7 1`).
+  - Combined Batch 2 result: **30 / 33 scenarios PASS (`UNLOCK`)**, **2 real findings** (`Swamp_chest1` confirmed softlock, `Gnome_armorgnm_greet` `ERROR` log noise), **1 unlocated conversation area** (`Barren_shaftman`). *(Combined 33-scenario manifest was not re-run in one pass after the tail edits.)*
+- **Real findings & notable quirks:**
+  - **`Swamp_chest1` (CONFIRMED SOFTLOCK, 100% reproducible after `Swamp_whisp_eat`):** Passes solo (`363` u, `4.6 s`) when Connor has `SkelKingSword` (`conkng.anm`, which has `rise`), but **times out locked in `handsOff 1`** in batch mode (`start_audit_world` resets to a New-Game `Fists`-only inventory without `conStart.cs`). `confists.anm` (and ~10 other weapon `.anm`s) has no `rise` movement, so `KQConner::setDoMode 0 rise` falls back to `confists.anm/draw`, and `chest1.cs` line 83 (`if test $5 == rise`) never fires. Not yet documented in `docs/behaviour/ranged-weapons.md` rule 9.
+  - **`Gnome_armorgnm_greet` (`ERROR` log noise, not a softlock):** `armorgnm.cs` lines 161/173/179/185/191 pass `$ConInv::FullArmor` = `0` when Connor wears no full armor; KQ8R returns `0` cleanly but logs `ERROR checkInventory Connor 0: no such item type; 0`.
+  - **`Barren_razetta`:** Passes (`112` u, `719 ms`) once `bridge.cs 7 1` raises `dock7` under `(185250, 252975, 5650)`; without the bridge, Connor falls mid-`Special` (`normal -> fall`, replacing `gongcon.anm/seven` with `jumphold`).
+  - **`Barren_bastrap`:** Passes with `WARN: camera not following Connor`.
+  - **`Barren_shaftman`:** Still `NO_TRIGGER` (`FrghillmanInfo`'s conversation area not yet located; clicking at `(75858,91000)` returns `TooFar`).
+  - **`Gnome_apothgnm_suntzu` & `Barren_tw_weird_pike`:** Both pass once their prerequisite `getEndLoop Connor <npc> 1` from the greeting cutscene is in place.
+  - **`Swamp_kettle` (`1,616` u), `Gnome_gcpsw_crystal` (`1,643` u), `Gnome_gnometlk_u20` (`292` u):** All pass cleanly in-batch.
+
+### Batch 3 — `IceWorld`, `Snowexit`, `temple1`–`temple4` (Done, 2026-12-26)
+
+All **22** remaining Batch 3 scripts (`15` `IceWorld`, `1` `temple1`, `3` `temple2`, `2` `temple3`, `1` `temple4`) were curated in `kq8-artifacts/scratch/curated-batch3.ini` (`24` initial scenarios; `22` runnable after commenting out superseded `IceWorld_icefttp` and redundant `IceWorld_choice_left`).
+
+- **Results:**
+  - First run (`curated-batch3.ini`, `24` scenarios, `1m35s`): **`13 passed, 11 failed`**.
+  - Tail run 1 (`batch3-tail.ini`, `7` scenarios, `16 s`): **`1 passed, 6 failed`** (`temple2_cauldtp` PASS; revealed `vortexTrap` and `icewater` needed `loadKQ`).
+  - Tail run 2 (`batch3-tail2.ini`, `3` scenarios, `8 s`): **`2 passed, 1 failed`** (`temple4_vortrap_finale` **PASS `CREDITS`**, `IceWorld_icewater_gem` **PASS `UNLOCK`**).
+  - Tail run 3 (`batch3-tail3.ini`, `3` scenarios, `8.5 s`): **`3 passed, 0 failed`** (`temple4_vortrap_connor` **PASS `DEATH`**, `IceWorld_cryslock` **PASS `UNLOCK`**, `IceWorld_grifnymp_trap` **PASS `UNLOCK`**).
+  - Combined Batch 3 result: **19 / 22 runnable scenarios PASS** (including both ending branches of `temple4/vortrap.cs`: death + credits!), **2 superseded/redundant** (`IceWorld_icefttp` merged into `grate.cs`; `IceWorld_choice_left` covered by `IceWorld_killorc`), **2 original-script `ERROR` noise** (`IceWorld_control_empty`/`full`), **1 not yet triggered** (`IceWorld_snoqseat`). *(Combined 22-scenario manifest was not re-run in one pass after the tail edits.)*
+
+## All-12-Worlds Audit Summary (Initial Sweep + Option 2 Batches 1–3)
+
+Across the full-sweep auto-manifest (**51** initial passes) and Option 2 curated Batches 1–3 (**86** additional passing scenarios across `curated-batch{1,2,3}.ini`), all 12 worlds including the final `temple4` ending/credits have been dynamically exercised.
+
+**Confirmed real finding (actionable):**
+1. **`Swamp_chest1` softlock (100% reproducible, `repro-swchest.ini`):** Opening `Swamp/Chest1` while carrying `Fists` (or any weapon whose `.anm` lacks `rise`) falls back to `draw` on `KQConner::setDoMode 0 rise`, so `chest1.cs` line 83 (`if test $5 == rise`) never fires and `handsOff 1` stays locked forever. Needs a `docs/behaviour/QUESTIONS.md` check on how the original game handles a missing custom movement in `setDoMode` (`ranged-weapons.md` rule 9).
+
+**Real `ERROR` log noise (original-script quirks, not softlocks):**
+2. **`Gnome_armorgnm_greet`:** `armorgnm.cs` passes `0` for empty armor slots into `checkInventory`, which returns `0` cleanly but logs `ERROR checkInventory Connor 0: no such item type; 0`.
+3. **`IceWorld_control`:** `control.cs` lines 26–28 send `KQAnimPlayEvent go` to `eltongue`/`elgem`/`elschrom` unconditionally even when those items do not exist yet.
+
+**Remaining not-yet-triggered / minor items:**
+- **`Barren_shaftman`:** needs `FrghillmanInfo`'s conversation area coordinates.
+- **`IceWorld_snoqseat`:** `snoqseat` remained unknown even after `loadKQ snoqseat.kq`.
+- **Minor `WARN` (camera not following Connor on unlock):** `Daventry_rooftrap`, `Barren_basilisk`, `Barren_bastrap`, `Barren_bastrap1`, `IceWorld_killorc`.
+- **Next optional pass:** run passing cutscenes with `save_reload = true` to catch post-cutscene reload softlocks.
 
 ## Continuing with Option 2 (Curating the 59 `NO_TRIGGER` & 16 Manual Stubs)
 
