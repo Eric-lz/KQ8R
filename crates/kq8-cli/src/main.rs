@@ -21,6 +21,7 @@
 //!   kq8 save-verify [--file FILE] [--game DIR]
 //!   kq8 text <file> [--game DIR]   (prints a text file, e.g. a script)
 //!   kq8 script-coverage [--out FILE] [--game DIR]   (what the scripts ask of the program)
+//!   kq8 cutscene-audit [--out FILE] [--manifest FILE] [--game DIR] (static cutscene catalog & manifest generator)
 //!
 //! `<file>` is a path in the game folder (`GAME/8Gui/daventry.pbm`) or an
 //! archive entry (`vol:Daventry/8bit/NAME.BMP`).
@@ -32,6 +33,7 @@ mod bitmap_png;
 mod bitmap_verify;
 mod character_verify;
 mod conv_verify;
+mod cutscene_audit;
 mod font_verify;
 mod gui_verify;
 mod building_verify;
@@ -74,7 +76,8 @@ const USAGE: &str = "usage:
   kq8 map-verify [--game DIR]
   kq8 save-verify [--file FILE] [--game DIR]
   kq8 text <file> [--game DIR]
-  kq8 script-coverage [--out FILE] [--game DIR]";
+  kq8 script-coverage [--out FILE] [--game DIR]
+  kq8 cutscene-audit [--out FILE] [--manifest FILE] [--game DIR]";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -83,6 +86,7 @@ fn main() -> ExitCode {
     let mut palette: Option<String> = None;
     let mut wav: Option<String> = None;
     let mut out: Option<String> = None;
+    let mut manifest: Option<String> = None;
     let mut file: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
     while let Some(arg) = args.next() {
@@ -91,6 +95,7 @@ fn main() -> ExitCode {
             "--palette" => palette = args.next(),
             "--wav" => wav = args.next(),
             "--out" => out = args.next(),
+            "--manifest" => manifest = args.next(),
             "--file" => file = args.next(),
             a if a.starts_with("--") => {
                 eprintln!("unknown option: {a}");
@@ -139,6 +144,7 @@ fn main() -> ExitCode {
         (Some("map-verify"), []) => map_verify::run(&game),
         (Some("save-verify"), []) => save_verify::run(&game, file.as_deref()),
         (Some("script-coverage"), []) => script_coverage::run(&game, out.as_deref()),
+        (Some("cutscene-audit"), []) => cutscene_audit::run(&game, out.as_deref(), manifest.as_deref()),
         (Some("text"), [file]) => match source::load(&game, file) {
             // Printed only (never written into the repo), with line numbers.
             Ok(bytes) => {

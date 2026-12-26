@@ -4556,3 +4556,10 @@ Fixes for three bugs reported during live play in Dead City, each implemented an
    - **Cause:** `sclfthr.kq` sets `useGravity=1`, `keepOnGround=1`, `stepUpAmount=300`, `stepDownAmount=300`, `colliderMask=5`, `collisionShape=1` so the engine's `Mover` drops it onto the dish and rides it up/down as the dish collider moves. Because `sclfthr.kq` was spawned as a static `TemplateKind::Still` with no `Mover`, it stayed frozen at its initial `move` height.
    - **Fix:** Carried optional `StillGravity` (`collision_mask`, `keep_on_ground`, `step_up`, `step_down`) on `TemplateKind::Still` when `useGravity != 0`, created a `Mover::character(...)` in `WorldState::still_movers` on spawn (updated on `move`, removed on `deleteObject`), and stepped `still_movers` every 1/15 s update in `door_view::character_gravity` (updating `Clickable` placement, Bevy `Transform`, and `ObjectColliders`).
    - **Verified:** Unit test `still_gravity_copy_sclfthr_lands_on_and_rides_moving_scale_dish` + headless Dead City run (`NoName30` spawns at `z = 3760`, lands on `scalert` at `z = 3273.5`, and rides down with `scalert` to `z = 3030.8`).
+
+---
+
+### Automated cutscene audit
+
+The plan for finding stuck or softlocking cutscenes across all 12 worlds (static checker `kq8 cutscene-audit`, followed by a `--turbo` headless watchdog and batch runner in `kq8r`) lives in its own document: [docs/CUTSCENE-AUDIT.md](CUTSCENE-AUDIT.md).
+

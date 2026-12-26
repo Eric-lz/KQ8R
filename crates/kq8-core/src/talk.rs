@@ -317,6 +317,13 @@ impl Talk {
         self.queue_index(issuer).is_some_and(|i| self.queues[i].playing.is_some() || !self.queues[i].lines.is_empty())
     }
 
+    /// Whether any speech queue, turn-wait slot, or wait timer is still active.
+    pub fn is_busy(&self) -> bool {
+        self.queues.iter().any(|q| q.playing.is_some() || !q.lines.is_empty())
+            || !self.slots.is_empty()
+            || !self.waits.is_empty()
+    }
+
     /// The line `issuer` is saying now.
     pub fn playing(&self, issuer: &str) -> Option<&Playing> {
         self.queue_index(issuer).and_then(|i| self.queues[i].playing.as_ref())

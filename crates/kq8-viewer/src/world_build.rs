@@ -149,6 +149,12 @@ pub struct WorldChange {
     pub restore_combat_level: Option<i64>,
     /// True while a saved game restore is in progress (`Step::Down` -> `Step::Loading`).
     pub restoring: bool,
+    /// When set for an audit scenario reload, skip auto-inserting `BeginNow`.
+    pub audit_skip_begin: bool,
+    /// When set for an audit scenario reload, apply `request.at` even though `new_game_combat_level` is set.
+    pub audit_keep_at: bool,
+    /// Item type to give Connor in hand when an audit scenario reloads.
+    pub audit_item: Option<String>,
 }
 
 /// Cross-world & per-world state prepared from a `save<N>.vol` archive (`submenus.md` rule 11, M4 4g-4, 4h-2).
@@ -282,6 +288,35 @@ impl WorldChange {
             world: "Daventry".into(),
             at: None,
             why: format!("New game from main menu (combat level {combat_level})"),
+            portal: None,
+        });
+    }
+
+    /// Starts a clean world load for an automated cutscene-audit scenario
+    /// (`docs/CUTSCENE-AUDIT.md`): drops any kept world/journey state,
+    /// optionally suppresses `world.cs <World> Begin`, preserves `at`, and
+    /// optionally gives Connor `item` in hand.
+    pub fn start_audit_world(
+        &mut self,
+        world: String,
+        at: Option<[f32; 3]>,
+        skip_begin: bool,
+        item: Option<String>,
+        why: String,
+    ) {
+        self.kept.clear();
+        self.pending_restore = None;
+        self.pending_restore_apply = None;
+        self.restore_combat_level = None;
+        self.restoring = false;
+        self.new_game_combat_level = Some(2);
+        self.audit_skip_begin = skip_begin;
+        self.audit_keep_at = at.is_some();
+        self.audit_item = item;
+        self.asked = Some(Request {
+            world,
+            at,
+            why,
             portal: None,
         });
     }
@@ -1175,15 +1210,19 @@ pub fn world_change_step(world: &mut World) {
             let restore_lvl = world.resource_mut::<WorldChange>().restore_combat_level.take();
             let _was_restoring = std::mem::take(&mut world.resource_mut::<WorldChange>().restoring);
             let restore_apply = world.resource_mut::<WorldChange>().pending_restore_apply.take();
-            if new_game_lvl.is_some() || restore_apply.as_ref().is_some_and(|a| a.connor_pos.is_some()) {
+            let audit_keep_at = std::mem::take(&mut world.resource_mut::<WorldChange>().audit_keep_at);
+            let audit_item = world.resource_mut::<WorldChange>().audit_item.take();
+            if audit_keep_at {
+                world.resource_mut::<connor_view::StartAt>().0 = request.at;
+            } else if new_game_lvl.is_some() || restore_apply.as_ref().is_some_and(|a| a.connor_pos.is_some()) {
                 world.resource_mut::<connor_view::StartAt>().0 = None;
             } else if let Some(at) = request.portal.as_ref().and_then(|p| p.on_ground()).or(request.at) {
                 world.resource_mut::<connor_view::StartAt>().0 = Some(at);
             }
             {
                 let mut held = world.resource_mut::<crate::door_view::HeldItem>();
-                // `--item` gives its item in the first world only.
-                held.0 = None;
+                // `--item` gives its item in the first world only (audit scenarios pass `audit_item`).
+                held.0 = audit_item;
                 // The combat level before the characters enter (rule 18;
                 // fighting.md rule 3; main-menu.md rule 24).
                 if let Some(lvl) = new_game_lvl.or(restore_lvl) {
@@ -1387,7 +1426,10 @@ pub fn world_change_step(world: &mut World) {
             }
             // `savefile.md` rule 40 & `world-change.md` rule 9: `world.cs <World> Begin`
             // runs after `RestoreWorld` too; saved `WorldVar.cs` guards prevent cutscenes replaying.
-            world.insert_resource(BeginNow(request.world.clone()));
+            let skip_begin = std::mem::take(&mut world.resource_mut::<WorldChange>().audit_skip_begin);
+            if !skip_begin {
+                world.insert_resource(BeginNow(request.world.clone()));
+            }
             if let Some(p) = request.portal {
                 log.lock().unwrap().summary(format!("world change: arriving through {}: ConLoc {:?}, CamLoc {:?}, exitAnim {:?} ({:?}), exitScript {:?} (world-change.md rules 6, 20)", p.portal, p.con_loc, p.cam_loc, p.exit_anim, p.exit_list, p.exit_script));
                 world.insert_resource(crate::portal_view::ArrivalNow::new(*p));

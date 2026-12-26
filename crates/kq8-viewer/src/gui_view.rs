@@ -2429,6 +2429,7 @@ pub fn popup_step(
     mut menu: Option<ResMut<crate::menu_view::MenuView>>,
     mut sound: Option<ResMut<crate::sound_view::SoundSim>>,
     change: Res<crate::world_build::WorldChange>,
+    turbo: Option<Res<crate::audit_view::TurboMode>>,
     shared: Res<Shared>,
 ) {
     let (Some(mut gui), Some(mut sim)) = (gui, sim) else { return };
@@ -2597,6 +2598,10 @@ pub fn popup_step(
         return;
     };
 
+    if turbo.is_some_and(|t| t.0) {
+        close_help_popup(gui, &mut sim, &shared, "turbo auto-dismiss");
+        return;
+    }
     sync_help_popup(gui, &sim, was_open, &shared);
     let cursor = window.single().ok().and_then(|w| w.cursor_position());
     let over = cursor.and_then(|at| gui.popup_hit_at(frame.0, at));

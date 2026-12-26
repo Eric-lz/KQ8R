@@ -72,6 +72,13 @@ impl Console {
         Console { lines: Mutex::new(lines), waiting: Vec::new(), log, closed: false }
     }
 
+    /// A disabled console for `--turbo` / `--audit-file` runs: never opens
+    /// raw terminal mode or spawns a stdin reader thread.
+    pub fn disabled() -> Self {
+        let (_send, lines) = mpsc::channel();
+        Console { lines: Mutex::new(lines), waiting: Vec::new(), log: Log::create("console").ok(), closed: true }
+    }
+
     fn say(&mut self, line: impl AsRef<str>) {
         println!("{}", line.as_ref());
         if let Some(log) = self.log.as_mut() {

@@ -3,6 +3,115 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix watchdog false `SOFTLOCK` on `KQAnimPlayEvent` characters & triage Option 1 (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/audit_view.rs`, `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`.
+- **Why:** The user manually confirmed `Daventry/Uglybeast` finishes normally; our watchdog had wrongly cut off `Uglybeast`'s `pivot` (and `Barren/Althillman`'s `blow`) because `has_busy_scripted_anim` only checked characters in `State::Special`, missing `KQAnimPlayEvent` one-shots running in `State::Wait` (and death animations in `State::Die`).
+  - Removed the `State::Special` restriction in `has_busy_scripted_anim` so any live scripted door/object/character playing a play-once movement counts as busy (unscripted wandering monsters already have `script.is_none()`).
+  - Updated `docs/CUTSCENE-AUDIT.md` with the Option 2 continuation guide and the verified Option 1 triage results.
+- **Tested how:**
+  - `cargo test -p kq8-viewer -- audit_view`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Barren --turbo --audit-watchdog --no-ai --god --console "move Connor 0 65590 96226 11936 0 0 -1.52",3 --item StoneOrder --click Altar1,6`
+  - `.\target\release\kq8r.exe --world Daventry --turbo --audit-watchdog --no-ai --god --at 260512,299939,1.05 --item UniHorn --click Uglybeast,6`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\smoke-audit.ini`
+  - `.\target\release\kq8r.exe --world Gnome --turbo --no-ai --god --console "move Connor 0 113200 62077 17480 0 0 0.46",3 --click Gnome,6 --frames 120`
+- **Result:**
+  - `audit_view`: `3 passed; 0 failed` (`0` warnings).
+  - `Barren_altar1`: `PASS UNLOCK` (`337` u, `5303 ms`, `ALTAR1_EXIT=0`).
+  - `Daventry_ugly`: `PASS UNLOCK` (`1224` u, `8430 ms`, `UGLY_EXIT=0`).
+  - `smoke-audit.ini`: `SMOKE_EXIT=1` (`intentional_softlock` still caught in `319 ms`).
+  - `Gnome_gnometlk` (clicked at u6): `Init`'s 1 s `Cue 1` fired at u15 and overwrote `Special turn` with looping `Special walk` (digging), preventing `EndLoop turn` and leaving `handsOff 1` stuck.
+- **Still broken / Not tested:** The full 121-scenario sweep has not been re-run since this watchdog fix. No game-engine code was changed (zero confirmed KQ8R cutscene-engine bugs from the initial Option 1 batch; `Gnome_gnometlk` is a u6-vs-u15 script timing race).
+- **Next:** Inspect `Gnome_gnometlk` live (or re-run Option 2 with curated triggers & longer timeouts for `Swamp_kettle` and `IceWorld_iceluctp`).
+
+## Finish Step 4 cutscene-audit watchdog polish & run full 12-world sweep (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/{audit_view,main}.rs`, `crates/kq8-cli/src/cutscene_audit.rs`, `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`.
+- **Why:** Apply the 3 polish items from Step 3, handle modal pauses (`menu.state.open`, `portal_asking()`) during unattended runs, and execute the full 121-scenario auto-generated sweep across all 12 worlds.
+  - `audit_view.rs`: renamed `has_busy_endloop_actor` → `has_busy_scripted_anim` checking `end_loop_listeners` plus scripted doors/objects/non-character `anims` and characters in `State::Special` (so `EndLoop`-only scenes pass while wandering monster one-shots cannot mask softlocks); handled death/Main Menu/credits and `portal_asking()` pauses in `audit_advance_step` (closing menu before advancing); set `Shared::audit_failed` (`Arc<AtomicBool>`) so process exit code returns `1` on any failure.
+  - `cutscene_audit.rs`: filtered out `All` and `INVITEM_All` from `acceptsInventory` / `checked_items` when generating manifests (`ITEM_ALL_COUNT=0`).
+- **Tested how:**
+  - `cargo test -p kq8-cli`
+  - `cargo test -p kq8-viewer -- audit_view`
+  - `cargo build --release -p kq8-cli -p kq8-viewer`
+  - `.\target\release\kq8.exe cutscene-audit --manifest kq8-artifacts\scratch\auto-cutscenes.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\smoke-audit.ini`
+  - Single-run `--turbo --audit-watchdog` on `temple2` `pushbk2` and `Swamp` `kettle`
+  - Full 12-world sweep: `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\auto-cutscenes.ini`
+- **Result:**
+  - Unit tests: `kq8-cli` `6 passed; 0 failed`; `kq8-viewer -- audit_view` `3 passed; 0 failed` (`0` compiler warnings).
+  - `smoke-audit.ini`: `SMOKE_EXIT=1` (`3 passed, 1 failed`; `intentional_softlock` caught in `315 ms`).
+  - `temple2_pushbk2`: `PASS UNLOCK` (`312` updates, `1710 ms`).
+  - `Swamp` `kettle` → `Snail`: `PASS UNLOCK` (`1602` updates / `107 s` game time, `20849 ms` real time).
+  - Full 12-world sweep (`121` scenarios, `595,422 ms` / ~9 min 55 s, `0` crashes, `0` stalls, `FULL_EXIT=1`): **`51 PASS`** (`49 UNLOCK`, `2 DEATH`; `4` with `WARN: camera not following Connor`), **`59 FAIL NO_TRIGGER`**, and **`11` non-`NO_TRIGGER` failures** (`3 SOFTLOCK`: `Barren_altar1`, `Daventry_ugly`, `Daventry_henchman`; `7 TIMEOUT`: `Swamp_chest1`, `Swamp_kettle` [known >60 s], `Gnome_gnometlk`, `IceWorld_grate`, `IceWorld_iceluctp`, `IceWorld_deathtrp` [no trigger], `temple4_vortrap` [no trigger]; `1 ERROR`: `IceWorld_control` missing `eltongue`).
+- **Still broken / Not tested:** Engine-level triage/fixes for the candidate softlocks (`Barren_altar1`, `Daventry_ugly`, `Daventry_henchman`, `Swamp_chest1`, `Gnome_gnometlk`, `IceWorld_grate`/`iceluctp`, `IceWorld_control`), curated triggers for the `59` `NO_TRIGGER` misses and `16` manual stubs, and `save_reload = true` sweeps have not been run yet.
+- **Next:** User picks which candidate softlocks from the triage table in `docs/CUTSCENE-AUDIT.md` to investigate and fix first (e.g., `Barren_altar1`, `Daventry_ugly`, `Swamp_chest1`, `Gnome_gnometlk`).
+
+## Add Step 3 manifest auto-generation (`--manifest`), `script=` owner fix, and `item=` audit support (2026-12-26)
+
+- **Changed:** `crates/kq8-cli/src/{cutscene_audit,main}.rs`, `crates/kq8-viewer/src/{audit_view,world_build,main}.rs`, `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`.
+- **Why:** Auto-generate starter cutscene audit scenarios across all 12 worlds from fresh-install data, fix missing `.kq` `script=` owner resolution in `cutscene-audit`, and support `item = <Type>` and reload-safe `at = X,Y,H` in `kq8r --audit-file`.
+  - `cutscene_audit.rs`: read `script` (falling back to `scriptName`) on `.kq` files and `Monstats.mtl` types; collect placements from `.kq`, `monsters.kq`, and startup `newWorld.cs` `loadKQ`/`move`; collect `acceptsInventory` and `INVITEM_` checks; add `--manifest <FILE>` generating INI scenarios and `# NEEDS_MANUAL_TRIGGER` stubs; add unit test `manifest_generation_handles_begin_trap_and_clickable_item`.
+  - `audit_view.rs` / `world_build.rs` / `main.rs`: parse `item = <Type>`, forward it via `WorldChange::audit_item`, and preserve `request.at` via `WorldChange::audit_keep_at` during batch scenario reloads.
+- **Tested how:**
+  - `cargo test -p kq8-cli`
+  - `cargo test -p kq8-viewer -- audit_view`
+  - `cargo build --release -p kq8-cli -p kq8-viewer`
+  - `.\target\release\kq8.exe cutscene-audit --manifest kq8-artifacts\scratch\auto-cutscenes.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\smoke-audit.ini`
+  - `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\curated-cutscenes.ini` (8 scenarios across `Daventry`, `DeadCity`, `Swamp`, `temple2`)
+- **Result:**
+  - `kq8-cli`: `6 passed; 0 failed` (`0` warnings).
+  - `kq8-viewer -- audit_view`: `3 passed; 0 failed` (`0` warnings).
+  - Static sweep after `script=` fix: `1058` scripts, `195` cutscenes; `HIGH` dropped from `31` → `14` (`6` `unpaired-handsOff`, `8` `looping-under-endloop`), `27 WARN`, `7 INFO`; `CastleD`, `Gnome`, `Snowexit` all at `0 HIGH`.
+  - Auto-manifest (`kq8-artifacts\scratch\auto-cutscenes.ini`): `121` runnable scenarios, `16` manual-trigger stubs (`88.3%` auto-generated).
+  - Curated 8-scenario sweep finished in `29,247 ms` (`daventry_intro`, `temple2_gldchest_no_armor`, `temple2_gldchest_with_armor` PASS; `swamp_kettle_ladle` verified `item = Ladle` triggers the scene cleanly across reload).
+- **Still broken / Not tested:** Three small Step 4 polish items discovered during verification:
+  1. `audit_view.rs` only treats `getEndLoop` actors as busy, so play-once `EndLoop`-only animations (`temple2/pushbk2.cs` `four` at update 166→227, likely `swamp/kettle.cs`) trigger false `SOFTLOCK` after 45 updates.
+  2. `kq8r --audit-file` still exited `0` on `smoke-audit.ini` despite `1 failed` (store `audit_failed` in `Shared` `Arc<AtomicBool>` before Bevy's `App::run()` exits).
+  3. `cutscene_audit.rs` emitted `item = All` for `acceptsInventory=All` instead of ignoring `"All"` and falling back to `checked_items`.
+- **Next:** Fix those 3 small items as the start of **Step 4**, then run the full 12-world `auto-cutscenes.ini` sweep and triage/fix every real softlock it finds.
+
+## Add Step 2 `--turbo`, cutscene softlock watchdog, and `--audit-file` batch runner (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/talk.rs`, `crates/kq8-viewer/src/audit_view.rs` (new), `crates/kq8-viewer/src/{main,game_camera,door_view,world_build,console,movie_view,gui_view}.rs`, `docs/CUTSCENE-AUDIT.md`, `MODLOG.md`.
+- **Why:** Run cutscenes at fast-forward speed inside the real `kq8r` simulation loop and automatically detect softlocks, stuck `walkTo` calls, script `ERROR`s, timeouts, and missing triggers.
+  - Added `Talk::is_busy()`, `GameCam::is_flying()`, `DoorSim::{recent_log, error_log}`, `Console::disabled()`, and `WorldChange::start_audit_world(...)` (with `audit_skip_begin` so `begin = false` scenarios do not run `world.cs Begin`).
+  - Added `--turbo` (compact borderless `320x240` `AutoNoVsync` window, `TimeUpdateStrategy::ManualDuration` at `1/15` s per frame, sound off, disabled console thread, skipped `playAvi` movies, auto-dismissed help popups), `--audit-watchdog`, and `--audit-file <path>`.
+  - Added pure INI manifest parser (`parse_manifest`) and watchdog state machine (`WatchdogState`) with unit tests, plus batch runner writing scorecards to `kq8-artifacts/logs/cutscene-audit-run.log` and propagating failures to the process exit code.
+- **Tested how:**
+  - `cargo test -p kq8-core -- talk`
+  - `cargo test -p kq8-viewer -- audit_view`
+  - `cargo build --release -p kq8-viewer`
+  - Single-run turbo watchdog: `.\target\release\kq8r.exe --world temple2 --turbo --audit-watchdog --no-ai --god --console "sendEvent 0 gldchest KQCueEvent 10 0 On",5`
+  - 4-scenario batch smoke manifest (`kq8-artifacts\scratch\smoke-audit.ini`): `.\target\release\kq8r.exe --audit-file kq8-artifacts\scratch\smoke-audit.ini`
+- **Result:**
+  - `kq8-core -- talk`: `74 passed; 0 failed`.
+  - `kq8-viewer -- audit_view`: `3 passed; 0 failed` (`0` warnings after scorecard table added).
+  - Single-run `temple2` `gldchest.cs`: `[PASS] UNLOCK` (`406` updates, `1412 ms` cutscene time, `3214 ms` total).
+  - Batch smoke test (`smoke-audit.ini`): caught and fixed help popup `#132` pausing the game right after `gldchest.cs`; re-run completed `3 passed, 1 failed` in `13,274 ms` total (`daventry_intro` PASS `2204 ms`, `temple2_gldchest_no_armor` PASS `1467 ms`, `temple2_gldchest_with_armor` PASS `1471 ms`, `intentional_softlock` FAIL `SOFTLOCK` `299 ms`).
+- **Still broken / Not tested:** The process exit-code fix in `main.rs` (`audit_failed`) has not been re-built/re-run yet (edit applied after the smoke run). Full 12-world manifest (Step 3) and sweeping all 195 cutscene scripts (Step 4) are not started yet.
+- **Next:** Rebuild once to pick up the exit-code fix, then implement Step 3 (auto-generating a starter cutscene manifest across all 12 worlds from `kq8 cutscene-audit`).
+
+## Add automated cutscene audit plan and Step 1 static checker (`kq8 cutscene-audit`) (2026-12-26)
+
+- **Changed:** `docs/CUTSCENE-AUDIT.md` (new), `docs/DESIGN.md` (brief link), `crates/kq8-cli/src/cutscene_audit.rs` (new), `crates/kq8-cli/src/main.rs`, `MODLOG.md`.
+- **Why:** Provide a fast, repeatable way to audit all cutscenes across all 12 worlds for softlocks without playing through the entire game manually.
+  - Wrote the two-layer plan (static checker + `--turbo` headless watchdog and batch runner + test manifest) to `docs/CUTSCENE-AUDIT.md` and linked it from `docs/DESIGN.md`.
+  - Implemented `kq8 cutscene-audit [--out FILE] [--game DIR]` reading only fresh-install asset paths (`data/<World>/{kq,resource}.vol` overlaid by `<world>/patch/`, `data/<World>/English/*.MSG`, and `GAME/{patch,Kq,Resource,ENGLISH}`).
+  - Catalogs cutscene scripts (`handsOff`, `getEndLoop`, `flyToCamLoc`, `changeAnmFile`, `walkTo`, `pointAndCue`, `setState ... Special`), triggers, owners, callers, branch variables, and exit kinds.
+  - Runs static checks for unpaired `handsOff 1` (with transitive reachability through script calls, `sendEvent` targets, and `loadKQ` files), missing `.anm`/movements/`.kqs` (including `changeAnmFile` lists and Connor's `Conner.anm` / weapon lists from `Connor.kq`), looping movements played under `getEndLoop`, missing `Cue` handlers for `getEndLoop`, missing `.MSG` tuples in `speak`/`testMessage` (shared across worlds), `;`-chained preload risks, and unknown static target objects.
+  - Logs only identifiers, counts, and findings (no raw script text) to `kq8-artifacts/logs/cutscene-audit.log` (and optional `--out FILE` markdown report).
+- **Tested how:**
+  - `cargo test -p kq8-cli`
+  - `cargo run --release --bin kq8 -- cutscene-audit`
+- **Result:**
+  - `kq8-cli` unit tests: `5 passed; 0 failed` (`0` compiler warnings).
+  - First full sweep across `MASK/`: `1058` scripts, `195` cutscene scripts; `31 HIGH` (`23` `unpaired-handsOff`, `8` `looping-under-endloop`), `41 WARN`, `7 INFO` (and `0` missing `.anm` files, `0` missing movements, `0` missing `Cue` handlers, `0` missing `TalkComplete` `.MSG` tuples). Full log in `kq8-artifacts/logs/cutscene-audit.log`.
+- **Still broken / Not tested:** The `23` `unpaired-handsOff` and `8` `looping-under-endloop` static flags have not yet been triaged dynamically (Step 2 `--turbo` watchdog + batch runner is not built yet). Note: some `unpaired-handsOff` flags are cross-script hand-offs via `stateChangeNotify`/`TalkComplete` or `loadKQ` files whose `.kq` wasn't linked statically (e.g., `temple2/booktrap.cs` → `pushbk2.kq`).
+- **Next:** Implement Step 2 (`--turbo` headless clock, cutscene softlock watchdog, and `--audit-file` batch runner in `kq8-viewer`) and test the flagged cutscenes dynamically.
+
 ## Add Linux `/proc/self/status` memory stats in `memory.rs` (2026-12-26)
 
 - **Changed:** `crates/kq8-viewer/src/memory.rs`, `MODLOG.md`. (Also committed previous Brightness slider work as `3782aea`.)

@@ -443,6 +443,7 @@ pub fn movie_step(
         Res<ButtonInput<MouseButton>>,
         Option<ResMut<KeyAt>>,
     ),
+    turbo: Option<Res<crate::audit_view::TurboMode>>,
     shared: Res<Shared>,
 ) {
     let Some(movie) = movie.as_deref_mut() else { return };
@@ -500,9 +501,21 @@ pub fn movie_step(
 
     // 1. Drain queued `playMovie <filename>` script requests (`allowSkip = false`).
     let connor_stats = sim.as_ref().and_then(|s| s.active.world.connor_stats);
+    let is_turbo = turbo.is_some_and(|t| t.0);
     if let Some(s) = sim.as_deref_mut() {
         let requests = std::mem::take(&mut s.active.world.movie_requests);
         if !requests.is_empty() && !movie.is_playing() {
+            if is_turbo {
+                for (name, _) in requests {
+                    shared.log.lock().unwrap().summary(format!("turbo: skipped movie {name}"));
+                }
+                if let Some(m) = menu.as_deref_mut() {
+                    if std::mem::take(&mut m.pending_credits) {
+                        m.open_credits(connor_stats, sound.as_deref_mut(), &shared);
+                    }
+                }
+                return;
+            }
             let game = menu.as_ref().map(|m| m.game.clone());
             let sound_off = sound.as_ref().is_some_and(|snd| snd.output_off());
             if let (Some((name, allow_skip)), Some(game)) = (requests.into_iter().next(), game) {

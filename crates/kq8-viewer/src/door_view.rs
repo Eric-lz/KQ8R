@@ -132,6 +132,10 @@ pub struct DoorSim {
     talk_log: Option<Log>,
     /// `conversation.log` (M4 4e-3); `None` if it could not be made.
     conversation_log: Option<Log>,
+    /// Ring buffer of the last 30 `active.take_log()` lines (for `--audit-watchdog`).
+    pub recent_log: std::collections::VecDeque<String>,
+    /// `active.take_log()` lines containing `"ERROR "` (for `--audit-watchdog`).
+    pub error_log: Vec<String>,
 }
 
 impl DoorSim {
@@ -1208,7 +1212,7 @@ pub fn spawn_doors(
             });
         }
     }
-    let mut sim = DoorSim { active, spawns: Vec::new(), char_spawns: Vec::new(), drawn, collider, attack_dist, pending: Vec::new(), world_clicks: Vec::new(), swing_clicks: Vec::new(), shot_clicks: Vec::new(), click_states: Default::default(), log, trap_log, connor_checked_at: None, connor_checked_heading: None, item_log, talk_log, conversation_log, chest_drawn, chest_collider, object_drawn, object_collider, dormant_colliders: std::mem::take(&mut objects.dormant_colliders), rope_log: Log::create("rope").ok(), rope_clicks: Vec::new(), rope_asked: None, rock_clicks: Vec::new() };
+    let mut sim = DoorSim { active, spawns: Vec::new(), char_spawns: Vec::new(), drawn, collider, attack_dist, pending: Vec::new(), world_clicks: Vec::new(), swing_clicks: Vec::new(), shot_clicks: Vec::new(), click_states: Default::default(), log, trap_log, connor_checked_at: None, connor_checked_heading: None, item_log, talk_log, conversation_log, chest_drawn, chest_collider, object_drawn, object_collider, dormant_colliders: std::mem::take(&mut objects.dormant_colliders), rope_log: Log::create("rope").ok(), rope_clicks: Vec::new(), rope_asked: None, rock_clicks: Vec::new(), recent_log: std::collections::VecDeque::with_capacity(32), error_log: Vec::new() };
     for line in sim.active.take_log() {
         sim.log.detail(line);
     }
@@ -2935,6 +2939,13 @@ pub fn door_step(
             if wanted && !item_lines.contains(&line) {
                 main.summary(format!("doors: {line}"));
             }
+            if line.contains("ERROR ") {
+                sim.error_log.push(line.clone());
+            }
+            if sim.recent_log.len() >= 30 {
+                sim.recent_log.pop_front();
+            }
+            sim.recent_log.push_back(line.clone());
             sim.log.detail(line);
         }
     }

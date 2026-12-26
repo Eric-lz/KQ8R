@@ -50,6 +50,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod anim_gpu;
 mod anim_view;
+mod audit_view;
 mod building_light;
 mod connor_view;
 mod console;
@@ -206,6 +207,13 @@ struct Args {
     /// `--sound on|off`: open the sound card (default on); off still runs
     /// the sound rules and `sound.log` (M3 3h-2).
     sound: bool,
+    /// `--turbo`: fast-forward virtual clock (`1/15` s per frame, VSync off,
+    /// sound off, compact window, movies skipped).
+    turbo: bool,
+    /// `--audit-watchdog`: monitor a single run for cutscene softlocks.
+    audit_watchdog: bool,
+    /// `--audit-file <path>`: run an automated cutscene audit manifest.
+    audit_file: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -245,6 +253,9 @@ fn parse_args() -> Result<Args, String> {
         dynamic: None,
         smooth: false,
         sound: true,
+        turbo: false,
+        audit_watchdog: false,
+        audit_file: None,
     };
     let mut it = std::env::args().skip(1);
     let mut positional = Vec::new();
@@ -384,6 +395,18 @@ fn parse_args() -> Result<Args, String> {
                 })
             }
             "--smooth" => a.smooth = true,
+            "--turbo" => {
+                a.turbo = true;
+                a.sound = false;
+            }
+            "--audit-watchdog" => a.audit_watchdog = true,
+            "--audit-file" => {
+                a.audit_file = Some(PathBuf::from(value()?));
+                a.turbo = true;
+                a.audit_watchdog = true;
+                a.skip_menu = true;
+                a.sound = false;
+            }
             "--lift" => a.lift = Some(value()?.parse().map_err(|_| "--lift needs a number".to_string())?),
             "--jump" => a.jump.push(value()?.parse().map_err(|_| "--jump needs an update number".to_string())?),
             "--turn" => {
@@ -415,7 +438,7 @@ impl Args {
         if self.menu {
             return false;
         }
-        if self.skip_menu || self.world_explicit {
+        if self.skip_menu || self.world_explicit || self.audit_file.is_some() {
             return true;
         }
         let non_menu_key = self.key.iter().any(|(k, _)| !k.to_ascii_lowercase().starts_with("menu:"));
@@ -448,6 +471,7 @@ impl Args {
 struct Shared {
     log: Arc<Mutex<Log>>,
     stats: Arc<Mutex<Stats>>,
+    audit_failed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Default)]
@@ -537,6 +561,9 @@ N is an update number (15 updates per second):
   --command \"WORDS\",N      run one script command at update N (repeatable)
   --console \"WORDS\",N      type one console line at update N (repeatable; e.g. reload)
   --begin                    run the world's world.cs Begin at launch too (Daventry: the opening scene)
+  --turbo                    fast-forward clock (1/15 s per frame, VSync off, sound off, movies skipped)
+  --audit-watchdog           check this run for cutscene softlocks and exit on verdict
+  --audit-file <path>        run a batch cutscene audit manifest (implies --turbo --audit-watchdog)
   --check-pack               test: compare the animations packed for the graphics card with their models (logged)
   --right N                the right (camera-move) button counts as held from update N on (conversations)
 
@@ -644,12 +671,49 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let args = match parse_args() {
+    let mut args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
             show_startup_error(&format!("{e}\n\nRun `--help` for the list of options."));
             return ExitCode::FAILURE;
         }
+    };
+    let audit_runner = match &args.audit_file {
+        Some(path) => match audit_view::AuditRunner::from_file(path) {
+            Ok((runner, first)) => {
+                args.world = first.world;
+                args.world_explicit = true;
+                args.begin = first.begin;
+                args.no_ai = first.no_ai;
+                args.god = first.god;
+                args.at = first.at;
+                args.item = first.item;
+                args.console = first.cmds;
+                args.click = first.clicks;
+                args.hold = first.holds;
+                args.skip_menu = true;
+                args.sound = false;
+                Some(runner)
+            }
+            Err(e) => {
+                show_startup_error(&e);
+                return ExitCode::FAILURE;
+            }
+        },
+        None if args.audit_watchdog => {
+            let last_c = args.console.iter().map(|(_, u)| *u).max().unwrap_or(0);
+            let last_k = args.command.iter().map(|(_, u)| *u).max().unwrap_or(0);
+            let last_cl = args.click.iter().map(|(_, u)| *u).max().unwrap_or(0);
+            let last_h = args.hold.iter().map(|(_, from, to)| to.unwrap_or(*from)).max().unwrap_or(0);
+            let last_trigger = last_c.max(last_k).max(last_cl).max(last_h);
+            let has_trigger = !args.console.is_empty()
+                || !args.command.is_empty()
+                || !args.click.is_empty()
+                || !args.hold.is_empty()
+                || args.begin;
+            Some(audit_view::AuditRunner::single(args.world.clone(), last_trigger, args.begin, has_trigger))
+        }
+        None => None,
     };
     let app_paths = paths::init(args.game.as_deref());
     let game_dir = match GameDir::open(&app_paths.game_dir) {
@@ -732,23 +796,44 @@ fn main() -> ExitCode {
     // with "Unable to find a GPU" and this is the last line.
     log.summary(format!("renderer: asking for {}", args.renderer.name()));
 
-    let shared = Shared { log: Arc::new(Mutex::new(log)), stats: Arc::new(Mutex::new(Stats::default())) };
+    let shared = Shared {
+        log: Arc::new(Mutex::new(log)),
+        stats: Arc::new(Mutex::new(Stats::default())),
+        audit_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
     let title = match &scene {
         Scene::Model(m, _) => format!("KQ8 viewer - {}", m.label),
         Scene::Ground(Some(_)) => format!("KQ8 viewer - {} ground", args.world),
         Scene::Ground(None) => "King's Quest: Mask of Eternity".into(),
     };
     let mut app = App::new();
+    let window = if args.turbo {
+        Window {
+            title,
+            resolution: (320u32, 240u32).into(),
+            decorations: false,
+            present_mode: bevy::window::PresentMode::AutoNoVsync,
+            ..default()
+        }
+    } else {
+        Window { title, ..default() }
+    };
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
-                primary_window: Some(Window { title, ..default() }),
+                primary_window: Some(window),
                 ..default()
             })
             .set(args.renderer.plugin()),
     )
     .insert_resource(renderer::RendererChoice(args.renderer))
     .add_systems(Update, renderer::report_renderer);
+    if args.turbo {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_nanos(66_666_667),
+        ))
+        .insert_resource(audit_view::TurboMode(true));
+    }
     #[cfg(windows)]
     app.add_systems(Update, apply_window_icon);
     app.insert_resource(ClearColor(Color::srgb(0.18, 0.2, 0.24)))
@@ -827,7 +912,7 @@ fn main() -> ExitCode {
                 .insert_resource(door_view::ClickAt(args.click))
                 .insert_resource(door_view::SpecialAt(args.special))
                 .insert_resource(door_view::CommandAt(args.command))
-                .insert_resource(console::Console::start())
+                .insert_resource(if args.turbo { console::Console::disabled() } else { console::Console::start() })
                 .insert_resource(console::ConsoleAt(args.console))
                 .init_resource::<menu_view::ConsoleSaveRequests>()
                 .insert_resource(door_view::RightAt(args.right))
@@ -875,6 +960,8 @@ fn main() -> ExitCode {
                 .add_systems(FixedUpdate, map_view::map_step.after(door_view::trap_step).before(gui_view::gui_step).run_if(world_build::running))
                 .add_systems(FixedUpdate, gui_view::gui_step.after(talk_view::talk_step).run_if(world_build::running))
                 .add_systems(FixedUpdate, (potion_view::orbit_step, potion_view::look_step, potion_view::translucent_step).after(gui_view::gui_step).run_if(world_build::running))
+                .add_systems(FixedUpdate, audit_view::audit_step.after(anim_view::anim_step).after(gui_view::gui_step).run_if(world_build::running))
+                .add_systems(Update, (audit_view::audit_batch_input_sync, audit_view::audit_advance_step).chain().after(movie_view::movie_step))
                 // Characters' shadows (M4 4d-7b-2), with this frame's poses.
                 .add_systems(PostUpdate, (anim_view::shadow_draw, shadow_view::object_shadow_draw).after(bevy::transform::TransformSystems::Propagate).run_if(world_build::running))
                 .add_systems(Update, gui_view::fit_screen)
@@ -886,6 +973,9 @@ fn main() -> ExitCode {
                 // Sound effects (M3 3h-2) and menu theme / SFX (M4 4f-3).
                 .add_systems(Update, sound_view::sound_step.after(menu_view::menu_step).after(game_camera::camera_draw))
                 .add_systems(Update, (object_light::toggle_haze, object_light::apply_set_haze, object_light::sync_background, object_light::report_haze, draw_distance::update_activity, scene_lights::gather_lights, smooth_view::write_joins, light_view::toggle_dynamic, light_view::paint_ground, wall_lights::light_walls).chain().after(game_camera::camera_draw).run_if(world_build::running));
+            if let Some(runner) = audit_runner {
+                app.insert_resource(runner);
+            }
         }
     }
     timeline::add_marks(&mut app);
@@ -900,8 +990,15 @@ fn main() -> ExitCode {
         "window closed: frames={} first_frame_after_ms={:?} average_frame_ms={avg:.2} worst_frame_ms={:.2}",
         s.frames, s.first_frame_after_ms, s.worst_frame_ms
     ));
-    let ok = s.frames > 0;
-    log.summary(if ok { "RESULT: PASS (window ran; whether it looks right needs your eyes)" } else { "RESULT: FAIL (no frames drawn)" });
+    let audit_failed = shared.audit_failed.load(std::sync::atomic::Ordering::Relaxed);
+    let ok = s.frames > 0 && !audit_failed;
+    log.summary(if ok {
+        "RESULT: PASS (window ran; whether it looks right needs your eyes)"
+    } else if audit_failed {
+        "RESULT: FAIL (cutscene audit reported failure(s))"
+    } else {
+        "RESULT: FAIL (no frames drawn)"
+    });
     if ok {
         ExitCode::SUCCESS
     } else {

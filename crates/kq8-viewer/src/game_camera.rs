@@ -125,6 +125,11 @@ impl GameCam {
         std::mem::take(&mut self.flights_ended)
     }
 
+    /// True while a `KQCamera::flyToCamLoc` flight is active.
+    pub fn is_flying(&self) -> bool {
+        self.flight.is_some()
+    }
+
     /// The camera's position after the last update (game units).
     pub fn position(&self) -> [f32; 3] {
         self.cam.position
