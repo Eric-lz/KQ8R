@@ -187,7 +187,7 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 5. Underground Realm of the Gnomes (`Gnome`) (4)
 
-- **[ ] 5.1 Rotating bridge & boulder / brick wall** (`rotbrdg` + `boulder`/`bouldtp2` → `brikwall`)
+- **[x] 5.1 Rotating bridge & boulder / brick wall** (`rotbrdg` + `boulder`/`bouldtp2` → `brikwall`)
   - *Required for:* Clears `brikwall` (`100000, 123307, 14915`) blocking access to the Dragon / Crystal Altar cavern (5.2, 5.3).
   ```powershell
   .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 83806 70500 17225 0 0 0",2
@@ -208,14 +208,14 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Pick up `CrystalPyramid` from `gcplode1`.
 
-- **[!] 5.4 Barren Teleport Unlock** (`Lodestone` → `Barren`)
+- **[x] 5.4 Barren Teleport Unlock** (`Lodestone` → `Barren`)
   - *Required for:* Entering `Barren` (needed for 5.5 Enter Barren).
   ```powershell
   .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 40395 102000 19019 0 0 3.14",2
   ```
   *Check:* Enter the room and give `Lodestone` to `Sage` → cutscene → unlocks `Barren` teleport.
 
-- **[!] 5.5 Enter Barren** (`poolport` → `Barren`)
+- **[x] 5.5 Enter Barren** (`poolport` → `Barren`)
   - *Required for:* Entering `Barren` (needed for 6.5 `Piece3` & `DragonKey`, and 6.6 `IceWorld`).
   ```powershell
   .\target\release\kq8r.exe --world Gnome --skip-menu --command "move Connor 0 32378 101544 18875 0 0 3.14",2
@@ -254,7 +254,7 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Kill Basilisk with `Pike` → collect `FireGem` and interact with `deaddwrf` (`130918, 36480, 1806`) to spawn/take `RockKey`.
 
-- **[ ] 6.5 Rock Lock, Safe Door & Mask Piece #3 cutscene** (`rocklock` → `safedoor` / `CHEST1` + `DragonKey`)
+- **[x] 6.5 Rock Lock, Safe Door & Mask Piece #3 cutscene** (`rocklock` → `safedoor` / `CHEST1` + `DragonKey`)
   - *Required for:* `Piece3` + `Mask3` (needed for 8.1 `Snowexit` and 12.1 `temple4/altar`), 2nd `PipeCap1` (`26600, 19289, 4030`, needed for 6.6 `Elevator`), and `DragonKey` (`14952, 35778, 7784`, needed for 7.1 `IceWorld/DragQeen`).
   ```powershell
   .\target\release\kq8r.exe --world Barren --skip-menu --command "move Connor 0 41258 64800 2600 0 0 0",2 --command "give RockKey 1",1 --god
@@ -329,21 +329,21 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 9. Realm of the Sun — Temple 1 (`temple1`) (3)
 
-- **[ ] 9.1 Archon entrance & Truth Key** (`archon` + `bst2key`/`truthkey`)
+- **[x] 9.1 Archon entrance & Truth Key** (`archon` + `bst2key`/`truthkey`)
   - *Required for:* `TruthKey` (needed for 9.2 `door01a` → `swordget` → `MarbleTablet1`).
   ```powershell
   .\target\release\kq8r.exe --world temple1 --skip-menu --command "give MarbleTablet0 1",1 --god
   ```
   *Check:* Archon opens `door02a/b`; cross invisible bridge to reveal/collect `truthkey` (`86098, 107378, 6019`).
 
-- **[ ] 9.2 Truth Door & Temple Sword / Marble Tablet #1 cutscene** (`door01a` → `swordget`)
+- **[x] 9.2 Truth Door & Temple Sword / Marble Tablet #1 cutscene** (`door01a` → `swordget`)
   - *Required for:* `TempleSword` (for 12.1 `LucEnd`) and `MarbleTablet1` (needed for 9.3 `exitdr1`).
   ```powershell
   .\target\release\kq8r.exe --world temple1 --skip-menu --command "move Connor 0 104500 76687 6049 0 0 1.57",2 --command "give TruthKey 1",1 --command "give MarbleTablet0 1",1 --god
   ```
   *Check:* Unlock `door01a` → take Temple Sword → 3P→FP→3P tablet cutscene gives `TempleSword` and `MarbleTablet1`.
 
-- **[ ] 9.3 Temple 1 exit door** (`exitdr1` → `temple2`)
+- **[x] 9.3 Temple 1 exit door** (`exitdr1` → `temple2`)
   - *Required for:* Entering `temple2` (needed for 10.1 `MarbleTablet2` and 10.2 `Piece5`).
   ```powershell
   .\target\release\kq8r.exe --world temple1 --skip-menu --command "move Connor 0 62290 113100 5560 0 0 2.68",2 --command "give MarbleTablet1 1",1
@@ -354,21 +354,21 @@ The following items from earlier passes are **not** required to finish the game:
 
 ## 10. Realm of the Sun — Temple 2 (`temple2`) (3)
 
-- **[ ] 10.1 Push book → Light Key, Light Door & Temple Armor** (`pushbook`/`pushbk2` → `litekey` → `door01a` → `armorget`)
+- **[x] 10.1 Push book → Light Key, Light Door & Temple Armor** (`pushbook`/`pushbk2` → `litekey` → `door01a` → `armorget`)
   - *Required for:* `MarbleTablet2` (needed for 10.3 `exitdr1`) and `TempleArmor`.
   ```powershell
   .\target\release\kq8r.exe --world temple2 --skip-menu --command "move Connor 0 121200 70510 6750 0 0 1.57",2 --command "give MarbleTablet1 1",1 --god
   ```
   *Check:* Push book → `LightKey` spawns → unlock `door01a` (`100017, 97011, 6555`) → take Temple Armor → cutscene equips `TempleArmor` and gives `MarbleTablet2`.
 
-- **[ ] 10.2 Mask Piece #5 cutscene** (`masktrap` / `gldchest`)
+- **[x] 10.2 Mask Piece #5 cutscene** (`masktrap` / `gldchest`)
   - *Required for:* `Piece5` + `Mask5` (needed for 12.1 `temple4/altar`).
   ```powershell
   .\target\release\kq8r.exe --world temple2 --skip-menu --command "move Connor 0 88670 86324 4769 0 0 -1.57",2 --god
   ```
   *Check:* Walk west toward chest → 7-camera cutscene plays → receive `Piece5`/`Mask5`, control returns.
 
-- **[ ] 10.3 Temple 2 exit door** (`exitdr1` → `temple3`)
+- **[x] 10.3 Temple 2 exit door** (`exitdr1` → `temple3`)
   - *Required for:* Entering `temple3` (needed for 11.2 `MarbleTablet3`).
   ```powershell
   .\target\release\kq8r.exe --world temple2 --skip-menu --command "move Connor 0 90250 111650 6075 0 0 2.5",2 --command "give MarbleTablet2 1",1
@@ -386,14 +386,14 @@ The following items from earlier passes are **not** required to finish the game:
   ```
   *Check:* Solve the 3×3 floor puzzle → `door03a/b` open → pick up `OrderKey` (`100000, 140830, 5100`).
 
-- **[ ] 11.2 Order Door & Grail / Marble Tablet #3 cutscene** (`door01a` → `grailget`)
+- **[x] 11.2 Order Door & Grail / Marble Tablet #3 cutscene** (`door01a` → `grailget`)
   - *Required for:* `MarbleTablet3` (needed for 11.3 `exitdr1`).
   ```powershell
   .\target\release\kq8r.exe --world temple3 --skip-menu --command "move Connor 0 132000 100000 3030 0 0 1.57",2 --command "give OrderKey 1",1 --command "give MarbleTablet2 1",1 --god
   ```
   *Check:* Unlock `door01a` → take `grail` (`137391, 100000, 4250`) → cutscene gives `Grail` and `MarbleTablet3`.
 
-- **[ ] 11.3 Temple 3 exit door** (`exitdr1` → `temple4`)
+- **[x] 11.3 Temple 3 exit door** (`exitdr1` → `temple4`)
   - *Required for:* Entering `temple4` (needed for 12.1 finale).
   ```powershell
   .\target\release\kq8r.exe --world temple3 --skip-menu --command "move Connor 0 98940 86180 3650 0 0 2.2",2 --command "give MarbleTablet3 1",1
