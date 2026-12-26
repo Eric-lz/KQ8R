@@ -3713,3 +3713,109 @@ fn connor_cue_3456_speaks_barren_arrival_line() {
     let talk_log = b.world.talk.log.join("\n");
     assert!(talk_log.contains("ignored"), "{talk_log}");
 }
+
+#[test]
+fn set_reloadable_live_allows_delete_and_reload_cycles_and_survives_prior_gone() {
+    // Swamp weedtest.cs deletes startup-loaded WeedGarbledSound and reloads weedsnd.kq.
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["WeedGarbledSound".to_string()], []);
+    a.set_reloadable_live([("weedsnd.kq".to_string(), "WeedGarbledSound".to_string(), None)]);
+
+    for cycle in 1..=2 {
+        assert_eq!(a.command_event("deleteObject WeedGarbledSound", "t").as_deref(), Some("0"), "cycle {cycle} delete");
+        assert_eq!(a.command_event("exist WeedGarbledSound", "t").as_deref(), Some("1"), "cycle {cycle} exist after delete");
+        a.world.requests.clear();
+        assert_eq!(a.command_event("loadKQ weedsnd.kq", "t").as_deref(), Some("0"), "cycle {cycle} reload");
+        assert!(!a.world.is_deleted("WeedGarbledSound"), "cycle {cycle} no longer deleted");
+        assert_eq!(a.command_event("exist WeedGarbledSound", "t").as_deref(), Some("0"), "cycle {cycle} exist after reload");
+        assert!(
+            a.world.requests.iter().any(|r| matches!(r, Request::Load { file, name, .. } if file == "weedsnd.kq" && name == "WeedGarbledSound")),
+            "cycle {cycle} Request::Load emitted: {:?}",
+            a.world.requests
+        );
+    }
+
+    // Save/load case: prior_gone already contains weedgarbledsound when set_reloadable_live runs.
+    let mut b = Active::new(Vars::default(), vec![], vec![], ["WeedGarbledSound".to_string()], []);
+    b.world.prior_gone.insert("weedgarbledsound".to_string());
+    b.set_reloadable_live([("weedsnd.kq".to_string(), "WeedGarbledSound".to_string(), None)]);
+    assert!(b.world.is_deleted("WeedGarbledSound"));
+    assert_eq!(b.command_event("exist WeedGarbledSound", "t").as_deref(), Some("1"), "prior_gone makes exist return 1");
+    assert_eq!(b.command_event("loadKQ weedsnd.kq", "t").as_deref(), Some("0"));
+    assert!(!b.world.is_deleted("WeedGarbledSound"));
+    assert_eq!(b.command_event("exist WeedGarbledSound", "t").as_deref(), Some("0"), "exist returns 0 after reload");
+    assert!(
+        b.world.requests.iter().any(|r| matches!(r, Request::Load { file, name, .. } if file == "weedsnd.kq" && name == "WeedGarbledSound")),
+        "reload after prior_gone emits Request::Load: {:?}",
+        b.world.requests
+    );
+}
+
+#[test]
+fn kept_states_preserves_character_collider_type_across_save_and_load() {
+    use crate::door::{identity, DoorMovement};
+    let make_mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let mut ch = crate::character::Character::new(false, 0x10, 0.0, false, false, true, 0);
+    ch.collision_type = 0xC021; // Swamp Whsprweeds (49185, includes clickable 0x20 bit).
+    ch.collision_mask = 0x281f;
+    let mut a = Active::new(Vars::default(), vec![], vec![], ["Connor".to_string()], []);
+    a.add_anims([AnimObject {
+        player: NamedAnimPlayer::new("Whsprweeds", vec![make_mv("stop"), make_mv("staydown")], 0, Placement::at([190_454.0, 55_313.0, 6_120.0])),
+        script: Some("weedtest.cs".into()),
+        gone: false,
+        character: Some(Box::new(ch)),
+        translucency: None,
+        boulder: None,
+        lava_tile: None,
+        push_tile: None,
+    }]);
+
+    // Move Whsprweeds to `staydown` (like saving while Connor is inside weedtrap).
+    a.world.anims[0].player.start("staydown");
+    let states = a.world.kept_states();
+    let weed = states.iter().find(|s| s.name == "Whsprweeds").expect("Whsprweeds kept state");
+    assert_eq!(weed.movement, "staydown");
+    assert_eq!(weed.collision_type, Some(0xC021), "must preserve clickable 0xC021 instead of None/0x41");
+
+    // Round-trip through save<N>.vol export/import.
+    let mut kept_worlds = std::collections::BTreeMap::new();
+    kept_worlds.insert(
+        "swamp".to_string(),
+        crate::save_game::KeptWorldSnapshot {
+            gone: ["weedgarbledsound".to_string()].into_iter().collect(),
+            states,
+            ..Default::default()
+        },
+    );
+    let snap = crate::save_game::SavedWorldSnapshot {
+        world: "Swamp".into(),
+        connor_at: None,
+        connor_pos: Some(([190_000.0, 55_300.0, 6_120.0], 0.0)),
+        connor_anim: None,
+        camera: None,
+        rope: None,
+        rope_climb: None,
+        active_talk: vec![],
+        journey: crate::journey::Journey::take(&a.world, &a.scripts.vars, "Swamp"),
+        kept_worlds,
+        tile3: None,
+    };
+    let vol = crate::save_export::export_save_vol(&snap, "weed test", &[], None);
+    let imported = crate::save_import::import_original_save(&vol, None).expect("import save vol");
+    let sw = imported.kept_worlds.get("swamp").expect("swamp kept world");
+    let re = sw.states.iter().find(|s| s.name.eq_ignore_ascii_case("Whsprweeds")).expect("Whsprweeds re-imported");
+    assert_eq!(re.collision_type, Some(0xC021), "0xC021 must survive export/import");
+    assert_ne!(re.collision_type.unwrap() & crate::click::CLICKABLE, 0, "clickable bit 0x20 must survive");
+}

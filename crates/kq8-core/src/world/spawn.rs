@@ -46,7 +46,7 @@ impl WorldState {
             return "0".into();
         };
         let lower = name.to_ascii_lowercase();
-        let live = self.known.contains(&lower) && !self.deleted.contains(&lower);
+        let live = self.known.contains(&lower) && !self.is_deleted(&name);
         if live || self.deleted_this_event.contains(&lower) {
             let why = if live { "a live object already has that name" } else { "its name was deleted in this same event and is not free yet" };
             self.note(format!("{at}: ERROR loadKQ {file}: {why} ({name}): the original stops with a fatal error; load refused"));
@@ -246,7 +246,7 @@ impl WorldState {
             Some(n) => n.to_string(),
         };
         let lower = name.to_ascii_lowercase();
-        let live = self.known.contains(&lower) && !self.deleted.contains(&lower);
+        let live = self.known.contains(&lower) && !self.is_deleted(&name);
         if live || self.deleted_this_event.contains(&lower) {
             let why = if live { "a live object already has that name" } else { "its name was deleted in this same event and is not free yet" };
             self.note(format!("{at}: ERROR loadKQ {key}: {why} ({name}): the original stops with a fatal error; load refused"));
@@ -317,7 +317,7 @@ impl WorldState {
         };
         let name = if raw_name == "@" { self.items.next_name() } else { raw_name.clone() };
         let lower = name.to_ascii_lowercase();
-        let live = self.known.contains(&lower) && !self.deleted.contains(&lower);
+        let live = self.known.contains(&lower) && !self.is_deleted(&name);
         if live || self.deleted_this_event.contains(&lower) {
             let why = if live { "a live object already has that name" } else { "its name was deleted in this same event and is not free yet" };
             self.note(format!("{at}: ERROR loadAnim {file}: {why} ({name}): refused"));

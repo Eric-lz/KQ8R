@@ -753,7 +753,8 @@ impl WorldState {
         self.known.insert(a.player.name.to_ascii_lowercase());
         {
             let p = &a.player;
-            self.start_states.insert(p.name.to_ascii_lowercase(), (p.movement_name().to_string(), p.base, None));
+            let start_col = a.character.as_deref().map(|c| c.collision_type);
+            self.start_states.insert(p.name.to_ascii_lowercase(), (p.movement_name().to_string(), p.base, start_col));
         }
         // fighting.md rule 2 (M5 5c-1): what it brings to the fight.
         // fighting.md rule 34 (M5 5c-9): holding a LongWeapon, doMode 1.
@@ -1277,6 +1278,21 @@ impl Active {
                 self.world.known.remove(&name.to_ascii_lowercase());
             }
             self.world.dormant.insert(file.to_ascii_lowercase(), (name, script));
+        }
+    }
+
+    /// Registers startup-loaded objects that scripts also target with
+    /// `loadKQ` (e.g. Swamp's `weedsnd.kq` / `WeedGarbledSound`, deleted and
+    /// reloaded by `weedtest.cs`). Call after restoring `prior_gone` so an
+    /// object already deleted in a saved game is immediately ready to reload.
+    pub fn set_reloadable_live(&mut self, files: impl IntoIterator<Item = (String, String, Option<String>)>) {
+        for (file, name, script) in files {
+            let file_key = file.to_ascii_lowercase();
+            let lower = name.to_ascii_lowercase();
+            self.world.loaded_dormant.insert(lower, (file_key.clone(), name.clone(), script.clone()));
+            if self.world.is_deleted(&name) {
+                self.world.dormant.entry(file_key).or_insert((name, script));
+            }
         }
     }
 

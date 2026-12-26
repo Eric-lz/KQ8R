@@ -170,10 +170,13 @@ pub fn read_make(words: &[String]) -> Result<Make, String> {
     };
     let Some(kind) = rest.first() else { return Err(format!("usage: {} needs an item type: '{line}'", words[0])) };
     let numbers = &rest[1..];
-    if let Some(bad) = numbers.iter().find(|w| !crate::script::looks_like_number(w)) {
-        return Err(format!("{line}: '{bad}' is not a number"));
+    let mut n = Vec::with_capacity(numbers.len());
+    for w in numbers {
+        match w.parse::<f32>() {
+            Ok(v) if v.is_finite() => n.push(v),
+            _ => return Err(format!("{line}: '{w}' is not a number")),
+        }
     }
-    let n: Vec<f32> = numbers.iter().map(|w| crate::script::number_value(w) as f32).collect();
     let position = match n.len() {
         0 | 1 => None,
         2 | 3 => return Err(format!("{line}: a position needs x y z")),
@@ -874,5 +877,20 @@ item1=\tKQInventoryItemType\tINVITEM_SilverCoins\t4030\t0\t0\t0\t0\t0\t1\tMoney\
         assert_eq!(it.click_box(&c), Some(([-60.0, -80.0, 0.0], [70.0, 80.0, 290.0])), "crystl.KQS lower-cased");
         let s = it.make("SilverCoins", 1, Place::World { position: [0.0; 3], angles: [0.0; 3] }).unwrap().clone();
         assert_eq!(it.click_box(&s), None);
+    }
+
+    #[test]
+    fn read_make_accepts_leading_dot_and_negative_leading_dot_angles() {
+        // Swamp/kq/WorldInv.cs line 49: HearingHorn in shack2.
+        let words: Vec<String> = "KQMonster::inventory world HearingHorn 1 72631 45115 8032 -.10 .27 0"
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let make = read_make(&words).expect("HearingHorn line should parse");
+        assert_eq!(make.who, "world");
+        assert_eq!(make.kind, "HearingHorn");
+        assert_eq!(make.quantity, 1);
+        assert_eq!(make.position, Some([72631.0, 45115.0, 8032.0]));
+        assert_eq!(make.angles, [-0.10, 0.27, 0.0]);
     }
 }

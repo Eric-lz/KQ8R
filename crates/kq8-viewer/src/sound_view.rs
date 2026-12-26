@@ -171,7 +171,7 @@ impl SoundSim {
     pub fn wake(&mut self, name: &str) -> bool {
         let mut found = false;
         for a in self.audibles.iter_mut().filter(|a| a.name.eq_ignore_ascii_case(name)) {
-            a.dormant = false;
+            a.wake();
             found = true;
         }
         found

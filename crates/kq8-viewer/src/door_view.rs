@@ -1086,6 +1086,7 @@ pub fn spawn_doors(
     active.world.world_name = std::mem::take(&mut objects.world_name);
     active.world.corpses = std::mem::take(&mut objects.restored_corpses);
     active.world.prior_gone = std::mem::take(&mut objects.restored_gone);
+    active.set_reloadable_live(std::mem::take(&mut objects.reloadable_live));
     active.world.prior_kept_states = std::mem::take(&mut objects.restored_kept_names).into_iter().collect();
     for (name, h) in std::mem::take(&mut objects.restored_plain_hidden) {
         active.world.plain_hidden.insert(name, h);

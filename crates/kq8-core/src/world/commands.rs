@@ -473,8 +473,9 @@ impl WorldState {
             return "0".into();
         };
         let lower = name.to_ascii_lowercase();
-        let found = (self.known.contains(&lower) && !self.deleted.contains(&lower)) || self.deleted_this_event.contains(&lower);
-        let why = match (found, self.deleted.contains(&lower)) {
+        let is_del = self.is_deleted(name);
+        let found = (self.known.contains(&lower) && !is_del) || self.deleted_this_event.contains(&lower);
+        let why = match (found, is_del) {
             (true, true) => "deleted in this same event: still there",
             (true, false) => "there",
             (false, true) => "deleted",

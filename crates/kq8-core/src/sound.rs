@@ -896,6 +896,15 @@ impl Audible {
         self.playing.is_some()
     }
 
+    /// Re-enables a sound object brought back by a script's `loadKQ`
+    /// (`objects.md` rule 6, `sound.md` rule 48), clearing dormant, deleted,
+    /// and previous load-failure state so it starts playing again.
+    pub fn wake(&mut self) {
+        self.dormant = false;
+        self.deleted = false;
+        self.failed = false;
+    }
+
     /// Rules 46-47: on while near or far, off from `visible` (the world's
     /// `visibleDistance`) on, measured from `reference` (Connor) to its
     /// ball of radius 100.
@@ -1512,5 +1521,29 @@ mod tests {
         s.restore_after_world_load();
         assert!(!s.is_world_load_muted());
         assert_eq!(s.groups().slider, [0.35, 0.35, 0.35, 0.90, 0.80, 0.80]);
+    }
+
+    #[test]
+    fn audible_wake_restarts_after_delete() {
+        let mut s = SoundSystem::default();
+        let mut a = Audible::new("WeedGarbledSound", "weeds.aud", true, 2000.0, 17000.0, [0.0, 0.0, 0.0]);
+        let mut load = |_: &str| found(5.0);
+
+        a.update(&mut s, &ears(), 27000.0, false, &mut load);
+        assert!(a.is_playing());
+
+        a.update(&mut s, &ears(), 27000.0, true, &mut load);
+        assert!(!a.is_playing());
+        assert!(a.deleted);
+
+        // Stays silent while still deleted.
+        a.update(&mut s, &ears(), 27000.0, false, &mut load);
+        assert!(!a.is_playing());
+
+        // Reloading wakes it and lets it start playing again.
+        a.wake();
+        assert!(!a.deleted);
+        a.update(&mut s, &ears(), 27000.0, false, &mut load);
+        assert!(a.is_playing());
     }
 }

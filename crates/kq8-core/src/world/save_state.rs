@@ -31,29 +31,42 @@ impl WorldState {
         let anims = self.anims.iter().filter(|a| !a.gone).map(|a| {
             let dying = a.character.as_deref().and_then(|c| c.fight.as_ref()).is_some_and(|f| f.dying.is_some());
             let anim_file = a.character.as_deref().and_then(|c| c.changed_anm_file.clone());
-            let collision_type = a.push_tile.map(|_| {
+            let is_push_tile = a.push_tile.is_some();
+            let collision_type = if is_push_tile {
+                Some(
+                    self.clickables
+                        .iter()
+                        .find(|c| !c.gone && c.name.eq_ignore_ascii_case(&a.player.name))
+                        .map(|c| c.collision_type)
+                        .unwrap_or(crate::push_tile::PUSH_TILE_TYPE),
+                )
+            } else if let Some(c) = a.character.as_deref() {
+                Some(c.collision_type)
+            } else {
                 self.clickables
                     .iter()
                     .find(|c| !c.gone && c.name.eq_ignore_ascii_case(&a.player.name))
                     .map(|c| c.collision_type)
-                    .unwrap_or(crate::push_tile::PUSH_TILE_TYPE)
-            });
-            (&a.player, collision_type, true, dying, anim_file)
+            };
+            (&a.player, collision_type, true, dying, anim_file, is_push_tile)
         });
-        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false, None));
+        let objects = self.objects.iter().filter(|o| !o.gone).map(|o| (&o.player, Some(o.collision_type), false, false, None, false));
         anims
             .chain(objects)
-            .filter(|(p, collision_type, _, dying, anim_file)| {
+            .filter(|(p, collision_type, _, dying, anim_file, is_push_tile)| {
                 let key = p.name.to_ascii_lowercase();
                 *dying
                     || anim_file.is_some()
                     || self.prior_kept_states.contains(&key)
                     || self.plain_hidden.contains_key(&key)
                     || self.start_states.get(&key).is_some_and(|(movement, placement, start_type)| {
-                        !p.movement_name().eq_ignore_ascii_case(movement) || p.base != *placement || collision_type != start_type
+                        !p.movement_name().eq_ignore_ascii_case(movement)
+                            || p.base != *placement
+                            || (start_type.is_some() && collision_type != start_type)
+                            || (*is_push_tile && collision_type != start_type)
                     })
             })
-            .map(|(p, collision_type, is_anim, dying, anim_file)| {
+            .map(|(p, collision_type, is_anim, dying, anim_file, _)| {
                 let key = p.name.to_ascii_lowercase();
                 let hidden = if is_anim {
                     self.plain_hidden.get(&key).copied()

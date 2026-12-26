@@ -3,6 +3,43 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fix Swamp `Whsprweeds` save/load (`WeedGarbledSound` & `colliderType`) (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/world/{commands,mod,save_state,talk_tests}.rs`, `crates/kq8-viewer/src/load.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** Saving and loading while `Whsprweeds` were down broke both whisper reload and clicking (`HearingHorn` / remark):
+  - `load.rs` skipped deleted `KQAudibleObject`s (`WeedGarbledSound`) under `gone`/`present_objects`, never creating the dormant `Audible` or registering it in `reloadable_live`. Kept reloadable `KQAudibleObject`s dormant and registered when skipped.
+  - `WorldState::exist` in `commands.rs` checked `self.deleted` instead of `self.is_deleted(name)`, returning `0` ("still there") for `prior_gone` objects so `weedtest.cs` skipped `loadKQ weedsnd.kq`.
+  - `WorldState::kept_states()` in `save_state.rs` only saved `collision_type` for `push_tile`s, so characters like `Whsprweeds` (`0xC021`) were exported with `DEFAULT_TYPE` (`0x41`), stripping the clickable `0x20` bit. Now `push_anim` records character `collision_type` in `start_states`, and `kept_states()` preserves `collision_type` for characters and clickable anims.
+- **Tested how:**
+  - `cargo test -p kq8-core set_reloadable_live`
+  - `cargo test -p kq8-core kept_states_preserves_character_collider_type`
+  - `cargo test -p kq8-core exist_gives_0`
+  - `cargo build --release -p kq8-viewer`
+  - User verified both `HearingHorn` and `Whsprweeds` (including save/load and clicking) in-game.
+- **Result:** Unit tests pass (`3/3`), release build clean, user confirmed both `HearingHorn` and `Whsprweeds` work in-game.
+- **Still broken / Next:** `Protree` (`Q224`) and `swmpbb1a`–`swmpbb4a` (`Q225`) wait on a Study session (A) answering `docs/behaviour/QUESTIONS.md`.
+
+## Fix Swamp `HearingHorn` spawn and `WeedGarbledSound` reload; file Q224 & Q225 (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/item.rs`, `crates/kq8-core/src/sound.rs`, `crates/kq8-core/src/world/{mod,spawn,talk_tests}.rs`, `crates/kq8-viewer/src/{load,door_view,sound_view}.rs`, `docs/behaviour/QUESTIONS.md`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:**
+  - `HearingHorn` missing in `shack2`: `Swamp/kq/WorldInv.cs:49` writes rotation angles `-.10 .27 0`. `item::read_make` used `script::looks_like_number` (which rejects `-.` per `doors.md` Q45 (f) for `test`), failing with `'-.10' is not a number`. Switched `read_make` to parse finite `f32` values directly (leaving `looks_like_number` unchanged for `test`).
+  - `Whsprweeds` whisper sound (`weeds.aud`) not restarting after leaving `weedtrap`: `weedsnd.kq` (`WeedGarbledSound`) is loaded at startup and later deleted (`deleteObject WeedGarbledSound`) and reloaded (`loadKQ weedsnd.kq`) by `weedtest.cs`. Registered startup-loaded `KQAudibleObject`s targeted by `loadKQ` via `WorldState::loaded_dormant` (`Active::set_reloadable_live`, called after `prior_gone` is restored), fixed `spawn.rs` `loadKQ`/`loadAnim` live checks to use `!self.is_deleted(&name)` (so `prior_gone` entries from a saved game don't block reload), and added `Audible::wake()` clearing `dormant`, `deleted`, and `failed`.
+  - Filed `Q224` (`Protree` `collisionShape=2` invisible wall) and `Q225` (`swmpbb*` starved out of `KQWorld::MaxMonsters=6` by earlier `weed*`/`frog*` monsters) in `docs/behaviour/QUESTIONS.md` for a Study session (A).
+- **Tested how:**
+  - `cargo test -p kq8-core item::`
+  - `cargo test -p kq8-core sound::`
+  - `cargo test -p kq8-core set_reloadable_live`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --no-ai --god --at 72631,45115,0 --console "save test",10 --console "load test",20 --frames 35`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --no-ai --god --at 181000,57000,0 --console "run weedtrap.cs weedtrap On",10 --console "run weedtrap.cs weedtrap Off",25 --console "run weedtrap.cs weedtrap On",40 --console "save test",50 --console "load test",60 --console "run weedtrap.cs weedtrap Off",80 --frames 105`
+- **Result:**
+  - Unit tests: `item::` 12 passed, `sound::` 27 passed, `set_reloadable_live` 1 passed (after fixing `spawn.rs` to check `!self.is_deleted(&name)` instead of `!self.deleted.contains(&lower)`). Release build clean.
+  - `HearingHorn`: `items.log` shows `made NoName42: INVITEM_HearingHorn x1 in the world at (72631, 45115, 8032) turned (-0.1, 0.27, 0)` with click box `[-130, -50, 0]..[130, 50, 490]` and no `'-.10' is not a number` error.
+  - `WeedGarbledSound`: `doors.log` and `sound.log` show `deleteObject WeedGarbledSound` stopping `#0 weeds.aud` on `On` (`u10`), `exist WeedGarbledSound: deleted: 1` → `loadKQ weedsnd.kq` → `loadKQ: WeedGarbledSound came in` → `start #12 weeds.aud` on `Off` (`u25`–`u26`), and a second `deleteObject` stopping `#12 weeds.aud` on `On` (`u40`).
+  - Note: in the headless script above, `load test` at `u60` reset the world update counter before `u80` ran; the `prior_gone` reload case is covered by the `set_reloadable_live` unit test, and in-game save/load inside `weedtrap` should be verified manually (marked **not tested** end-to-end in headless viewer).
+- **Still broken / Next:** `Protree` (`Q224`) and `swmpbb1a`–`swmpbb4a` (`Q225`) wait on a Study session (A) answering `docs/behaviour/QUESTIONS.md`.
+
 ## Locate and verify cutscene audit #5 (`Barren/Shaftman.cs`, `IceWorld/snoqseat.cs`) (2026-12-26)
 
 - **Changed:** `docs/CUTSCENE-AUDIT-ISSUES.md`, `MODLOG.md`.

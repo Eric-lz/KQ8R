@@ -1777,6 +1777,9 @@ pub struct Objects {
     /// Objects prepared for a script's `loadKQ` while playing (M3 3k-4):
     /// lower-case file name, object name.
     pub dormant: Vec<(String, String, Option<String>)>,
+    /// Startup-loaded objects (e.g. Swamp's `weedsnd.kq` / `WeedGarbledSound`)
+    /// that scripts also reload with `loadKQ` after `deleteObject`.
+    pub reloadable_live: Vec<(String, String, Option<String>)>,
     /// The traps among them (lower-case names): built, switched off until
     /// their `loadKQ`.
     pub dormant_traps: Vec<String>,
@@ -2383,6 +2386,7 @@ pub fn load_objects(game: &GameDir, world: &World, terrain: &kq8_data::Terrain, 
         map: None,
         load_targets,
         dormant: Vec::new(),
+        reloadable_live: Vec::new(),
         dormant_traps: Vec::new(),
         trap_templates: Vec::new(),
         con_collision: Vec::new(),
@@ -2886,6 +2890,7 @@ struct Placer<'a> {
     /// (M3 3k-4).
     load_targets: std::collections::BTreeSet<String>,
     dormant: Vec<(String, String, Option<String>)>,
+    reloadable_live: Vec<(String, String, Option<String>)>,
     dormant_traps: Vec<String>,
     trap_templates: Vec<(String, kq8_core::trap::TrapSettings)>,
     con_collision: Vec<String>,
@@ -4041,21 +4046,34 @@ impl Placer<'_> {
         // M6 6e-8 (world-change.md rule 12): it left this world on an
         // earlier visit (deleted, taken, dead): not loaded again.
         let key_lc = p.name.to_ascii_lowercase();
-        if !unused && self.gone.contains(&key_lc) {
-            self.gone_skipped.push(p.name.clone());
-            return;
-        }
-        if !unused {
-            if let Some(present) = &self.present_objects {
+        let skipped_by_gone = !unused && self.gone.contains(&key_lc);
+        let skipped_by_present = !unused
+            && self.present_objects.as_ref().is_some_and(|present| {
                 let exempt = load.from.to_ascii_lowercase().contains("permwrld")
                     || key_lc == "terrain"
                     || key_lc == "kqcamera"
                     || p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQMap"));
-                if !exempt && !present.contains(&key_lc) {
-                    self.gone_skipped.push(p.name.clone());
-                    return;
+                !exempt && !present.contains(&key_lc)
+            });
+        if skipped_by_gone || skipped_by_present {
+            let file_key = base.to_ascii_lowercase();
+            let is_reloadable_audible = p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQAudibleObject"))
+                && self.load_targets.contains(&file_key);
+            if is_reloadable_audible {
+                let p_name = p.name.clone();
+                let script = file[0].get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                self.place_audible(&label, &file[0], p);
+                if let Some(a) = self.audibles.last_mut() {
+                    a.dormant = true;
                 }
+                if !self.reloadable_live.iter().any(|(f, _, _)| f == &file_key) {
+                    self.reloadable_live.push((file_key, p_name.clone(), script));
+                }
+                self.gone_skipped.push(p_name);
+            } else {
+                self.gone_skipped.push(p.name.clone());
             }
+            return;
         }
         // DESIGN K-2 (world-change.md rules 12, 15) & savefile.md rules 25-26:
         // a kept/saved object, door, or chest loads with the values it had.
@@ -4363,10 +4381,17 @@ impl Placer<'_> {
             return;
         }
         if (!unused || dormant) && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQAudibleObject")) {
+            let p_name = p.name.clone();
             self.place_audible(&label, s, p);
             if dormant {
                 if let Some(a) = self.audibles.last_mut() {
                     a.dormant = true;
+                }
+            } else if self.load_targets.contains(&base.to_ascii_lowercase()) {
+                let file_key = base.to_ascii_lowercase();
+                if !self.reloadable_live.iter().any(|(f, _, _)| f == &file_key) {
+                    let script = s.get("script").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                    self.reloadable_live.push((file_key, p_name, script));
                 }
             }
             return;
@@ -6484,6 +6509,7 @@ impl Placer<'_> {
             conv_infos: self.conv_infos,
             audibles: self.audibles,
             dormant: self.dormant,
+            reloadable_live: self.reloadable_live,
             dormant_traps: self.dormant_traps,
             dormant_colliders,
             con_collision: self.con_collision,
