@@ -32,7 +32,7 @@ Format: date and title, then Changed / Why / Tested how / Result / Still broken 
 - **Result:**
   - All targeted unit tests pass: `kq8-data characters::` `24 passed`, `magic_map::` `17 passed`, `named_anim::` `22 passed`, `connor::` `49 passed`, `sound::` `28 passed`, `fight::` `9 passed`, `laid_line_mask_...` `1 passed`, `surprise_line_...` `1 passed`. Release build clean (`0` errors, `0` warnings).
   - Headless `IceWorld` `FlameBow` shot: `viewer.log` confirms `firebits.kq` and `icebits.kq` preload cleanly; `effects.log` confirms `projectile bolt1: spawned runtime emitter [firebits.kq] following [bolt1] part None (4 particles)`.
-- **Still broken / Next:** Live eye/ear verification of these 7 items is **not tested** yet. M6 is marked **Done**; remaining work is bug fixing from live playthroughs (Dead City `rat1`, Daventry waterfall pool) and M7 improvements (`docs/M7-IDEAS.md`).
+- **Still broken / Next:** User confirmed live in-game (2026-12-26). M6 is marked **Done**; remaining work is bug fixing from live playthroughs (Dead City `rat1`, Daventry waterfall pool) and M7 improvements (`docs/M7-IDEAS.md`).
 
 ## Implement `Q226` (`specialConnorReactAnim=pullunder`) and close `Q227` (`bubbles.aud` gap) (2026-12-26)
 
