@@ -3,6 +3,17 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Study Session A: Barren region startup and `KQConner` built-in cues (`Q223`) (2026-12-25)
+
+- **Changed:** `docs/behaviour/barren-startup.md` (new), `docs/behaviour/QUESTIONS.md` (`Q223` marked answered), `STATUS.md`, `MODLOG.md` (plus untracked scratch notes in `re/barren-startup-q223-scratch.md`). No Rust code written.
+- **Why:** Answer `Q223` on how `Mask.exe` handles `sendEvent 2 Connor KQCueEvent 3456` on first arrival in Barren (`Teletrap.cs`) and whether `KQConner` has any other undocumented hardcoded `KQCueEvent` numbers.
+- **Tested how:** Traced `KQConner`'s cue-event handler, speech helper, and internal cue senders in `Mask.exe` via Ghidra MCP; cross-checked against `MASK/data/Barren/kq.vol` (`newWorld.cs`, `WorldVar.cs`, `Teletrap.kq`, `Teletrap.cs`), `MASK/barren/patch/` (`WORLD.CS`, `Teletrap.cs`, `Elevator.cs`, `portalt6.CS`), `MASK/data/Barren/English/5000.MSG` (`A3UW0000.191`), and `MASK/data/Daventry/English/1000.MSG`.
+- **Result:**
+  - **`Q223 (a)`:** `KQCueEvent 3456` on `Connor` unconditionally calls Connor's normal speech routine with `(5000, 0, 0, 45, 1, 0)`, no turn, normal sound fade — identical to `KQMonster::speak Connor Connor 5000 0 0 45 1 0` (`5000.MSG` `A3UW0000.191`: *"Alas! In what scorching land have I found myself?"*). It performs no extra checks (`handsOff`, world name, or state) and no other side effects; only the speech routine's standard `Talk`-state ignore and queue deduplication apply.
+  - **`Q223 (b)`:** Catalogued all **18** hardcoded `KQCueEvent` numbers in `KQConner`'s cue handler (`100`, `101`, `151`, `201`, `300`, `400`, `600`, `700`, `800`, `1111`, `1112`, `1113`, `2222`, `2300`, `2301`, `3456`, `9876`, `9877`), noting that `KQConner` does not chain to the base `KQObject` handler (`500`, `3333`, or script `Cue` dispatch). Previously undocumented non-demo cues are **`2301`** (Daventry opening line `1000/0/0/62/1..1` + `+6.0 s`/`+9.0 s` help popups `137`/`149`), **`3456`**, and **`9877`** (deletes `orbit4`–`orbit12`).
+- **Still broken / Not tested:** **Not tested** by hand in the running original game; implementation in Rust is left for Session B.
+- **Next:** Session B implements `KQCueEvent 3456` (and any needed `2301`/`9877` handling) from `docs/behaviour/barren-startup.md` and tests first arrival in Barren (including save/reload).
+
 ## Keep script-hidden objects hidden when haze is off (`F8`) (2026-12-25)
 
 - **Changed:** `crates/kq8-viewer/src/draw_distance.rs`, `MODLOG.md`.
