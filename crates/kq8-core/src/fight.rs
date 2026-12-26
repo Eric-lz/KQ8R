@@ -811,11 +811,28 @@ impl crate::world::WorldState {
             self.fight_note("Connor", format!("health {after} is below 0: his dying state, kind {} (rules 18, 29); game over is another study", kind.name()));
             self.requests.push(crate::world::Request::ConnorDies { kind, now: false, at });
         } else {
-            // Rules 23, 29 (batch 2 D-7): his own percent, and a special
-            // react a script set (Dead City's tower) tried first.
+            // Rules 23, 29, 29b (batch 2 D-7, Q226 / swamp-bubble.md): his own
+            // percent, and either the attacker's temporary `specialConnorReactAnim`
+            // override or a special react a script set (Dead City's tower).
             let percent = self.connor_react.0.unwrap_or(CONNOR_REACT_PERCENT);
-            let special = self.connor_react.1.clone().filter(|(_, p)| dmg.flinch_roll(*p)).map(|(m, _)| m);
-            self.requests.push(crate::world::Request::ConnorHurt { roll_over: must_react || dmg.flinch_roll(percent), special, at, terrain });
+            let attacker_special = (d > 0)
+                .then(|| self.character_index(from))
+                .flatten()
+                .and_then(|i| self.anims[i].character.as_deref())
+                .and_then(|c| c.fight.as_ref())
+                .and_then(|f| f.settings.special_connor_react_anim.clone());
+            let (special, set_cooldown) = if let Some(anim) = attacker_special {
+                if dmg.flinch_roll(percent) {
+                    let cd = self.connor_react.1.as_ref().is_some_and(|(m, _)| m.eq_ignore_ascii_case(&anim));
+                    (Some(anim), cd)
+                } else {
+                    (None, true)
+                }
+            } else {
+                let sp = self.connor_react.1.clone().filter(|(_, p)| dmg.flinch_roll(*p)).map(|(m, _)| m);
+                (sp, true)
+            };
+            self.requests.push(crate::world::Request::ConnorHurt { roll_over: must_react || dmg.flinch_roll(percent), special, set_cooldown, at, terrain });
         }
     }
 }
@@ -2639,6 +2656,7 @@ pub(crate) mod tests {
             normal_react_percent: None,
             special_react_anim: None,
             special_react_percent: None,
+            special_connor_react_anim: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: Vec::new(),

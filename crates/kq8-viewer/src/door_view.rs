@@ -1624,11 +1624,11 @@ pub fn trap_step(
         }
         let quiet_log = matches!(&r, Request::SetHaze { quiet: true, .. });
         let line = match r {
-            Request::ConnorHurt { roll_over, special, at, terrain } => {
+            Request::ConnorHurt { roll_over, special, set_cooldown, at, terrain } => {
                 let ouch = sim.active.world.connor_fight.as_ref().map_or(kq8_core::fight::DEFAULT_OUCH.to_string(), |f| f.ouch_sound.clone());
                 let now = sim.active.world.now();
                 // water.md "Liquid damage" rule 7 (U-7): no ouch from the ground.
-                let line = connor.hurt(roll_over, special.as_deref(), (!terrain).then_some(ouch.as_str()), now);
+                let line = connor.hurt(roll_over, special.as_deref(), set_cooldown, (!terrain).then_some(ouch.as_str()), now);
                 sim.active.world.fight_note("Connor", format!("{at}: {line}"));
                 format!("{at}: applied: Connor {line}")
             }

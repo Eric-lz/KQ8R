@@ -3,6 +3,27 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement `Q226` (`specialConnorReactAnim=pullunder`) and close `Q227` (`bubbles.aud` gap) (2026-12-26)
+
+- **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/fight.rs`, `crates/kq8-core/src/world/{types,talk_tests}.rs`, `crates/kq8-viewer/src/{load,connor_view,door_view}.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:**
+  - **`Q226` (`swamp-bubble.md`, `fighting.md` rule 29b):** `vol:Swamp/kq/swmpbub.kq` (the only `.kq` in the game that sets it) sets `specialConnorReactAnim=pullunder`. Previously KQ8R did not parse or trigger `specialConnorReactAnim` and did not load `"pullunder"` in `CONNOR_MOVEMENTS`.
+    - Parsed `specialConnorReactAnim` into `CharacterKeys` and `FightSettings` (filtering empty / `"none"`), and logged it in `FightSettings::describe()`.
+    - In `hit_connor_full`, when a character with `special_connor_react_anim` lands a surviving `d > 0` hit and `dmg.flinch_roll(percent)` passes, emit `Request::ConnorHurt` with `special = Some(anim)` and `set_cooldown` set only if Connor's own script-set `specialReactAnim` already matches `anim` (`false` in Swamp, so ending `pullunder` does not start the 2 s flinch immunity timer, matching `swamp-bubble.md` rule 4; avoids the original's use-after-free).
+    - Added `"pullunder"` to `CONNOR_MOVEMENTS` (`62 -> 63`) so `c_drdn.kqs`, weapon `*_drdn.kqs`, and first-person `fp_react.kqs` + `under.aud` load automatically.
+    - Updated `connor.hurt()` (`connor_view.rs`, `door_view.rs`) to accept `set_cooldown: bool` and only set `self.flinch_end` when `true` (`self.last_ouch` still always updates).
+    - Save/load: `specialConnorReactAnim` is static from the `.kq` file and `pullunder` is a transient flinch animation.
+  - **`Q227` (`swamp-bubble.md`, `characters.md` rule 18):** Session A confirmed in `Mask.exe` that the `0`–`~1.85 s` silent gap in `bubbles.aud` after a standing `Attack` is original behaviour (no special handling; `Wait` starts `Stop` at a random frame without firing `cue0=0.0`). No code change needed.
+- **Tested how:**
+  - `cargo test -p kq8-data characters::`
+  - `cargo test -p kq8-core special_connor_react_anim`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Swamp --turbo --frames 200 --at 178103,60000,0`
+- **Result:**
+  - Unit tests: `kq8-data` `22 passed`, `special_connor_react_anim_triggers_pullunder_without_cooldown` `1 passed`. Release build clean.
+  - Headless Swamp: `characters.log` logs `specialConnorReactAnim pullunder` on `swmpbb1a`–`4a`, `update 44` & `92` low-roll `conrow3.aud`, `update 140` `flinches: 'pullunder' (4.53 s, keys ignored meanwhile, no 2 s cooldown after; rules 23, 29)`, `update 188` non-interruptable `no flinch ('pullunder' can't be cut short now (mode special)): his ouch sound conrow3.aud`; `sound.log` confirms `frame 142: start #20 under.aud (GAME/SOUND/UNDER.AUD, 5.260 s) ... [Connor pullunder cue]`.
+- **Still broken / Next:** Live in-game visual/audio check of `pullunder` **not tested** yet. Changes are uncommitted.
+
 ## Study session A: Swamp bubble monster `specialConnorReactAnim` (`Q226`) and `bubbles.aud` gap (`Q227`) (2026-12-26)
 
 - **Changed:** `docs/behaviour/swamp-bubble.md` (new), `docs/behaviour/fighting.md` (rule 29b), `docs/behaviour/characters.md` (rule 18), `docs/behaviour/QUESTIONS.md` (`Q226`, `Q227`), `STATUS.md`, `MODLOG.md`; scratch notes in gitignored `re/q226-q227-scratch.md`. No Rust code changed.

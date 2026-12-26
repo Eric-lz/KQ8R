@@ -357,7 +357,7 @@ pub fn load_model(
 /// connor-movement.md "Starting and stopping") and wading (2h, water.md).
 /// Transitions to or via a movement not listed here are skipped. M4 4e-7
 /// adds his gestures; M5 5c-4 his flinch and deaths from a hit.
-pub const CONNOR_MOVEMENTS: [&str; 62] = [
+pub const CONNOR_MOVEMENTS: [&str; 63] = [
     "stop",
     "walk",
     "run",
@@ -409,6 +409,7 @@ pub const CONNOR_MOVEMENTS: [&str; 62] = [
     "react",
     "reactback",
     "magicReact",
+    "pullunder",
     "die",
     "dropweapon",
     "firedie",

@@ -650,6 +650,8 @@ pub struct CharacterKeys {
     pub normal_react_percent: Option<f32>,
     pub special_react_anim: Option<String>,
     pub special_react_percent: Option<f32>,
+    /// `specialConnorReactAnim` (`fighting.md` rule 29b, `swamp-bubble.md`).
+    pub special_connor_react_anim: Option<String>,
     pub likely_to_flee: Option<f32>,
     pub must_flee: bool,
     /// `reactPause` (in the data, not in `fighting.md`: Q136; none in
@@ -739,6 +741,7 @@ impl CharacterKeys {
             normal_react_percent: number("normalReactPercent").map(|v| v as f32),
             special_react_anim: text("specialReactAnim"),
             special_react_percent: number("specialReactPercent").map(|v| v as f32),
+            special_connor_react_anim: text("specialConnorReactAnim").filter(|v| !v.eq_ignore_ascii_case("none")),
             likely_to_flee: number("likelyToFlee").map(|v| v as f32),
             must_flee: switch("mustFlee", false),
             react_pause: number("reactPause").map(|v| v as f32),
@@ -1025,6 +1028,8 @@ pub struct FightSettings {
     pub normal_react_percent: Option<f32>,
     pub special_react_anim: Option<String>,
     pub special_react_percent: Option<f32>,
+    /// `specialConnorReactAnim` (`fighting.md` rule 29b, `swamp-bubble.md`).
+    pub special_connor_react_anim: Option<String>,
     pub likely_to_flee: Option<f32>,
     pub must_flee: bool,
     pub shoot_offsets: Vec<(String, [f32; 3])>,
@@ -1085,6 +1090,7 @@ impl FightSettings {
             normal_react_percent: keys.normal_react_percent,
             special_react_anim: keys.special_react_anim.clone(),
             special_react_percent: keys.special_react_percent,
+            special_connor_react_anim: keys.special_connor_react_anim.clone(),
             likely_to_flee: keys.likely_to_flee,
             must_flee: keys.must_flee,
             shoot_offsets: keys.shoot_offsets.clone(),
@@ -1106,7 +1112,7 @@ impl FightSettings {
             self.drops.iter().map(|d| if d.quantity == 1 { d.name.clone() } else { format!("{} x{}", d.name, d.quantity) }).collect::<Vec<_>>().join(", ")
         };
         format!(
-            "stats {:?} (health, hand, ranged, protection, experience); attack delay {} s; {}{}; drops {drops}; corpse {} / ice {} / projectile {}; ouch {}{}{}{}",
+            "stats {:?} (health, hand, ranged, protection, experience); attack delay {} s; {}{}; drops {drops}; corpse {} / ice {} / projectile {}; ouch {}{}{}{}{}",
             self.stats,
             self.attack_delay,
             match &self.ranged_weapon {
@@ -1119,6 +1125,7 @@ impl FightSettings {
             self.projd_kqs.as_deref().unwrap_or("none"),
             self.ouch_sound.as_deref().unwrap_or("none (default sword.aud)"),
             self.normal_react_percent.map_or(String::new(), |v| format!("; normalReactPercent {v}")),
+            self.special_connor_react_anim.as_deref().map_or(String::new(), |v| format!("; specialConnorReactAnim {v}")),
             self.likely_to_flee.map_or(String::new(), |v| format!("; likelyToFlee {v}")),
             self.attack_more.map_or(String::new(), |m| format!("; tooClose {} farEnough {}", m[0], m[1])),
         )
@@ -1725,5 +1732,20 @@ useDynamicLighting 1
         let sec2 = kq_text::parse(b"[LucTest]\nclassType=KQLucreto\nmoveTime=12.5\nchangeDist=1800\n");
         let k2 = CharacterKeys::from_section(&sec2[0]).unwrap();
         assert_eq!((k2.change_dist, k2.move_time), (1800.0, 12.5));
+    }
+
+    #[test]
+    fn special_connor_react_anim_parses_pullunder_and_none() {
+        let bubble = kq_text::parse(b"[swmpbub]\nclassType=KQMonster\nspecialConnorReactAnim=pullunder\n");
+        let bk = CharacterKeys::from_section(&bubble[0]).unwrap();
+        assert_eq!(bk.special_connor_react_anim.as_deref(), Some("pullunder"));
+
+        let absent = kq_text::parse(b"[goblin]\nclassType=KQMonster\n");
+        let ak = CharacterKeys::from_section(&absent[0]).unwrap();
+        assert_eq!(ak.special_connor_react_anim, None);
+
+        let none = kq_text::parse(b"[goblin]\nclassType=KQMonster\nspecialConnorReactAnim=none\n");
+        let nk = CharacterKeys::from_section(&none[0]).unwrap();
+        assert_eq!(nk.special_connor_react_anim, None);
     }
 }

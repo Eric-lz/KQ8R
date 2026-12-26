@@ -1446,6 +1446,7 @@ fn dying_character_survives_save_and_runs_die_script_after_restore() {
             normal_react_percent: None,
             special_react_anim: None,
             special_react_percent: None,
+            special_connor_react_anim: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: Vec::new(),
@@ -1798,6 +1799,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
             normal_react_percent: None,
             special_react_anim: None,
             special_react_percent: None,
+            special_connor_react_anim: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: vec![],
@@ -1836,6 +1838,7 @@ fn batch6_dragon_head_regrows_or_cauterizes_with_flame_sword_to_kill_dragon() {
         normal_react_percent: None,
         special_react_anim: None,
         special_react_percent: None,
+        special_connor_react_anim: None,
         likely_to_flee: None,
         must_flee: false,
         shoot_offsets: vec![],
@@ -2160,6 +2163,7 @@ fn batch7_kq_lucreto_zero_hit_taunt_move_time_and_swap() {
         normal_react_percent: None,
         special_react_anim: None,
         special_react_percent: None,
+        special_connor_react_anim: None,
         likely_to_flee: None,
         must_flee: false,
         shoot_offsets: vec![],
@@ -2484,6 +2488,7 @@ fn dragon_head_save_restore_preserves_cauterized_and_severed_regrowth() {
             normal_react_percent: None,
             special_react_anim: None,
             special_react_percent: None,
+            special_connor_react_anim: None,
             likely_to_flee: None,
             must_flee: false,
             shoot_offsets: vec![],
@@ -3972,6 +3977,7 @@ fn ranged_monster_flees_on_must_flee_and_stops_at_far_enough_and_survives_save_l
         normal_react_percent: None,
         special_react_anim: None,
         special_react_percent: None,
+        special_connor_react_anim: None,
         likely_to_flee: Some(0.75),
         must_flee: true,
         shoot_offsets: Vec::new(),
@@ -4045,6 +4051,114 @@ fn ranged_monster_flees_on_must_flee_and_stops_at_far_enough_and_survives_save_l
         let c = a.world.anims[0].character.as_deref().unwrap();
         assert_eq!(c.state, State::Wait);
         assert!(!c.ai.as_ref().unwrap().keeping_distance);
+    }
+}
+
+#[test]
+fn special_connor_react_anim_triggers_pullunder_without_cooldown() {
+    use crate::door::{identity, DoorMovement};
+    use crate::fight::{Fight, HitKind};
+    use crate::stats::Stats;
+    use kq8_data::characters::FightSettings;
+
+    let make_mv = |name: &str| DoorMovement {
+        name: name.to_string(),
+        shape: String::new(),
+        start: 0.0,
+        speed: 1.0,
+        repeat: true,
+        cut_short: true,
+        play_time: 1.0,
+        frame_steps: vec![identity(); 2],
+        first_in_file: true,
+        frame_parts: Vec::new(),
+        cues: Vec::new(),
+        transitions: Vec::new(),
+    };
+    let make_fs = |special_connor: Option<&str>| FightSettings {
+        type_name: "swmpbub".into(),
+        stats: [100, 25, 0, 0, 0],
+        attack_delay: 1.5,
+        ranged_weapon: None,
+        projectile: None,
+        fire: false,
+        drops: Vec::new(),
+        attack_more: None,
+        dead_dts: None,
+        ided_kqs: None,
+        projd_kqs: None,
+        ouch_sound: None,
+        normal_react_percent: None,
+        special_react_anim: None,
+        special_react_percent: None,
+        special_connor_react_anim: special_connor.map(str::to_string),
+        likely_to_flee: None,
+        must_flee: false,
+        shoot_offsets: Vec::new(),
+        from: "test".into(),
+    };
+
+    let mut a = active("", &[]);
+    let mut c_bub = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 0);
+    c_bub.fight = Some(Fight::new(make_fs(Some("pullunder"))));
+    let mut c_norm = crate::character::Character::new(false, 0x20, 0.0, false, false, true, 0);
+    c_norm.fight = Some(Fight::new(make_fs(None)));
+    a.add_anims([
+        AnimObject {
+            player: NamedAnimPlayer::new("swmpbb2a", vec![make_mv("stop")], 0, Placement::at([0.0, 0.0, 0.0])),
+            script: None,
+            gone: false,
+            character: Some(Box::new(c_bub)),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        },
+        AnimObject {
+            player: NamedAnimPlayer::new("goblin1", vec![make_mv("stop")], 0, Placement::at([0.0, 0.0, 0.0])),
+            script: None,
+            gone: false,
+            character: Some(Box::new(c_norm)),
+            translucency: None,
+            boulder: None,
+            lava_tile: None,
+            push_tile: None,
+        },
+    ]);
+
+    let mut saw_pullunder = false;
+    let mut saw_no_pullunder = false;
+    for _ in 0..40 {
+        a.world.connor_stats = Some(crate::world::ConnorStats { stats: Stats([10_000, 10, 0, 0, 0]), level: 1000 });
+        a.world.requests.clear();
+        a.world.hit_connor("swmpbb2a", 25, HitKind::Normal);
+        let req = a.world.requests.pop().expect("ConnorHurt");
+        match req {
+            Request::ConnorHurt { roll_over, special, set_cooldown, .. } => {
+                if roll_over {
+                    assert_eq!(special.as_deref(), Some("pullunder"));
+                    assert!(!set_cooldown, "pullunder must not set 2 s flinch cooldown when Connor has no specialReactAnim");
+                    saw_pullunder = true;
+                } else {
+                    assert_eq!(special, None);
+                    assert!(set_cooldown);
+                    saw_no_pullunder = true;
+                }
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+    }
+    assert!(saw_pullunder && saw_no_pullunder, "expected both pullunder and non-flinch rolls");
+
+    a.world.connor_stats = Some(crate::world::ConnorStats { stats: Stats([10_000, 10, 0, 0, 0]), level: 1000 });
+    a.world.requests.clear();
+    a.world.hit_connor("goblin1", 25, HitKind::Normal);
+    match a.world.requests.pop().expect("ConnorHurt") {
+        Request::ConnorHurt { special, set_cooldown, .. } => {
+            assert_eq!(special, None);
+            assert!(set_cooldown);
+        }
+        other => panic!("unexpected request: {other:?}"),
     }
 }
 

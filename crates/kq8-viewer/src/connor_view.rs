@@ -1713,7 +1713,7 @@ impl ConnorSim {
     /// its `loop=` line says so or it has ended) and his last flinch ended
     /// over 2 s ago; otherwise his ouch sound, at most once a second (a
     /// flinch also starts that second). Returns the line for `fight.log`.
-    pub fn hurt(&mut self, roll_over: bool, special: Option<&str>, ouch: Option<&str>, now: f64) -> String {
+    pub fn hurt(&mut self, roll_over: bool, special: Option<&str>, set_cooldown: bool, ouch: Option<&str>, now: f64) -> String {
         use kq8_core::fight::{FLINCH_PAUSE, OUCH_EVERY};
         let can_cut = self.can_be_cut_short();
         let w = &self.walker;
@@ -1735,9 +1735,14 @@ impl ConnorSim {
         let line = match (why_not, react) {
             (None, Some((name, length))) => {
                 self.walker.start_special(vec![kq8_core::connor::SpecialStep::Play(name, wanted.into())]);
-                self.flinch_end = now + f64::from(length);
+                if set_cooldown {
+                    self.flinch_end = now + f64::from(length);
+                }
                 self.last_ouch = now;
-                format!("flinches: '{name}' ({length:.2} s, keys ignored meanwhile; rules 23, 29)")
+                format!(
+                    "flinches: '{name}' ({length:.2} s, keys ignored meanwhile{}; rules 23, 29)",
+                    if set_cooldown { "" } else { ", no 2 s cooldown after" }
+                )
             }
             (why, _) => {
                 let why = why.unwrap_or_default();

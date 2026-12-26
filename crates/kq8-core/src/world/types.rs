@@ -89,8 +89,10 @@ pub enum Request {
     /// M5 5c-4): he flinches if `roll_over` (*R* > 0.9 *D*), his movement
     /// can be cut short and his last flinch ended over 2 s ago, else his
     /// ouch sound plays (at most once a second). The caller decides: it
-    /// has his movement.
-    ConnorHurt { roll_over: bool, special: Option<String>, at: String, terrain: bool },
+    /// has his movement. `set_cooldown`: false when the attacker's
+    /// `specialConnorReactAnim` temporarily overrode Connor's
+    /// `specialReactAnim` (`swamp-bubble.md` rule 4).
+    ConnorHurt { roll_over: bool, special: Option<String>, set_cooldown: bool, at: String, terrain: bool },
     /// Connor's health fell below 0 (rules 18, 29) or `KQMonster::setState Connor Die [Now]`
     /// (`script-commands.md` rule 12m): `now` skips the death animation.
     ConnorDies { kind: crate::fight::HitKind, now: bool, at: String },
