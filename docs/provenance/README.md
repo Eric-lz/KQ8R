@@ -4746,6 +4746,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | Re-queue `Reveal True` in `Journey::give` when an active `INVITEM_Clarity` potion carries into a world or restored save; persist `swamp_tiles` (`kw_swamp`), `saved_haze` (`kw_haze`), `end_loop_listeners` (`kw_endloop`), `notify_listeners` (`kw_notify`), `make_active_overrides` (`kw_active`), `groups_near_overrides` (`kw_gnear`), and `groups_far_overrides` (`kw_gfar`) across `KeptWorld`, `save_game.rs`, `save_export.rs`, and `world_build.rs` (backwards-compatible with older saves) | `docs/behaviour/savefile.md`, `docs/behaviour/world-change.md` rules 12 & 19, `docs/behaviour/potions.md` rule 31, `docs/behaviour/tile-puzzle.md` rule 38, `docs/behaviour/object-lighting.md` rules 33a & 42, `docs/behaviour/clicking.md` rule 21, `docs/behaviour/script-commands.md` rule 12f | unit tests `journey::tests` / `save_game::tests` / `save_export::tests` (`9 passed; 0 failed`); release build `cargo build --release -p kq8-viewer` (`0` errors, `0` warnings); headless `IceWorld` `save test` → `load test` → `save test2` run (`viewer.log` applied `setHaze 12000`, `makeActive`, `setGroupsActive3D[Far]`; `savetest2.vol` preserved `kw_haze`, `kw_endloop`, `kw_notify`, `kw_active`, `kw_gnear`, `kw_gfar`); `kw_swamp`, `Clarity` reload, and live visual checks **not tested** yet |
 
+## Barren arrival remark (`KQCueEvent 3456` on `Connor`) (2026-12-25) — `crates/kq8-core/src/world/update.rs`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Handle `KQCueEvent 3456` on `Connor` by running `KQMonster::speak Connor Connor 5000 0 0 45 1 0` (no turn, normal sound fade, standard `Talk`-state ignore and queue deduplication) | `docs/behaviour/barren-startup.md` rules 4–7 (`Q223` a), `docs/behaviour/talking.md` rules 8–9 | unit test `world::talk_tests::connor_cue_3456_speaks_barren_arrival_line` (`1 passed; 0 failed`); release build `cargo build --release -p kq8-viewer` (`0` errors, `0` warnings); headless Barren arrival + save/reload checks (`update 31` plays `A3UW0000.191`, finishes `update 85`, does not replay after save at `update 100` / reload at `update 105`; mid-sentence save at `update 60` restores active line on reload); live audio/caption check **not tested** yet |
+
 
 
 

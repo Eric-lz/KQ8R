@@ -1501,6 +1501,17 @@ impl Active {
             }
             return;
         }
+        // barren-startup.md rules 4-7 (Q223 a): KQCueEvent 3456 on Connor
+        // unconditionally runs his normal speech routine for Barren's arrival
+        // remark (5000/0/0/45/1..0, no turn, normal fade).
+        if e.kind == "KQCueEvent"
+            && e.target.eq_ignore_ascii_case(CONNOR)
+            && e.data.first().map(String::as_str) == Some("3456")
+        {
+            let at = format!("KQCueEvent 3456 to Connor{from}");
+            self.run_lines(&["KQMonster::speak Connor Connor 5000 0 0 45 1 0".to_string()], &at);
+            return;
+        }
         // T-3 (fighting.md 7a "Dying"): Cue 50 during its fall.
         if e.kind == "KQCueEvent" && e.data.first().map(String::as_str) == Some(crate::tower_skeleton::CUE_FALL) {
             if let Some(j) = self.world.anims.iter().position(|a| a.player.name.eq_ignore_ascii_case(&e.target) && a.character.as_deref().and_then(|c| c.tower.as_ref()).is_some_and(|t| t.fall.is_some())) {

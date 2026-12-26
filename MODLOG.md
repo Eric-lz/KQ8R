@@ -3,6 +3,29 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Handle `KQCueEvent 3456` on `Connor` for Barren arrival remark (`Q223`) (2026-12-25)
+
+- **Changed:** `crates/kq8-core/src/world/update.rs`, `crates/kq8-core/src/world/talk_tests.rs`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** On first arrival in Barren, `GnomeTeleport` (`Teletrap.cs`) queues `sendEvent 2 Connor KQCueEvent 3456` and sets `Barren::Been::Here = 1`. Per `docs/behaviour/barren-startup.md` rules 4–7 (`Q223` a), `KQCueEvent 3456` on `Connor` unconditionally runs his normal speech routine for `(5000, 0, 0, 45, 1, 0)` with no turn and normal sound fade (`5000.MSG` `A3UW0000.191`: *"Alas! In what scorching land have I found myself?"*). Previously KQ8R had no handler for cue `3456` on `Connor`, so he stayed silent.
+  - Handled `KQCueEvent 3456` on `Connor` in `world/update.rs` right after `KQCueEvent 201`, invoking `KQMonster::speak Connor Connor 5000 0 0 45 1 0` so standard `Talk`-state skipping and queue deduplication (`talking.md` rules 8–9) apply automatically.
+  - Added unit test `world::talk_tests::connor_cue_3456_speaks_barren_arrival_line` (covering normal playback, no turn, normal sound ducking, and ignoring during `Talk` state).
+- **Tested how:**
+  - `cargo test -p kq8-core -- connor_cue_3456`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Barren arrival + mid-sentence save/reload: `.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --at 183000,95500,2000 --console "save test",60 --console "load test",65 --frames 1200`
+  - Headless Barren arrival + post-line save/reload: `.\target\release\kq8r.exe --world Barren --skip-menu --sound off --no-ai --god --at 183000,95500,2000 --console "save test",100 --console "load test",105 --frames 2000`
+- **Result:**
+  - `connor_cue_3456`: `1 passed; 0 failed`.
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless Barren runs (`kq8-artifacts/logs/{talk,traps,doors}.log`):
+    - `update 1`: `Teletrap.cs` fires `On Connor`, sets `Barren::Been::Here = '1'`, queues `sendEvent 2 Connor KQCueEvent 3456 (due at 2.0667 s)`.
+    - `update 31` (`2.067 s`): `KQCueEvent 3456 to Connor` runs `KQMonster::speak Connor Connor 5000 0 0 45 1 0`; `talk.log` plays `data/Barren/English/A3UW0000.191` (`3.592 s`), ducking `x 0.2`, `'#' yes`, `32 mouth change(s)`, caption `" Alas! In what scorching land have I found myself?"`.
+    - `update 85` (`5.667 s`): line finishes cleanly (`caption off, sounds back up`, `mouth at rest`).
+    - Mid-sentence save (`update 60`) / reload (`update 65`): restores the active line in `talk.log`.
+    - Post-line save (`update 100`) / reload (`update 105`): `GnomeTeleport` rehydrates Connor silently (`no On/Cue 301`) and `talk.log` stays empty after reload (no replay).
+- **Still broken / Not tested:** Live audio/caption/lip-sync check in the window is **not tested** by hand yet. (The other undocumented non-demo `KQConner` cues noted by Session A — `2301` for Daventry's opening line/help popups and `9877` for `orbit4`–`orbit12` cleanup — were not bundled into this change.)
+- **Next:** User tests arriving in Barren live with sound on (and optionally asks if they also want `2301`/`9877` implemented separately).
+
 ## Study Session A: Barren region startup and `KQConner` built-in cues (`Q223`) (2026-12-25)
 
 - **Changed:** `docs/behaviour/barren-startup.md` (new), `docs/behaviour/QUESTIONS.md` (`Q223` marked answered), `STATUS.md`, `MODLOG.md` (plus untracked scratch notes in `re/barren-startup-q223-scratch.md`). No Rust code written.

@@ -3669,3 +3669,47 @@ fn set_dormant_does_not_hide_live_object_with_same_section_name_from_delete_obje
     assert!(a.world.requests.iter().any(|r| matches!(r, Request::Delete { name, .. } if name.eq_ignore_ascii_case("gwings"))));
     assert!(a.world.log.iter().all(|l| !l.contains("doesn't exist")), "log={:?}", a.world.log);
 }
+
+#[test]
+fn connor_cue_3456_speaks_barren_arrival_line() {
+    let mut a = active("", &[]);
+    let line = Line { tuple: Tuple::new(5000, 0, 0, 45, 1), talker: 4, raw: "([#]) Test arrival line.".into() };
+    let file = MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![line] };
+    a.world.talk.book.add("data/Barren/English", file, 5000);
+    a.world.talk.book.talkers = Talkers::parse(b"(define CONNOR 4)\n");
+    a.world.talk.voices = Some(Box::new(|folder, t| Some(Voice { path: format!("{folder}/{}", t.voice_name()), seconds: 0.4, mouths: vec![] })));
+
+    let now = a.world.now();
+    a.world.queue.send(now, 0.0, "Connor", "KQCueEvent", &["3456".into()], "Teletrap.cs");
+    a.update();
+
+    let log = a.take_log().join("\n");
+    assert!(log.contains("KQMonster::speak Connor to Connor: 5000 0 0 45 1"), "{log}");
+    assert!(a.world.requests.iter().all(|r| !matches!(r, Request::ConnorAuto { .. })), "no turn expected");
+    assert!(a.world.talk.ducking(), "normal sound fade (nofade = false) expected");
+    assert!(a.world.talk.is_talking("Connor"));
+
+    // Ignored when Connor is in a Talk state (talking.md rule 8, barren-startup.md rule 6).
+    let mut b = active("", &[]);
+    let line = Line { tuple: Tuple::new(5000, 0, 0, 45, 1), talker: 4, raw: "([#]) Test arrival line.".into() };
+    let file = MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![line] };
+    b.world.talk.book.add("data/Barren/English", file, 5000);
+    let conv_line = Line { tuple: Tuple::new(1000, 60, 0, 0, 1), talker: 9, raw: "Hm.".into() };
+    b.world.talk.book.add("x", MessageFile { kind: 0x0F, version: 5010, last_id: 0, lines: vec![conv_line] }, 1000);
+    b.world.talk.book.talkers = Talkers::parse(b"(define CONNOR 4)\n");
+    b.world.talk.voices = Some(Box::new(|folder, t| Some(Voice { path: format!("{folder}/{}", t.voice_name()), seconds: 0.4, mouths: vec![] })));
+    b.world.monsters.push(crate::world::Monster { name: "Bob".into(), position: [1000.0, 1000.0, 0.0], script: None, goodbye: None, welcome_back: None });
+    b.world.known.insert("bob".into());
+    b.test_command("KQConner::conversation Bob 1000 60 0 0 1 1 0", "test");
+    let mut walker = crate::connor::Walker::new(0.0);
+    b.conversation_tick(&mut walker, [1000.0, 1000.0, 100.0], Ok(()), false);
+    assert!(b.world.connor_in_talk());
+
+    let now = b.world.now();
+    b.world.queue.send(now, 0.0, "Connor", "KQCueEvent", &["3456".into()], "Teletrap.cs");
+    b.update();
+
+    assert!(!b.world.talk.is_talking("Connor"), "should be ignored while Connor is in Talk state");
+    let talk_log = b.world.talk.log.join("\n");
+    assert!(talk_log.contains("ignored"), "{talk_log}");
+}
