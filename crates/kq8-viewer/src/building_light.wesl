@@ -39,6 +39,8 @@ struct HazeParams {
     distances: vec4<f32>,
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
+    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), yzw unused.
+    brightness: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
@@ -126,6 +128,19 @@ fn haze_blend(lit: vec3<f32>, haze: vec3<f32>, h: f32) -> vec3<f32> {
     return screen_to_linear(mix(linear_to_screen(lit), haze, h));
 }
 
+// Rule 17 & 32: scale screen colour by brightness, preserving hue past 1.0.
+fn apply_brightness(c: vec3<f32>, factor: f32) -> vec3<f32> {
+    if abs(factor - 1.0) < 1e-4 {
+        return c;
+    }
+    var s = linear_to_screen(max(c, vec3<f32>(0.0))) * factor;
+    let peak = max(s.r, max(s.g, s.b));
+    if peak > 1.0 {
+        s = s / peak;
+    }
+    return screen_to_linear(s);
+}
+
 @fragment
 fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     var colour = settings.base_colour;
@@ -148,5 +163,5 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
         }
         lit = haze_blend(lit, haze_params.colour_on.rgb, in.haze);
     }
-    return vec4<f32>(lit, colour.a);
+    return vec4<f32>(apply_brightness(lit, haze_params.brightness.x), colour.a);
 }

@@ -792,6 +792,19 @@ fn main() -> ExitCode {
                     skip_menu,
                     &mut shared.log.lock().unwrap(),
                 );
+                let factor = kq8_core::submenus::brightness_factor(menu_res.options.brightness);
+                let (haze, haze_on, haze_buf) = {
+                    let mut light = app.world_mut().resource_mut::<object_light::ObjectLight>();
+                    light.brightness = factor;
+                    (light.haze, light.haze_on, light.haze_buffer.clone())
+                };
+                object_light::write_haze_buffer(
+                    app.world_mut().resource_mut::<Assets<bevy::render::storage::ShaderBuffer>>().as_mut(),
+                    &haze_buf,
+                    &haze,
+                    haze_on,
+                    factor,
+                );
                 app.insert_resource(menu_res);
                 if maybe_read.is_none() {
                     if let Some(snd) = sound_view::SoundSim::new(&game_dir, "Daventry", opts.sound, Vec::new(), None) {

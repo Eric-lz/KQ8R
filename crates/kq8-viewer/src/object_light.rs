@@ -35,7 +35,10 @@
 //! - Point lights (rule 24, M1 7c): the scene's light list
 //!   (`scene_lights`) is a storage buffer every material shares; each
 //!   vertex carries its model part's ball (`ATTRIBUTE_PART_BALL`).
-//! - Not done: the brightness setting (rule 17; 1.0 at the shipped value).
+//! - Brightness (`setBrightness`, rules 17 & 32): scales final screen RGB
+//!   (including haze and sky background) by `0.3 + 1.4 * value / 100`
+//!   (`50` -> `1.0`), preserving hue when any channel exceeds `1.0`, via the
+//!   shared [`HazeBuffer`].
 
 use bevy::asset::embedded_asset;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
@@ -248,30 +251,48 @@ impl Material for ObjectMaterial {
     }
 }
 
-/// Shared 32-byte GPU buffer holding the live haze distances, colour, and F8
-/// toggle (`distances`, `colour_on`) for every object, ground, and building
-/// material so `KQHazer` ramps and `setHaze` update in O(1).
+/// Scales a screen (sRGB 0..1) colour by the brightness factor while
+/// preserving hue when any channel exceeds 1.0 (`object-lighting.md` rule 17).
+pub fn scale_screen_colour(c: [f32; 3], factor: f32) -> [f32; 3] {
+    if (factor - 1.0).abs() < 1e-4 {
+        return c;
+    }
+    let mut s = [c[0].max(0.0) * factor, c[1].max(0.0) * factor, c[2].max(0.0) * factor];
+    let peak = s[0].max(s[1]).max(s[2]);
+    if peak > 1.0 {
+        s[0] /= peak;
+        s[1] /= peak;
+        s[2] /= peak;
+    }
+    s
+}
+
+/// Shared 48-byte GPU buffer holding the live haze distances, colour, F8
+/// toggle, and brightness factor (`distances`, `colour_on`, `brightness`) for
+/// every object, ground, and building material so `KQHazer` ramps, `setHaze`,
+/// and the Graphics brightness slider update in O(1).
 #[derive(Resource, Clone)]
 pub struct HazeBuffer(pub Handle<ShaderBuffer>);
 
-/// Packs `[haze.start, haze.end, haze.ground_start(), haze.visible]` and
-/// `[r, g, b, haze_on]` for [`HazeBuffer`].
-pub fn haze_buffer_data(haze: &Haze, haze_on: bool) -> Vec<[f32; 4]> {
+/// Packs `[haze.start, haze.end, haze.ground_start(), haze.visible]`,
+/// `[r, g, b, haze_on]`, and `[brightness, 0.0, 0.0, 0.0]` for [`HazeBuffer`].
+pub fn haze_buffer_data(haze: &Haze, haze_on: bool, brightness: f32) -> Vec<[f32; 4]> {
     vec![
         [haze.start, haze.end, haze.ground_start(), haze.visible],
         [haze.colour[0], haze.colour[1], haze.colour[2], if haze_on { 1.0 } else { 0.0 }],
+        [brightness, 0.0, 0.0, 0.0],
     ]
 }
 
-/// Builds a [`ShaderBuffer`] from the current haze state.
-pub fn haze_buffer(haze: &Haze, haze_on: bool) -> ShaderBuffer {
-    ShaderBuffer::new(haze_buffer_data(haze, haze_on), RenderAssetUsages::default())
+/// Builds a [`ShaderBuffer`] from the current haze and brightness state.
+pub fn haze_buffer(haze: &Haze, haze_on: bool, brightness: f32) -> ShaderBuffer {
+    ShaderBuffer::new(haze_buffer_data(haze, haze_on, brightness), RenderAssetUsages::default())
 }
 
 /// Rewrites the shared GPU [`HazeBuffer`] in O(1) without touching materials.
-pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, handle: &Handle<ShaderBuffer>, haze: &Haze, haze_on: bool) {
+pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, handle: &Handle<ShaderBuffer>, haze: &Haze, haze_on: bool, brightness: f32) {
     if let Some(mut b) = buffers.get_mut(handle) {
-        *b = haze_buffer(haze, haze_on);
+        *b = haze_buffer(haze, haze_on, brightness);
     }
 }
 
@@ -280,13 +301,13 @@ pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, handle: &Handle<Sha
 pub fn add(app: &mut App) {
     embedded_asset!(app, "object_light.wesl");
     app.add_plugins(MaterialPlugin::<ObjectMaterial>::default());
-    let (haze, haze_on) = {
+    let (haze, haze_on, brightness) = {
         let light = app.world().resource::<ObjectLight>();
-        (light.haze, light.haze_on)
+        (light.haze, light.haze_on, light.brightness)
     };
     let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
     let buffer = buffers.add(crate::scene_lights::empty_buffer());
-    let haze_buf = buffers.add(haze_buffer(&haze, haze_on));
+    let haze_buf = buffers.add(haze_buffer(&haze, haze_on, brightness));
     let anim = crate::anim_gpu::AnimBuffers::new(&mut buffers);
     {
         let mut light = app.world_mut().resource_mut::<ObjectLight>();
@@ -330,6 +351,8 @@ pub struct ObjectLight {
     pub haze: Haze,
     /// F8 / `--haze`.
     pub haze_on: bool,
+    /// Screen brightness factor (`0.3..=1.7`, default `1.0` for `setBrightness 50`).
+    pub brightness: f32,
     /// The scene's light list (M1 7c), set by `add`.
     pub scene_lights: Handle<ShaderBuffer>,
     /// Shared GPU haze parameters (`HazeBuffer`), set by `add`.
@@ -348,6 +371,7 @@ impl ObjectLight {
             mode,
             haze,
             haze_on,
+            brightness: 1.0,
             scene_lights: Handle::default(),
             haze_buffer: Handle::default(),
             anim: None,
@@ -576,7 +600,7 @@ pub fn toggle_haze(
         return;
     }
     light.haze_on = !light.haze_on;
-    write_haze_buffer(&mut buffers, &light.haze_buffer, &light.haze, light.haze_on);
+    write_haze_buffer(&mut buffers, &light.haze_buffer, &light.haze, light.haze_on, light.brightness);
     for mut t in &mut label {
         t.0 = haze_label_text(light.haze_on);
     }
@@ -629,7 +653,7 @@ pub fn apply_set_haze(
         light.haze = haze;
     }
     let h = light.haze;
-    write_haze_buffer(&mut buffers, &light.haze_buffer, &h, light.haze_on);
+    write_haze_buffer(&mut buffers, &light.haze_buffer, &h, light.haze_on, light.brightness);
     let summary_msg = format!(
         "setHaze: haze starts at {:.0}, full at {:.0}; ground haze from {:.0}, ground ends at {:.0}; objects off at {:.0} from Connor; shared haze buffer updated",
         h.start,
@@ -665,11 +689,17 @@ impl HazeCheck {
 /// the haze (rule 31, M1 6d). Bevy's distance fog is no longer used: the
 /// ground has its own haze (`ground_haze`, M1 6e).
 pub fn sync_background(light: Res<ObjectLight>, mut clear: ResMut<ClearColor>, shared: Res<Shared>) {
-    let [r, g, b] = light.haze.background;
+    let [r, g, b] = scale_screen_colour(light.haze.background, light.brightness);
     let want_clear = Color::srgb(r, g, b);
     if clear.0 != want_clear {
         clear.0 = want_clear;
-        shared.log.lock().unwrap().summary(format!("background colour ({:.0}, {:.0}, {:.0}) of 255", r * 255.0, g * 255.0, b * 255.0));
+        shared.log.lock().unwrap().summary(format!(
+            "background colour ({:.0}, {:.0}, {:.0}) of 255 (brightness {:.2})",
+            r * 255.0,
+            g * 255.0,
+            b * 255.0,
+            light.brightness
+        ));
     }
 }
 
@@ -783,12 +813,31 @@ mod tests {
     fn haze_buffer_packs_distances_colour_and_flag() {
         let haze = Haze::new(18_000.0, 27_000.0, [0.1, 0.2, 0.3]);
         assert_eq!(
-            haze_buffer_data(&haze, true),
-            vec![[18_000.0, 22_950.0, haze.ground_start(), 27_000.0], [0.1, 0.2, 0.3, 1.0]]
+            haze_buffer_data(&haze, true, 1.0),
+            vec![
+                [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
+                [0.1, 0.2, 0.3, 1.0],
+                [1.0, 0.0, 0.0, 0.0],
+            ]
         );
         assert_eq!(
-            haze_buffer_data(&haze, false),
-            vec![[18_000.0, 22_950.0, haze.ground_start(), 27_000.0], [0.1, 0.2, 0.3, 0.0]]
+            haze_buffer_data(&haze, false, 1.4),
+            vec![
+                [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
+                [0.1, 0.2, 0.3, 0.0],
+                [1.4, 0.0, 0.0, 0.0],
+            ]
         );
+    }
+
+    #[test]
+    fn scale_screen_colour_preserves_hue_and_identity_at_one() {
+        let c = [0.2, 0.4, 0.8];
+        assert_eq!(scale_screen_colour(c, 1.0), c);
+        let dark = scale_screen_colour(c, 0.5);
+        assert!((dark[0] - 0.1).abs() < 1e-6 && (dark[1] - 0.2).abs() < 1e-6 && (dark[2] - 0.4).abs() < 1e-6);
+        let bright = scale_screen_colour(c, 1.7);
+        // Peak 0.8 * 1.7 = 1.36 -> divided by 1.36, keeping 1:2:4 channel ratios.
+        assert!((bright[0] - 0.25).abs() < 1e-6 && (bright[1] - 0.5).abs() < 1e-6 && (bright[2] - 1.0).abs() < 1e-6);
     }
 }

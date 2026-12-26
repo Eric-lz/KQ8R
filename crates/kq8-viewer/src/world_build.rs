@@ -1144,7 +1144,15 @@ pub fn world_change_step(world: &mut World) {
                     return;
                 }
             };
+            // `ObjectLight` is in `per_world!` (removed during teardown), so read
+            // the authoritative brightness from the persistent `MenuView`.
+            let prev_brightness = world
+                .get_resource::<crate::menu_view::MenuView>()
+                .map(|m| kq8_core::submenus::brightness_factor(m.options.brightness))
+                .or_else(|| world.get_resource::<object_light::ObjectLight>().map(|l| l.brightness))
+                .unwrap_or(1.0);
             let mut light = object_light(&read, &opts);
+            light.brightness = prev_brightness;
             light.scene_lights = world.resource::<crate::scene_lights::SceneLights>().buffer.clone();
             light.anim = world.get_resource::<crate::anim_gpu::AnimBuffers>().cloned();
             let haze_buf = world.resource::<object_light::HazeBuffer>().0.clone();
@@ -1156,6 +1164,7 @@ pub fn world_change_step(world: &mut World) {
                 &haze_buf,
                 &new_haze,
                 new_haze_on,
+                prev_brightness,
             );
             if let Some(mut q) = world.get_resource_mut::<object_light::SetHaze>() {
                 q.0.clear();

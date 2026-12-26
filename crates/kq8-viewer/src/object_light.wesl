@@ -62,12 +62,14 @@ struct Settings {
 };
 
 // Shared world haze buffer (`object_light.rs::HazeBuffer`), updated in O(1)
-// across all materials on F8, setHaze, and KQHazer ramps.
+// across all materials on F8, setHaze, KQHazer ramps, and Graphics brightness.
 struct HazeParams {
     // x = object/building haze_start, y = haze_end, z = ground_start, w = visible_distance.
     distances: vec4<f32>,
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
+    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), yzw unused.
+    brightness: vec4<f32>,
 };
 
 // One light of the scene (`scene_lights.rs`): position (world space; w = 1
@@ -310,6 +312,19 @@ fn haze_blend(lit: vec3<f32>, haze: vec3<f32>, h: f32) -> vec3<f32> {
     return screen_to_linear(mix(linear_to_screen(lit), haze, h));
 }
 
+// Rule 17 & 32: scale screen colour by brightness, preserving hue past 1.0.
+fn apply_brightness(c: vec3<f32>, factor: f32) -> vec3<f32> {
+    if abs(factor - 1.0) < 1e-4 {
+        return c;
+    }
+    var s = linear_to_screen(max(c, vec3<f32>(0.0))) * factor;
+    let peak = max(s.r, max(s.g, s.b));
+    if peak > 1.0 {
+        s = s / peak;
+    }
+    return screen_to_linear(s);
+}
+
 @fragment
 fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     var colour = settings.base_colour;
@@ -342,6 +357,6 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
             lit = vec4<f32>(haze_blend(lit.rgb, haze_params.colour_on.rgb, h), lit.a);
         }
     }
-    return lit;
+    return vec4<f32>(apply_brightness(lit.rgb, haze_params.brightness.x), lit.a);
 }
 

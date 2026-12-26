@@ -2080,7 +2080,7 @@ pub fn menu_step(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     shared: Res<Shared>,
-    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves): (
+    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers): (
         Option<ResMut<crate::gui_view::Gui>>,
         Option<ResMut<crate::light_view::GroundLight>>,
         ResMut<Assets<crate::ground_haze::GroundMaterial>>,
@@ -2088,6 +2088,8 @@ pub fn menu_step(
         Option<ResMut<crate::shadow_view::ShadowWorld>>,
         Option<ResMut<crate::game_camera::GameCam>>,
         Option<ResMut<ConsoleSaveRequests>>,
+        Option<ResMut<crate::object_light::ObjectLight>>,
+        ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
     ),
 ) {
     let Some(mut menu) = menu else { return };
@@ -2870,9 +2872,19 @@ pub fn menu_step(
                         &mut light_label,
                     );
                 }
+                let factor = brightness_factor(brightness);
+                if let Some(ol) = object_light.as_deref_mut() {
+                    ol.brightness = factor;
+                    crate::object_light::write_haze_buffer(
+                        &mut shader_buffers,
+                        &ol.haze_buffer,
+                        &ol.haze,
+                        ol.haze_on,
+                        factor,
+                    );
+                }
                 menu.note(format!(
-                    "applied Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({:.2}), mode_800={mode_800}",
-                    brightness_factor(brightness)
+                    "applied Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2}), mode_800={mode_800}"
                 ));
             }
             SubmenuAction::SwitchScreen(MenuScreen::Options) => {

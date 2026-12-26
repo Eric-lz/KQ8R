@@ -3,6 +3,26 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement Graphics Brightness slider (`setBrightness`) in 3D shaders (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/{object_light,light_view,main,menu_view,world_build}.rs`, `crates/kq8-viewer/src/{object_light,ground_haze,building_light}.wesl`, `docs/provenance/README.md`, `MODLOG.md`. (Also committed previous `setMonUseGravity` work as `071b7e8`.)
+- **Why:** The Graphics menu Brightness slider (`0..100`, default `50`, mapping to `0.3 + (val / 100.0) * 1.4 = 0.3..1.7`) already saved `setBrightness` to `Options.cs` and emitted `SubmenuAction::ApplyGraphics`, but the 3D renderer ignored it.
+  - Added `ObjectLight::brightness` (default `1.0`), pure helper `scale_screen_colour` (multiplies screen sRGB channels by factor and divides all three by peak when > `1.0` to preserve hue per `object-lighting.md` rule 17), and extended `HazeBuffer` from 32 to 48 bytes (`[distances, colour_on, [brightness, 0, 0, 0]]`).
+  - Added `brightness: vec4<f32>` and `apply_brightness(...)` in `object_light.wesl`, `ground_haze.wesl`, and `building_light.wesl`, applied to final RGB after `haze_blend` (so haze colour scales too per rule 32) regardless of `haze_on`.
+  - Applied `scale_screen_colour` in `sync_background` so sky `ClearColor` matches distant haze.
+  - Loaded `Options.cs` `setBrightness` onto `ObjectLight` + `HazeBuffer` at startup in `main.rs`, updated live in O(1) inside `menu_view.rs`'s `SubmenuAction::ApplyGraphics`, and restored brightness from the persistent `MenuView` resource across world transitions/reloads in `world_build.rs` (since `ObjectLight` is in `per_world!` and removed during teardown).
+  - Updated doc comments in `object_light.rs` and `light_view.rs`.
+- **Tested how:**
+  - `cargo test -p kq8-viewer -- object_light`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Daventry smoke test with save/reload: `.\target\release\kq8r.exe --world Daventry --skip-menu --sound off --no-ai --god --console "save test",5 --console "load test",10 --frames 300`
+- **Result:**
+  - `object_light` unit tests: `3 passed; 0 failed` (including `scale_screen_colour_preserves_hue_and_identity_at_one` and updated `haze_buffer_packs_distances_colour_and_flag`).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless Daventry run (with `Options.cs` at `setBrightness 100` → `1.70`): `RESULT: PASS` (`frames=300`), `0` shader/wgpu/validation errors; `background colour (7, 14, 20) of 255 (brightness 1.70)` stayed unchanged through `save test` and `load test` (`51 per-world resources removed` and rebuilt; previously fell back to `1.00`).
+- **Still broken / Not tested:** Live visual check of dragging/stepping the Brightness slider in the Graphics menu (dark/bright extremes, hue preservation, saving Options, restarting, and switching worlds) is **not tested** by hand yet.
+- **Next:** User tests the Brightness slider live; then tackle Linux memory stats (`memory.rs`).
+
 ## Handle `KQMonster::setMonUseGravity` in start-up scripts (`DeadCity/NEWWORLD.CS`) (2026-12-26)
 
 - **Changed:** `crates/kq8-data/src/world_script.rs`, `crates/kq8-viewer/src/load.rs`, `crates/kq8-cli/src/script_coverage.rs`, `docs/SCRIPT-COVERAGE.md`, `docs/provenance/README.md`, `MODLOG.md`.

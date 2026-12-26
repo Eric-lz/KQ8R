@@ -4779,6 +4779,12 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 |---|---|---|
 | Execute `KQMonster::setMonUseGravity <name> 0\|1` in start-up scripts (`Host::set_mon_use_gravity` updating `c.keys.gravity` on matching loaded characters in `Placer::animated` before `Character::new` and `restore_character_switches`) | `docs/behaviour/characters.md` rule 22; `MASK/data/DeadCity/kq.vol` (`NEWWORLD.CS` lines 68–70: `BowGuys1`–`BowGuys3`) | `cargo test -p kq8-data world_script` (`7 passed; 0 failed`); `cargo test -p kq8-cli` (`1 passed; 0 failed`); `script-coverage` (`DeadCity` `89/89` `100.0%`, overall `136/138` `98.6%`); release build (`0` errors, `0` warnings); headless DeadCity save/reload (`characters.log` shows `gravity off` for `BowGuys1`–`3` on both fresh load and reload); live visual check **not tested** yet |
 
+## Graphics Brightness slider (`setBrightness`) (2026-12-26) — `kq8-viewer` `{object_light,light_view,main,menu_view,world_build}.rs`, `{object_light,ground_haze,building_light}.wesl`
+
+| Behaviour implemented | Source | Verification |
+|---|---|---|
+| Scale final screen RGB (objects, ground, buildings, haze colour, sky background) by `0.3 + (val / 100.0) * 1.4` (`50` → `1.0` unchanged), dividing all three channels by peak when > `1.0` to preserve hue, via the shared 48-byte `HazeBuffer` on startup (`Options.cs`), live Graphics menu changes, and world transitions | `docs/behaviour/object-lighting.md` rules 17 & 32; `docs/behaviour/submenus.md` rule 19 | `cargo test -p kq8-viewer -- object_light` (`3 passed; 0 failed`); release build (`0` errors, `0` warnings); headless Daventry save/reload (`RESULT: PASS`, `0` shader/wgpu errors, `Options.cs` `setBrightness 49` logged `brightness 0.99`); live visual check **not tested** yet |
+
 
 
 
