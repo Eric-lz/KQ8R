@@ -1116,7 +1116,11 @@ ear by the user (`2026-11-23`):**
   checked live by eye (2026-11-28).
 - **In-game pause, New game, and death:** pressing `Escape` or clicking the top
   bar's mask button pauses the world clock and gameplay sounds (`0, 2, 3, 5`),
-  hides the bars, saves the 160 × 120 thumbnail in memory, starts `theme.aud`,
+  hides the bars, captures a live 160 × 120 screenshot thumbnail in memory
+  (nearest-pixel downsample quantized against `Saveload.ppl`, never written to
+  `MASK/current.bin`, stored as `current.bin` with palette ID `999` in saved
+  games; original 8-bit saves decode with the archive's `worldName` palette),
+  starts `theme.aud`,
   and opens the menu with `Back to Game` selected; choosing `New` ->
   `Easy`/`Normal`/`Hard` fades `theme.aud` over 1 s, shows the Daventry loading
   screen with the red progress meter, sets the chosen combat level (`0.66` /

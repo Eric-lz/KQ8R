@@ -1538,7 +1538,7 @@ pub fn gui_step(
                     == kq8_core::connor_inventory::BarResult::Menu
                 {
                     if let Some(m) = menu.as_mut() {
-                        m.open_from_gameplay(&change.current, &how, sound.as_deref_mut(), &shared);
+                        m.request_open_from_gameplay(&change.current, &how, sound.as_deref_mut(), &shared);
                     }
                 }
             }
@@ -2543,7 +2543,7 @@ pub fn popup_step(
                 gui.panels.set(kq8_core::panels::Group::Popup, false, "answered");
                 if open_menu_after_no {
                     if let Some(m) = menu.as_mut() {
-                        m.open_from_gameplay(
+                        m.request_open_from_gameplay(
                             &change.current,
                             "Escape on Portal Yes/No popup (world-change.md rule 26)",
                             sound.as_deref_mut(),

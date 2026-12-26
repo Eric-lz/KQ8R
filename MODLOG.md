@@ -3,6 +3,28 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Implement live save slot thumbnail capture & 8-bit world-palette decode (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/submenus.rs`, `crates/kq8-viewer/src/{menu_view,world_build,gui_view}.rs`, `docs/DESIGN.md`, `docs/provenance/README.md`, `docs/FEATURES.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:**
+  - Save slot thumbnails were already studied in `docs/behaviour/main-menu.md` (rules 7, 22, "Do not reproduce" #3), `docs/behaviour/submenus.md` (rules 7, 10.3), `docs/behaviour/savefile.md` (rule 2.8), and `docs/behaviour/interface.md` (rule 1h). No new Study Session A was needed.
+  - Previously `MenuView::open_from_gameplay` filled `SavedThumbnail.pixels` with all zeros (`vec![0; 160 * 120]`), so Save Game fell back to `sl_notmb.pbm` and KQ8R saves wrote a solid-black `current.bin`. Also `load_thumbnail_from_path` passed `world_palette = None`, so original 8-bit DirectDraw saves (`pal_id != 999`) decoded against `Saveload.ppl` instead of their world's `.ppl`.
+  - Added `THUMBNAIL_PAL_24BIT` (`999`), `quantize_rgb_to_palette` (`|ΔR| + |ΔG| + |ΔB|`), `encode_thumbnail_rgba` (nearest-pixel `160 × 120`), and `world_palette_filename` in `kq8-core/src/submenus.rs`.
+  - Split `MenuView::open_from_gameplay` into `request_open_from_gameplay` (pauses audio/world via `world_build::{playing,running}`, clears stale thumbnail, hides gameplay UI nodes, spawns `Screenshot::primary_window()` with `On<ScreenshotCaptured>` observer) and `finish_open_from_gameplay` (restores UI visibility, preserves captured thumbnail, opens Main Menu). Handled both `RGBA` and `BGRA` swapchain formats in `extract_image_rgba`. Removed the `p != 0 && p != 25` heuristic in `refresh_saveload_preview` and added `sl_preview_rev` to `MenuDrawKey`. Decoded non-`999` original saves using `worldName` -> `GAME/Resource/*.ppl`.
+  - Routed `gui_view.rs` mask-button and Portal Escape opens through `request_open_from_gameplay`.
+- **Tested how:**
+  - `cargo test -p kq8-core submenus::`
+  - `cargo test -p kq8-viewer`
+  - `cargo build --release -p kq8-viewer`
+  - `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --god --key menu:open,40 --key menu:up,55 --key menu:up,57 --key menu:up,59 --key menu:up,61 --key menu:enter,63 --frames 80`
+  - `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --god --key menu:open,40 --key menu:escape,48 --console "save thumbtmp",41 --frames 60` (inspected `current.bin` VBLK payload inside `savethumbtmp.vol`, then deleted the temp file).
+- **Result:**
+  - `kq8-core submenus::`: `13 passed`; `kq8-viewer`: `56 passed`; release build clean (`0` errors, `0` warnings).
+  - Headless Daventry (`menu.log`): captured in 2 frames (`source=320x240 format=Bgra8UnormSrgb -> 160x120 distinct_indices=44 non_zero_pixels=17604`), `captured=true`, Save Game `preview_loaded=true`.
+  - Headless `savethumbtmp.vol` round-trip: `current.bin: size=19204 pal_id=999 pixels=19200 non_zero=17604 distinct=44` (temp file removed).
+  - Note: in `--turbo` mode, triggering `menu:open,15` while Vulkan shaders are still compiling (`timeline: +2948 ms 37 pipelines being prepared`) timed out at 10 frames and captured frame 27 after the menu opened (`distinct_indices=1`); after shader warm-up (`menu:open,40`) it completed cleanly in 2 frames.
+- **Still broken / Next:** Live visual eye-check confirmed working by user (2026-12-26).
+
 ## Close M6 small parity/polish items & mark M6 Done (2026-12-26)
 
 - **Changed:** `crates/kq8-data/src/characters.rs`, `crates/kq8-core/src/{help,magic_map,fight,named_anim,connor,sound}.rs`, `crates/kq8-core/src/world/{mod,save_state,talk_tests}.rs`, `crates/kq8-viewer/src/{anim_view,connor_view,sound_view,load,effects_view,item_view}.rs`, `docs/provenance/README.md`, `STATUS.md`, `README.md`, `docs/DESIGN.md`, `docs/FEATURES.md`, `MODLOG.md`.

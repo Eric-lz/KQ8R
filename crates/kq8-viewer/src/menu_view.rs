@@ -16,6 +16,7 @@ use bevy::image::ImageSampler;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use kq8_core::gui_draw::{self, Pic, Piece};
 use kq8_core::journey::{belongs_to_world, Journey};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
@@ -27,19 +28,20 @@ use kq8_core::main_menu::{
 };
 use kq8_core::save_game::{KeptWorldSnapshot, SavedWorldSnapshot};
 use kq8_core::submenus::{
-    brightness_factor, credits_total_score, decode_thumbnail_bin, move_label_rect,
-    move_value_rect, scan_save_entries, sl_hilite_rect, sl_list_row_rect, ButtonPress,
-    CreditsState, GraphicsState, MenuScreen, MoveKeysFile, MoveKeysState, OptionsState,
-    SaveLoadPopup, SaveLoadState, SubmenuAction, SubmenuTexts, UserOptions, CREDITS_PHOTO_FILE,
-    CREDITS_PHOTO_RECT, GRA_BRIGHTNESS_SLIDER_RECT, GRA_LABEL_RECTS, GRA_MODE_LABEL_RECT,
-    GRA_RES_LABEL_RECT, GRA_ROW_COUNT, GRA_SHADOW_BITS, GRA_TITLE_RECT, GRA_VALUE_RECTS,
-    LOAD_NAME_RECT, MOVE_KEY_COUNT, MOVE_TITLE_RECT, OPT_LABEL_RECTS, OPT_ROW_COUNT,
-    OPT_ROW_RECTS, OPT_SLIDER_RECTS, OPT_TITLE_RECT, OPT_VALUE_RECTS, SAVE_NAME_RECT,
-    SL_BG_FALLBACK, SL_BG_PICTURE, SL_BTN_PICTURE, SL_BUTTON_RECTS, SL_DOWN_PICTURE, SL_HIBTN_PICTURE,
-    SL_HILITE_PICTURE, SL_LIST_FONT, SL_LIST_ROWS, SL_NOTMB_PICTURE, SL_POPUP_BG, SL_POPUP_BTN,
-    SL_POPUP_FONT, SL_POPUP_HIBTN, SL_SAVE_BAR, SL_SAVE_BAR_RECT, SL_SAVE_RED, SL_SAVE_RED_RECT,
-    SL_SCROLL_DOWN_RECT, SL_SCROLL_UP_RECT, SL_TAB_PICTURE, SL_THUMB_RECT, SL_TITLE_FONT,
-    SL_TITLE_RECT, SL_UP_PICTURE,
+    brightness_factor, credits_total_score, decode_thumbnail_bin, encode_thumbnail_rgba,
+    move_label_rect, move_value_rect, scan_save_entries, sl_hilite_rect, sl_list_row_rect,
+    world_palette_filename, ButtonPress, CreditsState, GraphicsState, MenuScreen, MoveKeysFile,
+    MoveKeysState, OptionsState, SaveLoadPopup, SaveLoadState, SubmenuAction, SubmenuTexts,
+    UserOptions, CREDITS_PHOTO_FILE, CREDITS_PHOTO_RECT, GRA_BRIGHTNESS_SLIDER_RECT,
+    GRA_LABEL_RECTS, GRA_MODE_LABEL_RECT, GRA_RES_LABEL_RECT, GRA_ROW_COUNT, GRA_SHADOW_BITS,
+    GRA_TITLE_RECT, GRA_VALUE_RECTS, LOAD_NAME_RECT, MOVE_KEY_COUNT, MOVE_TITLE_RECT,
+    OPT_LABEL_RECTS, OPT_ROW_COUNT, OPT_ROW_RECTS, OPT_SLIDER_RECTS, OPT_TITLE_RECT,
+    OPT_VALUE_RECTS, SAVE_NAME_RECT, SL_BG_FALLBACK, SL_BG_PICTURE, SL_BTN_PICTURE,
+    SL_BUTTON_RECTS, SL_DOWN_PICTURE, SL_HIBTN_PICTURE, SL_HILITE_PICTURE, SL_LIST_FONT,
+    SL_LIST_ROWS, SL_NOTMB_PICTURE, SL_POPUP_BG, SL_POPUP_BTN, SL_POPUP_FONT, SL_POPUP_HIBTN,
+    SL_SAVE_BAR, SL_SAVE_BAR_RECT, SL_SAVE_RED, SL_SAVE_RED_RECT, SL_SCROLL_DOWN_RECT,
+    SL_SCROLL_UP_RECT, SL_TAB_PICTURE, SL_THUMB_RECT, SL_TITLE_FONT, SL_TITLE_RECT, SL_UP_PICTURE,
+    THUMBNAIL_PAL_24BIT,
 };
 use kq8_data::font::Font;
 use kq8_data::msg::MessageFile;
@@ -51,7 +53,7 @@ use crate::gui_view::{KeyAt, ScreenFrame};
 use crate::loading_screen::LoadingScreen;
 use crate::log::Log;
 use crate::sound_view::SoundSim;
-use crate::world_build::{KeptWorld, Persistent, RestoreSave, WorldChange};
+use crate::world_build::{KeptWorld, Persistent, RestoreSave, WorldChange, WorldEntity};
 use crate::Shared;
 
 /// Mask cursor animation speed (`interface.md` rule 26a / Q108 d: 10 fps real time).
@@ -332,6 +334,16 @@ pub struct SavedThumbnail {
     pub pixels: Vec<u8>,
 }
 
+/// Pending Main Menu open while a 1-frame GPU screenshot capture completes.
+#[derive(Debug, Clone)]
+pub struct PendingMenuOpen {
+    pub world: String,
+    pub how: String,
+    pub screenshot_spawned: bool,
+    pub captured: bool,
+    pub wait_frames: u32,
+}
+
 #[derive(Resource)]
 pub struct MenuView {
     pub game: GameDir,
@@ -345,6 +357,7 @@ pub struct MenuView {
     pub movekeys_state: MoveKeysState,
     pub saveload_state: Option<SaveLoadState>,
     pub sl_preview_rgba: Option<Vec<u8>>,
+    sl_preview_rev: u64,
     pub hidden_saveload_entries: BTreeSet<String>,
     pub credits_state: Option<CreditsState>,
     pub slider_drag: Option<usize>,
@@ -360,6 +373,8 @@ pub struct MenuView {
     pub total_frames: u64,
     pub pending_actions: Vec<MenuAction>,
     pub thumbnail: Option<SavedThumbnail>,
+    pub pending_open: Option<PendingMenuOpen>,
+    pub hidden_ui_before_capture: Vec<(Entity, Visibility)>,
     /// Countdown (seconds) after Connor enters `Mode::Dead` before the menu
     /// opens (`main-menu.md` rule 25: "in handsOff for a couple of seconds").
     pub death_timer: Option<f64>,
@@ -384,7 +399,7 @@ struct MenuDrawKey {
     options_flags: (bool, u8, bool, u32, i32, bool),
     graphics_selected: usize,
     movekeys_state: (usize, Option<usize>, Option<usize>, Vec<(u32, String)>),
-    saveload_state: Option<(bool, usize, usize, usize, Option<ButtonPress>, String, bool, Option<SaveLoadPopup>, Option<ButtonPress>, usize, usize)>,
+    saveload_state: Option<(bool, usize, usize, usize, Option<ButtonPress>, String, bool, Option<SaveLoadPopup>, Option<ButtonPress>, usize, u64)>,
     credits_page: Option<usize>,
     target_px: [u32; 2],
 }
@@ -573,6 +588,7 @@ impl MenuView {
             movekeys_state,
             saveload_state: None,
             sl_preview_rgba: None,
+            sl_preview_rev: 0,
             hidden_saveload_entries: BTreeSet::new(),
             credits_state: None,
             slider_drag: None,
@@ -587,6 +603,8 @@ impl MenuView {
             total_frames: 0,
             pending_actions,
             thumbnail: None,
+            pending_open: None,
+            hidden_ui_before_capture: Vec::new(),
             death_timer: None,
             death_handled: false,
             theme_restart_timer_ms: None,
@@ -622,9 +640,13 @@ impl MenuView {
         }
     }
 
+    pub fn is_capturing_thumbnail(&self) -> bool {
+        self.pending_open.is_some()
+    }
+
     fn current_thumbnail_bin(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(4 + (THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT) as usize);
-        out.extend_from_slice(&999u32.to_le_bytes());
+        out.extend_from_slice(&THUMBNAIL_PAL_24BIT.to_le_bytes());
         if let Some(t) = &self.thumbnail {
             let count = (THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT) as usize;
             out.extend_from_slice(&t.pixels[..t.pixels.len().min(count)]);
@@ -638,25 +660,23 @@ impl MenuView {
     fn refresh_saveload_preview(&mut self) {
         let Some(sl) = self.saveload_state.as_ref() else {
             self.sl_preview_rgba = None;
+            self.sl_preview_rev = self.sl_preview_rev.wrapping_add(1);
             return;
         };
         if sl.is_save {
-            if let Some(t) = &self.thumbnail {
-                let has_image = t.pixels.iter().any(|&p| p != 0 && p != 25);
-                if has_image {
-                    let bin = self.current_thumbnail_bin();
-                    self.sl_preview_rgba = decode_thumbnail_bin(&bin, &self.saveload_palette, None);
-                } else {
-                    self.sl_preview_rgba = None;
-                }
+            self.sl_preview_rgba = if self.thumbnail.is_some() {
+                let bin = self.current_thumbnail_bin();
+                decode_thumbnail_bin(&bin, &self.saveload_palette, None)
             } else {
-                self.sl_preview_rgba = None;
-            }
+                None
+            };
+            self.sl_preview_rev = self.sl_preview_rev.wrapping_add(1);
             return;
         }
         self.sl_preview_rgba = sl
             .selected_entry()
             .and_then(|e| self.load_thumbnail_from_path(&e.path));
+        self.sl_preview_rev = self.sl_preview_rev.wrapping_add(1);
     }
 
     fn load_thumbnail_from_path(&self, path: &std::path::Path) -> Option<Vec<u8>> {
@@ -664,7 +684,23 @@ impl MenuView {
         let pvol = Pvol::parse(bytes).ok()?;
         let chunk = pvol.find("current.bin")?;
         let raw = pvol.data(chunk).ok()?;
-        decode_thumbnail_bin(raw, &self.saveload_palette, None)
+        let world_pal = if raw.len() >= 4
+            && u32::from_le_bytes(raw[0..4].try_into().ok()?) != THUMBNAIL_PAL_24BIT
+        {
+            pvol.find("worldName")
+                .and_then(|c| pvol.data(c).ok())
+                .map(|b| {
+                    let end = b.iter().position(|&ch| ch == 0).unwrap_or(b.len());
+                    String::from_utf8_lossy(&b[..end]).trim().to_string()
+                })
+                .and_then(|name| world_palette_filename(&name))
+                .and_then(|ppl| find_bytes(&self.game, &[&format!("GAME/Resource/{ppl}")]))
+                .and_then(|(_, b)| kq8_data::Palette::parse(&b).ok())
+                .map(|p| kq8_data::palette::as_shown(p.colors))
+        } else {
+            None
+        };
+        decode_thumbnail_bin(raw, &self.saveload_palette, world_pal.as_ref())
     }
 
     fn scan_saveload_entries(&self) -> Vec<kq8_core::submenus::SaveEntry> {
@@ -689,23 +725,52 @@ impl MenuView {
         main_log.log.lock().unwrap().summary(format!("menu: {s}"));
     }
 
-    /// Opens the main menu from gameplay (`main-menu.md` rules 7, 8).
-    pub fn open_from_gameplay(&mut self, world_name: &str, how: &str, sound: Option<&mut SoundSim>, shared: &Shared) {
+    /// Queues opening the main menu from gameplay after a 1-frame 160 × 120
+    /// screenshot capture (`main-menu.md` rules 7, 22, "Do not reproduce" 3).
+    pub fn request_open_from_gameplay(
+        &mut self,
+        world_name: &str,
+        how: &str,
+        sound: Option<&mut SoundSim>,
+        _shared: &Shared,
+    ) {
+        if self.state.open || self.pending_open.is_some() {
+            return;
+        }
+        if let Some(snd) = sound {
+            snd.set_game_paused(true);
+        }
+        self.thumbnail = None;
+        self.pending_open = Some(PendingMenuOpen {
+            world: world_name.to_string(),
+            how: how.to_string(),
+            screenshot_spawned: false,
+            captured: false,
+            wait_frames: 0,
+        });
+        self.note(format!(
+            "queued 160x120 thumbnail capture before opening main menu ({how}) in {world_name}"
+        ));
+    }
+
+    /// Finishes opening the main menu from gameplay after thumbnail capture
+    /// (`main-menu.md` rules 7, 8), preserving `self.thumbnail`.
+    fn finish_open_from_gameplay(
+        &mut self,
+        world_name: &str,
+        how: &str,
+        sound: Option<&mut SoundSim>,
+        shared: &Shared,
+    ) {
         self.screen = MenuScreen::MainMenu;
         self.credits_state = None;
         self.saveload_state = None;
         self.sl_preview_rgba = None;
         self.slider_drag = None;
-        // Rule 7.3 & 22 ("Do not reproduce" 3): 160 x 120 thumbnail kept in memory.
-        self.thumbnail = Some(SavedThumbnail {
-            width: THUMBNAIL_WIDTH,
-            height: THUMBNAIL_HEIGHT,
-            world: world_name.to_string(),
-            pixels: vec![0; (THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT) as usize],
-        });
         if let Some(snd) = sound {
             snd.set_game_paused(true);
         }
+        let captured = self.thumbnail.is_some();
         let scan = Self::scan_saves(&self.game, &self.state.corrupt_saves_ignored);
         let texts = self.texts.clone();
         let actions = self.state.open_from_gameplay(scan, &texts, how);
@@ -713,7 +778,7 @@ impl MenuView {
         self.summary(
             shared,
             format!(
-                "opened from gameplay ({how}) in {world_name}: 160x120 thumbnail saved in memory (rule 22), game & world sounds paused (rule 7.2), chosen={:?}",
+                "opened from gameplay ({how}) in {world_name}: 160x120 thumbnail captured={captured} (rule 22), game & world sounds paused (rule 7.2), chosen={:?}",
                 self.state.selected
             ),
         );
@@ -847,7 +912,7 @@ impl MenuView {
                     s.popup.clone(),
                     s.popup_pressed,
                     s.entries.len(),
-                    usize::from(self.sl_preview_rgba.is_some()),
+                    self.sl_preview_rev,
                 )
             }),
             credits_page: self.credits_state.as_ref().map(|c| c.page),
@@ -2086,7 +2151,7 @@ pub fn menu_step(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     shared: Res<Shared>,
-    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers): (
+    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers, mut world_ui_vis): (
         Option<ResMut<crate::gui_view::Gui>>,
         Option<ResMut<crate::light_view::GroundLight>>,
         ResMut<Assets<crate::ground_haze::GroundMaterial>>,
@@ -2096,6 +2161,7 @@ pub fn menu_step(
         Option<ResMut<ConsoleSaveRequests>>,
         Option<ResMut<crate::object_light::ObjectLight>>,
         ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
+        Query<(Entity, &mut Visibility), (With<Node>, With<WorldEntity>, Without<MenuRoot>, Without<MenuCanvasNode>)>,
     ),
 ) {
     let Some(mut menu) = menu else { return };
@@ -2230,7 +2296,46 @@ pub fn menu_step(
                 menu.note(format!("{how} ignored during handsOff (main-menu.md rule 7)"));
             } else {
                 let world_name = change.current.clone();
-                menu.open_from_gameplay(&world_name, &how, sound.as_deref_mut(), &shared);
+                menu.request_open_from_gameplay(&world_name, &how, sound.as_deref_mut(), &shared);
+            }
+        }
+        if let Some(pending) = menu.pending_open.as_ref() {
+            if !pending.screenshot_spawned {
+                let mut hidden = Vec::new();
+                for (entity, mut vis) in &mut world_ui_vis {
+                    if *vis != Visibility::Hidden {
+                        hidden.push((entity, *vis));
+                        *vis = Visibility::Hidden;
+                    }
+                }
+                menu.hidden_ui_before_capture = hidden;
+                if let Some(pending) = menu.pending_open.as_mut() {
+                    pending.screenshot_spawned = true;
+                }
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(on_thumbnail_captured);
+                return;
+            }
+        }
+        if let Some(pending) = menu.pending_open.as_mut() {
+            pending.wait_frames += 1;
+            if pending.captured || pending.wait_frames >= 10 {
+                let pending = menu.pending_open.take().unwrap();
+                if !pending.captured {
+                    menu.note(format!(
+                        "thumbnail capture timed out after {} frame(s); opening menu without thumbnail",
+                        pending.wait_frames
+                    ));
+                }
+                for (entity, prev) in std::mem::take(&mut menu.hidden_ui_before_capture) {
+                    if let Ok((_, mut vis)) = world_ui_vis.get_mut(entity) {
+                        *vis = prev;
+                    }
+                }
+                menu.finish_open_from_gameplay(&pending.world, &pending.how, sound.as_deref_mut(), &shared);
+            } else {
+                return;
             }
         }
         if !menu.state.open {
@@ -2956,6 +3061,7 @@ pub fn menu_step(
             }
             SubmenuAction::LoadThumbnail { path } => {
                 menu.sl_preview_rgba = menu.load_thumbnail_from_path(&path);
+                menu.sl_preview_rev = menu.sl_preview_rev.wrapping_add(1);
                 menu.last_drawn_key = None;
                 let ok = menu.sl_preview_rgba.is_some();
                 menu.note(format!(
@@ -3142,9 +3248,118 @@ pub fn menu_step(
     }
 }
 
+/// Extracts tightly packed RGBA8 sRGB pixels from a captured Bevy [`Image`],
+/// handling both `RGBA` and `BGRA` swapchain formats.
+fn extract_image_rgba(image: &Image) -> Option<(u32, u32, Vec<u8>)> {
+    let w = image.width();
+    let h = image.height();
+    let count = (w as usize).checked_mul(h as usize)?;
+    let byte_len = count.checked_mul(4)?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let data = image.data.as_deref()?;
+    let rgba = match image.texture_descriptor.format {
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm => {
+            if data.len() < byte_len {
+                return None;
+            }
+            data[..byte_len].to_vec()
+        }
+        TextureFormat::Bgra8UnormSrgb | TextureFormat::Bgra8Unorm => {
+            if data.len() < byte_len {
+                return None;
+            }
+            let mut out = Vec::with_capacity(byte_len);
+            for chunk in data[..byte_len].chunks_exact(4) {
+                out.extend_from_slice(&[chunk[2], chunk[1], chunk[0], chunk[3]]);
+            }
+            out
+        }
+        _ => {
+            let mut out = Vec::with_capacity(byte_len);
+            for y in 0..h {
+                for x in 0..w {
+                    let c = image.get_color_at(x, y).ok()?.to_srgba().to_u8_array();
+                    out.extend_from_slice(&c);
+                }
+            }
+            out
+        }
+    };
+    Some((w, h, rgba))
+}
+
+fn on_thumbnail_captured(
+    ev: On<ScreenshotCaptured>,
+    menu: Option<ResMut<MenuView>>,
+) {
+    let Some(mut menu) = menu else { return };
+    let fmt = ev.image.texture_descriptor.format;
+    let Some((w, h, rgba)) = extract_image_rgba(&ev.image) else {
+        menu.note(format!("thumbnail capture failed to extract pixels (format={fmt:?})"));
+        return;
+    };
+    let Some(pixels) = encode_thumbnail_rgba(&rgba, w, h, &menu.saveload_palette) else {
+        menu.note(format!("thumbnail capture failed to downsample {w}x{h} (format={fmt:?})"));
+        return;
+    };
+    let mut seen = [false; 256];
+    let mut non_zero = 0usize;
+    for &p in &pixels {
+        seen[p as usize] = true;
+        if p != 0 {
+            non_zero += 1;
+        }
+    }
+    let distinct = seen.iter().filter(|&&b| b).count();
+    let world = menu
+        .pending_open
+        .as_ref()
+        .map(|p| p.world.clone())
+        .unwrap_or_default();
+    menu.thumbnail = Some(SavedThumbnail {
+        width: THUMBNAIL_WIDTH,
+        height: THUMBNAIL_HEIGHT,
+        world,
+        pixels,
+    });
+    if let Some(pending) = menu.pending_open.as_mut() {
+        pending.captured = true;
+    }
+    menu.note(format!(
+        "thumbnail captured: source={w}x{h} format={fmt:?} -> 160x120 distinct_indices={distinct} non_zero_pixels={non_zero}"
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_image_rgba_handles_rgba_and_bgra_without_swapping_channels() {
+        let rgba_img = Image::new(
+            Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            vec![200, 50, 10, 255, 1, 2, 3, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let (w, h, out) = extract_image_rgba(&rgba_img).unwrap();
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(out, vec![200, 50, 10, 255, 1, 2, 3, 255]);
+
+        let bgra_img = Image::new(
+            Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            vec![10, 50, 200, 255, 3, 2, 1, 255],
+            TextureFormat::Bgra8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let (w, h, out) = extract_image_rgba(&bgra_img).unwrap();
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(out, vec![200, 50, 10, 255, 1, 2, 3, 255]);
+    }
 
     fn tiny_pbm(width: u32, height: u32) -> Vec<u8> {
         let stride = (width as usize).next_multiple_of(4);

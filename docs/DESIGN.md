@@ -4563,3 +4563,18 @@ Fixes for three bugs reported during live play in Dead City, each implemented an
 
 The plan for finding stuck or softlocking cutscenes across all 12 worlds (static checker `kq8 cutscene-audit`, followed by a `--turbo` headless watchdog and batch runner in `kq8r`) lives in its own document: [docs/CUTSCENE-AUDIT.md](CUTSCENE-AUDIT.md).
 
+---
+
+### Save slot thumbnail capture & 8-bit world-palette decode (2026-12-26)
+
+Already studied in `docs/behaviour/main-menu.md` (rules 7, 22, "Do not reproduce" #3), `docs/behaviour/submenus.md` (rules 7, 10.3), `docs/behaviour/savefile.md` (rule 2.8), and `docs/behaviour/interface.md` (rule 1h). No new study session is needed.
+
+1. **Core encoder & world-palette mapping (`crates/kq8-core/src/submenus.rs`):**
+   - `THUMBNAIL_PAL_24BIT` (`999`), `quantize_rgb_to_palette` (smallest Manhattan distance `|ΔR| + |ΔG| + |ΔB|`), `encode_thumbnail_rgba` (nearest-pixel downsample to `160 × 120`, 19,200 indices), and `world_palette_filename` (maps world name to `GAME/Resource/*.ppl` for 8-bit DirectDraw saves).
+   - Unit tests for quantization, downsampling/round-trip, 8-bit world-palette decoding, and world-name mapping.
+2. **Live framebuffer capture & 8-bit decode (`crates/kq8-viewer`):**
+   - `world_build.rs`: pause `playing` and `running` while a 1-frame thumbnail capture is in flight.
+   - `menu_view.rs`: split `open_from_gameplay` into `request_open_from_gameplay` (pauses audio, clears stale thumbnail, hides visible gameplay UI nodes, spawns `Screenshot::primary_window()` with `On<ScreenshotCaptured>` observer) and `finish_open_from_gameplay` (restores UI visibility, preserves captured thumbnail, opens Main Menu). Handle both `RGBA` and `BGRA` swapchain formats in `extract_image_rgba`. Track `sl_preview_rev` in `MenuDrawKey` so switching directly between two non-empty previews always redraws. Decode non-`999` original saves using the archive's `worldName` palette.
+   - `gui_view.rs`: route top-bar mask button and Portal Yes/No Escape menu opens through `request_open_from_gameplay`.
+
+

@@ -1510,6 +1510,89 @@ pub fn scan_save_entries(
     by_slot.into_values().rev().collect()
 }
 
+/// Palette ID header written to `current.bin` for 24-bit captures quantized
+/// against `Saveload.ppl` (`main-menu.md` rule 22, `submenus.md` rule 7).
+pub const THUMBNAIL_PAL_24BIT: u32 = 999;
+
+/// Picks the palette index `0..=255` with the smallest Manhattan distance
+/// `|ΔR| + |ΔG| + |ΔB|` (`main-menu.md` rule 22).
+pub fn quantize_rgb_to_palette(rgb: [u8; 3], palette: &[Rgb; 256]) -> u8 {
+    let mut best_idx = 0u8;
+    let mut best_dist = u32::MAX;
+    for (i, &[pr, pg, pb]) in palette.iter().enumerate() {
+        let d = (rgb[0] as i32 - pr as i32).unsigned_abs()
+            + (rgb[1] as i32 - pg as i32).unsigned_abs()
+            + (rgb[2] as i32 - pb as i32).unsigned_abs();
+        if d < best_dist {
+            best_dist = d;
+            best_idx = i as u8;
+            if d == 0 {
+                break;
+            }
+        }
+    }
+    best_idx
+}
+
+/// Samples an RGBA framebuffer with nearest-pixel downsampling into
+/// `160 × 120` palette indices (`main-menu.md` rule 22).
+pub fn encode_thumbnail_rgba(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    palette: &[Rgb; 256],
+) -> Option<Vec<u8>> {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w.checked_mul(h)?.checked_mul(4)? {
+        return None;
+    }
+    let (tw, th) = (160usize, 120usize);
+    let mut out = Vec::with_capacity(tw * th);
+    for ty in 0..th {
+        let sy = ((ty * h) / th).min(h - 1);
+        for tx in 0..tw {
+            let sx = ((tx * w) / tw).min(w - 1);
+            let off = (sy * w + sx) * 4;
+            out.push(quantize_rgb_to_palette(
+                [rgba[off], rgba[off + 1], rgba[off + 2]],
+                palette,
+            ));
+        }
+    }
+    Some(out)
+}
+
+/// Maps a world name (with optional `.kq` suffix) to its stock
+/// `GAME/Resource/*.ppl` palette filename for decoding 8-bit saved-game
+/// thumbnails (`interface.md` rule 1h, `submenus.md` rule 7).
+pub fn world_palette_filename(world_name: &str) -> Option<&'static str> {
+    let trimmed = world_name.trim();
+    let base = if let Some(stem) = trimmed.strip_suffix(".kq").or_else(|| trimmed.strip_suffix(".KQ")) {
+        stem
+    } else if trimmed.len() >= 3 && trimmed[trimmed.len() - 3..].eq_ignore_ascii_case(".kq") {
+        &trimmed[..trimmed.len() - 3]
+    } else {
+        trimmed
+    };
+    Some(match base.to_ascii_lowercase().as_str() {
+        "daventry" => "Daventry.ppl",
+        "deadcity" => "Newdead.ppl",
+        "swamp" => "swamp.ppl",
+        "gnome" => "Gnome.ppl",
+        "barren" => "Barren.ppl",
+        "iceworld" => "Ice.ppl",
+        "snowexit" => "exit.ppl",
+        "temple1" => "temple01.ppl",
+        "temple2" => "temple02.ppl",
+        "temple3" => "temple03.ppl",
+        "temple4" => "temple04.ppl",
+        "castled" => "castle.ppl",
+        "dwarf" => "Dwarf.ppl",
+        "icelord" => "Icelord.ppl",
+        _ => return None,
+    })
+}
+
 /// Decodes a 19,204-byte `current.bin` (`u32` LE palette ID + 160 × 120 8-bit pixels)
 /// into 160 × 120 RGBA pixels (`submenus.md` rule 7).
 pub fn decode_thumbnail_bin(
@@ -1522,7 +1605,7 @@ pub fn decode_thumbnail_bin(
         return None;
     }
     let pal_id = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
-    let pal = if pal_id == 999 {
+    let pal = if pal_id == THUMBNAIL_PAL_24BIT {
         menu_palette
     } else {
         world_palette.unwrap_or(menu_palette)
@@ -2545,5 +2628,99 @@ mod tests {
         let text = mk.file.format();
         let reparsed = MoveKeysFile::parse(text.as_bytes());
         assert_eq!(reparsed, mk.file);
+    }
+
+    #[test]
+    fn quantize_rgb_picks_smallest_manhattan_distance() {
+        let mut pal = [[0u8; 3]; 256];
+        pal[0] = [0, 0, 0];
+        pal[1] = [100, 100, 100];
+        pal[2] = [255, 0, 0];
+        pal[3] = [0, 200, 0];
+        pal[4] = [0, 0, 250];
+        assert_eq!(quantize_rgb_to_palette([250, 10, 5], &pal), 2);
+        assert_eq!(quantize_rgb_to_palette([10, 190, 5], &pal), 3);
+        assert_eq!(quantize_rgb_to_palette([5, 5, 240], &pal), 4);
+        assert_eq!(quantize_rgb_to_palette([102, 99, 101], &pal), 1);
+        assert_eq!(quantize_rgb_to_palette([0, 0, 0], &pal), 0);
+    }
+
+    #[test]
+    fn encode_thumbnail_rgba_downsamples_nearest_and_roundtrips_with_decode() {
+        let mut pal = [[0u8; 3]; 256];
+        pal[10] = [200, 20, 20];
+        pal[20] = [20, 200, 20];
+        pal[30] = [20, 20, 200];
+        pal[40] = [220, 220, 40];
+
+        assert!(encode_thumbnail_rgba(&[], 0, 0, &pal).is_none());
+        assert!(encode_thumbnail_rgba(&[0u8; 12], 4, 4, &pal).is_none());
+
+        for (w, h) in [(640u32, 480u32), (800u32, 600u32)] {
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let c = match (x < w / 2, y < h / 2) {
+                        (true, true) => pal[10],
+                        (false, true) => pal[20],
+                        (true, false) => pal[30],
+                        (false, false) => pal[40],
+                    };
+                    let off = ((y * w + x) * 4) as usize;
+                    rgba[off..off + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+            let pixels = encode_thumbnail_rgba(&rgba, w, h, &pal).unwrap();
+            assert_eq!(pixels.len(), 160 * 120);
+            assert_eq!(pixels[0], 10);
+            assert_eq!(pixels[159], 20);
+            assert_eq!(pixels[119 * 160], 30);
+            assert_eq!(pixels[119 * 160 + 159], 40);
+
+            let mut bin = Vec::with_capacity(4 + pixels.len());
+            bin.extend_from_slice(&THUMBNAIL_PAL_24BIT.to_le_bytes());
+            bin.extend_from_slice(&pixels);
+            let decoded = decode_thumbnail_bin(&bin, &pal, None).unwrap();
+            assert_eq!(&decoded[0..4], &[200, 20, 20, 255]);
+            assert_eq!(&decoded[159 * 4..160 * 4], &[20, 200, 20, 255]);
+            assert_eq!(&decoded[(119 * 160) * 4..(119 * 160 + 1) * 4], &[20, 20, 200, 255]);
+            assert_eq!(&decoded[(119 * 160 + 159) * 4..(119 * 160 + 160) * 4], &[220, 220, 40, 255]);
+        }
+    }
+
+    #[test]
+    fn decode_thumbnail_bin_uses_world_palette_for_8bit_saves() {
+        let mut menu_pal = [[0u8; 3]; 256];
+        let mut world_pal = [[0u8; 3]; 256];
+        menu_pal[5] = [10, 10, 10];
+        world_pal[5] = [12, 180, 240];
+
+        let mut bin = Vec::with_capacity(4 + 160 * 120);
+        bin.extend_from_slice(&1u32.to_le_bytes());
+        bin.resize(4 + 160 * 120, 5);
+        let decoded = decode_thumbnail_bin(&bin, &menu_pal, Some(&world_pal)).unwrap();
+        assert_eq!(&decoded[0..4], &[12, 180, 240, 255]);
+
+        let fallback = decode_thumbnail_bin(&bin, &menu_pal, None).unwrap();
+        assert_eq!(&fallback[0..4], &[10, 10, 10, 255]);
+    }
+
+    #[test]
+    fn world_palette_filename_covers_all_worlds() {
+        assert_eq!(world_palette_filename("Daventry.kq"), Some("Daventry.ppl"));
+        assert_eq!(world_palette_filename("DeadCity.KQ"), Some("Newdead.ppl"));
+        assert_eq!(world_palette_filename("swamp"), Some("swamp.ppl"));
+        assert_eq!(world_palette_filename("Gnome.kq"), Some("Gnome.ppl"));
+        assert_eq!(world_palette_filename("Barren.kq"), Some("Barren.ppl"));
+        assert_eq!(world_palette_filename("IceWorld.kq"), Some("Ice.ppl"));
+        assert_eq!(world_palette_filename("Snowexit.kq"), Some("exit.ppl"));
+        assert_eq!(world_palette_filename("temple1.kq"), Some("temple01.ppl"));
+        assert_eq!(world_palette_filename("temple2.kq"), Some("temple02.ppl"));
+        assert_eq!(world_palette_filename("temple3.kq"), Some("temple03.ppl"));
+        assert_eq!(world_palette_filename("temple4.kq"), Some("temple04.ppl"));
+        assert_eq!(world_palette_filename("CastleD.kq"), Some("castle.ppl"));
+        assert_eq!(world_palette_filename("dwarf"), Some("Dwarf.ppl"));
+        assert_eq!(world_palette_filename("Icelord"), Some("Icelord.ppl"));
+        assert_eq!(world_palette_filename("unknown"), None);
     }
 }

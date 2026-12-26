@@ -378,7 +378,7 @@ pub fn playing(
 ) -> bool {
     matches!(change.step, Step::Playing)
         && !change.current.is_empty()
-        && !menu.is_some_and(|m| m.state.open)
+        && !menu.is_some_and(|m| m.state.open || m.is_capturing_thumbnail())
         && !movie.is_some_and(|m| m.is_playing())
         && !sim.is_some_and(|s| !s.active.world.movie_requests.is_empty())
         && !debug_menu.is_some_and(|d| d.open)
@@ -399,7 +399,7 @@ pub fn running(
 ) -> bool {
     matches!(change.step, Step::Playing)
         && !change.current.is_empty()
-        && !menu.is_some_and(|m| m.state.open)
+        && !menu.is_some_and(|m| m.state.open || m.is_capturing_thumbnail())
         && !movie.is_some_and(|m| m.is_playing())
         && !debug_menu.is_some_and(|d| d.open)
         && !sim.is_some_and(|s| {
