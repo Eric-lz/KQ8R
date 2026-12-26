@@ -3064,6 +3064,27 @@ impl kq8_data::world_script::Host for Placer<'_> {
         self.hide(name, hidden, at);
     }
 
+    /// `KQMonster::setMonUseGravity <name> 0|1` (`characters.md` rule 22;
+    /// Dead City's `newWorld.cs` lines 68–70 for `BowGuys1`–`BowGuys3`).
+    fn set_mon_use_gravity(&mut self, who: &str, on: bool, at: &str) {
+        let mut found = false;
+        for a in self.animated.iter_mut() {
+            if self.placed[a.placed].0.name.eq_ignore_ascii_case(who) {
+                if let Some(c) = a.character.as_mut() {
+                    c.keys.gravity = on;
+                    found = true;
+                }
+            }
+        }
+        let line = if found {
+            format!("{at}: KQMonster::setMonUseGravity {who} {}: gravity {}", u8::from(on), if on { "on" } else { "off" })
+        } else {
+            format!("{at}: KQMonster::setMonUseGravity {who} {}: no character by that name", u8::from(on))
+        };
+        self.character_lines.push(line.clone());
+        self.log.detail(line);
+    }
+
     /// Items made and changed by the start-up scripts (items.md rule 9;
     /// `objects.md` Q17 rule 2 for z -1 / -2).
     fn item_command(&mut self, words: &[String], at: &str) -> Option<String> {

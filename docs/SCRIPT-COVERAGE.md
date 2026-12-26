@@ -13,7 +13,7 @@ What the game's scripts (`.cs`) and object files (`.kq`) ask of the program, fro
 
 | Category | Covered / Total (distinct) | Distinct % | Covered / Total (uses) | Uses % |
 | --- | ---: | ---: | ---: | ---: |
-| Commands (built, excl. loading hints) | 135 / 138 | 97.8% | 16003 / 16008 | 100.0% |
+| Commands (built, excl. loading hints) | 136 / 138 | 98.6% | 16006 / 16008 | 100.0% |
 | Connor's states (built) | 10 / 10 | 100.0% | 251 / 251 | 100.0% |
 | Event kinds (named in code) | 7 / 7 | 100.0% | 1870 / 1870 | 100.0% |
 | Script calls (`test $2 ==`, named) | 28 / 30 | 93.3% | 1658 / 1660 | 99.9% |
@@ -25,7 +25,7 @@ What the game's scripts (`.cs`) and object files (`.kq`) ask of the program, fro
 | --- | ---: | ---: | ---: | --- | --- | --- |
 | Daventry | 174 | 92 | 82/83 (98.8%) | 0 (0) | 0 (0) | — |
 | CastleD | 17 | 29 | 26/26 (100.0%) | 0 (0) | 0 (0) | — |
-| DeadCity | 281 | 97 | 88/89 (98.9%) | 0 (0) | 0 (0) | — |
+| DeadCity | 281 | 97 | 89/89 (100.0%) | 0 (0) | 0 (0) | — |
 | Swamp | 93 | 82 | 75/76 (98.7%) | 1 (1) | 0 (0) | — |
 | Gnome | 111 | 79 | 72/72 (100.0%) | 0 (0) | 0 (0) | — |
 | Barren | 118 | 88 | 81/81 (100.0%) | 0 (0) | 0 (0) | — |
@@ -36,7 +36,7 @@ What the game's scripts (`.cs`) and object files (`.kq`) ask of the program, fro
 | temple3 | 30 | 45 | 41/41 (100.0%) | 0 (0) | 0 (0) | — |
 | temple4 | 17 | 68 | 63/63 (100.0%) | 0 (0) | 0 (0) | — |
 | Common | 30 | 14 | 14/14 (100.0%) | 0 (0) | 0 (0) | — |
-| **Total (unique)** | **1058** | **147** | **135/138 (97.8%)** | **1 (1)** | **0 (0)** | — |
+| **Total (unique)** | **1058** | **147** | **136/138 (98.6%)** | **1 (1)** | **0 (0)** | — |
 
 Not counted as commands: 139 calls of other scripts by name, 0 lines starting with a variable. Loading hints are left out of the summary's counts.
 
@@ -48,7 +48,6 @@ Not counted as commands: 139 calls of other scripts by name, 0 lines starting wi
 | `lockShape` | start-up only: counted, not run (loading hint?) | 379 (379) | Daventry 71, DeadCity 49, Gnome 48, Barren 43, IceWorld 86, temple1 50, temple2 32 | `Daventry/PERMWRLD.CS` |
 | `lockInterior` | start-up only: counted, not run (loading hint?) | 112 (112) | Daventry 26, DeadCity 18, Swamp 6, Gnome 16, Barren 16, IceWorld 9, temple1 10, temple2 5, temple3 6 | `Daventry/PERMWRLD.CS` |
 | `activatePersistMgr` | start-up only: counted, not run (loading hint?) | 24 (24) | Daventry 2, CastleD 2, DeadCity 2, Swamp 2, Gnome 2, Barren 2, IceWorld 2, Snowexit 2, temple1 2, temple2 2, temple3 2, temple4 2 | `Daventry/PERMWRLD.CS` |
-| `KQMonster::setMonUseGravity` | start-up only: counted, not run | 3 (3) | DeadCity 3 | `DeadCity/NEWWORLD.CS` |
 | `KQObject::setGroupsAlways` | start-up only: counted, not run | 1 (1) | Daventry 1 | `Daventry/NEWWORLD.CS` |
 | `loadKQ` | built | 4878 (4470) | Daventry 477, CastleD 38, DeadCity 1468, Swamp 744, Gnome 608, Barren 379, IceWorld 198, Snowexit 22, temple1 383, temple2 233, temple3 245, temple4 77, Common 6 | `Daventry/AX.CS` |
 | `sendEvent` | built | 1763 (10) | Daventry 220, CastleD 20, DeadCity 522, Swamp 138, Gnome 196, Barren 383, IceWorld 118, Snowexit 9, temple1 34, temple2 43, temple3 19, temple4 61 | `Daventry/Alchdoor.cs` |
@@ -191,6 +190,7 @@ Not counted as commands: 139 calls of other scripts by name, 0 lines starting wi
 | `applyCombatLevel` | start-up only: read by the loader | 12 (12) | Daventry 1, CastleD 1, DeadCity 1, Swamp 1, Gnome 1, Barren 1, IceWorld 1, Snowexit 1, temple1 1, temple2 1, temple3 1, temple4 1 | `Daventry/NEWWORLD.CS` |
 | `KQConner::setLevel` | start-up only: read by the loader | 10 (10) | DeadCity 1, Swamp 1, Gnome 1, Barren 1, IceWorld 1, Snowexit 1, temple1 1, temple2 1, temple3 1, temple4 1 | `DeadCity/conStart.cs` |
 | `stopHelp` | start-up only: read by the loader | 10 (10) | DeadCity 1, Swamp 1, Gnome 1, Barren 1, IceWorld 1, Snowexit 1, temple1 1, temple2 1, temple3 1, temple4 1 | `DeadCity/conStart.cs` |
+| `KQMonster::setMonUseGravity` | start-up only: read by the loader | 3 (3) | DeadCity 3 | `DeadCity/NEWWORLD.CS` |
 
 ## Connor's states (`KQMonster::setState Connor <state>`)
 

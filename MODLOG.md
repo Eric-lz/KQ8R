@@ -3,6 +3,28 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Handle `KQMonster::setMonUseGravity` in start-up scripts (`DeadCity/NEWWORLD.CS`) (2026-12-26)
+
+- **Changed:** `crates/kq8-data/src/world_script.rs`, `crates/kq8-viewer/src/load.rs`, `crates/kq8-cli/src/script_coverage.rs`, `docs/SCRIPT-COVERAGE.md`, `docs/provenance/README.md`, `MODLOG.md`.
+- **Why:** `DeadCity/NEWWORLD.CS` lines 68–70 call `KQMonster::setMonUseGravity BowGuys1|2|3 0` after loading `Monsters.kq`. The command was already implemented at runtime, but start-up scripts counted and skipped it.
+  - Added default `Host::set_mon_use_gravity` and recognized/executed `"kqmonster::setmonusegravity"` in `world_script.rs`.
+  - Implemented `set_mon_use_gravity` on `Placer` in `load.rs`, updating `c.keys.gravity` on matching loaded characters in `self.animated` (which initializes both `gravity` and `mon_use_gravity` in `Character::new` before `restore_character_switches`) and logging to `characters.log` / `viewer.log`.
+  - Added `"kqmonster::setmonusegravity"` to `LOADER` in `script_coverage.rs` and regenerated `docs/SCRIPT-COVERAGE.md`.
+- **Tested how:**
+  - `cargo test -p kq8-data world_script`
+  - `cargo test -p kq8-cli`
+  - `cargo run --release --bin kq8 -- script-coverage --out docs/SCRIPT-COVERAGE.md`
+  - `cargo build --release -p kq8-viewer`
+  - Headless DeadCity save/reload: `.\target\release\kq8r.exe --world DeadCity --skip-menu --sound off --no-ai --god --console "move Connor 0 134500 84250 2430 0 0 1.57",5 --console "save test",15 --console "load test",20 --frames 600`
+- **Result:**
+  - `kq8-data` `world_script`: `7 passed; 0 failed` (including new `set_mon_use_gravity_goes_to_host`).
+  - `kq8-cli`: `1 passed; 0 failed`.
+  - `docs/SCRIPT-COVERAGE.md`: `KQMonster::setMonUseGravity` moved to `start-up only: read by the loader`; `DeadCity` `89/89 (100.0%)`; overall built commands `136/138 (98.6%)` (`16006/16008` uses).
+  - Release build: succeeded with `0` errors and `0` warnings.
+  - Headless DeadCity (`kq8-artifacts/logs/characters.log`): on both fresh load (lines 291–293, 439–441) and reload after `load test` (lines 959–961, 1107–1109), `BowGuys1`, `BowGuys2`, and `BowGuys3` logged `KQMonster::setMonUseGravity ...: gravity off` and `flags 0x10, gravity off`. (`RESULT: PASS`, `frames=600`.)
+- **Still broken / Not tested:** Live in-game visual check of `BowGuys1`–`3` after this change is **not tested** by hand yet. (Note: the earlier `gravity check` lines 218–222 / 886–890 still print `gravity on` because they run when `MONSTERS.KQ` is read on line 65, before lines 68–70 clear it.)
+- **Next:** Move on to the Graphics Brightness slider (`setBrightness`), then Linux memory stats (`memory.rs`).
+
 ## Fix `temple3` sliding puzzle (`KQPushTile`) double-slide and save/reload softlock (2026-12-26)
 
 - **Changed:** `crates/kq8-core/src/push_tile.rs`, `crates/kq8-core/src/world/save_state.rs`, `crates/kq8-core/src/world/tests.rs`, `crates/kq8-viewer/src/load.rs`, `docs/provenance/README.md`, `MODLOG.md`.

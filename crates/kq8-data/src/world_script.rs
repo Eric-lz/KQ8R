@@ -136,6 +136,9 @@ pub trait Host {
     /// `KQObject::setHidden <name> 0|1` (objects.md Q18); `at` names the
     /// script line, for the log.
     fn set_hidden(&mut self, name: &str, hidden: bool, at: &str);
+    /// `KQMonster::setMonUseGravity <name> 0|1` (`characters.md` rule 22):
+    /// turns a loaded character's gravity on or off at world load.
+    fn set_mon_use_gravity(&mut self, _who: &str, _on: bool, _at: &str) {}
     /// `KQMonster::inventory`, `give`, `KQObject::setScript`,
     /// `KQObject::setDontLook` with their words expanded (`words[0]` as
     /// written). Returns a new item's name, for `$NewInvItem`. By default
@@ -298,7 +301,7 @@ fn run_script(name: &str, args: &[String], host: &mut dyn Host, out: &mut Script
                     *out.other_commands.entry("set (alone)".into()).or_default() += 1;
                     continue;
                 }
-                "set" | "loadkq" | "getloc" | "kqobject::getloc" | "move" | "kqobject::sethidden" => {}
+                "set" | "loadkq" | "getloc" | "kqobject::getloc" | "move" | "kqobject::sethidden" | "kqmonster::setmonusegravity" => {}
                 "kqmonster::inventory" | "give" | "kqobject::setscript" | "kqobject::setdontlook" => {}
                 "applycombatlevel" | "kqconner::setlevel" | "sendevent" | "stophelp" => {}
                 c if c.ends_with(".cs") => {}
@@ -380,6 +383,12 @@ fn run_script(name: &str, args: &[String], host: &mut dyn Host, out: &mut Script
                         host.set_hidden(who, v != 0, &at);
                     }
                     _ => out.bad_lines.push(format!("{at}: setHidden needs a name and a whole number: '{line}'")),
+                },
+                "kqmonster::setmonusegravity" => match (words.get(1), words.get(2).map(|v| v.parse::<f64>())) {
+                    (Some(who), Some(Ok(v))) => {
+                        host.set_mon_use_gravity(who, v != 0.0, &at);
+                    }
+                    _ => out.bad_lines.push(format!("{at}: setMonUseGravity needs a name and a number: '{line}'")),
                 },
                 "move" => match parse_move(&words[1..]) {
                     Ok((who, flags, position, turn)) => {
@@ -479,11 +488,12 @@ mod tests {
         kq_values: Vec<String>,
         hidden: Vec<(String, bool)>,
         items: Vec<String>,
+        mon_gravity: Vec<(String, bool)>,
     }
 
     impl TestHost {
         fn new(files: Vec<(&'static str, &'static str)>) -> Self {
-            TestHost { files, placed: Vec::new(), moves: Vec::new(), kq_values: Vec::new(), hidden: Vec::new(), items: Vec::new() }
+            TestHost { files, placed: Vec::new(), moves: Vec::new(), kq_values: Vec::new(), hidden: Vec::new(), items: Vec::new(), mon_gravity: Vec::new() }
         }
     }
 
@@ -507,6 +517,9 @@ mod tests {
         }
         fn set_hidden(&mut self, name: &str, hidden: bool, _at: &str) {
             self.hidden.push((name.to_string(), hidden));
+        }
+        fn set_mon_use_gravity(&mut self, who: &str, on: bool, _at: &str) {
+            self.mon_gravity.push((who.to_string(), on));
         }
         fn item_command(&mut self, words: &[String], _at: &str) -> Option<String> {
             self.items.push(words.join(" "));
@@ -649,5 +662,20 @@ mod tests {
         assert_eq!(flags, 0);
         assert_eq!(pos, [92640.0, 149940.0, 600.0]);
         assert_eq!(turn, [0.0, 0.0, 3.14]);
+    }
+
+    #[test]
+    fn set_mon_use_gravity_goes_to_host() {
+        let mut host = TestHost::new(vec![(
+            "newworld.cs",
+            "KQMonster::setMonUseGravity BowGuys1 0\nKQMonster::setMonUseGravity BowGuys2 1\n",
+        )]);
+        let r = run("newWorld.cs", &mut host);
+        assert!(r.bad_lines.is_empty(), "{:?}", r.bad_lines);
+        assert_eq!(
+            host.mon_gravity,
+            vec![("BowGuys1".to_string(), false), ("BowGuys2".to_string(), true)]
+        );
+        assert!(!r.other_commands.contains_key("kqmonster::setmonusegravity"));
     }
 }
