@@ -151,6 +151,39 @@ impl GameCam {
         self.cam.is_enhanced_3p()
     }
 
+    /// Whether the M7 enhanced 1st-person FPS camera is enabled.
+    pub fn is_enhanced_1p(&self) -> bool {
+        self.cam.is_enhanced_1p()
+    }
+
+    /// Enables or disables the M7 enhanced 1st-person FPS camera.
+    pub fn set_enhanced_1p(&mut self, on: bool) {
+        if self.cam.is_enhanced_1p() == on {
+            return;
+        }
+        self.cam.set_enhanced_1p(on);
+        self.fps_free_cursor = false;
+        self.fps_just_locked = on;
+        if !on {
+            self.fps_locked = false;
+        }
+        self.log.detail(format!(
+            "camera update {}: enhanced 1st-person camera -> {} (M7 Step 3)",
+            self.updates,
+            onoff(on)
+        ));
+    }
+
+    /// True while enhanced 1P FPS cursor lock and mouse-look are currently active.
+    pub fn is_fps_locked(&self) -> bool {
+        self.fps_locked
+    }
+
+    /// True while enhanced 1P mode is enabled and Connor is currently in first-person view.
+    pub fn is_enhanced_1p_active(&self) -> bool {
+        self.cam.is_enhanced_1p() && self.cam.is_first_person() && self.following
+    }
+
     /// Enables or disables the M7 enhanced 3rd-person orbit camera without
     /// snapping from the current pose.
     pub fn set_enhanced_3p(&mut self, on: bool) {
@@ -179,6 +212,10 @@ impl GameCam {
         self.roll_before = 0.0;
         self.current = (self.cam.position, self.cam.view_tilt, self.cam.heading);
         self.previous = self.current;
+        self.fps_yaw = wrap(connor_yaw);
+        self.fps_pitch = self.cam.fp_tilt();
+        self.fps_free_cursor = false;
+        self.fps_just_locked = true;
         self.last_connor = Some((connor_pos, connor_yaw));
         self.last_fp_log = None;
         let p = self.cam.position;
@@ -319,6 +356,15 @@ pub struct GameCam {
     mouse: Vec2,
     /// Accumulated mouse wheel scroll notches between updates (M7 Step 2).
     scroll_zoom: f32,
+    /// Live per-frame FPS yaw (Connor heading) and pitch (zero-latency mouse look, M7 Step 3).
+    pub fps_yaw: f32,
+    pub fps_pitch: f32,
+    /// When true in enhanced 1P mode, right-click unlocked the cursor for UI/world clicks.
+    pub fps_free_cursor: bool,
+    /// Discards one frame of `motion.delta` immediately after locking the cursor.
+    pub fps_just_locked: bool,
+    /// True while enhanced 1P FPS cursor lock & mouse-look are active (M7 Step 3).
+    pub fps_locked: bool,
     /// The button was held at the last tick (its press and release are
     /// causes for a camera update).
     mouse_was_held: bool,
@@ -841,6 +887,11 @@ pub fn make(
         keys,
         mouse: Vec2::ZERO,
         scroll_zoom: 0.0,
+        fps_yaw: heading,
+        fps_pitch: kq8_core::camera::FP_ENTRY_TILT,
+        fps_free_cursor: false,
+        fps_just_locked: false,
+        fps_locked: false,
         mouse_was_held: false,
         pressed_mode: false,
         pressed_fp: false,
@@ -888,10 +939,11 @@ pub fn camera_input(
     mut choice: ResMut<CameraChoice>,
     mut fly: ResMut<Fly>,
     camera: Query<&Transform, With<Camera3d>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     shared: Res<Shared>,
     map_drag: Res<crate::gui_view::MapDrag>,
     debug_menu: Res<crate::debug_menu::DebugMenu>,
+    mut sim: Option<ResMut<ConnorSim>>,
 ) {
     let Some(mut game) = game else { return };
     if keys.just_pressed(KeyCode::F5) {
@@ -909,10 +961,50 @@ pub fn camera_input(
     if !choice.game {
         return;
     }
+    let enhanced_1p_live = game.is_enhanced_1p_active()
+        && !debug_menu.open
+        && map_drag.0.is_none()
+        && sim.as_deref().is_some_and(|s| !s.hands_off);
+    if enhanced_1p_live {
+        if buttons.just_pressed(MouseButton::Right) {
+            game.fps_free_cursor = !game.fps_free_cursor;
+            if game.fps_free_cursor {
+                if let Ok(mut w) = windows.single_mut() {
+                    let center = Vec2::new(w.width() * 0.5, w.height() * 0.5);
+                    w.set_cursor_position(Some(center));
+                }
+            } else {
+                game.fps_just_locked = true;
+            }
+        }
+        if game.fps_locked && !game.fps_free_cursor {
+            if std::mem::take(&mut game.fps_just_locked) {
+                // Skip one frame of motion delta after re-locking to prevent any jump.
+            } else if motion.delta != Vec2::ZERO {
+                let sens = kq8_core::camera::ENHANCED_FP_MOUSE_SENS;
+                game.fps_yaw = wrap(game.fps_yaw - motion.delta.x * sens);
+                game.fps_pitch = (game.fps_pitch - motion.delta.y * sens)
+                    .clamp(kq8_core::camera::ENHANCED_FP_PITCH_MIN, kq8_core::camera::ENHANCED_FP_PITCH_MAX);
+                let pitch = game.fps_pitch;
+                game.cam.set_fp_tilt(pitch);
+                if let Some(s) = sim.as_deref_mut() {
+                    if s.walker.mode == kq8_core::connor::Mode::Free {
+                        s.set_fps_heading(game.fps_yaw);
+                    }
+                }
+            }
+        } else if let Some(s) = sim.as_deref() {
+            game.fps_yaw = wrap(s.walker.heading);
+            game.fps_pitch = game.cam.fp_tilt();
+        }
+    } else if let Some(s) = sim.as_deref() {
+        game.fps_yaw = wrap(s.walker.heading);
+        game.fps_pitch = game.cam.fp_tilt();
+    }
     // The mouse's own movement (not the cursor's place, so a drag doesn't
     // stop at the window's edge: our method) as a share of the window.
     // M6 6d-4: not while a drag that started on the magic map runs.
-    if !debug_menu.open && map_drag.0.is_none() {
+    if !debug_menu.open && map_drag.0.is_none() && !enhanced_1p_live {
         if let (true, Ok(w)) = (game.keys.mouse.is_some_and(|b| buttons.pressed(b)), windows.single()) {
             if w.width() > 0.0 && w.height() > 0.0 {
                 game.mouse += motion.delta / Vec2::new(w.width(), w.height());
@@ -1042,6 +1134,7 @@ pub fn camera_step(
         mouse_x: -g.mouse.x,
         mouse_forward: g.mouse.y,
         mouse_scroll: if choice.game && !sim.hands_off { scroll_zoom } else { 0.0 },
+        fps_pitch_delta: 0.0,
         shift: held(g.keys.shift),
         tilt_keys: i8::from(held(g.keys.tilt_up)) - i8::from(held(g.keys.tilt_down)),
         reset_tilt: g.pressed_reset,
@@ -1232,8 +1325,17 @@ pub fn camera_draw(
     let (p0, t0, h0) = game.previous;
     let (p1, t1, h1) = game.current;
     let p: [f32; 3] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * a);
-    // The heading the short way round.
-    let dir = view_direction(t0 + (t1 - t0) * a, h0 + wrap(h1 - h0) * a);
+    // In enhanced 1P FPS mode, render rotation directly from live per-frame
+    // fps_yaw / fps_pitch for zero-latency mouse look and glitch-free fast flicks.
+    let dir = if game.is_enhanced_1p_active() && !game.cam.shaking {
+        let tilt = (game.fps_pitch - game.cam.fp_slope_tilt())
+            .clamp(kq8_core::camera::ENHANCED_FP_PITCH_MIN, kq8_core::camera::ENHANCED_FP_PITCH_MAX);
+        let heading = wrap(game.fps_yaw + kq8_core::camera::FP_YAW_OFFSET);
+        view_direction(tilt, heading)
+    } else {
+        // The heading the short way round.
+        view_direction(t0 + (t1 - t0) * a, h0 + wrap(h1 - h0) * a)
+    };
     let eye = Vec3::from(to_bevy(p, [0.0; 3]));
     let aim = Vec3::from(to_bevy(std::array::from_fn(|i| p[i] + dir[i] * 1000.0), [0.0; 3]));
     if (aim - eye).length() * UNITS_PER_METRE < 1.0 {

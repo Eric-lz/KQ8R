@@ -1255,10 +1255,9 @@ repeated and checked in the logs. They do not change the game's rules.
   lighting, shadows, and brightness; **Enhancements** with Smooth
   Animations, a `Smooth Join` blend slider (`0–500 ms`, default
   `150 ms`, active when Smooth Animations is on), Widescreen HUD,
-  Enhanced `3rd-Person Camera` orbit toggle, and a greyed-out
-  `"Coming Soon"` placeholder for the future 1st-Person camera) using
-  the original KQ8 fonts, background, and sounds. Default Enhanced first
-  launch is
+  Enhanced `3rd-Person Camera` orbit toggle, and Enhanced `1st-Person
+  Camera` FPS toggle) using the original KQ8 fonts, background, and
+  sounds. Default Enhanced first launch is
   Windowed `960×720` (4:3) with Unlimited FPS, Smooth Animations off, and
   Widescreen HUD off; M7 settings are saved in `kq8r.cfg` alongside
   `Options.cs`.

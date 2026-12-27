@@ -2359,7 +2359,11 @@ pub fn door_click_input(
     shared: Res<Shared>,
     keys: Res<ButtonInput<KeyCode>>,
     connor: Option<Res<crate::connor_view::ConnorSim>>,
-    (objects, lookup): (Option<Res<crate::terrain_view::ObjectColliders>>, Option<Res<crate::terrain_view::GroundLookup>>),
+    (objects, lookup, game_cam): (
+        Option<Res<crate::terrain_view::ObjectColliders>>,
+        Option<Res<crate::terrain_view::GroundLookup>>,
+        Option<Res<crate::game_camera::GameCam>>,
+    ),
 ) {
     let Some(mut sim) = sim else { return };
     let updates = sim.active.world.updates;
@@ -2372,8 +2376,9 @@ pub fn door_click_input(
         sim.log.detail(format!("update {updates}: mouse click ignored (handsOff = 1)"));
         return;
     }
+    let fps_locked = game_cam.as_deref().is_some_and(|c| c.is_fps_locked());
     // M4 4c-2: a click on a shown panel is the interface's, not the world's.
-    if due.is_none() {
+    if due.is_none() && !fps_locked {
         let on_panel = window.single().ok().and_then(|w| {
             let c = w.cursor_position()?;
             let (x, y) = (c.x / w.width(), c.y / w.height());
@@ -2414,7 +2419,12 @@ pub fn door_click_input(
         }
         None => {
             let Ok(window) = window.single() else { return };
-            let Some(cursor) = window.cursor_position() else { return };
+            let cursor = if fps_locked {
+                Vec2::new(window.width() * 0.5, window.height() * 0.5)
+            } else {
+                let Some(c) = window.cursor_position() else { return };
+                c
+            };
             let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
             (to_game(ray.origin * UNITS_PER_METRE), to_game(*ray.direction), format!("mouse click at ({:.0}, {:.0}) px", cursor.x, cursor.y))
         }

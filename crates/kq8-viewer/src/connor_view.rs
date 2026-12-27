@@ -130,6 +130,8 @@ pub struct ConnorSim {
     pub mover: Mover,
     pub walker: Walker,
     pub intent: Intent,
+    /// FPS side-strafe axis (`+1` left, `-1` right, `0` none; M7 Step 3).
+    pub strafe: i8,
     pub controls: Controls,
     pub movements: Vec<DrawnMovement>,
     /// Placement (name, angles) used to build his transform; angle Z is
@@ -413,6 +415,13 @@ fn find<'a>(movements: &'a [DrawnMovement], set: Option<&str>, name: &str) -> Op
 }
 
 impl ConnorSim {
+    /// Sets Connor's live yaw immediately for zero-latency enhanced 1P FPS mouse look.
+    pub fn set_fps_heading(&mut self, yaw: f32) {
+        self.walker.heading = yaw;
+        self.previous.1 = yaw;
+        self.current.1 = yaw;
+    }
+
     fn movement_loop(&self, name: &str) -> Option<&MovementLoop> {
         self.drawn(name).map(|m| &m.movement_loop)
     }
@@ -1228,6 +1237,7 @@ pub fn spawn_connor(
         walker: Walker::new(heading),
         // A freshly made Connor runs (connor-movement.md rule 4).
         intent: Intent { forward: 0, turn: 0, run: true },
+        strafe: 0,
         controls,
         movements,
         placement,
@@ -1348,6 +1358,7 @@ pub fn connor_keys(
     mut jump_at: ResMut<JumpAt>,
     mut turn_at: ResMut<TurnAt>,
     lookup: Option<Res<GroundLookup>>,
+    game_cam: Option<Res<crate::game_camera::GameCam>>,
 ) {
     let Some(mut sim) = sim else { return };
     if let (Some([x, y, heading]), Some(lookup)) = (start_at.0, &lookup) {
@@ -1496,7 +1507,20 @@ pub fn connor_keys(
         shared.log.lock().unwrap().summary(&line);
         sim.log.detail(line);
     }
-    sim.intent.forward = forward;
+    let fps_mode = game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active());
+    if fps_mode {
+        let c = &sim.controls;
+        let fwd_down = keys.pressed(KeyCode::KeyW) || c.forward.is_some_and(|k| keys.pressed(k));
+        let back_down = keys.pressed(KeyCode::KeyS) || c.back.is_some_and(|k| keys.pressed(k));
+        let left_down = keys.pressed(KeyCode::KeyA) || c.left.is_some_and(|k| keys.pressed(k));
+        let right_down = keys.pressed(KeyCode::KeyD) || c.right.is_some_and(|k| keys.pressed(k));
+        sim.intent.forward = i8::from(fwd_down) - i8::from(back_down);
+        sim.strafe = i8::from(left_down) - i8::from(right_down);
+        sim.intent.turn = 0;
+    } else {
+        sim.intent.forward = forward;
+        sim.strafe = 0;
+    }
     if let Some(&([_, _, r], _, _)) = hold.0.first() {
         // The hold whose updates these are (M6 6a-4: several, each from
         // its own start), if any.
@@ -2902,6 +2926,7 @@ pub fn connor_step(
     footsounds: Option<Res<FootSounds>>,
     shared: Res<Shared>,
     mut characters: ResMut<crate::door_view::CharacterColliders>,
+    game_cam: Option<Res<crate::game_camera::GameCam>>,
 ) {
     let (Some(mut sim), Some(lookup)) = (sim, lookup) else { return };
     let sim = &mut *sim;
@@ -2971,11 +2996,13 @@ pub fn connor_step(
         sim.log.detail(l);
     }
     let z_before = sim.mover.position[2];
+    let fps_mode = !sim.hands_off && game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active());
+    let strafe = if fps_mode { sim.strafe } else { 0 };
     let tick = {
         let ConnorSim { mover, walker, movements, weapon_set, script_anm_set, .. } = &mut *sim;
         let active_set = script_anm_set.as_deref().or(weapon_set.as_deref());
         let loops = |name: &str| find(movements, active_set, name).map(|m| &m.movement_loop);
-        kq8_core::connor_update::tick(mover, walker, intent, jump, &loops, &scene)
+        kq8_core::connor_update::tick_with_strafe(mover, walker, intent, strafe, fps_mode, jump, &loops, &scene)
     };
     // 5d fix 10: the weapon set switch waiting for its list item.
     sim.weapon_step();

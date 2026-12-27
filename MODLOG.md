@@ -3,6 +3,27 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Polish Enhanced 1st-Person FPS Camera: zero-latency mouse look, crosshair, responsive WASD, right-click cursor toggle (2026-12-27)
+
+- **Changed:** `crates/kq8-core/src/{camera,connor_update}.rs`, `crates/kq8-viewer/src/{game_camera,connor_view,gui_view}.rs`, `MODLOG.md`.
+- **Why:** Fix sluggish 15 Hz mouse-look lag, fast-flick wrap glitches, animation start/stop movement mushiness, and invisible aim point in Enhanced 1st-Person mode, and add right-click toggle for free cursor interaction.
+  - `game_camera.rs` & `camera.rs`: applied FPS mouse look every `Update` frame (60–144+ Hz) directly to `GameCam::{fps_yaw,fps_pitch}`, Connor's `walker.heading` / `previous.1` / `current.1`, and `Camera::set_fp_tilt`, and rendered `camera_draw` rotation directly from `fps_yaw`/`fps_pitch` (eliminating 15 Hz look latency and ±π wrap glitches on fast flicks). Added `fps_free_cursor` toggled by right-clicking (centers and unlocks the OS cursor for interacting with the world and top item bar; right-clicking again re-locks to mouse-look with a 1-frame delta guard).
+  - `connor_update.rs` & `connor_view.rs`: made WASD movement responsive in FPS mode (`fps_mode = true`) by applying authentic KQ8 walk (`75.0`/tick), run (`170.5`/tick), and back (`71.3`/tick) speeds immediately without `stopwalk`/`stoprun` ramp-up or `runstop` coasting.
+  - `gui_view.rs`: added centered `FpsCrosshair` `+` overlay visible only while FPS cursor lock is active, and respected `fps_free_cursor` when unlocking/re-locking the cursor.
+- **Tested how:** `cargo build --release -p kq8-viewer`, `cargo test -p kq8-core camera::`, `kq8r_menu::`, `connor_update::`, and live interactive playtest by user.
+- **Result:** Release build succeeded (`1` pre-existing dead-code warning: `LightMode::next`); `camera::` `42 passed`, `kq8r_menu::` `3 passed`, `connor_update::` `19 passed`; confirmed live by user (2026-12-27).
+
+## M7 Step 3: Enhanced 1st-Person Camera (FPS Mode) (2026-12-27)
+
+- **Changed:** `crates/kq8-core/src/{camera,connor_update,kq8r_menu}.rs`, `crates/kq8-viewer/src/{game_camera,connor_view,gui_view,door_view,world_build,main,menu_view}.rs`, `docs/{DESIGN,FEATURES,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Add an optional modern FPS first-person mode wired to **Options → Enhancements → 1st-Person Camera** (`kq8r.cfg`: `enhanced_1p_camera`, locked off in `--original`).
+  - `connor_update.rs`: added `tick_with_strafe` so `A`/`D` side-strafe left/right (and diagonally with `W`/`S`) at Connor's normal walk/run speed through `Mover`'s collision and wall sliding.
+  - `camera.rs`: added `enhanced_1p`, `Input::fps_pitch_delta`, and `ENHANCED_FP_PITCH_MIN/MAX` (`[-1.25, +1.35]` rad) / `ENHANCED_FP_MOUSE_SENS` (`0.0025` rad/px); free mouse look pitches up/down without right-click and without auto-resetting on walk.
+  - `kq8r_menu.rs`: added `enhanced_1p_camera` to `ApplyKq8rSettings` and enabled row 4 (`1st-Person Camera`) on `EnhancementsState` (`On`/`Off`).
+  - `game_camera.rs`, `connor_view.rs`, `gui_view.rs`, `door_view.rs`, `world_build.rs`, `main.rs`, `menu_view.rs`: locked and hid cursor in the window center (`CursorGrabMode::Locked`) during active FPS gameplay (auto-unlocking for Escape menu, F10 debug menu, Magic Map, popups, `handsOff`/cutscenes, F5 free cam, and 3rd-person mode), routed mouse X to Connor's heading and mouse Y to camera pitch, mapped WASD + remapped movement keys to forward/back/strafe, cast world left-clicks from the window center while locked, and persisted `enhanced_1p_camera` across world builds and saves.
+- **Tested how:** `cargo build --release -p kq8-viewer`, `cargo test -p kq8-core camera::`, `kq8r_menu::`, `connor_update::`, and live interactive playtest by user.
+- **Result:** Release build succeeded (`1` pre-existing dead-code warning: `LightMode::next`); `camera::` `42 passed`, `kq8r_menu::` `3 passed`, `connor_update::` `19 passed`; confirmed live by user (2026-12-27).
+
 ## Adjust Enhanced 3rd-Person Camera framing lower with downward tilt (2026-12-27)
 
 - **Changed:** `crates/kq8-core/src/camera.rs`, `MODLOG.md`.

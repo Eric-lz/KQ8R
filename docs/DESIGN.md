@@ -4622,4 +4622,18 @@ Optional modern 3D orbit third-person camera attached to **Options → Enhanceme
   - **M7-2c — Done:** Wire scroll input, `set_enhanced_3p`, save/world-change sync, and live menu toggle in `crates/kq8-viewer/src/{game_camera,world_build,main,menu_view}.rs`.
   - **M7-2d — Done:** Targeted unit tests, headless Enhanced/Original/save-reload checks, framing tuned (`ENHANCED_VIEW_TILT_OFFSET = -0.2`, default pitch `-0.05`, pitch range `[-1.15, +1.15]`), and confirmed live by user (2026-12-27).
 
+### M7 Step 3 — Enhanced 1st-Person Camera (FPS Mode)
+
+Optional modern FPS first-person camera attached to **Options → Enhancements → 1st-Person Camera** (`kq8r.cfg`: `enhanced_1p_camera`, locked off in `--original`). Classic first-person mode (`first-person.md`) remains 100% unchanged when disabled.
+
+- **Controls (when enabled and in first-person mode via `F2`):**
+  - **Zero-latency mouse look**: free mouse movement runs every render frame (`Update`, 60–144+ Hz) directly on `fps_yaw`/`fps_pitch` and Connor's heading (`ConnorSim::set_fps_heading`), clamping pitch to `[−1.25, +1.35]` rad without auto-resetting on walk.
+  - **Cursor lock, crosshair & right-click toggle**: locks and hides the OS cursor (`CursorGrabMode::Locked`) and displays a centered `+` crosshair (`FpsCrosshair`); pressing **right-click** unlocks and centers the KQ8 cursor for world/top-bar interaction, and pressing **right-click** again re-locks to mouse look. Automatically unlocks for Escape menu, F10 debug menu, Magic Map, modal popups, `handsOff`/cutscenes, F5 free camera, or 3rd-person mode. World left-clicks cast from the exact window center while locked.
+  - **Responsive WASD + side-strafing**: `W`/`S` (or remapped forward/back) and `A`/`D` (or remapped left/right) move immediately at Connor's authentic walk (`75.0`/tick), run (`170.5`/tick), and back (`71.3`/tick) speeds (including diagonals) through `Mover`'s collision and wall-sliding physics, stopping immediately on key release.
+- **Steps:**
+  - **M7-3a — Done:** Add `tick_with_strafe` in `connor_update.rs` and `enhanced_1p` mouse-look pitch in `camera.rs`.
+  - **M7-3b — Done:** Enable **1st-Person Camera** toggle (row 4) in `kq8r_menu.rs`.
+  - **M7-3c — Done:** Wire zero-latency FPS mouse look, responsive WASD strafing, centered crosshair, right-click cursor unlock/re-lock toggle, center-screen clicking, and config persistence in `kq8-viewer`.
+  - **M7-3d — Done:** Targeted tests, release build, doc updates, and confirmed live by user (2026-12-27).
+
 

@@ -118,6 +118,23 @@ pub fn tick<'a>(
     loops: &dyn Fn(&str) -> Option<&'a MovementLoop>,
     world: &dyn MoverWorld,
 ) -> Tick {
+    tick_with_strafe(mover, walker, intent, 0, false, jump, loops, world)
+}
+
+/// Same as [`tick`], with optional FPS side-strafing (`strafe`: `+1` left, `-1` right)
+/// and responsive FPS ground movement (`fps_mode`: immediate authentic walk/run speed
+/// without animation start/stop ramp lag).
+#[allow(clippy::too_many_arguments)]
+pub fn tick_with_strafe<'a>(
+    mover: &mut Mover,
+    walker: &mut Walker,
+    intent: Intent,
+    strafe: i8,
+    fps_mode: bool,
+    jump: bool,
+    loops: &dyn Fn(&str) -> Option<&'a MovementLoop>,
+    world: &dyn MoverWorld,
+) -> Tick {
     let mut notes = Vec::new();
     let started_at = mover.position;
     // The jump animation ended last update: gravity on, Fall (rule 4).
@@ -239,7 +256,51 @@ pub fn tick<'a>(
                 walker.kind = crate::connor::JumpKind::Stand;
                 walker.set_mode(Mode::Fall);
             }
-            let s = walker.update(intent, loops);
+            let mut s = if fps_mode && walker.mode == Mode::Free {
+                let moving_input = intent.forward != 0 || strafe != 0;
+                let walk_intent = Intent {
+                    forward: if intent.forward != 0 {
+                        intent.forward
+                    } else if strafe != 0 {
+                        1
+                    } else {
+                        0
+                    },
+                    turn: 0,
+                    run: intent.run,
+                };
+                let mut s = walker.update(walk_intent, loops);
+                if moving_input {
+                    // Authentic KQ8 walk/run/back speeds per 15 Hz tick (connor-movement.md):
+                    // run ~2558 u/s (170.5/tick), walk ~1124 u/s (75.0/tick), back ~1070 u/s (71.3/tick).
+                    let target_speed = if walker.submerged {
+                        75.0
+                    } else if intent.forward < 0 && strafe == 0 {
+                        71.3
+                    } else if intent.run {
+                        170.5
+                    } else {
+                        75.0
+                    };
+                    let (sh, ch) = walker.heading.sin_cos();
+                    // Forward is (sin h, -cos h); left is (cos h, sin h).
+                    let f = f32::from(intent.forward);
+                    let st = f32::from(strafe);
+                    let dx = sh * f + ch * st;
+                    let dy = -ch * f + sh * st;
+                    let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+                    s.wanted[0] = (dx / len) * target_speed;
+                    s.wanted[1] = (dy / len) * target_speed;
+                } else {
+                    // Stop immediately on key release instead of coasting through runstop/walkstop.
+                    s.wanted[0] = 0.0;
+                    s.wanted[1] = 0.0;
+                }
+                s
+            } else {
+                walker.update(intent, loops)
+            };
+            let _ = &mut s;
             // Head-on acts while jumping too, steep surfaces counting, but
             // never during `backJump` ("Walls").
             let jumping = walker.mode == Mode::Jump && walker.kind != JumpKind::Back;

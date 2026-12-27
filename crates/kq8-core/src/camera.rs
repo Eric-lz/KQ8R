@@ -211,6 +211,10 @@ pub const FP_YAW_OFFSET: f32 = std::f32::consts::PI;
 pub const FP_MOUSE_TILT_PER_UNIT: f32 = 1.0;
 /// Airborne updates that hold the previous slope tilt before resetting to 0 (`first-person.md` 2.4).
 pub const FP_AIR_GRACE: u32 = 3;
+/// Enhanced 1st-person FPS camera constants (M7 Step 3).
+pub const ENHANCED_FP_PITCH_MIN: f32 = -1.25;
+pub const ENHANCED_FP_PITCH_MAX: f32 = 1.35;
+pub const ENHANCED_FP_MOUSE_SENS: f32 = 0.0025;
 /// Enhanced 3rd-person orbit camera constants (M7 Step 2).
 pub const ENHANCED_YAW_PER_UNIT: f32 = std::f32::consts::PI * 1.25;
 pub const ENHANCED_PITCH_PER_UNIT: f32 = std::f32::consts::FRAC_PI_2 * 1.5;
@@ -445,6 +449,8 @@ pub struct Input {
     pub mouse_forward: f32,
     /// Mouse wheel scroll notches since the last update (positive = zoom in).
     pub mouse_scroll: f32,
+    /// Free mouse vertical look delta (radians, positive = look up) in enhanced 1P FPS mode.
+    pub fps_pitch_delta: f32,
     /// Shift held (`ModifyDn`).
     pub shift: bool,
     /// Page Up (+1) / Page Down (−1) held (`RotateX`).
@@ -575,6 +581,8 @@ pub struct Camera {
     saved_3p: Option<Saved3p>,
     /// Enhanced 3rd-person orbit camera state (M7 Step 2).
     enhanced_3p: bool,
+    /// Enhanced 1st-person FPS camera flag (M7 Step 3).
+    enhanced_1p: bool,
     orbit_yaw: f32,
     orbit_pitch: f32,
     orbit_distance: f32,
@@ -826,6 +834,7 @@ impl Camera {
             fp_off_ground: 0,
             saved_3p: None,
             enhanced_3p: false,
+            enhanced_1p: false,
             orbit_yaw: 0.0,
             orbit_pitch: ENHANCED_DEFAULT_PITCH,
             orbit_distance: 3000.0,
@@ -841,6 +850,15 @@ impl Camera {
 
     pub fn is_enhanced_3p(&self) -> bool {
         self.enhanced_3p
+    }
+
+    pub fn is_enhanced_1p(&self) -> bool {
+        self.enhanced_1p
+    }
+
+    /// Enables or disables the M7 enhanced 1st-person FPS camera.
+    pub fn set_enhanced_1p(&mut self, on: bool) {
+        self.enhanced_1p = on;
     }
 
     /// Enables or disables the M7 enhanced 3rd-person orbit camera.
@@ -898,6 +916,11 @@ impl Camera {
 
     pub fn fp_tilt(&self) -> f32 {
         self.fp_tilt
+    }
+
+    /// Sets first-person player pitch directly (clamped for enhanced 1P FPS mode).
+    pub fn set_fp_tilt(&mut self, tilt: f32) {
+        self.fp_tilt = tilt.clamp(ENHANCED_FP_PITCH_MIN, ENHANCED_FP_PITCH_MAX);
     }
 
     pub fn fp_slope_tilt(&self) -> f32 {
@@ -966,6 +989,39 @@ impl Camera {
         input: &Input,
         moved_xy: f32,
     ) -> FpStep {
+        if self.enhanced_1p {
+            self.mouse_was_held = input.mouse_held;
+            if input.fps_pitch_delta != 0.0 {
+                self.fp_tilt += input.fps_pitch_delta;
+            }
+            if input.tilt_keys != 0 {
+                self.fp_tilt += TILT_PER_UPDATE * f32::from(input.tilt_keys);
+            }
+            if input.reset_tilt {
+                self.fp_tilt = DEFAULT_TILT;
+            }
+            self.fp_tilt = self.fp_tilt.clamp(ENHANCED_FP_PITCH_MIN, ENHANCED_FP_PITCH_MAX);
+            let slope_tilt = compute_slope_tilt(
+                on_ground,
+                ground_normal,
+                connor_yaw,
+                self.fp_slope_tilt,
+                &mut self.fp_off_ground,
+            );
+            self.fp_slope_tilt = slope_tilt;
+            let effective_pitch = (self.fp_tilt - slope_tilt).clamp(ENHANCED_FP_PITCH_MIN, ENHANCED_FP_PITCH_MAX);
+            let eye_pos = fp_eye_position(connor_pos, connor_yaw);
+            self.position = eye_pos;
+            self.heading = wrap(connor_yaw + FP_YAW_OFFSET);
+            self.view_tilt = effective_pitch;
+            return FpStep {
+                eye_pos,
+                player_tilt: self.fp_tilt,
+                slope_tilt,
+                effective_pitch,
+                off_ground: self.fp_off_ground,
+            };
+        }
         let mf = if input.mouse_held && self.mouse_was_held { input.mouse_forward } else { 0.0 };
         self.mouse_was_held = input.mouse_held;
         if mf != 0.0 {

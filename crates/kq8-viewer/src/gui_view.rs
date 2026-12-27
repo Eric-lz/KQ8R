@@ -2167,6 +2167,11 @@ pub fn gui_draw(
 /// or the held item's cursor picture (`inventory.md` rule 9), as a
 /// cursor image scaled like the screen (whole steps, nearest pixel).
 /// STAND-IN (Q110): the click point is the picture's top-left corner.
+/// Marker for the centered FPS crosshair overlay shown while the cursor is
+/// locked in Enhanced 1st-Person mode (M7 Step 3).
+#[derive(Component)]
+pub struct FpsCrosshair;
+
 pub fn pointer_draw(
     gui: Option<ResMut<Gui>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
@@ -2176,10 +2181,100 @@ pub fn pointer_draw(
     mut images: ResMut<Assets<Image>>,
     mut shown: Local<Option<(String, u32)>>,
     frame: Res<ScreenFrame>,
+    (mut game_cam, choice, connor, mut crosshair): (
+        Option<ResMut<crate::game_camera::GameCam>>,
+        Option<Res<crate::game_camera::CameraChoice>>,
+        Option<Res<crate::connor_view::ConnorSim>>,
+        Query<&mut Visibility, With<FpsCrosshair>>,
+    ),
 ) {
-    use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, SystemCursorIcon};
+    use bevy::window::{CursorGrabMode, CursorIcon, CustomCursor, CustomCursorImage, SystemCursorIcon};
+    let set_crosshair = |crosshair: &mut Query<&mut Visibility, With<FpsCrosshair>>, commands: &mut Commands, visible: bool| {
+        let vis = if visible { Visibility::Visible } else { Visibility::Hidden };
+        if let Ok(mut v) = crosshair.single_mut() {
+            if *v != vis {
+                *v = vis;
+            }
+        } else if visible {
+            // Spawn a crisp, subtle center '+' crosshair once on first lock.
+            commands
+                .spawn((
+                    FpsCrosshair,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(50.0),
+                        top: Val::Percent(50.0),
+                        width: Val::Px(0.0),
+                        height: Val::Px(0.0),
+                        ..default()
+                    },
+                    ZIndex(90),
+                    Pickable::IGNORE,
+                    vis,
+                ))
+                .with_children(|parent| {
+                    // Horizontal bar (dark outline + white core)
+                    parent.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(-8.0),
+                            top: Val::Px(-2.0),
+                            width: Val::Px(16.0),
+                            height: Val::Px(4.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
+                        Pickable::IGNORE,
+                    ));
+                    parent.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(-7.0),
+                            top: Val::Px(-1.0),
+                            width: Val::Px(14.0),
+                            height: Val::Px(2.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
+                        Pickable::IGNORE,
+                    ));
+                    // Vertical bar (dark outline + white core)
+                    parent.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(-2.0),
+                            top: Val::Px(-8.0),
+                            width: Val::Px(4.0),
+                            height: Val::Px(16.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
+                        Pickable::IGNORE,
+                    ));
+                    parent.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(-1.0),
+                            top: Val::Px(-7.0),
+                            width: Val::Px(2.0),
+                            height: Val::Px(14.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
+                        Pickable::IGNORE,
+                    ));
+                });
+        }
+    };
     if menu.is_some_and(|m| m.state.open) {
+        set_crosshair(&mut crosshair, &mut commands, false);
+        if let Some(cam) = game_cam.as_deref_mut() {
+            cam.fps_locked = false;
+        }
         if let Ok((_, _, mut cursor_options)) = window.single_mut() {
+            if cursor_options.grab_mode != CursorGrabMode::None {
+                cursor_options.grab_mode = CursorGrabMode::None;
+            }
             if !cursor_options.visible {
                 cursor_options.visible = true;
             }
@@ -2188,7 +2283,14 @@ pub fn pointer_draw(
         return;
     }
     if debug_menu.is_some_and(|d| d.open) {
+        set_crosshair(&mut crosshair, &mut commands, false);
+        if let Some(cam) = game_cam.as_deref_mut() {
+            cam.fps_locked = false;
+        }
         if let Ok((entity, _, mut cursor_options)) = window.single_mut() {
+            if cursor_options.grab_mode != CursorGrabMode::None {
+                cursor_options.grab_mode = CursorGrabMode::None;
+            }
             if !cursor_options.visible {
                 cursor_options.visible = true;
             }
@@ -2199,9 +2301,30 @@ pub fn pointer_draw(
         *shown = None;
         return;
     }
-    let Some(mut gui) = gui else { return };
+    let Some(mut gui) = gui else {
+        set_crosshair(&mut crosshair, &mut commands, false);
+        return;
+    };
     let Ok((entity, _, mut cursor_options)) = window.single_mut() else { return };
-    let want_visible = !gui.hide_pointer;
+    let want_fps_lock = game_cam
+        .as_deref()
+        .is_some_and(|c| c.is_enhanced_1p_active() && !c.fps_free_cursor)
+        && choice.as_deref().is_some_and(|c| c.game)
+        && connor.as_deref().is_some_and(|c| !c.hands_off)
+        && gui.popup.is_none()
+        && !gui.panels.shown(kq8_core::panels::Panel::Map);
+    if let Some(cam) = game_cam.as_deref_mut() {
+        cam.fps_locked = want_fps_lock;
+    }
+    set_crosshair(&mut crosshair, &mut commands, want_fps_lock);
+    let want_grab = if want_fps_lock { CursorGrabMode::Locked } else { CursorGrabMode::None };
+    if cursor_options.grab_mode != want_grab {
+        cursor_options.grab_mode = want_grab;
+        if !want_fps_lock {
+            *shown = None;
+        }
+    }
+    let want_visible = !gui.hide_pointer && !want_fps_lock;
     if cursor_options.visible != want_visible {
         cursor_options.visible = want_visible;
         let line = format!(
