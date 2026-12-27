@@ -730,7 +730,12 @@ fn main() -> ExitCode {
         }
         None => None,
     };
-    let app_paths = paths::init(args.game.as_deref());
+    let game_mode = if args.original {
+        kq8_core::kq8r_settings::GameMode::Original
+    } else {
+        kq8_core::kq8r_settings::GameMode::Enhanced
+    };
+    let app_paths = paths::init(args.game.as_deref(), game_mode);
     let game_dir = match GameDir::open(&app_paths.game_dir) {
         Ok(g) => g,
         Err(e) => {
@@ -741,31 +746,26 @@ fn main() -> ExitCode {
     if let Some(on) = args.dynamic {
         load::override_dynamic_lighting(on);
     }
-    let game_mode = if args.original {
-        kq8_core::kq8r_settings::GameMode::Original
-    } else {
-        kq8_core::kq8r_settings::GameMode::Enhanced
-    };
     let mut kq8r_settings = if game_mode.is_enhanced() {
-        std::fs::read(paths::user_file(kq8_core::kq8r_settings::KQ8R_CONFIG_FILE))
+        std::fs::read(paths::config_file(kq8_core::kq8r_settings::KQ8R_CONFIG_FILE))
             .map(|b| kq8_core::kq8r_settings::Kq8rSettings::parse(&b))
             .unwrap_or_default()
     } else {
         kq8_core::kq8r_settings::Kq8rSettings::default()
     };
-    let effective_smooth = if args.smooth_explicit {
+    let effective_smooth = if game_mode.is_original() {
+        false
+    } else if args.smooth_explicit {
         args.smooth
-    } else if game_mode.is_enhanced() {
+    } else {
         kq8r_settings.smooth_animations
-    } else {
-        false
     };
-    let effective_corners = if args.corners_explicit {
-        args.corners
-    } else if game_mode.is_enhanced() {
-        kq8r_settings.widescreen_hud
-    } else {
+    let effective_corners = if game_mode.is_original() {
         false
+    } else if args.corners_explicit {
+        args.corners
+    } else {
+        kq8r_settings.widescreen_hud
     };
     kq8r_settings.smooth_animations = effective_smooth;
     kq8r_settings.widescreen_hud = effective_corners;
@@ -780,10 +780,11 @@ fn main() -> ExitCode {
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
     log.summary(format!(
-        "paths: mode={}, game={}, user={}, logs={}",
+        "paths: mode={}, game={}, user={}, config={}, logs={}",
         if app_paths.standalone { "standalone" } else { "dev" },
         app_paths.game_dir.display(),
         app_paths.user_dir.display(),
+        app_paths.config_dir.display(),
         app_paths.logs_dir.display(),
     ));
     log.summary(format!(

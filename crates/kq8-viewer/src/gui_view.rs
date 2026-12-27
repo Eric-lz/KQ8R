@@ -1861,10 +1861,10 @@ pub fn gui_draw(
     if gui.map_key.is_some_and(|k| keys.just_pressed(k)) {
         gui.toggle_map("the map key");
     }
-    // 4c-11: F6, the corner panels on or off.
-    if keys.just_pressed(KeyCode::F6) {
+    // 4c-11: F6, the corner panels on or off (disabled in --original mode).
+    if !crate::paths::game_mode().is_original() && keys.just_pressed(KeyCode::F6) {
         gui.corners = !gui.corners;
-        let line = format!("F6: corner panels {} (4c-11, not in the original)", if gui.corners { "on: bottom left and right at the window's edges" } else { "off: on the 4:3 screen" });
+        let line = format!("F6: corner panels {} (4c-11, not in the original)", if gui.corners { "on: bottom left, right, and map at the window's edges" } else { "off: on the 4:3 screen" });
         gui.note(line);
     }
     // interface.md rule 40: keys 1-8 and the keypad's.
@@ -1954,18 +1954,11 @@ pub fn gui_draw(
                 ((sw - w, bar_top - h), (w, h))
             }
         };
-        // 4c-11: with the corner panels on, the bottom bar's left panel at
-        // the window's left edge, its right panel and the spinning mask
-        // at the window's right edge (screen units; off the 4:3 screen on
-        // a wide window). Clicks follow, as they use these places.
-        if gui.corners {
-            let (window_left, window_right) = (-fl / k, (ww - fl) / k);
-            match panel {
-                Some(Panel::BottomLeft) => left = window_left,
-                Some(Panel::BottomRight) | None => left = window_right - w,
-                _ => {}
-            }
-        }
+        // 4c-11: with the corner panels on, the bottom bar's left panel and
+        // the magic map stick to the window's left edge (keeping the map's
+        // slide offset), while the right panel and spinning mask stick to the
+        // window's right edge. Clicks follow, as they use these places.
+        left = apply_corners_left(panel, left, w, gui.corners, fl, ww, k);
         if away >= 1.0 {
             *vis = Visibility::Hidden;
             continue;
@@ -2767,9 +2760,34 @@ fn screen_hands_off(hands_off: bool, throwing_hammer: bool) -> bool {
     hands_off && !throwing_hammer
 }
 
+/// Shifts corner-anchored panels (and the sliding magic map) to the window's
+/// left/right edges when widescreen HUD (`corners`) is enabled.
+fn apply_corners_left(
+    panel: Option<Panel>,
+    left: f32,
+    w: f32,
+    corners: bool,
+    frame_left: f32,
+    window_w: f32,
+    k: f32,
+) -> f32 {
+    if !corners {
+        return left;
+    }
+    let window_left = -frame_left / k;
+    let window_right = (window_w - frame_left) / k;
+    match panel {
+        Some(Panel::BottomLeft) => window_left,
+        Some(Panel::Map) => left + window_left,
+        Some(Panel::BottomRight) | None => window_right - w,
+        _ => left,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::screen_hands_off;
+    use super::{apply_corners_left, screen_hands_off};
+    use kq8_core::panels::{self, Panel};
 
     #[test]
     fn screen_hands_off_keeps_pointer_only_during_hammer_throw() {
@@ -2777,5 +2795,36 @@ mod tests {
         assert!(screen_hands_off(true, false));
         assert!(!screen_hands_off(true, true));
         assert!(!screen_hands_off(false, true));
+    }
+
+    #[test]
+    fn apply_corners_left_sticks_map_to_window_left_edge_on_widescreen() {
+        let [sw, sh] = [800.0, 600.0];
+        let map_rect = [0.0, 40.0, 260.0, 420.0];
+        let map_w = map_rect[2] - map_rect[0];
+
+        // 16:9 window (1920x1080): centred 4:3 frame is 1440x1080 at fl = 240, k = 1.8.
+        let [fl, _, fw, _] = panels::screen_frame([1920.0, 1080.0]);
+        let k = fw / sw;
+        let open_left = panels::place(Panel::Map, map_rect, [sw, sh], 0.0).0;
+        let mid_left = panels::place(Panel::Map, map_rect, [sw, sh], 0.5).0;
+        let hidden_left = panels::place(Panel::Map, map_rect, [sw, sh], 1.0).0;
+
+        // With widescreen HUD off, map stays on the centred 4:3 frame.
+        assert!((apply_corners_left(Some(Panel::Map), open_left, map_w, false, fl, 1920.0, k) - open_left).abs() < 0.001);
+
+        // With widescreen HUD on, map is flush at window pixel x = 0 when open,
+        // and slides smoothly off the window's left edge.
+        let shifted_open = apply_corners_left(Some(Panel::Map), open_left, map_w, true, fl, 1920.0, k);
+        assert!((fl + shifted_open * k).abs() < 0.001);
+        let shifted_mid = apply_corners_left(Some(Panel::Map), mid_left, map_w, true, fl, 1920.0, k);
+        assert!((fl + shifted_mid * k - mid_left * k).abs() < 0.001);
+        let shifted_hidden = apply_corners_left(Some(Panel::Map), hidden_left, map_w, true, fl, 1920.0, k);
+        assert!(fl + (shifted_hidden + map_w) * k < 0.0);
+
+        // On 4:3 window (fl = 0), corners=true is a no-op for the map.
+        let [fl43, _, fw43, _] = panels::screen_frame([960.0, 720.0]);
+        let k43 = fw43 / sw;
+        assert!((apply_corners_left(Some(Panel::Map), open_left, map_w, true, fl43, 960.0, k43) - open_left).abs() < 0.001);
     }
 }

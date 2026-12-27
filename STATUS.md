@@ -10,7 +10,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 - **Milestones:**
   - **M0–M6:** done (details in `docs/FEATURES.md` and `MODLOG.md`).
-  - **M7 (in progress):** Step 1 (separate `--original` 1998 mode and new Enhanced Options / Graphics / Enhancements menus with `kq8r.cfg`) implemented 2026-12-26 (unit/headless-verified; live eye-check & fullscreen switch pending). Ongoing bug fixing from live playthroughs and improvements over the original (ideas in `docs/M7-IDEAS.md`).
+  - **M7 (in progress):** Step 1 (separate `--original` 1998 mode with isolated `original/` configs and locked-off M7 enhancements, and new Enhanced Options / Graphics / Enhancements menus with `kq8r.cfg`) implemented 2026-12-26 (unit/headless-verified; live eye-check & fullscreen switch pending). Ongoing bug fixing from live playthroughs and improvements over the original (ideas in `docs/M7-IDEAS.md`).
 
 - **Recent completed work (Nov–Dec 2026):**
   - **2026-12-26 (M7 Step 1 — `--original` mode & Enhanced Options menu):** Added `kq8r_settings.rs` (`GameMode`, `DisplayMode`, `kq8r.cfg`, 4:3 `960×720` default), `kq8r_menu.rs` (Enhanced Options, Enhanced Graphics with `Windowed`/`Borderless`/`Fullscreen`, Enhancements with `Smooth Animations`, `Widescreen HUD`, and disabled `"Coming Soon"` camera rows), and `menu_enhanced.rs` (KQ8-styled renderer and live window-mode helper). Original 1998 `OptionsState`/`GraphicsState` stay untouched behind `--original`. Verified with `kq8-core kq8r_settings::` (`4 passed`), `kq8r_menu::` (`3 passed`), `submenus::` (`13 passed`), `kq8-viewer` (`56 passed`), release build, and headless Enhanced / `--original` / save-reload runs; live visual & fullscreen checks **not tested** yet.

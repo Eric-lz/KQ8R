@@ -4588,7 +4588,7 @@ classic 1998 behaviour 100% preserved behind `--original`.
 
 - **Two launch modes (`GameMode`):**
   - **Enhanced (default):** Launches the same KQ8-styled Main Menu, while **Options** opens the new KQ8R pages (**Options**, **Enhanced Graphics**, and **Enhancements**) using the original fonts, images, palette, and sounds on the `640×480` layout. Default first-launch window is **Windowed** at 4:3 (`960×720`), with **Smooth Animations** off and **Widescreen HUD** off.
-  - **Original (`--original`):** Launches in a 4:3 windowed `960×720` window, runs the untouched 1998 Options and Graphics menus (`DirectDraw`/`Direct3D`/`3Dfx`, `640×480`/`800×600`), never reads `kq8r.cfg`, and leaves all M7 enhancements off by default.
+  - **Original (`--original`):** Launches in a 4:3 windowed `960×720` window, runs the untouched 1998 Options and Graphics menus (`DirectDraw`/`Direct3D`/`3Dfx`, `640×480`/`800×600`), uses its own isolated config folder (`<user_dir>/original/` for `Options.cs` and `movekeys.kq`, starting from stock `MASK/` defaults while sharing `<user_dir>/save/`), never reads `kq8r.cfg`, and locks all M7 enhancements off (`--smooth`, `--corners`, and `F6` disabled).
 - **Two config files (never touching `MASK/`):**
   - `Options.cs` stays in the exact original 10-line format for shared classic settings (volumes, subtitles, starting help, dynamic lighting, shadows, brightness).
   - `kq8r.cfg` (plain-text `key = value` in `kq8r/` or `kq8-artifacts/user/`) stores M7-only settings (`display_mode`, `smooth_animations`, `widescreen_hud`, and future camera flags `enhanced_3p_camera`, `enhanced_1p_camera`).

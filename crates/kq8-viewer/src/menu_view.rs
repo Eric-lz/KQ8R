@@ -75,10 +75,10 @@ const CREDITS_SMALL_FONT: &str = "20sl.pft";
 const CREDITS_LARGE_FONT: &str = "27sl.pft";
 
 /// Path for user-written config files (`Options.cs`, `movekeys.kq`) under
-/// `kq8r/` (standalone) or `kq8-artifacts/user/` (dev) so the original game
-/// files remain untouched (`AGENTS.md` rule 4).
+/// `kq8r/` (standalone) or `kq8-artifacts/user/` (dev), isolated into
+/// `original/` when launched with `--original` (`AGENTS.md` rule 4).
 pub fn user_config_path(filename: &str) -> PathBuf {
-    crate::paths::user_file(filename)
+    crate::paths::config_file(filename)
 }
 
 /// Reads `<filename>` from `kq8-artifacts/user/` first, falling back to `MASK/` read-only.

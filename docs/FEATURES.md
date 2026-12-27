@@ -612,8 +612,8 @@ miss, roll, flinch, death, drop and shot is in
   fills the whole window around them.
 - **Corner panels (4c-11, not in the original, off by default):** on
   a wide window, F6 (or `--corners on`) moves the bottom bar's left
-  panel (armour, weapons) and right panel (rope, rocks, map icon) to
-  the window's edges; the rest stays centred.
+  panel (armour, weapons), the magic map, and the right panel (rope,
+  rocks, map icon) to the window's edges; the rest stays centred.
 - **Corrections after the user's checks (4c-7, 4c-8):** Space plays the
   top bar's sounds the other way round as the bottom bar moves
   (cutscenes don't); the spinning mask sits whole in the screen's bottom
@@ -1232,9 +1232,11 @@ repeated and checked in the logs. They do not change the game's rules.
 ### Showing things
 
 - `--original`: classic 1998 mode — uses the untouched original Options
-  and Graphics menus, ignores `kq8r.cfg`, and leaves M7 enhancements off
-  by default. Without `--original`, KQ8R launches with the Enhanced Options
-  menu (**Enhanced Graphics** with Windowed/Borderless/Fullscreen display
+  and Graphics menus, stores its own isolated `Options.cs` and
+  `movekeys.kq` under `original/` (starting from stock `MASK/` defaults
+  while sharing `save/`), ignores `kq8r.cfg`, and locks all M7
+  enhancements off (including `--smooth`, `--corners`, and `F6`).
+  Without `--original`, KQ8R launches with the Enhanced Options menu (**Enhanced Graphics** with Windowed/Borderless/Fullscreen display
   mode, lighting, shadows, and brightness; **Enhancements** with Smooth
   Animations, Widescreen HUD, and greyed-out `"Coming Soon"` placeholders
   for future 3rd-Person and 1st-Person cameras) using the original KQ8

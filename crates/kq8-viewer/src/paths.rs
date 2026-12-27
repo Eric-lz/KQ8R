@@ -4,14 +4,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use kq8_core::kq8r_settings::GameMode;
 use kq8_data::GameDir;
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     pub game_dir: PathBuf,
     pub user_dir: PathBuf,
+    pub config_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub standalone: bool,
+    pub game_mode: GameMode,
 }
 
 static APP_PATHS: OnceLock<AppPaths> = OnceLock::new();
@@ -92,21 +95,38 @@ pub fn resolve_data_dirs(standalone: bool, game_dir: &Path, exe_dir: Option<&Pat
     (user_dir, logs_dir)
 }
 
+/// Resolves the active config directory for the chosen launch mode:
+/// - `GameMode::Enhanced`: `<user_dir>` (`Options.cs`, `movekeys.kq`, `kq8r.cfg`)
+/// - `GameMode::Original`: `<user_dir>/original` (`Options.cs`, `movekeys.kq` only)
+pub fn resolve_config_dir(user_dir: &Path, mode: GameMode) -> PathBuf {
+    match mode {
+        GameMode::Enhanced => user_dir.to_path_buf(),
+        GameMode::Original => user_dir.join("original"),
+    }
+}
+
 /// Initializes global application paths once at startup.
-pub fn init(explicit_game: Option<&Path>) -> &'static AppPaths {
+pub fn init(explicit_game: Option<&Path>, game_mode: GameMode) -> &'static AppPaths {
     APP_PATHS.get_or_init(|| {
         let exe_path = std::env::current_exe().ok();
         let exe_dir = exe_path.as_deref().and_then(Path::parent);
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let (game_dir, standalone) = detect_game_dir(explicit_game, exe_dir, &cwd);
         let (user_dir, logs_dir) = resolve_data_dirs(standalone, &game_dir, exe_dir);
+        let config_dir = resolve_config_dir(&user_dir, game_mode);
         AppPaths {
             game_dir,
             user_dir,
+            config_dir,
             logs_dir,
             standalone,
+            game_mode,
         }
     })
+}
+
+pub fn game_mode() -> GameMode {
+    APP_PATHS.get().map_or(GameMode::Enhanced, |p| p.game_mode)
 }
 
 pub fn user_dir() -> PathBuf {
@@ -115,8 +135,14 @@ pub fn user_dir() -> PathBuf {
         .map_or_else(|| PathBuf::from("kq8-artifacts").join("user"), |p| p.user_dir.clone())
 }
 
-pub fn user_file(filename: &str) -> PathBuf {
-    user_dir().join(filename)
+pub fn config_dir() -> PathBuf {
+    APP_PATHS
+        .get()
+        .map_or_else(|| PathBuf::from("kq8-artifacts").join("user"), |p| p.config_dir.clone())
+}
+
+pub fn config_file(filename: &str) -> PathBuf {
+    config_dir().join(filename)
 }
 
 pub fn user_save_dir() -> PathBuf {
@@ -191,5 +217,12 @@ mod tests {
         assert!(base.join("kq8r").is_dir());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_config_dir_separates_original_from_enhanced() {
+        let base = Path::new("kq8-artifacts").join("user");
+        assert_eq!(resolve_config_dir(&base, GameMode::Enhanced), base);
+        assert_eq!(resolve_config_dir(&base, GameMode::Original), base.join("original"));
     }
 }

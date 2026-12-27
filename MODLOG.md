@@ -3,6 +3,32 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Isolate `--original` config files and lock off M7 enhancements (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/{paths,menu_view,main,gui_view}.rs`, `docs/DESIGN.md`, `docs/FEATURES.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Keep `--original` mode completely separated from future Enhanced keybinding/config changes while still letting players customize settings and keybindings in the original menu. Also strictly lock all M7 enhancements off in `--original` mode.
+  - `paths.rs`: added `AppPaths::game_mode`, `resolve_config_dir` (`<user_dir>` for Enhanced, `<user_dir>/original` for `--original`), `config_dir()`, and `config_file()`, removing unused `user_file()`. Saved games remain shared in `<user_dir>/save/`.
+  - `menu_view.rs`: routed `user_config_path` through `paths::config_file` so every `Options.cs` and `movekeys.kq` reader/writer automatically isolates `--original`.
+  - `main.rs`: initialized `paths` with `game_mode`, logged `config=`, and forced `smooth_animations = false` and `widescreen_hud = false` in `--original` mode even if `--smooth` or `--corners` is passed.
+  - `gui_view.rs`: ignored `F6` widescreen corner-panels toggle while in `--original` mode.
+- **Tested how:**
+  - `cargo test -p kq8-viewer paths::`
+  - `cargo test -p kq8-viewer gui_view::`
+  - `cargo build --release -p kq8-viewer`
+  - Headless `--original --menu --turbo --smooth --corners on --key menu:click:options,20 --key menu:escape,26 --frames 35` (then cleaned up temp `original/Options.cs`).
+- **Result:** `paths::` `3 passed; 0 failed`, `gui_view::` `2 passed; 0 failed`, release build clean (`0` errors, `0` warnings). Headless `--original` check logged `config=kq8-artifacts\user\original`, `mode: original (display=windowed, smooth=false, widescreen_hud=false)` even with `--smooth --corners on`, loaded stock `MASK/` volume defaults (`0.87/0.87/0.93`), wrote `kq8-artifacts\user\original\Options.cs`, and left `kq8-artifacts\user\Options.cs` untouched (`True`).
+- **Still broken / Next:** Live interactive check of separate Enhanced vs. `--original` keybindings and `F6` lock **not tested** yet.
+
+## Fix magic map widescreen left-edge positioning (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/gui_view.rs`, `docs/FEATURES.md`, `MODLOG.md`.
+- **Why:** With Widescreen HUD (`gui.corners` / `F6`) enabled on a wide window, `BottomLeft`, `BottomRight`, and the spinning mask were anchored to the window edges, but `Panel::Map` still sat on the centred 4:3 frame. Extracted `apply_corners_left` and added `Some(Panel::Map) => left + window_left` so the magic map sticks flush to the window's very left edge when open while preserving its smooth slide-in/out offset. Because `covered` and `places` are computed right afterward, map clicks, pan/zoom drags, page arrows, and the Go button follow automatically.
+- **Tested how:**
+  - `cargo test -p kq8-viewer gui_view::`
+  - `cargo build --release -p kq8-viewer`
+- **Result:** `gui_view::` tests `2 passed; 0 failed` (`apply_corners_left_sticks_map_to_window_left_edge_on_widescreen`, `screen_hands_off_keeps_pointer_only_during_hammer_throw`); release build clean (`0` errors, `0` warnings).
+- **Still broken / Next:** Live widescreen eye-check **not tested** yet.
+
 ## M7 Step 1: Separate original menu (`--original`) and add Enhanced Options menu (2026-12-26)
 
 - **Changed:** `crates/kq8-core/src/{kq8r_settings,kq8r_menu,lib,submenus}.rs`, `crates/kq8-viewer/src/{menu_enhanced,main,menu_view,world_build}.rs`, `docs/DESIGN.md`, `docs/FEATURES.md`, `docs/provenance/README.md`, `STATUS.md`, `README.md`, `MODLOG.md`.
