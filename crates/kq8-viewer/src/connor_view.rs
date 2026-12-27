@@ -415,6 +415,22 @@ fn find<'a>(movements: &'a [DrawnMovement], set: Option<&str>, name: &str) -> Op
 }
 
 impl ConnorSim {
+    /// Stop player locomotion as the free camera takes over.
+    pub(crate) fn stop_for_free_camera(&mut self) {
+        if self.hands_off || !self.mover.on_ground || self.walker.auto.is_some()
+            || !matches!(self.walker.mode, Mode::Free | Mode::Push)
+        {
+            return;
+        }
+        let stepping = self.movement_loop(self.walker.movement)
+            .is_some_and(|movement| movement.step_sum[..2].iter().any(|step| *step != 0.0));
+        if self.walker.mode == Mode::Push || self.walker.moving() || stepping {
+            self.walker.stand_now();
+            self.redraw_from_walker();
+            self.log.detail(format!("connor update {}: player movement stopped for F5 free camera", self.updates));
+        }
+    }
+
     /// Sets Connor's live yaw immediately for zero-latency enhanced 1P FPS mouse look.
     pub fn set_fps_heading(&mut self, yaw: f32) {
         self.walker.heading = yaw;
@@ -1388,6 +1404,7 @@ pub fn connor_keys(
     mut turn_at: ResMut<TurnAt>,
     lookup: Option<Res<GroundLookup>>,
     game_cam: Option<Res<crate::game_camera::GameCam>>,
+    camera_choice: Res<crate::game_camera::CameraChoice>,
 ) {
     let Some(mut sim) = sim else { return };
     if let (Some([x, y, heading]), Some(lookup)) = (start_at.0, &lookup) {
@@ -1411,6 +1428,35 @@ pub fn connor_keys(
         shared.log.lock().unwrap().summary(&line);
         sim.log.detail(line);
     }
+    // ranged-weapons.md rule 1 (M5 5f-3): Delete and Alt ask for a mode;
+    // Shift held for rule 6's `away2`.
+    let c = &sim.controls;
+    let (draw, away) = (c.draw.is_some_and(|k| keys.just_pressed(k)), c.away.is_some_and(|k| keys.just_pressed(k)));
+    sim.shift_held = c.shift.is_some_and(|k| keys.pressed(k)) || keys.pressed(KeyCode::ShiftRight);
+    if draw {
+        sim.weapon_keys.push((kq8_core::weapons::Ask::Draw, "Delete (Draw) pressed".into()));
+    }
+    if away {
+        sim.weapon_keys.push((kq8_core::weapons::Ask::Away, "Alt (Away) pressed".into()));
+    }
+
+    if !camera_choice.game {
+        sim.controls.held.clear();
+        sim.turn_keys = Default::default();
+        sim.intent.forward = 0;
+        sim.intent.turn = 0;
+        sim.strafe = 0;
+        sim.jump_pressed = false;
+        sim.walker.turn_press = false;
+        sim.repeat = None;
+        sim.hold_turn_down = 0;
+        jump_at.0.retain(|n| sim.updates < *n);
+        if turn_at.0.is_some_and(|(n, _)| sim.updates >= n) {
+            turn_at.0 = None;
+        }
+        return;
+    }
+
     // Movement keys, in the order they were pressed.
     let c = &sim.controls;
     let movement_keys: Vec<KeyCode> = [c.forward, c.back, c.left, c.right].into_iter().flatten().collect();
@@ -1504,17 +1550,6 @@ pub fn connor_keys(
     for (dir, down) in turn_events {
         let what = if down { "key" } else { "key released" };
         turn_key_event(&mut sim, dir, down, what, &shared);
-    }
-    // ranged-weapons.md rule 1 (M5 5f-3): Delete and Alt ask for a mode;
-    // Shift held for rule 6's `away2`.
-    let c = &sim.controls;
-    let (draw, away) = (c.draw.is_some_and(|k| keys.just_pressed(k)), c.away.is_some_and(|k| keys.just_pressed(k)));
-    sim.shift_held = c.shift.is_some_and(|k| keys.pressed(k)) || keys.pressed(KeyCode::ShiftRight);
-    if draw {
-        sim.weapon_keys.push((kq8_core::weapons::Ask::Draw, "Delete (Draw) pressed".into()));
-    }
-    if away {
-        sim.weapon_keys.push((kq8_core::weapons::Ask::Away, "Alt (Away) pressed".into()));
     }
     let c = &sim.controls;
     let forward = c.axis(c.forward, c.back);

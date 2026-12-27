@@ -566,7 +566,7 @@ N is an update number (15 updates per second):
   --no-ai                    creatures never notice or attack Connor (F4 flips it)
   --god                      god mode: Connor can't be hurt or die from a fall (F3 flips it)
   --item TYPE                give Connor an item of that type and hold it
-  --key NAME,N               press space, tab, f3, f4 or 1-8, or click a bar control
+  --key NAME,N               press space, tab, f3, f4, f5 or 1-8, or click a bar control
                              (left:NAME / right:NAME), before update N + 1 (repeatable);
                              mappan:DX:DY / mapzoom:DX drag the magic map (layout pixels)
   --kept-maps SAVE           other worlds' maps from an original saved game (read only)

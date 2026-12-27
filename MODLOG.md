@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## F5 free camera movement (2026-12-27)
+
+- **Changed** F5 so movement, turning, and jumping controls stop driving Connor while the camera flies independently. Pressing F5 again restores those controls. Scripts and physics keep running. This uses the existing free camera toggle and Connor's standing animation.
+- **Tested** with `cargo test --release --offline -p kq8-viewer game_camera::` (1 passed), `cargo build --release --offline -p kq8-viewer` (passed), and logged Temple 3 runs with both camera settings. The first run showed that Connor's stopping animation still moved him after F5. After the fix, his position and heading held steady for 34 updates and walking resumed after the next F5 press. The enhanced run also saved during free camera and reloaded Connor at the saved position in first person.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, start walking, and press **F5**. Fly with **W/A/S/D** and try Connor's turn and jump controls. The camera should fly while Connor stays put on level ground. Press **F5** again to regain movement control.
+
 ## F2 during a jump (2026-12-27)
 
 - **Changed** `connor_view.rs` so F2 keeps the current view during Jump and Fall in both first-person camera modes. The press is discarded and a new press can switch the view on the landing update.

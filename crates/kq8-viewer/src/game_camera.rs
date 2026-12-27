@@ -954,13 +954,23 @@ pub fn camera_input(
     map_drag: Res<crate::gui_view::MapDrag>,
     cover: Res<crate::gui_view::GuiCover>,
     gui: Option<Res<crate::gui_view::Gui>>,
+    mut key_at: ResMut<crate::gui_view::KeyAt>,
     debug_menu: Res<crate::debug_menu::DebugMenu>,
     mut sim: Option<ResMut<ConnorSim>>,
 ) {
     let Some(mut game) = game else { return };
-    if keys.just_pressed(KeyCode::F5) {
+    let test_f5 = sim.as_deref().and_then(|c| {
+        key_at.0.iter().position(|(name, n)| c.updates >= *n && name.eq_ignore_ascii_case("f5"))
+    });
+    if let Some(index) = test_f5 {
+        key_at.0.remove(index);
+    }
+    if keys.just_pressed(KeyCode::F5) || test_f5.is_some() {
         choice.game = !choice.game;
         if !choice.game {
+            if let Some(connor) = sim.as_deref_mut() {
+                connor.stop_for_free_camera();
+            }
             // The free camera starts where the game camera was looking.
             if let Ok(t) = camera.single() {
                 let (yaw, pitch, _) = t.rotation.to_euler(EulerRot::YXZ);

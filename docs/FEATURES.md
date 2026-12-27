@@ -1211,7 +1211,7 @@ delta `save<N>.vol` archives by user decision 2026-11-26):**
   floor tinted blue where lower, red where higher), second press the
   floor only, third press back to normal.
 - **F:** a free flying camera.
-- **F5:** free flying camera and back.
+- **F5:** free flying camera and back. Connor's movement controls pause while flying.
 - **F6:** teleport Connor to the camera's current position (exiting free camera if active).
 - **F7 / F8:** lift Connor high / a little and let him fall.
 - **F7:** the light of the ground and the objects as in the game (x1,

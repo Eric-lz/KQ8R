@@ -14,6 +14,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 - **Recent completed work (Nov–Dec 2026):**
   - **2026-12-27 (F2 during jumps):** The camera keeps its current view until landing. The exact blocked sound is open in `docs/behaviour/QUESTIONS.md` (Q228).
+  - **2026-12-27 (F5 free camera):** Connor's movement controls pause while the free camera is active. Live play **not tested**.
   - **2026-12-27 (Third-person return after loading):** Returning from a loaded first-person save starts the follow camera behind Connor. Live play **not tested**.
   - **2026-12-27 (Enhanced first-person pushing):** Daventry barrel and Temple 3 logs show the first-person push animations. Save/load restored the first-person camera, and the Temple 3 push also worked after reload. Confirmed in live play by the user.
   - **2026-12-27 (Enhanced third-person trailing):** The orbit eases behind Connor as he moves, with priority given to manual camera controls. Live play **not tested**.

@@ -137,7 +137,7 @@ Follows original game's default keybindings, plus extra debugging keys.
 | --- | --- |
 | F3 | Test: god mode on / off (Connor can't be hurt or die from a fall) |
 | F4 | Test: creatures' AI off / on (they don't notice or attack Connor) |
-| F5 | Free flying camera (W/A/S/D, Q/E, right mouse to look) and back |
+| F5 | Free flying camera (W/A/S/D, Q/E, right mouse to look) and back. Connor's movement controls pause while flying. |
 | F6 | Teleport Connor to the camera's current position (exiting free camera if active) |
 | F7 / F8 | Test: lift Connor high / a little and let him fall |
 | F9 | Show hidden/unused objects (real bounding boxes for traps/triggers, cubes for point markers) |
