@@ -1188,6 +1188,19 @@ delta `save<N>.vol` archives by user decision 2026-11-26):**
   (`Q208` and `Q209` remain open for `worldFlags`, `KQDoor::state` `0`/`3`,
   `KQConner::doMode`, `STATS.AUD` load silence, and bottom-bar slot blink.)
 
+## Optional lighting experiment (path-tracing branch)
+
+On the [experimental launch](PATH-TRACING.md#try-it-in-daventry),
+Daventry terrain receives a GPU-generated map of sunlight, skylight and
+one diffuse bounce. Press **]** to compare with the usual map. The
+original menus, saved state, models and building materials are unchanged.
+The launch request is ignored with `--original`.
+
+`cargo run --release -p kq8-pt-lab` checks hardware ray queries in a
+synthetic room, measures one diffuse light bounce and writes comparison
+images. Vulkan and DX12 passed on one RTX 4060 Ti. This separate tool
+does not change either game mode. See the [test results](PATH-TRACING.md#hardware-test).
+
 ## Viewer helpers (not in the original)
 
 - **H:** shows things the game hides or never uses: triggers and

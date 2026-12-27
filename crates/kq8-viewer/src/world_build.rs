@@ -50,6 +50,8 @@ pub struct Persistent;
 /// What the launch options say about building any world.
 #[derive(Clone)]
 pub struct Options {
+    #[cfg(feature = "path-tracing")]
+    pub trace_api: Option<&'static str>,
     pub game: PathBuf,
     pub light: light_view::LightMode,
     pub haze: bool,
@@ -66,6 +68,8 @@ pub struct Options {
 
 /// Everything read from a world's files.
 pub struct WorldRead {
+    #[cfg(feature = "path-tracing")]
+    traced: Option<kq8_data::lightmap::LightMap>,
     pub name: String,
     lights: kq8_data::lights::Lights,
     haze: kq8_data::haze::Haze,
@@ -480,7 +484,10 @@ pub fn read_world(game: &GameDir, name: &str, opts: &Options, arrival: Option<lo
     log.summary(line);
     objects.pack = Some(pack);
     crate::timeline::mark(log, &format!("reading {name} done (its animations packed)"));
-    Ok(WorldRead { name: name.to_string(), lights, haze, ground, objects, animation, caption, gui, map, sound, took_ms: started.elapsed().as_millis() })
+    Ok(WorldRead {
+        #[cfg(feature = "path-tracing")]
+        traced: opts.trace_api.and_then(|api| crate::path_tracing::bake(name, api, &ground, &objects, &lights, log)),
+        name: name.to_string(), lights, haze, ground, objects, animation, caption, gui, map, sound, took_ms: started.elapsed().as_millis() })
 }
 
 /// The parts count (2026-10-22): how the world's animations are made of
@@ -678,6 +685,8 @@ pub fn remember_options(world: &mut World, opts: &Options) {
 /// Puts a read world's resources in. `ObjectLight` is put in by the
 /// caller (see [`object_light`]).
 pub fn insert_world(world: &mut World, read: WorldRead, opts: &Options) {
+    #[cfg(feature = "path-tracing")]
+    let traced = read.traced;
     let WorldRead { ground, mut objects, animation, caption, gui, map, sound: (audibles, music, parent), .. } = read;
     if let Some(style) = caption {
         world.insert_resource(style);
@@ -698,6 +707,10 @@ pub fn insert_world(world: &mut World, read: WorldRead, opts: &Options) {
         world.insert_resource(sound);
     }
     world.insert_resource(light_view::GroundLight::new(ground.light.clone(), ground.other_light.clone(), opts.light, ground.dynamic));
+    #[cfg(feature = "path-tracing")]
+    if let Some(map) = traced {
+        world.resource_mut::<light_view::GroundLight>().install_trace(map);
+    }
     world.insert_resource(terrain_view::LoadedGround(Some(ground)));
     world.insert_resource(crate::ground_anim_view::LoadedGroundAnim(Some(animation)));
     world.insert_resource(terrain_view::FloorView(0));

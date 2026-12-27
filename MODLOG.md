@@ -3,6 +3,37 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Lighting roadmap and handoff (2026-12-27, path-tracing branch)
+
+- Recorded the player's brightness feedback and the [six proposed stages](docs/PATH-TRACING.md#next-session-and-lighting-roadmap). Start with Daventry lighting and fog. No tuning changes in this handoff.
+- Check with `git grep -n "Next session and lighting roadmap" -- docs/PATH-TRACING.md` in the worktree. Expect one heading. The proposed changes are **not tested**.
+
+## Daventry lighting in the playable viewer (2026-12-27, path-tracing branch)
+
+- **Changed** Added the [opt-in terrain prototype](docs/PATH-TRACING.md#try-it-in-daventry), a GPU helper library and a **]** comparison switch. This tests the actual terrain and buildings while keeping the original game mode isolated. No game assets, saved lighting data or install changes.
+- **Test** Inside `.worktrees/path-tracing`, run `cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --path-tracing`. Compare the ground in sun and shade with **]**. Adding `--original` should bypass tracing.
+- **Checks** `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- path_tracing:: light_view::` passed four tests. `cargo test --release --offline --locked -p kq8-pt-lab` passed five. The default viewer check passed with the existing unused `LightMode::next` warning. The initial viewer compile needed a tuple destructure and mutable image binding.
+- **Results** Vulkan and DX12 baked in 715 and 838 ms respectively. `--turbo --key pt,10 --key pt,22 --frames 1200` logged both map switches. Original with the request, ordinary Enhanced, the default build without the feature and Temple 3 all kept the original maps. The first DX12 shader translation failed and fell back. Returning ordinary hit fields from a shared query function fixed the failure.
+- **Reload** The shorter runs ended before reload completed. Appending `--turbo --no-ai --hold 1,0,0,21 --console "save test,35" --console "load test,60" --frames 4000` to the Daventry command completed the reload and restored the 2,049 × 2,049 map. Logs are in `kq8-artifacts/pt-*.log`.
+- **Limits** Static ground lighting only. Building shading and moving objects keep their previous rendering. Live appearance, physical key input and normal frame rate **not tested**. Next, assess the in-game comparison before expanding coverage.
+
+## Hardware check and first diffuse bounce (2026-12-27, path-tracing branch)
+
+- **Changed** Added [kq8-pt-lab](docs/PATH-TRACING.md#hardware-test), a standalone Rust program that checks for ray queries and renders an original room with a shadow and a red wall. The lockfile adds only the lab package. No game files, viewer changes or save state are involved.
+- **Why** Establish that the existing graphics library and card can trace actual rays and measure the colour reflected into shadow. The experimental wgpu feature is enabled only in the lab process.
+- **Tested** In `.worktrees/path-tracing`, `cargo test --offline --locked --release -p kq8-pt-lab` passed five tests. `cargo run --offline --locked --release -p kq8-pt-lab` passed on Vulkan and DX12 on the RTX 4060 Ti three times. The lab's `--original` early exit preserved the log in either argument order. Formatting, Clippy with warnings denied, ten PNG headers and comparison of the viewer's dependency features against main passed.
+- **Result** Both APIs reported average red light of 0.09758 on 2,295 shadowed pixels at 960×720, falling to 0.02271 without the red wall. Four samples roughly halved the error compared with one. The [lab notes](docs/PATH-TRACING.md#hardware-test) include timings, commands and limits.
+- **Problems found** The Microsoft software adapter advertised ray queries, so the lab now skips CPU adapters. Shader validation rejected a reserved word and required the ray query extension. Renamed the variable and enabled the extension. Clippy flagged splitting timestamps into pairs, now read directly as pairs.
+- **Next** Measure a larger static scene and the ordinary viewer baseline. In-game performance, visual quality, other GPUs, other operating systems and viewer runtime including `--original` are **not tested** in this step.
+
+## Path tracing feasibility plan (2026-12-27, branch only)
+
+- **Changed** the [design](docs/DESIGN.md) and added a [plan](docs/PATH-TRACING.md) and [source map](docs/provenance/README.md#path-tracing-proposal). No code, dependency, config or save format changes.
+- **Why** Compare indirect light with cheaper options before committing to manual lighting work across 12 worlds. Keep Original isolated and development on main independent.
+- **Checked** from the project root with `git worktree list`, `git status --short --branch`, `git -C .worktrees/path-tracing status --short --branch` and `git -C .worktrees/path-tracing diff --check`. Checked new links, launch examples against the parser and file overlap in the last 40 commits.
+- **Result** The separate checkout initially appeared as an untracked directory on main. A local `.worktrees/.gitignore` hides just that checkout from the parent. The project's tracked whitelist is unchanged. Main is clean and the plan is local to the branch working folder.
+- **Not tested** GPU support, speed, appearance and runtime checks. The proposed feature and launch flag do not exist yet. **Next** Measure the existing renderer and prove the opt-in and Original bypass before building a Daventry sample.
+
 ## F5 free camera movement (2026-12-27)
 
 - **Changed** F5 so movement, turning, and jumping controls stop driving Connor while the camera flies independently. Pressing F5 again restores those controls. Scripts and physics keep running. This uses the existing free camera toggle and Connor's standing animation.

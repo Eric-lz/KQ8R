@@ -4849,6 +4849,39 @@ Replaces the "smaller pictures tiled" stand-in (4c-1, 4c-8).
 | `THUMBNAIL_PAL_24BIT` (`999`), `quantize_rgb_to_palette` (smallest Manhattan distance `|ΔR| + |ΔG| + |ΔB|`), `encode_thumbnail_rgba` (nearest-pixel downsample to `160 × 120`, 19,200 indices), `world_palette_filename` (world name → `GAME/Resource/*.ppl` for 8-bit saves) | `docs/behaviour/main-menu.md` rule 22; `docs/behaviour/submenus.md` rule 7; `docs/behaviour/interface.md` rule 1h; `docs/behaviour/savefile.md` rule 2.8 | `cargo test -p kq8-core submenus::` (`13 passed`) |
 | 1-frame live framebuffer capture (`Screenshot::primary_window()` + `On<ScreenshotCaptured>`) before opening the Main Menu from gameplay: hides gameplay UI nodes during capture, pauses world/audio via `world_build::{playing,running}`, handles `RGBA`/`BGRA` swapchains (`extract_image_rgba`), stores quantized `160 × 120` thumbnail in memory (never writes `MASK/current.bin`), embeds `current.bin` (`pal_id = 999`) in `save<N>.vol`, tracks `sl_preview_rev` so switching between two non-empty previews redraws, and decodes non-`999` original 8-bit saves with the archive's `worldName` palette | `docs/behaviour/main-menu.md` rules 7, 22, "Do not reproduce" 3; `docs/behaviour/submenus.md` rules 7, 10.3; `docs/behaviour/interface.md` rule 1h | `cargo test -p kq8-viewer` (`56 passed`); headless Daventry capture (`menu.log`: `source=320x240 format=Bgra8UnormSrgb -> 160x120 distinct_indices=44 non_zero_pixels=17604`, `captured=true`, `preview_loaded=true`); headless `savethumbtmp.vol` round-trip (`current.bin: size=19204 pal_id=999 pixels=19200 non_zero=17604 distinct=44`); live visual check **confirmed by user (2026-12-26)** |
 
+## Path tracing proposal
+
+The [branch plan](../PATH-TRACING.md) is an original KQ8R enhancement
+requested on 2026-12-27, expanding [M7 ideas, section 2](../M7-IDEAS.md).
+The standalone binary in `crates/kq8-pt-lab` uses only synthetic inputs.
+The opt-in viewer also links its GPU helper library.
+
+| Daventry prototype | Basis |
+| --- | --- |
+| Viewer `main.rs`, `world_build.rs` and `gui_view.rs` | User request for an in-game comparison, existing M7 mode selection and scripted key handling. These switches are KQ8R additions. |
+| Viewer `path_tracing.rs` | [Terrain](../behaviour/terrain.md), [objects](../behaviour/objects.md) and [object lighting](../behaviour/object-lighting.md) rules 1–3. Reuses the viewer's decoded surface triangles, building placements, materials and sun directions. |
+| `kq8-pt-lab/src/lib.rs`, `scene.rs`, `gpu.rs` and `sun.wesl` | Original enhancement. The GPU helper builds a triangle tree, then samples open sky, sunlight and one diffuse bounce. Sampling, colour estimates and brightness are our choices. |
+| Viewer `light_view.rs` | [Terrain lighting](../behaviour/terrain-lighting.md) rules 2, 7, 10 and 11 and [object lighting](../behaviour/object-lighting.md) rule 26 for the existing map swaps, sampling and point light restoration. The comparison map is temporary and never enters a save. |
+
+| Implemented lab code | Source and check |
+| --- | --- |
+| `main.rs` and `gpu.rs` | Workspace Cargo lockfile and locally generated public type declarations for wgpu 30.0.1. Feature check, experimental device, shader submission, readback and timestamp checks on Vulkan and DX12. |
+| `scene.rs` and `bounce.wesl` | Original test geometry and the coloured-wall experiment in [the plan](../PATH-TRACING.md). Fixed camera, opaque triangles, a point light, cosine-weighted diffuse sampling and a wall-removal control. |
+| `check.rs` | Original acceptance thresholds and fixed-exposure image output. Unit checks plus [measurements](../PATH-TRACING.md#hardware-test) from 2026-12-27. |
+
+The following notes constrain future viewer work. Record the actual
+files and tests with each implementation step.
+
+| Proposed work | Existing sources and behaviour to preserve |
+| --- | --- |
+| Startup and fallback | [Design, M7 Step 1](../DESIGN.md), viewer `main.rs`, `paths.rs`, `renderer.rs`, workspace manifests and lockfile. Opt-in and fallback are project decisions. |
+| Ground, walls and model lighting | [Terrain lighting](../behaviour/terrain-lighting.md) rules 1–2 and 10–11, [object lighting](../behaviour/object-lighting.md) rules 1–16, 17–33a and 34–40. See `ground_haze.wesl`, `building_light.wesl`, `object_light.wesl`, `scene_lights.rs` and `wall_lights.rs`. |
+| Moving geometry and shadows | [Characters](../behaviour/characters.md) rules 36–37, [first person](../behaviour/first-person.md), [camera](../behaviour/camera.md), the design's animation memory and smooth joins sections, `anim_gpu.rs`, `smooth_view.rs`, `shadow_view.rs` and `draw_distance.rs`. |
+| Puzzle lighting and restoration | [Object lighting](../behaviour/object-lighting.md) rules 10 and 12, [script commands](../behaviour/script-commands.md) rule 12e, [tile puzzle](../behaviour/tile-puzzle.md), viewer `door_view.rs`, `load.rs`, `world_build.rs` and the core save files. |
+
+In-game materials, filtering and performance targets remain proposals.
+The notes describe the original behaviour to protect.
+
 ## M7 Step 1: Separate original menu (`--original`) & Enhanced Options menu (2026-12-26) — `kq8-core` `{kq8r_settings,kq8r_menu,submenus,lib}.rs`; `kq8-viewer` `{menu_enhanced,main,menu_view,world_build}.rs`
 
 | Behaviour implemented | Source | Verification |

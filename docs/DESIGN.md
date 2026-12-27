@@ -4584,6 +4584,52 @@ Already studied in `docs/behaviour/main-menu.md` (rules 7, 22, "Do not reproduce
 Optional modern improvements built on top of the finished 1998 game, keeping
 classic 1998 behaviour 100% preserved behind `--original`.
 
+### Optional path tracing experiment (branch only, 2026-12-27)
+
+The [path tracing plan](PATH-TRACING.md) tests whether light bouncing
+between surfaces improves play enough to justify the work. No renderer
+change has shipped. Keep future game integration inside `kq8-viewer`,
+off by default. Resolve `GameMode` before graphics setup. Original must bypass
+the entire experiment, including device requirements and settings.
+
+1. Measure the existing renderer and prove opt-in, bypass and fallback.
+2. Trace a fixed Daventry scene and measure a real indirect light bounce.
+   Compare it with the current image and a cheaper hybrid in motion.
+3. Only if worthwhile, follow moving geometry and scripted lighting, then
+   test save/load, world changes and cost across the 12 worlds. Decide
+   whether to keep it before adding menu controls or merging into main.
+
+**Standalone hardware and lighting test (done 2026-12-27)**
+
+1. Use a separate `kq8-pt-lab` diagnostic outside the default build.
+   This lets us test the locked graphics library without enabling any
+   experimental device features in the game, even in Enhanced. No game
+   assets, game settings, saves or window required.
+2. Enumerate Vulkan and DX12 adapters, record available ray queries and
+   limits, and attempt a real device and shader on supported hardware.
+   Report unsupported paths separately from failed tests.
+3. Make a small original scene from triangles. Compare direct light,
+   one diffuse bounce and a control with the coloured wall removed.
+   Log numerical checks, timings and save comparison images locally.
+   Test the viewer baseline and mode matrix when introducing viewer hooks.
+
+Both APIs passed the shadow and bounce checks on the RTX 4060 Ti.
+The lab requests experimental ray queries only in its own process and
+shares the viewer's locked wgpu version. The default viewer build has no
+dependency on the lab. [Results and reproduction steps](PATH-TRACING.md#hardware-test).
+**Playable Daventry experiment (implemented, log-checked 2026-12-27)**
+
+1. Gate an optional GPU helper behind both the viewer feature and the
+   launch request. Original bypasses the helper before any device work.
+2. At world read, trace sunlight, skylight and one diffuse bounce at
+   ground samples against the actual terrain and placed opaque buildings.
+   Use the game's sun direction and approximate reflectance from texture
+   colours. Keep the result as a temporary replacement ground light map.
+3. Compare in play with a key, keeping point lights, fog, the UI and
+   simulation intact. Recompute on reload. Other worlds and unsupported
+   devices keep the existing map. Log the geometry, timings and difference
+   and verify the original, comparison and reload paths.
+
 ### M7 Step 1 — Separate Original Menu (`--original`) & New Enhanced Options Menu
 
 - **Two launch modes (`GameMode`):**

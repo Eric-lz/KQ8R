@@ -1,0 +1,12 @@
+[package]
+name = "kq8-pt-lab"
+description = "Standalone hardware ray query and diffuse lighting experiment"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["vulkan", "dx12", "wgsl"] }
+futures-lite = "2.6"
+bytemuck = "1.25"
+png.workspace = true

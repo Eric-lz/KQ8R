@@ -1461,6 +1461,7 @@ pub fn gui_step(
                 && lower != "f1"
                 && lower != "f2"
                 && lower != "f5"
+                && lower != "pt"
                 && lower != "escape"
         });
     key_at.0 = later;

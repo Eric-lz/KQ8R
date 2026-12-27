@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kq8-data", "crates/kq8-core", "crates/kq8-cli", "crates/kq8-viewer", "crates/kq8-audio"]
+members = ["crates/kq8-data", "crates/kq8-core", "crates/kq8-cli", "crates/kq8-viewer", "crates/kq8-audio", "crates/kq8-pt-lab"]
 # Plain `cargo run` / `cargo test` use these, so `cargo run -- vol-verify`
 # keeps working. The viewer is built with `-p kq8-viewer`.
 default-members = ["crates/kq8-data", "crates/kq8-core", "crates/kq8-cli", "crates/kq8-audio"]

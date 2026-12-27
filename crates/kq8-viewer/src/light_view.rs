@@ -105,6 +105,8 @@ impl LightMode {
 /// and how many ground meshes are lit by it (for the log).
 #[derive(Resource)]
 pub struct GroundLight {
+    #[cfg(feature = "path-tracing")]
+    comparison: Option<(LightMap, bool)>,
     /// The working map: the stored values plus this frame's patches.
     pub map: LightMap,
     /// The map as loaded (rule 26: patches are put back to these).
@@ -127,6 +129,8 @@ pub struct GroundLight {
 impl GroundLight {
     pub fn new(map: LightMap, other: LightMap, mode: LightMode, dynamic: bool) -> Self {
         GroundLight {
+            #[cfg(feature = "path-tracing")]
+            comparison: None,
             other,
             stored: map.clone(),
             map,
@@ -164,9 +168,33 @@ impl GroundLight {
     /// lights read flips (`object-lighting.md` rules 16, 26).
     pub fn toggle_dynamic(&mut self) {
         self.dynamic = !self.dynamic;
+        #[cfg(feature = "path-tracing")]
+        if let Some((classic, true)) = &mut self.comparison {
+            // The original pair still tracks the player's setting during comparison.
+            std::mem::swap(classic, &mut self.other);
+            self.map = self.stored.clone();
+            self.painted.clear();
+            return;
+        }
         std::mem::swap(&mut self.stored, &mut self.other);
         self.map = self.stored.clone();
         self.painted.clear();
+    }
+
+    #[cfg(feature = "path-tracing")]
+    pub fn install_trace(&mut self, map: LightMap) {
+        self.comparison = Some((map, false));
+        self.swap_trace();
+    }
+
+    #[cfg(feature = "path-tracing")]
+    pub fn swap_trace(&mut self) -> Option<bool> {
+        let (alternate, active) = self.comparison.as_mut()?;
+        std::mem::swap(alternate, &mut self.stored);
+        self.map = self.stored.clone();
+        self.painted.clear();
+        *active = !*active;
+        Some(*active)
     }
 
     /// What the shader needs to find a world point in the picture: 1 ÷

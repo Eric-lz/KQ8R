@@ -6,7 +6,9 @@ M0–M6 are **done**. All 7 script-coverage batches are complete (`136/138` dist
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest entries at the top), `README.md`, and `docs/FEATURES.md`.
 
-## Where we are (2026-12-26)
+## Where we are (2026-12-27)
+
+- **Path-tracing branch only.** The [Daventry prototype](docs/PATH-TRACING.md#try-it-in-daventry) uses a temporary GPU device at world load to trace terrain lighting. The viewer links the GPU helper only with the optional feature. Press **]** to compare.
 
 - **Milestones:**
   - **M0–M6:** done (details in `docs/FEATURES.md` and `MODLOG.md`).
@@ -82,6 +84,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
   - Logs: `kq8-artifacts/logs/` in dev mode (`kq8r/` in standalone mode).
 
 ## What doesn't work yet / Untested / Known issues
+
+- **Path-tracing branch only.** The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
 
 - **Deferred / remaining minor items:**
   - **Low-priority parity details (non-blocking):** `setState Connor Wait` from jump/push/rope/talk/throw, full-armour arrival movement list (`world-change.md` 5.2), camera far plane following `setHaze`, deleted/far building walls staying solid, point lights on non-visible surfaces of a drawn building, `--smooth` shadows (whole frames) and walk↔run/some-monster smooth joins.

@@ -79,6 +79,8 @@ mod paths;
 mod portal_view;
 mod potion_view;
 mod renderer;
+#[cfg(feature = "path-tracing")]
+mod path_tracing;
 mod scene_lights;
 mod shadow_view;
 mod smooth_view;
@@ -130,6 +132,7 @@ struct Args {
     /// `--original`: run in classic 1998 mode (original Options/Graphics menus,
     /// `kq8r.cfg` ignored, M7 settings off by default).
     original: bool,
+    path_tracing: bool,
     /// `--menu`: start on the Main Menu even when other options are passed.
     menu: bool,
     palette: Option<String>,
@@ -227,6 +230,7 @@ fn parse_args() -> Result<Args, String> {
         world_explicit: false,
         skip_menu: false,
         original: false,
+        path_tracing: false,
         menu: false,
         palette: None,
         game: std::env::var_os("KQ8_GAME_DIR").map(PathBuf::from),
@@ -275,6 +279,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--skip-menu" | "--no-menu" => a.skip_menu = true,
             "--original" => a.original = true,
+            "--path-tracing" => a.path_tracing = true,
             "--menu" => a.menu = true,
             "--palette" => a.palette = Some(value()?),
             "--game" => a.game = Some(value()?.into()),
@@ -527,6 +532,7 @@ Usage:
 
 Showing things:
   --original                 classic 1998 mode (original menus & options, M7 settings disabled)
+  --path-tracing             enhanced Daventry ground lighting (requires path-tracing build, ] compares)
   --skip-menu, --no-menu     skip the Main Menu and launch straight into the world
   --menu                     start on the Main Menu even when other options are passed
   --world <name>             world to load (default Daventry; implies --skip-menu; no name: list the worlds)
@@ -800,6 +806,10 @@ fn main() -> ExitCode {
     };
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
+    let trace = args.path_tracing && game_mode.is_enhanced() && cfg!(feature = "path-tracing") && args.model.is_none();
+    if args.path_tracing {
+        log.summary(if trace { "PT: requested for Daventry" } else if args.original { "PT: bypassed by --original" } else { "PT: unavailable in this build or view, using normal lighting" });
+    }
     log.summary(format!(
         "paths: mode={}, game={}, user={}, config={}, logs={}",
         if app_paths.standalone { "standalone" } else { "dev" },
@@ -834,6 +844,8 @@ fn main() -> ExitCode {
     }
     // How any world is built (M6 6e-1).
     let opts = world_build::Options {
+        #[cfg(feature = "path-tracing")]
+        trace_api: trace.then_some(args.renderer.name()),
         game: app_paths.game_dir.clone(),
         light: args.light,
         haze: args.haze,
@@ -959,6 +971,10 @@ fn main() -> ExitCode {
             // and run by `world_build::build_pending` at Startup (or later
             // when a New game is started from the Main Menu, M4 4f-3).
             world_build::add(&mut app);
+            #[cfg(feature = "path-tracing")]
+            if trace {
+                app.add_systems(Update, path_tracing::toggle.before(light_view::paint_ground).run_if(world_build::running));
+            }
             world_build::remember_options(app.world_mut(), &opts);
             if args.begin && maybe_read.is_some() {
                 app.insert_resource(world_build::BeginNow(args.world.clone()));

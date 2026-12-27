@@ -20,6 +20,8 @@ A rough picture of how far the project has come.
 The detailed plans are in [docs/DESIGN.md](docs/DESIGN.md), and
 the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 
+This branch has an [optional Daventry ground lighting prototype](docs/PATH-TRACING.md#try-it-in-daventry).
+
 | Milestone | What it means | Status |
 | --- | --- | --- |
 | M0 | Read the game's files | ✅ Done |
@@ -131,6 +133,8 @@ and use console commands. Type `help` to get a list of commands.
 
 ### Key bindings
 
+- **]** compares traced and original terrain lighting in Daventry when launched with the optional `path-tracing` feature and `--path-tracing`.
+
 Follows original game's default keybindings, plus extra debugging keys.
 
 | Debug key | What it does |
@@ -176,6 +180,7 @@ crates/
   kq8-viewer/   the window: draws a world and runs the rules; also our
                 test tool (H and U keys, free camera, test options)
   kq8-cli/      the `kq8` command-line tool for the file checks above
+  kq8-pt-lab/   optional ray tracing helper and standalone lighting test
 docs/
   DESIGN.md     how the project works, and the roadmap
   FEATURES.md   what works and what doesn't, in detail
@@ -229,6 +234,7 @@ Other debugging tools:
 - [MODLOG.md](MODLOG.md): change log
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
+- [Path tracing experiment](docs/PATH-TRACING.md) covers launch instructions, results and limitations.
 - [docs/milestones/](docs/milestones/): step-by-step plans of finished milestones
 - [docs/FEATURES.md](docs/FEATURES.md): what works, in detail
 - [docs/SESSIONS.md](docs/SESSIONS.md): two session workflow, in detail
