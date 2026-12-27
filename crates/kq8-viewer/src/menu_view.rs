@@ -373,6 +373,7 @@ pub struct MenuView {
     pub credits_state: Option<CreditsState>,
     pub slider_drag: Option<usize>,
     pub gra_brightness_drag: bool,
+    pub enh_join_drag: bool,
     pub msg400: Option<MessageFile>,
     #[allow(dead_code)]
     pub msg500: Option<MessageFile>,
@@ -587,9 +588,10 @@ impl MenuView {
         };
 
         let head = format!(
-            "menu: mode={} (display={}, smooth={}, widescreen_hud={}); {GUI_FILE} ({gui_ok} controls) in {PALETTE_FILE}; title {:?} / {:?}; {} pictures, {} fonts loaded; startup {}",
+            "menu: mode={} (display={}, fps={}, smooth={}, widescreen_hud={}); {GUI_FILE} ({gui_ok} controls) in {PALETTE_FILE}; title {:?} / {:?}; {} pictures, {} fonts loaded; startup {}",
             game_mode.label(),
             kq8r_settings.display_mode.config_value(),
+            kq8r_settings.fps_limit.config_value(),
             kq8r_settings.smooth_animations,
             kq8r_settings.widescreen_hud,
             texts.title[0],
@@ -626,6 +628,7 @@ impl MenuView {
             credits_state: None,
             slider_drag: None,
             gra_brightness_drag: false,
+            enh_join_drag: false,
             msg400,
             msg500,
             palette,
@@ -2197,7 +2200,7 @@ pub fn menu_step(
     mut sim: Option<ResMut<crate::door_view::DoorSim>>,
     mut connor: Option<ResMut<crate::connor_view::ConnorSim>>,
     mut change: ResMut<WorldChange>,
-    (time, mut keys, mut buttons, mut window, frame, mut key_at, mut char_events, mut movie, turbo): (
+    (time, mut keys, mut buttons, mut window, frame, mut key_at, mut char_events, mut movie, turbo, mut fps_limiter): (
         Res<Time<Real>>,
         ResMut<ButtonInput<KeyCode>>,
         ResMut<ButtonInput<MouseButton>>,
@@ -2207,6 +2210,7 @@ pub fn menu_step(
         MessageReader<KeyboardInput>,
         Option<ResMut<crate::movie_view::MoviePlayer>>,
         Option<Res<crate::audit_view::TurboMode>>,
+        Option<ResMut<crate::menu_enhanced::FpsLimiter>>,
     ),
     mut root_vis: Query<&mut Visibility, With<MenuRoot>>,
     canvas_node: Query<&ImageNode, With<MenuCanvasNode>>,
@@ -2626,13 +2630,14 @@ pub fn menu_step(
                             let target = &click[6..];
                             let row_idx = match target {
                                 "display" | "row0" => Some(0),
-                                "dynamic" | "row1" => Some(1),
-                                "connor_shadow" | "row2" => Some(2),
-                                "monster_shadow" | "row3" => Some(3),
-                                "char_shadow" | "row4" => Some(4),
-                                "obj_shadow" | "row5" => Some(5),
-                                "brightness" | "row6" => Some(6),
-                                "back" | "row7" => Some(7),
+                                "fps" | "row1" => Some(1),
+                                "dynamic" | "row2" => Some(2),
+                                "connor_shadow" | "row3" => Some(3),
+                                "monster_shadow" | "row4" => Some(4),
+                                "char_shadow" | "row5" => Some(5),
+                                "obj_shadow" | "row6" => Some(6),
+                                "brightness" | "row7" => Some(7),
+                                "back" | "row8" => Some(8),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -2660,8 +2665,8 @@ pub fn menu_step(
                 MenuScreen::Enhancements => {
                     let mv = &mut *menu;
                     match sub.as_str() {
-                        "up" | "enh:up" => enh_actions.extend(mv.enhancements_state.move_selection(-1)),
-                        "down" | "enh:down" => enh_actions.extend(mv.enhancements_state.move_selection(1)),
+                        "up" | "enh:up" => enh_actions.extend(mv.enhancements_state.move_selection(-1, &mv.kq8r_settings)),
+                        "down" | "enh:down" => enh_actions.extend(mv.enhancements_state.move_selection(1, &mv.kq8r_settings)),
                         "left" | "enh:left" => enh_actions.extend(mv.enhancements_state.adjust_left_right(-1, &mut mv.kq8r_settings)),
                         "right" | "enh:right" => enh_actions.extend(mv.enhancements_state.adjust_left_right(1, &mut mv.kq8r_settings)),
                         "enter" | "enh:enter" => enh_actions.extend(mv.enhancements_state.activate(&mut mv.kq8r_settings)),
@@ -2670,16 +2675,18 @@ pub fn menu_step(
                             let target = &click[6..];
                             let row_idx = match target {
                                 "smooth" | "row0" => Some(0),
-                                "hud" | "corners" | "row1" => Some(1),
-                                "cam3p" | "row2" => Some(2),
-                                "cam1p" | "row3" => Some(3),
-                                "back" | "row4" => Some(4),
+                                "join" | "row1" => Some(1),
+                                "hud" | "corners" | "row2" => Some(2),
+                                "cam3p" | "row3" => Some(3),
+                                "cam1p" | "row4" => Some(4),
+                                "back" | "row5" => Some(5),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
                                 let r = ENH_PAGE_ROW_RECTS[row];
                                 let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
-                                enh_actions.extend(mv.enhancements_state.click_at(mid, &mut mv.kq8r_settings));
+                                let (acts, _) = mv.enhancements_state.click_at(mid, &mut mv.kq8r_settings);
+                                enh_actions.extend(acts);
                             }
                         }
                         _ => {}
@@ -2976,10 +2983,10 @@ pub fn menu_step(
             MenuScreen::Enhancements => {
                 let mv = &mut *menu;
                 if keys.just_pressed(KeyCode::ArrowUp) {
-                    enh_actions.extend(mv.enhancements_state.move_selection(-1));
+                    enh_actions.extend(mv.enhancements_state.move_selection(-1, &mv.kq8r_settings));
                 }
                 if keys.just_pressed(KeyCode::ArrowDown) {
-                    enh_actions.extend(mv.enhancements_state.move_selection(1));
+                    enh_actions.extend(mv.enhancements_state.move_selection(1, &mv.kq8r_settings));
                 }
                 if keys.just_pressed(KeyCode::ArrowLeft) {
                     enh_actions.extend(mv.enhancements_state.adjust_left_right(-1, &mut mv.kq8r_settings));
@@ -2996,8 +3003,19 @@ pub fn menu_step(
                 }
                 if buttons.just_pressed(MouseButton::Left) {
                     if let Some(pos) = cursor_layout {
-                        enh_actions.extend(mv.enhancements_state.click_at(pos, &mut mv.kq8r_settings));
+                        let (acts, drag) = mv.enhancements_state.click_at(pos, &mut mv.kq8r_settings);
+                        mv.enh_join_drag = drag;
+                        enh_actions.extend(acts);
                     }
+                } else if buttons.pressed(MouseButton::Left) && mv.enh_join_drag {
+                    if let Some(pos) = cursor_layout {
+                        enh_actions.extend(mv.enhancements_state.set_join_from_x(pos[0], &mut mv.kq8r_settings));
+                    }
+                } else {
+                    mv.enh_join_drag = false;
+                }
+                if buttons.just_released(MouseButton::Left) {
+                    mv.enh_join_drag = false;
                 }
             }
             MenuScreen::MoveKeys => {
@@ -3141,6 +3159,7 @@ pub fn menu_step(
                 menu.last_drawn_key = None;
                 if menu.game_mode.is_enhanced() {
                     menu.kq8r_settings.smooth_animations = crate::smooth_view::on();
+                    menu.kq8r_settings.smooth_join_ms = (crate::smooth_view::join_length() * 1000.0).round() as u32;
                     if let Some(g) = gui.as_ref() {
                         menu.kq8r_settings.widescreen_hud = g.corners;
                     }
@@ -3529,14 +3548,18 @@ pub fn menu_step(
                     "applied Enhanced Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2})"
                 ));
             }
-            EnhancedAction::ApplyKq8rSettings { display_mode, smooth_animations, widescreen_hud } => {
+            EnhancedAction::ApplyKq8rSettings { display_mode, fps_limit, smooth_animations, smooth_join_ms, widescreen_hud } => {
                 if display_mode != menu.applied_display_mode {
                     if let Ok(mut win) = window.single_mut() {
                         crate::menu_enhanced::apply_window_mode(&mut win, display_mode, is_turbo);
                     }
                     menu.applied_display_mode = display_mode;
                 }
+                if let Some(limiter) = fps_limiter.as_deref_mut() {
+                    limiter.set_limit(fps_limit);
+                }
                 let smooth_msg = crate::smooth_view::set(smooth_animations);
+                let join_msg = crate::smooth_view::set_join(smooth_join_ms as f32 / 1000.0);
                 if let Some(g) = gui.as_deref_mut() {
                     g.corners = widescreen_hud;
                 }
@@ -3544,12 +3567,14 @@ pub fn menu_step(
                     o.corners = widescreen_hud;
                 }
                 menu.note(format!(
-                    "applied KQ8R settings: display={}, smooth={smooth_animations}, widescreen_hud={widescreen_hud} ({smooth_msg})",
+                    "applied KQ8R settings: display={}, fps={}, smooth={smooth_animations}, join_ms={smooth_join_ms}, widescreen_hud={widescreen_hud} ({smooth_msg}; {join_msg})",
                     display_mode.config_value(),
+                    fps_limit.config_value(),
                 ));
             }
             EnhancedAction::SwitchScreen(MenuScreen::Options) => {
                 menu.gra_brightness_drag = false;
+                menu.enh_join_drag = false;
                 menu.screen = MenuScreen::Options;
                 menu.last_drawn_key = None;
                 menu.summary(&shared, "returned to Enhanced Options screen");
@@ -3566,8 +3591,9 @@ pub fn menu_step(
                 menu.screen = MenuScreen::Graphics;
                 menu.last_drawn_key = None;
                 let msg = format!(
-                    "opened Enhanced Graphics screen: display={}, dynamic={}, shadow_mask={}, brightness={} ({:.2})",
+                    "opened Enhanced Graphics screen: display={}, fps={}, dynamic={}, shadow_mask={}, brightness={} ({:.2})",
                     menu.kq8r_settings.display_mode.config_value(),
+                    menu.kq8r_settings.fps_limit.config_value(),
                     menu.options.dynamic_lighting,
                     menu.options.shadow_mask,
                     menu.options.brightness,
@@ -3577,15 +3603,18 @@ pub fn menu_step(
             }
             EnhancedAction::SwitchScreen(MenuScreen::Enhancements) => {
                 menu.kq8r_settings.smooth_animations = crate::smooth_view::on();
+                menu.kq8r_settings.smooth_join_ms = (crate::smooth_view::join_length() * 1000.0).round() as u32;
                 if let Some(g) = gui.as_ref() {
                     menu.kq8r_settings.widescreen_hud = g.corners;
                 }
                 menu.enhancements_state.reset_on_open();
+                menu.enh_join_drag = false;
                 menu.screen = MenuScreen::Enhancements;
                 menu.last_drawn_key = None;
                 let msg = format!(
-                    "opened Enhancements screen: smooth={}, widescreen_hud={}",
+                    "opened Enhancements screen: smooth={}, join_ms={}, widescreen_hud={}",
                     menu.kq8r_settings.smooth_animations,
+                    menu.kq8r_settings.smooth_join_ms,
                     menu.kq8r_settings.widescreen_hud,
                 );
                 menu.summary(&shared, msg);
@@ -3643,10 +3672,12 @@ pub fn menu_step(
                 match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
                     Ok(path) => {
                         let msg = format!(
-                            "saved {} (display={}, smooth={}, widescreen_hud={}) and returned to Main Menu",
+                            "saved {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}) and returned to Main Menu",
                             path.display(),
                             menu.kq8r_settings.display_mode.config_value(),
+                            menu.kq8r_settings.fps_limit.config_value(),
                             menu.kq8r_settings.smooth_animations,
+                            menu.kq8r_settings.smooth_join_ms,
                             menu.kq8r_settings.widescreen_hud,
                         );
                         menu.summary(&shared, msg);
@@ -3662,6 +3693,7 @@ pub fn menu_step(
                 }
                 menu.slider_drag = None;
                 menu.gra_brightness_drag = false;
+                menu.enh_join_drag = false;
                 menu.screen = MenuScreen::MainMenu;
                 menu.last_drawn_key = None;
             }

@@ -6,13 +6,68 @@
 //! (`blkbkgd.pbm`), sliders (`slider.pba`), spinning mask cursors
 //! (`mskicng.pba`), and palette (`Menus.ppl`) on the `640×480` layout.
 
+use std::time::{Duration, Instant};
+
 use bevy::prelude::*;
 use kq8_core::gui_draw::{self, Piece};
 use kq8_core::kq8r_menu::{EnhancedPageView, EnhancedRowKind, ENH_TITLE_RECT};
-use kq8_core::kq8r_settings::{DisplayMode, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH};
+use kq8_core::kq8r_settings::{DisplayMode, FpsLimit, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH};
 use kq8_core::main_menu::{ITEM_FONT, TITLE_FONT};
 
 use crate::menu_view::{MenuView, OPT_FONT, SUBMENU_BG_PICTURE};
+
+/// Optional frame-rate pacer (`--original` is always `FpsLimit::Cap15`).
+#[derive(Resource)]
+pub struct FpsLimiter {
+    pub limit: FpsLimit,
+    next_frame: Option<Instant>,
+}
+
+impl FpsLimiter {
+    pub fn new(limit: FpsLimit) -> Self {
+        FpsLimiter { limit, next_frame: None }
+    }
+
+    pub fn set_limit(&mut self, limit: FpsLimit) {
+        if self.limit != limit {
+            self.limit = limit;
+            self.next_frame = None;
+        }
+    }
+}
+
+/// Sleeps briefly at the end of each frame to enforce [`FpsLimiter::limit`].
+/// Disabled in `--turbo` headless runs and during video playback.
+pub fn fps_limit_step(
+    mut limiter: ResMut<FpsLimiter>,
+    turbo: Option<Res<crate::audit_view::TurboMode>>,
+    movie: Option<Res<crate::movie_view::MoviePlayer>>,
+) {
+    if turbo.as_ref().is_some_and(|t| t.0) || movie.as_ref().is_some_and(|m| m.is_playing()) {
+        limiter.next_frame = None;
+        return;
+    }
+    let Some(fps) = limiter.limit.fps() else {
+        limiter.next_frame = None;
+        return;
+    };
+    let frame_dur = Duration::from_secs_f64(1.0 / fps as f64);
+    let now = Instant::now();
+    if let Some(target) = limiter.next_frame {
+        if target > now {
+            let rem = target - now;
+            if rem > Duration::from_millis(2) {
+                std::thread::sleep(rem - Duration::from_millis(2));
+            }
+            while Instant::now() < target {
+                std::hint::spin_loop();
+            }
+        }
+        limiter.next_frame = Some((target + frame_dur).max(Instant::now()));
+    } else {
+        limiter.next_frame = Some(now + frame_dur);
+    }
+}
 
 /// Converts a [`DisplayMode`] to Bevy's [`bevy::window::WindowMode`].
 pub fn to_bevy_window_mode(mode: DisplayMode) -> bevy::window::WindowMode {

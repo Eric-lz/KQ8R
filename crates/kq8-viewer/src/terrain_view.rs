@@ -912,21 +912,21 @@ pub struct DebugHudShown(pub bool);
 #[derive(Component)]
 pub struct HLabel;
 
-/// The on-screen text that says what U shows.
+/// The on-screen text that says what ground/water-floor mode is active.
 #[derive(Component)]
 pub struct FloorLabel;
 
-fn floor_label_text(mode: u8) -> String {
+pub fn floor_label_text(mode: u8) -> String {
     let what = match mode {
         1 => "BOTH (surface see-through over a different floor; floor blue = lower, red = higher)",
         2 => "FLOOR ONLY (blue = lower than the surface, red = higher)",
         _ => "surface (normal)",
     };
-    format!("Ground: {what} (U)")
+    format!("Ground: {what} (F10)")
 }
 
 fn h_label_text(shown: bool) -> String {
-    format!("Hidden objects: {} (H)", if shown { "SHOWN" } else { "hidden" })
+    format!("Hidden objects: {} (F9)", if shown { "SHOWN" } else { "hidden" })
 }
 
 pub fn setup_h_label(mut commands: Commands, hud: Res<DebugHudShown>) {
@@ -1117,9 +1117,9 @@ pub struct HiddenObjectsShown(pub bool);
 
 /// Applies `shown` visibility to all `ShownWithH` entities, updates `HLabel`,
 /// and logs the change.
-pub fn apply_hidden_objects<F: bevy::ecs::query::QueryFilter>(
+pub fn apply_hidden_objects<M: bevy::ecs::query::QueryFilter, F: bevy::ecs::query::QueryFilter>(
     shown: bool,
-    markers: &mut Query<&mut Visibility, With<ShownWithH>>,
+    markers: &mut Query<&mut Visibility, M>,
     label: &mut Query<&mut Text, F>,
     shared: &Shared,
     how: &str,
@@ -1150,45 +1150,36 @@ pub fn toggle_markers(
     if crate::world_build::new_world(&change, &mut seen) {
         shown.0 = false;
     }
-    if !keys.just_pressed(KeyCode::KeyH) {
+    if !keys.just_pressed(KeyCode::F9) {
         return;
     }
     shown.0 = !shown.0;
-    apply_hidden_objects(shown.0, &mut markers, &mut label, &shared, "key H");
+    apply_hidden_objects(shown.0, &mut markers, &mut label, &shared, "key F9");
 }
 
-/// U cycles the ground view (a viewer helper for water.md's floor grid):
-/// normal → both (the surface see-through where a different floor lies
-/// under or over it, that floor tinted) → floor only → normal.
-pub fn toggle_floor(
-    keys: Res<ButtonInput<KeyCode>>,
-    shared: Res<Shared>,
-    mut view: ResMut<FloorView>,
-    mut parts: Query<(&GroundPart, &mut Visibility, &mut MeshMaterial3d<GroundMaterial>)>,
-    mut label: Query<&mut Text, With<FloorLabel>>,
+/// Applies the water-floor view mode (toggled from F10 debug menu):
+/// 0 = normal, 1 = both (surface see-through where a different floor lies
+/// under or over it, tinted), 2 = floor only.
+pub fn apply_floor_view<F: bevy::ecs::query::QueryFilter>(
+    mode: u8,
+    parts: &mut Query<(&GroundPart, &mut Visibility, &mut MeshMaterial3d<GroundMaterial>), F>,
+    shared: &Shared,
+    why: &str,
 ) {
-    if !keys.just_pressed(KeyCode::KeyU) {
-        return;
-    }
-    view.0 = (view.0 + 1) % 3;
-    let mode = &view.0;
     let show = |on: bool| if on { Visibility::Inherited } else { Visibility::Hidden };
-    for (part, mut v, mut m) in &mut parts {
+    for (part, mut v, mut m) in parts.iter_mut() {
         match part {
-            GroundPart::SurfaceSame => *v = show(*mode != 2),
+            GroundPart::SurfaceSame => *v = show(mode != 2),
             GroundPart::SurfaceOverFloor { opaque, see_through } => {
-                *v = show(*mode != 2);
-                m.0 = if *mode == 1 { see_through.clone() } else { opaque.clone() };
+                *v = show(mode != 2);
+                m.0 = if mode == 1 { see_through.clone() } else { opaque.clone() };
             }
-            GroundPart::FloorSame => *v = show(*mode == 2),
-            GroundPart::FloorDiffers => *v = show(*mode != 0),
+            GroundPart::FloorSame => *v = show(mode == 2),
+            GroundPart::FloorDiffers => *v = show(mode != 0),
         }
     }
-    for mut t in &mut label {
-        t.0 = floor_label_text(*mode);
-    }
-    let name = ["surface (normal)", "both", "floor only"][*mode as usize];
-    shared.log.lock().unwrap().summary(format!("key U: ground view {name} ({} ground meshes)", parts.iter().count()));
+    let name = ["surface (normal)", "both", "floor only"][(mode % 3) as usize];
+    shared.log.lock().unwrap().summary(format!("{why}: ground view {name} ({} ground meshes)", parts.iter().count()));
 }
 
 /// A placement as a Bevy transform. The game moves a point as

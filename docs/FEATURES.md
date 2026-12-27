@@ -1184,7 +1184,9 @@ delta `save<N>.vol` archives by user decision 2026-11-26):**
   floor tinted blue where lower, red where higher), second press the
   floor only, third press back to normal.
 - **F:** a free flying camera.
-- **G / B:** lift Connor high / a little and let him fall.
+- **F5:** free flying camera and back.
+- **F6:** teleport Connor to the camera's current position (exiting free camera if active).
+- **F7 / F8:** lift Connor high / a little and let him fall.
 - **F7:** the light of the ground and the objects as in the game (x1,
   default), doubled (x2), or off (full bright); the mode is shown on
   screen. x1 is the default because it matches the original by eye
@@ -1231,18 +1233,23 @@ repeated and checked in the logs. They do not change the game's rules.
 
 ### Showing things
 
-- `--original`: classic 1998 mode — uses the untouched original Options
-  and Graphics menus, stores its own isolated `Options.cs` and
-  `movekeys.kq` under `original/` (starting from stock `MASK/` defaults
-  while sharing `save/`), ignores `kq8r.cfg`, and locks all M7
-  enhancements off (including `--smooth`, `--corners`, and `F6`).
-  Without `--original`, KQ8R launches with the Enhanced Options menu (**Enhanced Graphics** with Windowed/Borderless/Fullscreen display
-  mode, lighting, shadows, and brightness; **Enhancements** with Smooth
-  Animations, Widescreen HUD, and greyed-out `"Coming Soon"` placeholders
+- `--original`: classic 1998 mode — caps the frame rate at **15 FPS**,
+  uses the untouched original Options and Graphics menus, stores its own
+  isolated `Options.cs` and `movekeys.kq` under `original/` (starting
+  from stock `MASK/` defaults while sharing `save/`), ignores `kq8r.cfg`,
+  and locks all M7 enhancements off (including `--smooth`, `--corners`,
+  and `F6`). Without `--original`, KQ8R launches with the Enhanced Options
+  menu (**Enhanced Graphics** with Windowed/Borderless/Fullscreen display
+  mode, optional `FPS Limit` `Unlimited`/`15`/`30`/`60`/`120`/`144`,
+  lighting, shadows, and brightness; **Enhancements** with Smooth
+  Animations, a `Smooth Join` blend slider (`0–500 ms`, default
+  `150 ms`, active when Smooth Animations is on), Widescreen HUD, and
+  greyed-out `"Coming Soon"` placeholders
   for future 3rd-Person and 1st-Person cameras) using the original KQ8
   fonts, background, and sounds. Default Enhanced first launch is
-  Windowed `960×720` (4:3) with Smooth Animations and Widescreen HUD off;
-  M7 settings are saved in `kq8r.cfg` alongside `Options.cs`.
+  Windowed `960×720` (4:3) with Unlimited FPS, Smooth Animations off, and
+  Widescreen HUD off; M7 settings are saved in `kq8r.cfg` alongside
+  `Options.cs`.
 - `--skip-menu`, `--no-menu`: skip the startup Main Menu and launch
   straight into the world (`--world` and gameplay test options also imply
   `--skip-menu`; pass `--menu` to start on the Main Menu even with other
@@ -1286,7 +1293,7 @@ repeated and checked in the logs. They do not change the game's rules.
 - `--at X,Y,H`: start him on the ground at X, Y, facing heading H in
   radians (instead of where the world's script puts him).
 - `--lift <number>`: lift him that high once at the start, then let him
-  fall. Same as the G and B keys (5,000 and 2,000).
+  fall. Same as the F7 and F8 keys (5,000 and 2,000).
 
 ### Moving Connor (ground view only)
 

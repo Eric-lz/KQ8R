@@ -53,12 +53,8 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 
 - **Bug fixing & playthrough verification:** Fix edge-case bugs found during live playthroughs
   and complete remaining eye/ear checks across all worlds.
-
-### Later
-
 - **M7 – Improve on the original.** The improvements this project was started for:
   better controls, better graphics and gameplay fixes.
-  (First improvement is already implemented: smooth animation with `--smooth`.)
 
 ## Running a prebuilt release
 
@@ -102,8 +98,14 @@ Open a terminal in this folder and run:
 cargo play
 ```
 
-This opens the main menu (pick **New** and a difficulty to start in
-Daventry with its opening scene).
+If you want to experience the game as close to the original as possible, you can run it with `--original`,
+which disables all enhancements:
+
+```sh
+cargo play --original
+# or
+
+```
 
 To spawn Connor directly in a specific world, e.g. in the Swamp, run:
 
@@ -114,12 +116,6 @@ cargo play --world swamp
 Other worlds:
 `Swamp, DeadCity, Gnome, Barren, IceWorld, Snowexit,
 temple1–temple4, CastleD`
-
-For smoother animation (drawn between the original's 15 frames a second,
-and blended across a change of movement), add `--smooth` or toggle it in
-**Options → Enhancements**; pass `--original` to launch with the untouched
-1998 menus and defaults.
-(`smooth join 0` turns animation blending off).
 
 There are other launch options, you can find them in
 [docs/FEATURES.md](docs/FEATURES.md#launch-options-viewer), or by running:
@@ -139,18 +135,13 @@ Follows original game's default keybindings, plus extra debugging keys.
 
 | Debug key | What it does |
 | --- | --- |
-| F6 | Switch UI between centered (4:3) or widescreen |
-| F | Free flying camera (W/A/S/D, Q/E, right mouse to look) and back |
-| F5 | Teleport Connor to the camera's current position (exiting free camera if active) |
-| H | Show hidden/unused objects (real bounding boxes for traps/triggers, cubes for point markers) |
-| U | Show the ground under the water |
-| F7 | Light of the ground and objects |
-| F8 | Haze (distance fog) on / off |
-| F9 | Dynamic lights on / off |
-| G / B | Test: lift Connor high / a little and let him fall |
 | F3 | Test: god mode on / off (Connor can't be hurt or die from a fall) |
 | F4 | Test: creatures' AI off / on (they don't notice or attack Connor) |
-| F10 | Visual debug menu (item grid by category, AI, god mode, hidden objects, map & teleports) |
+| F5 | Free flying camera (W/A/S/D, Q/E, right mouse to look) and back |
+| F6 | Teleport Connor to the camera's current position (exiting free camera if active) |
+| F7 / F8 | Test: lift Connor high / a little and let him fall |
+| F9 | Show hidden/unused objects (real bounding boxes for traps/triggers, cubes for point markers) |
+| F10 | Visual debug menu (item grid by category, AI, god mode, hidden objects, haze, water floor, map & teleports) |
 | F12 | Show / hide on-screen debug text |
 
 Remapping keys is possible through the Options menu in-game.

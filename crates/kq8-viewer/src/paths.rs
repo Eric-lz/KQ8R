@@ -14,7 +14,6 @@ pub struct AppPaths {
     pub config_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub standalone: bool,
-    pub game_mode: GameMode,
 }
 
 static APP_PATHS: OnceLock<AppPaths> = OnceLock::new();
@@ -120,13 +119,8 @@ pub fn init(explicit_game: Option<&Path>, game_mode: GameMode) -> &'static AppPa
             config_dir,
             logs_dir,
             standalone,
-            game_mode,
         }
     })
-}
-
-pub fn game_mode() -> GameMode {
-    APP_PATHS.get().map_or(GameMode::Enhanced, |p| p.game_mode)
 }
 
 pub fn user_dir() -> PathBuf {

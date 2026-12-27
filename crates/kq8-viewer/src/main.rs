@@ -19,24 +19,22 @@
 //! not be read; since M4 4d-2 characters are drawn). Connor (M2): keys
 //! from Connor.sae (arrows walk/turn, End run on/off); the game camera
 //! follows him (right mouse swing/zoom, Shift, Page Up/Down tilt, Home,
-//! F11 fixed distance; keys from Camera.sae); F switches to the free
-//! camera and back; G / B lift him 5,000 / 2,000 to test falling.
+//! F11 fixed distance; keys from Camera.sae); F5 switches to the free
+//! camera and back; F6 teleports Connor to the camera; F7 / F8 lift him
+//! 5,000 / 2,000 to test falling.
 //! `--at X,Y,H` starts him on the ground at X, Y facing heading H (radians).
 //! Doors (M3): left click on a door uses it (play cursor); `--click NAME,N`
 //! clicks object NAME before update N + 1, `--item TYPE` puts an item of
 //! that type in Connor's hand (tests). Emitters (M3 step 3b): falling
 //! leaves and drips, logged to effects.log; flowing water squares, logged
-//! to ground_anim.log. Ground light (M1 step 4): F7 cycles the light
-//! map x1 / x2 / off (`--light` sets the start; default x1). Models are
-//! lit by the world's ambient light and sun (M1 step 5b, `object_light`),
-//! buildings by their `.dil` light maps (M1 step 5c, `building_light`);
-//! F7 switches them too. Haze (M1 step 6): objects fade into the haze
-//! colour with distance from the camera; F8 (`--haze on|off`) switches it.
-//! `--renderer auto|vulkan|dx12` picks the graphics API (default auto).
-//! `--dynamic on|off` stands in for `Options.cs`'s `useDynamicLighting`
-//! (M1 7d): the ground's map choice and point lights on the ground and on
-//! building surfaces; F9 switches it while the viewer runs (M1 7j).
-//! Esc quits.
+//! to ground_anim.log. Ground light (M1 step 4): `--light` sets the start
+//! (default x1). Models are lit by the world's ambient light and sun
+//! (M1 step 5b, `object_light`), buildings by their `.dil` light maps
+//! (M1 step 5c, `building_light`). Haze (M1 step 6): objects fade into the
+//! haze colour with distance from the camera (`--haze on|off`; toggle in
+//! F10 debug menu). `--renderer auto|vulkan|dx12` picks the graphics API
+//! (default auto). `--dynamic on|off` stands in for `Options.cs`'s
+//! `useDynamicLighting` (M1 7d). Esc quits.
 //!
 //! What is deliberately simple here (see docs/DESIGN.md, M1 step 1b):
 //! no animation in the model view. Back faces are hidden as in the original
@@ -137,7 +135,7 @@ struct Args {
     palette: Option<String>,
     game: Option<PathBuf>,
     frames: Option<u64>,
-    /// Test: lift Connor this much at the start (like the G/B keys).
+    /// Test: lift Connor this much at the start (like the O/L keys).
     lift: Option<f32>,
     /// Test: hold this intent (forward,turn,run e.g. `1,0,0`) for Connor,
     /// optionally only for the first N updates (`1,0,0,30`).
@@ -536,11 +534,11 @@ Showing things:
   --renderer auto|vulkan|dx12  graphics API (default auto)
   --game <folder>            where the game is (default MASK; or KQ8_GAME_DIR)
   --sound on|off             play sound through the sound card (default on)
-  --light x1|x2|off          light of the ground and objects at the start (default x1; F7)
+  --light x1|x2|off          light of the ground and objects at the start (default x1)
   --dynamic on|off           dynamic lights, instead of what Options.cs says
   --smooth                   smooth animation, drawn between frames (default off; console: smooth)
-  --haze on|off              distance fog at the start (default on; F8)
-  --corners on|off           bottom bar's corner panels at the window's edges (default off; F6)
+  --haze on|off              distance fog at the start (default on; F10 menu toggles)
+  --corners on|off           bottom bar's corner panels at the window's edges (default off)
 
 Used mostly for debugging:
   --model <file>             show one model, e.g. --model smlchest.KQS
@@ -767,9 +765,20 @@ fn main() -> ExitCode {
     } else {
         kq8r_settings.widescreen_hud
     };
+    let effective_fps_limit = if game_mode.is_original() {
+        kq8_core::kq8r_settings::FpsLimit::Cap15
+    } else {
+        kq8r_settings.fps_limit
+    };
+    kq8r_settings.fps_limit = effective_fps_limit;
     kq8r_settings.smooth_animations = effective_smooth;
     kq8r_settings.widescreen_hud = effective_corners;
     let smooth_line = smooth_view::set(effective_smooth);
+    let join_line = if game_mode.is_enhanced() {
+        Some(smooth_view::set_join(kq8r_settings.smooth_join_ms as f32 / 1000.0))
+    } else {
+        None
+    };
     let mut log = match Log::create("viewer") {
         Ok(l) => l,
         Err(e) => {
@@ -788,13 +797,18 @@ fn main() -> ExitCode {
         app_paths.logs_dir.display(),
     ));
     log.summary(format!(
-        "mode: {} (display={}, smooth={}, widescreen_hud={})",
+        "mode: {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={})",
         game_mode.label(),
         kq8r_settings.display_mode.config_value(),
+        effective_fps_limit.config_value(),
         effective_smooth,
+        kq8r_settings.smooth_join_ms,
         effective_corners,
     ));
     log.summary(smooth_line);
+    if let Some(j) = join_line {
+        log.summary(j);
+    }
     timeline::mark(&mut log, "the program runs, its log is open (cargo's own checks come before this)");
     // Made once at start-up, so the size difference between the two
     // kinds does not matter.
@@ -961,7 +975,9 @@ fn main() -> ExitCode {
             }
             app.init_resource::<gui_view::ScreenFrame>()
                 .init_resource::<movie_view::MoviePlayer>()
-                .init_resource::<terrain_view::DebugHudShown>();
+                .init_resource::<terrain_view::DebugHudShown>()
+                .insert_resource(menu_enhanced::FpsLimiter::new(effective_fps_limit))
+                .add_systems(Last, menu_enhanced::fps_limit_step);
             if let Some(read) = maybe_read {
                 app.world_mut().resource_mut::<world_build::PendingWorld>().0 = Some((read, opts));
             }
@@ -998,14 +1014,9 @@ fn main() -> ExitCode {
                 .add_systems(FixedUpdate, (console::console_step, draw_distance::apply_collider_switches, game_camera::camera_flight_step, door_view::door_step, connor_view::late_set_step, door_view::character_gravity, connor_view::connor_step, connor_view::push_apply, rope_view::rope_step, door_view::trap_step, connor_view::first_person_step, talk_view::talk_step, door_view::apply_loads, copies_view::spawn_copies, game_camera::camera_step, effects_view::effects_step, anim_view::anim_step).chain().run_if(world_build::running))
                 .add_systems(Startup, (menu_view::setup_menu, world_build::build_pending).chain())
                 .add_systems(world_build::BuildWorld, (terrain_view::setup_ground, terrain_view::setup_objects, terrain_view::setup_h_label, ground_anim_view::setup_ground_anim, light_view::setup_light_label, object_light::report_lights, ground_haze::report_ground_haze).chain())
-                .add_systems(Update, ((game_camera::camera_input, terrain_view::fly_input, game_camera::teleport_to_camera).chain(), connor_view::connor_keys, door_view::door_click_input, connor_view::connor_draw, door_view::door_draw, door_view::hide_deleted, (item_view::item_draw, item_view::corpse_draw, item_view::bolt_draw), effects_view::effects_draw, ground_anim_view::ground_anim_step, ground_anim_view::ground_anim_draw, (anim_view::anim_draw, terrain_view::static_bmp_swap_step), potion_view::dither_step, connor_view::unlit_step, game_camera::camera_draw, (terrain_view::toggle_markers, terrain_view::toggle_floor, terrain_view::toggle_debug_hud, door_view::toggle_ai, door_view::toggle_god), light_view::toggle_light, light_view::report_light, terrain_view::update_camera_label, terrain_view::report_camera).chain().run_if(world_build::running))
+                .add_systems(Update, ((game_camera::camera_input, terrain_view::fly_input, game_camera::teleport_to_camera).chain(), connor_view::connor_keys, door_view::door_click_input, connor_view::connor_draw, door_view::door_draw, door_view::hide_deleted, (item_view::item_draw, item_view::corpse_draw, item_view::bolt_draw), effects_view::effects_draw, ground_anim_view::ground_anim_step, ground_anim_view::ground_anim_draw, (anim_view::anim_draw, terrain_view::static_bmp_swap_step), potion_view::dither_step, connor_view::unlit_step, game_camera::camera_draw, (terrain_view::toggle_markers, terrain_view::toggle_debug_hud, door_view::toggle_ai, door_view::toggle_god), light_view::report_light, terrain_view::update_camera_label, terrain_view::report_camera).chain().run_if(world_build::running))
                 .add_systems(Update, frame_stats.after(terrain_view::report_camera))
-                // F7 also switches the models' light (M1 5b).
-                .add_systems(
-                    Update,
-                    (object_light::follow_ground_mode, building_light::follow_mode).chain().after(light_view::toggle_light).run_if(world_build::running),
-                )
-                // Haze (M1 step 6): F8, its on-screen line, the log.
+                // Haze (M1 step 6): its on-screen line, the log (toggled from F10 debug menu).
                 .add_systems(world_build::BuildWorld, (object_light::setup_haze_label, door_view::setup_ai_label, door_view::setup_god_label))
                 // Captions (M4 4a-4).
                 .add_systems(world_build::BuildWorld, (talk_view::setup_caption, talk_view::setup_caption_picture, gui_view::setup_gui))
@@ -1034,7 +1045,7 @@ fn main() -> ExitCode {
                 .add_systems(Update, (gui_view::gui_layout_log, gui_view::popup_step, gui_view::gui_draw, talk_view::caption_draw, talk_view::caption_picture_draw, talk_view::mouth_draw).chain().after(menu_view::menu_step).run_if(world_build::playing))
                 // Sound effects (M3 3h-2) and menu theme / SFX (M4 4f-3).
                 .add_systems(Update, sound_view::sound_step.after(menu_view::menu_step).after(game_camera::camera_draw))
-                .add_systems(Update, (object_light::toggle_haze, object_light::apply_set_haze, object_light::sync_background, object_light::report_haze, draw_distance::update_activity, scene_lights::gather_lights, smooth_view::write_joins, light_view::toggle_dynamic, light_view::paint_ground, wall_lights::light_walls).chain().after(game_camera::camera_draw).run_if(world_build::running));
+                .add_systems(Update, (object_light::apply_set_haze, object_light::sync_background, object_light::report_haze, draw_distance::update_activity, scene_lights::gather_lights, smooth_view::write_joins, light_view::paint_ground, wall_lights::light_walls).chain().after(game_camera::camera_draw).run_if(world_build::running));
             if let Some(runner) = audit_runner {
                 app.insert_resource(runner);
             }

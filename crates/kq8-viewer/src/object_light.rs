@@ -58,7 +58,7 @@ use kq8_data::haze::{Haze, Hazed};
 use kq8_data::lights::Lights;
 use kq8_data::Lighting;
 
-use crate::light_view::{GroundLight, LightMode};
+use crate::light_view::LightMode;
 use crate::load::{Look, Shading};
 use crate::{Shared, UNITS_PER_METRE};
 
@@ -571,8 +571,8 @@ pub fn report_lights(light: Res<ObjectLight>, materials: Res<Assets<ObjectMateri
 #[derive(Component)]
 pub struct HazeLabel;
 
-fn haze_label_text(on: bool) -> String {
-    format!("Haze: {} (F8)", if on { "on" } else { "off" })
+pub fn haze_label_text(on: bool) -> String {
+    format!("Haze: {} (F10)", if on { "on" } else { "off" })
 }
 
 /// The on-screen line under the F7 line.
@@ -588,23 +588,20 @@ pub fn setup_haze_label(mut commands: Commands, light: Res<ObjectLight>, hud: Re
     ));
 }
 
-/// F8: haze on / off via the shared GPU haze buffer.
-pub fn toggle_haze(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut light: ResMut<ObjectLight>,
-    mut buffers: ResMut<Assets<ShaderBuffer>>,
-    mut label: Query<&mut Text, With<HazeLabel>>,
-    shared: Res<Shared>,
+/// Switches haze on or off via the shared GPU haze buffer (toggled from F10 debug menu).
+pub fn set_haze_on(
+    on: bool,
+    light: &mut ObjectLight,
+    buffers: &mut Assets<ShaderBuffer>,
+    shared: &Shared,
+    why: &str,
 ) {
-    if !keys.just_pressed(KeyCode::F8) {
-        return;
-    }
-    light.haze_on = !light.haze_on;
-    write_haze_buffer(&mut buffers, &light.haze_buffer, &light.haze, light.haze_on, light.brightness);
-    for mut t in &mut label {
-        t.0 = haze_label_text(light.haze_on);
-    }
-    shared.log.lock().unwrap().summary(format!("key F8: haze {} (shared haze buffer)", if light.haze_on { "on" } else { "off" }));
+    light.haze_on = on;
+    write_haze_buffer(buffers, &light.haze_buffer, &light.haze, light.haze_on, light.brightness);
+    shared.log.lock().unwrap().summary(format!(
+        "{why}: haze {} (shared haze buffer)",
+        if light.haze_on { "on" } else { "off" }
+    ));
 }
 
 /// The scripts' `setHaze` numbers waiting to be applied: `(haze, at, quiet)`
@@ -755,28 +752,6 @@ pub fn report_haze(
         check.objects.len(),
         if gone > 0 { format!(", nearest at {nearest_gone:.0}") } else { String::new() }
     ));
-}
-
-/// F7 changes the ground's mode (`light_view`); every object material
-/// follows it.
-pub fn follow_ground_mode(
-    ground: Option<Res<GroundLight>>,
-    mut light: ResMut<ObjectLight>,
-    mut materials: ResMut<Assets<ObjectMaterial>>,
-    shared: Res<Shared>,
-) {
-    let Some(ground) = ground else { return };
-    if ground.mode == light.mode {
-        return;
-    }
-    light.mode = ground.mode;
-    let code = mode_code(light.mode);
-    let mut changed = 0;
-    for (_, m) in materials.iter_mut() {
-        m.settings.mode = code;
-        changed += 1;
-    }
-    shared.log.lock().unwrap().summary(format!("object light mode {} ({changed} materials)", light.mode.name()));
 }
 
 #[cfg(test)]

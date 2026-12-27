@@ -222,7 +222,7 @@ fn label_text(mode: LightMode, dynamic: bool) -> String {
         LightMode::X1 => "x1 (as the game)",
         LightMode::Off => "off (full bright)",
     };
-    format!("Light, ground and objects: {what} (F7); dynamic lighting {} (F9)", if dynamic { "on" } else { "off" })
+    format!("Light, ground and objects: {what}; dynamic lighting {}", if dynamic { "on" } else { "off" })
 }
 
 pub fn setup_light_label(mut commands: Commands, light: Res<GroundLight>, hud: Res<crate::terrain_view::DebugHudShown>, shared: Res<Shared>) {
@@ -236,7 +236,7 @@ pub fn setup_light_label(mut commands: Commands, light: Res<GroundLight>, hud: R
         LightLabel,
     ));
     shared.log.lock().unwrap().summary(format!(
-        "ground light: mode {} at start ({} lit ground meshes, {} corners); light map {} x {} points as one bilinear picture (M1 7e-0); F7 cycles x1 -> x2 -> off",
+        "ground light: mode {} at start ({} lit ground meshes, {} corners); light map {} x {} points as one bilinear picture (M1 7e-0)",
         light.mode.name(),
         light.meshes,
         light.corners,
@@ -245,31 +245,7 @@ pub fn setup_light_label(mut commands: Commands, light: Res<GroundLight>, hud: R
     ));
 }
 
-/// F7: next mode, in every ground material.
-pub fn toggle_light(
-    keys: Res<ButtonInput<KeyCode>>,
-    shared: Res<Shared>,
-    mut light: ResMut<GroundLight>,
-    mut materials: ResMut<Assets<crate::ground_haze::GroundMaterial>>,
-    mut label: Query<&mut Text, With<LightLabel>>,
-) {
-    if !keys.just_pressed(KeyCode::F7) {
-        return;
-    }
-    light.mode = light.mode.next();
-    let mode = light.mode;
-    let mut changed = 0;
-    for (_, m) in materials.iter_mut() {
-        m.settings.light_mode = mode.code();
-        changed += 1;
-    }
-    for mut t in &mut label {
-        t.0 = label_text(mode, light.dynamic);
-    }
-    shared.log.lock().unwrap().summary(format!("key F7: ground light mode {} ({changed} ground materials)", mode.name()));
-}
-
-/// F9 (M1 7j) & Graphics menu (`submenus.md` rule 17): switches dynamic lighting
+/// Graphics menu (`submenus.md` rule 17): switches dynamic lighting
 /// on or off, swapping the ground's shadow/light map and updating materials.
 pub fn set_dynamic_lighting(
     dynamic: bool,
@@ -305,25 +281,6 @@ pub fn set_dynamic_lighting(
         light.map.side,
         if light.dynamic { "on" } else { "off" }
     ));
-}
-
-/// F9 (M1 7j): dynamic lighting on / off, as the original's video option:
-/// the other ground map (the whole picture rewritten, and the ground
-/// materials' lookup if its size differs), and point lights on the ground
-/// and building surfaces start or stop from the next frame.
-pub fn toggle_dynamic(
-    keys: Res<ButtonInput<KeyCode>>,
-    shared: Res<Shared>,
-    mut light: ResMut<GroundLight>,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<crate::ground_haze::GroundMaterial>>,
-    mut label: Query<&mut Text, With<LightLabel>>,
-) {
-    if !keys.just_pressed(KeyCode::F9) {
-        return;
-    }
-    let next = !light.dynamic;
-    set_dynamic_lighting(next, "key F9", &shared, &mut light, &mut images, &mut materials, &mut label);
 }
 
 /// Every frame (rule 26): put last frame's patches back, paint this

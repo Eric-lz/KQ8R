@@ -866,7 +866,7 @@ pub fn camera_input(
     map_drag: Res<crate::gui_view::MapDrag>,
 ) {
     let Some(mut game) = game else { return };
-    if keys.just_pressed(KeyCode::KeyF) {
+    if keys.just_pressed(KeyCode::F5) {
         choice.game = !choice.game;
         if !choice.game {
             // The free camera starts where the game camera was looking.
@@ -1226,7 +1226,7 @@ pub fn heading_from_camera_transform(t: &Transform) -> f32 {
     }
 }
 
-/// Debug key **F5** (ours, not in the original): teleports Connor to the
+/// Debug key **F6** (ours, not in the original): teleports Connor to the
 /// camera's current position and horizontal facing via `move Connor 0 ...`,
 /// switching back from the free flying camera if it was active.
 pub fn teleport_to_camera(
@@ -1237,7 +1237,7 @@ pub fn teleport_to_camera(
     connor: Option<Res<ConnorSim>>,
     shared: Res<Shared>,
 ) {
-    if !keys.just_pressed(KeyCode::F5) {
+    if !keys.just_pressed(KeyCode::F6) {
         return;
     }
     let (Some(mut sim), Some(_connor)) = (sim, connor) else { return };
@@ -1249,9 +1249,9 @@ pub fn teleport_to_camera(
     if from_free {
         choice.game = true;
     }
-    let _ = sim.active.test_command(&cmd, "key F5");
+    let _ = sim.active.test_command(&cmd, "key F6");
     shared.log.lock().unwrap().summary(format!(
-        "key F5: teleported Connor to camera ({:.0}, {:.0}, {:.0}) heading {:.3}{}",
+        "key F6: teleported Connor to camera ({:.0}, {:.0}, {:.0}) heading {:.3}{}",
         p[0],
         p[1],
         p[2],

@@ -1861,12 +1861,6 @@ pub fn gui_draw(
     if gui.map_key.is_some_and(|k| keys.just_pressed(k)) {
         gui.toggle_map("the map key");
     }
-    // 4c-11: F6, the corner panels on or off (disabled in --original mode).
-    if !crate::paths::game_mode().is_original() && keys.just_pressed(KeyCode::F6) {
-        gui.corners = !gui.corners;
-        let line = format!("F6: corner panels {} (4c-11, not in the original)", if gui.corners { "on: bottom left, right, and map at the window's edges" } else { "off: on the 4:3 screen" });
-        gui.note(line);
-    }
     // interface.md rule 40: keys 1-8 and the keypad's.
     const DIGITS: [(KeyCode, KeyCode); 8] = [
         (KeyCode::Digit1, KeyCode::Numpad1),

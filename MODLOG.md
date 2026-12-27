@@ -3,6 +3,63 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Add Smooth Join slider to Options → Enhancements (2026-12-27)
+
+- **Changed:** `crates/kq8-core/src/{kq8r_settings,kq8r_menu}.rs`, `crates/kq8-viewer/src/{main,menu_view}.rs`, `docs/{DESIGN,FEATURES}.md`, `MODLOG.md`.
+- **Why:** Let players tune the `--smooth` join blend duration (`0..=500 ms`, default `150 ms`) right under **Smooth Animations** in **Options → Enhancements** and persist it in `kq8r.cfg` (`smooth_join_ms`).
+  - `kq8r_settings.rs`: added `DEFAULT_SMOOTH_JOIN_MS` (`150`), `MAX_SMOOTH_JOIN_SLIDER_MS` (`500`), `smooth_join_to_slider`, `slider_to_smooth_join_ms`, and `Kq8rSettings::smooth_join_ms` (`parse`/`format`, clamped `0..=2000`).
+  - `kq8r_menu.rs`: added `smooth_join_ms` to `EnhancedAction::ApplyKq8rSettings`, inserted `Smooth Join` slider as row 1 of `EnhancementsState` (`ENH_PAGE_ROW_COUNT: 5 -> 6`), disabled/skipped when `Smooth Animations` is off, steppable by `25 ms` (5%) with Left/Right and draggable with the mouse.
+  - `main.rs` & `menu_view.rs`: applied `smooth_view::set_join` at startup (Enhanced mode only) and live when adjusting the slider, synced on opening Options/Enhancements, tracked `enh_join_drag`, and logged `join_ms=`.
+- **Tested how:**
+  - `cargo test -p kq8-core kq8r_settings::`
+  - `cargo test -p kq8-core kq8r_menu::`
+  - `cargo test -p kq8-viewer`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Enhanced menu check (`--menu --turbo`) toggling `Smooth Animations` on, stepping `Smooth Join`, and verifying `smooth_join_ms` in `kq8r.cfg` (restoring user configs afterward).
+- **Result:** `kq8r_settings::` `6 passed`, `kq8r_menu::` `3 passed`, `kq8-viewer` `58 passed`, release build clean (`1` harmless dead-code warning: `LightMode::next` only used in unit tests). Headless Enhanced menu check enabled `Smooth Animations`, stepped `Smooth Join` `150 -> 175 -> 200 ms`, applied `smooth_view::set_join`, and saved `smooth_join_ms = 200` to `kq8r.cfg` (restored user configs afterward).
+- **Still broken / Next:** Live visual check of the slider and blend feel in-game **not tested** yet.
+
+## Reorganize debug hotkeys and move Haze & Water Floor into F10 menu (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/{game_camera,connor_view,gui_view,light_view,object_light,building_light,terrain_view,debug_menu,paths,main}.rs`, `README.md`, `docs/FEATURES.md`, `MODLOG.md`.
+- **Why:** Simplify debug hotkeys by removing unused shortcuts and consolidating visual debug toggles inside the `F10` debug menu.
+  - Removed keyboard shortcuts: `F6` (widescreen HUD — in Options → Enhancements), `F7` (ground/object light cycle), `F8` (haze — moved to `F10`), `F9` (dynamic lighting — in Options → Graphics), and `U` (ground under water — moved to `F10`).
+  - Remapped: free flying camera `F` → **`F5`**, teleport Connor to camera `F5` → **`F6`**, lift Connor (5,000 / 2,000) `O / L` → **`F7 / F8`**, hidden/unused objects `H` → **`F9`**.
+  - Added **Haze** (`ON` / `OFF`) and **Water Floor** (`Normal` / `Both` / `Only`) buttons to the `F10` debug menu quick-actions row (`debug_menu.rs`), using shared `object_light::set_haze_on` and `terrain_view::apply_floor_view` helpers with disjoint `Without<...>` `&mut Text` queries.
+  - Removed dead helpers/imports left unused after dropping those shortcuts (`object_light::follow_ground_mode`, `building_light::follow_mode`, `paths::game_mode`).
+- **Tested how:**
+  - `cargo test -p kq8-viewer`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Daventry smoke test: `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --god --frames 15`
+- **Result:** `kq8-viewer` tests `58 passed; 0 failed` (`0` warnings in test build); release build succeeded (`1` harmless dead-code warning: `LightMode::next` only used in unit tests); headless Daventry smoke test `RESULT: PASS` (no Bevy query-aliasing panics).
+- **Still broken / Next:** Live interactive check of `F5`–`F8` and the new `F10` Haze / Water Floor buttons **not tested** yet.
+
+## Change Connor lift debug hotkeys from G/B to O/L (2026-12-26)
+
+- **Changed:** `crates/kq8-viewer/src/{connor_view,main}.rs`, `README.md`, `docs/FEATURES.md`, `MODLOG.md`.
+- **Why:** Rebind the test lift hotkeys from `G` (5,000) / `B` (2,000) to `O` (5,000) / `L` (2,000). Confirmed neither `O` nor `L` is bound elsewhere in `kq8-viewer`.
+- **Tested how:** `cargo build --release -p kq8-viewer`.
+- **Result:** Release build clean (`0` errors, `0` warnings).
+- **Still broken / Next:** Live keypress check **not tested** yet.
+
+## Add 15 FPS cap to `--original` and optional FPS limiter in Enhanced Graphics (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/{kq8r_settings,kq8r_menu}.rs`, `crates/kq8-viewer/src/{menu_enhanced,main,menu_view}.rs`, `docs/{DESIGN,FEATURES,provenance/README}.md`, `STATUS.md`, `MODLOG.md`.
+- **Why:** Match the original game's 15 FPS frame rate in `--original` mode, and give Enhanced mode players an optional `FPS Limit` picker (`Unlimited`, `15`, `30`, `60`, `120`, `144`; default `Unlimited`) in **Options → Graphics**, persisted in `kq8r.cfg`.
+  - `kq8r_settings.rs`: added `FpsLimit` enum and `Kq8rSettings::fps_limit` (`parse`/`format` `fps_limit = ...`).
+  - `kq8r_menu.rs`: added `fps_limit` to `EnhancedAction::ApplyKq8rSettings` and inserted `FPS Limit` as row 1 of `EnhancedGraphicsState` (`ENH_GRA_ROW_COUNT: 8 -> 9`).
+  - `menu_enhanced.rs`: added `FpsLimiter` resource and `fps_limit_step` `Last`-schedule frame pacer (sleep + short spin-wait; bypassed during `--turbo` and movie playback).
+  - `main.rs` & `menu_view.rs`: locked `--original` to `FpsLimit::Cap15`, registered `fps_limit_step`, wired live updates from Enhanced Graphics, and added `fps=` to startup/menu logs.
+- **Tested how:**
+  - `cargo test -p kq8-core kq8r_settings::`
+  - `cargo test -p kq8-core kq8r_menu::`
+  - `cargo test -p kq8-viewer`
+  - `cargo build --release -p kq8-viewer`
+  - Non-turbo pacing check: `.\target\release\kq8r.exe --original --menu --sound off --frames 15`
+  - Headless Enhanced Graphics `FPS Limit` cycle + `kq8r.cfg` persistence check (`--turbo`).
+- **Result:** `kq8r_settings::` `5 passed`, `kq8r_menu::` `3 passed`, `kq8-viewer` `58 passed`, release build clean (`0` errors, `0` warnings). Non-turbo `--original --menu --sound off --frames 15`: `mode: original (display=windowed, fps=15, smooth=false, widescreen_hud=false)`, `average_frame_ms=61.48` (`RESULT: PASS`). Headless Enhanced Graphics cycled `FPS Limit` `Unlimited -> 15 -> 30` and wrote `fps_limit = 30` to `kq8r.cfg` (restored user configs afterward).
+- **Still broken / Next:** Live interactive gameplay feel at 15 / 30 / 60 FPS is **not tested** yet.
+
 ## Isolate `--original` config files and lock off M7 enhancements (2026-12-26)
 
 - **Changed:** `crates/kq8-viewer/src/{paths,menu_view,main,gui_view}.rs`, `docs/DESIGN.md`, `docs/FEATURES.md`, `STATUS.md`, `MODLOG.md`.

@@ -20,8 +20,10 @@ use kq8_data::items::ItemType;
 
 use crate::connor_view::ConnorSim;
 use crate::door_view::{AiLabel, DoorSim, GodLabel};
+use crate::ground_haze::GroundMaterial;
 use crate::gui_view::Gui;
-use crate::terrain_view::{HLabel, HiddenObjectsShown, ShownWithH};
+use crate::object_light::{HazeLabel, ObjectLight};
+use crate::terrain_view::{FloorLabel, FloorView, GroundPart, HLabel, HiddenObjectsShown, ShownWithH};
 use crate::world_build::{self, Persistent, WorldChange};
 use crate::Shared;
 
@@ -271,6 +273,8 @@ pub enum DebugMenuAction {
     ToggleAi,
     ToggleGod,
     ToggleHidden,
+    ToggleHaze,
+    CycleFloor,
     UnlockMap,
     SelectCategory(DebugCategory),
     GiveItem(String),
@@ -284,9 +288,18 @@ enum DebugToggleKind {
     Ai,
     God,
     Hidden,
+    Haze,
+    Floor,
 }
 
-fn toggle_style(kind: DebugToggleKind, ai_off: bool, god_on: bool, hidden_on: bool) -> (String, Color) {
+fn toggle_style(
+    kind: DebugToggleKind,
+    ai_off: bool,
+    god_on: bool,
+    hidden_on: bool,
+    haze_on: bool,
+    floor_mode: u8,
+) -> (String, Color) {
     match kind {
         DebugToggleKind::Ai => {
             if ai_off {
@@ -309,6 +322,18 @@ fn toggle_style(kind: DebugToggleKind, ai_off: bool, god_on: bool, hidden_on: bo
                 ("Hidden Objects: OFF".into(), TOGGLE_NEUTRAL)
             }
         }
+        DebugToggleKind::Haze => {
+            if haze_on {
+                ("Haze: ON".into(), TOGGLE_ON_GREEN)
+            } else {
+                ("Haze: OFF".into(), TOGGLE_OFF_AMBER)
+            }
+        }
+        DebugToggleKind::Floor => match floor_mode % 3 {
+            1 => ("Water Floor: Both".into(), TOGGLE_CYAN),
+            2 => ("Water Floor: Only".into(), TOGGLE_GOLD),
+            _ => ("Water Floor: Normal".into(), TOGGLE_NEUTRAL),
+        },
     }
 }
 
@@ -409,6 +434,7 @@ fn spawn_item_tiles(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_menu_ui(
     commands: &mut Commands,
     menu: &mut DebugMenu,
@@ -417,6 +443,8 @@ fn build_menu_ui(
     ai_off: bool,
     god_on: bool,
     hidden_on: bool,
+    haze_on: bool,
+    floor_mode: u8,
     gui: Option<&mut Gui>,
     images: &mut Assets<Image>,
 ) {
@@ -512,8 +540,10 @@ fn build_menu_ui(
         (DebugToggleKind::Ai, DebugMenuAction::ToggleAi),
         (DebugToggleKind::God, DebugMenuAction::ToggleGod),
         (DebugToggleKind::Hidden, DebugMenuAction::ToggleHidden),
+        (DebugToggleKind::Haze, DebugMenuAction::ToggleHaze),
+        (DebugToggleKind::Floor, DebugMenuAction::CycleFloor),
     ] {
-        let (text, bg) = toggle_style(kind, ai_off, god_on, hidden_on);
+        let (text, bg) = toggle_style(kind, ai_off, god_on, hidden_on, haze_on, floor_mode);
         let btn = commands
             .spawn((
                 Node {
@@ -691,6 +721,8 @@ pub fn debug_menu_toggle(
     movie: Option<Res<crate::movie_view::MoviePlayer>>,
     sim: Option<Res<DoorSim>>,
     hidden: Res<HiddenObjectsShown>,
+    object_light: Option<Res<ObjectLight>>,
+    floor_view: Option<Res<FloorView>>,
     mut gui: Option<ResMut<Gui>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -733,6 +765,8 @@ pub fn debug_menu_toggle(
     let items = sim.active.world.items.types.types.clone();
     let ai_off = sim.active.world.ai_off;
     let god_on = sim.active.world.god_mode;
+    let haze_on = object_light.is_some_and(|l| l.haze_on);
+    let floor_mode = floor_view.map_or(0, |f| f.0);
     build_menu_ui(
         &mut commands,
         &mut menu,
@@ -741,6 +775,8 @@ pub fn debug_menu_toggle(
         ai_off,
         god_on,
         hidden.0,
+        haze_on,
+        floor_mode,
         gui.as_deref_mut(),
         &mut images,
     );
@@ -761,20 +797,29 @@ pub fn debug_menu_interact(
     mut menu: ResMut<DebugMenu>,
     (mouse, window): (Res<ButtonInput<MouseButton>>, Query<&Window, With<PrimaryWindow>>),
     (mut sim, mut connor): (Option<ResMut<DoorSim>>, Option<ResMut<ConnorSim>>),
-    (mut hidden, shared): (ResMut<HiddenObjectsShown>, Res<Shared>),
+    (mut hidden, shared, mut object_light, mut shader_buffers, mut floor_view): (
+        ResMut<HiddenObjectsShown>,
+        Res<Shared>,
+        Option<ResMut<ObjectLight>>,
+        ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
+        Option<ResMut<FloorView>>,
+    ),
     (mut gui, mut images): (Option<ResMut<Gui>>, ResMut<Assets<Image>>),
     mut buttons: Query<(&ComputedNode, &UiGlobalTransform, &DebugMenuAction, &mut BackgroundColor, &mut BorderColor)>,
     (mut status_q, mut toggle_labels): (
-        Query<&mut Text, (With<DebugMenuStatusText>, Without<DebugToggleLabel>, Without<AiLabel>, Without<GodLabel>, Without<HLabel>)>,
-        Query<(&DebugToggleLabel, &mut Text), (Without<DebugMenuStatusText>, Without<AiLabel>, Without<GodLabel>, Without<HLabel>)>,
+        Query<&mut Text, (With<DebugMenuStatusText>, Without<DebugToggleLabel>, Without<AiLabel>, Without<GodLabel>, Without<HLabel>, Without<HazeLabel>, Without<FloorLabel>)>,
+        Query<(&DebugToggleLabel, &mut Text), (Without<DebugMenuStatusText>, Without<AiLabel>, Without<GodLabel>, Without<HLabel>, Without<HazeLabel>, Without<FloorLabel>)>,
     ),
-    (mut ai_hud, mut god_hud, mut h_hud): (
-        Query<(&mut Text, &mut TextColor), (With<AiLabel>, Without<GodLabel>, Without<HLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
-        Query<(&mut Text, &mut TextColor), (With<GodLabel>, Without<AiLabel>, Without<HLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
-        Query<&mut Text, (With<HLabel>, Without<AiLabel>, Without<GodLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
+    (mut ai_hud, mut god_hud, mut h_hud, mut haze_hud, mut floor_hud): (
+        Query<(&mut Text, &mut TextColor), (With<AiLabel>, Without<GodLabel>, Without<HLabel>, Without<HazeLabel>, Without<FloorLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
+        Query<(&mut Text, &mut TextColor), (With<GodLabel>, Without<AiLabel>, Without<HLabel>, Without<HazeLabel>, Without<FloorLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
+        Query<&mut Text, (With<HLabel>, Without<AiLabel>, Without<GodLabel>, Without<HazeLabel>, Without<FloorLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
+        Query<&mut Text, (With<HazeLabel>, Without<AiLabel>, Without<GodLabel>, Without<HLabel>, Without<FloorLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
+        Query<&mut Text, (With<FloorLabel>, Without<AiLabel>, Without<GodLabel>, Without<HLabel>, Without<HazeLabel>, Without<DebugMenuStatusText>, Without<DebugToggleLabel>)>,
     ),
-    (mut h_markers, mut scroll_q, grid_children): (
-        Query<&mut Visibility, With<ShownWithH>>,
+    (mut h_markers, mut ground_parts, mut scroll_q, grid_children): (
+        Query<&mut Visibility, (With<ShownWithH>, Without<GroundPart>)>,
+        Query<(&GroundPart, &mut Visibility, &mut MeshMaterial3d<GroundMaterial>), Without<ShownWithH>>,
         Query<(&mut ScrollPosition, &ComputedNode, &UiGlobalTransform), With<DebugMenuScroll>>,
         Query<&Children, With<DebugMenuGrid>>,
     ),
@@ -854,6 +899,34 @@ pub fn debug_menu_interact(
                     "Hidden and unused objects HIDDEN".to_string()
                 });
             }
+            DebugMenuAction::ToggleHaze => {
+                if let Some(ol) = object_light.as_deref_mut() {
+                    let next = !ol.haze_on;
+                    crate::object_light::set_haze_on(next, ol, &mut shader_buffers, &shared, "debug menu");
+                    let text = crate::object_light::haze_label_text(next);
+                    for mut t in &mut haze_hud {
+                        t.0 = text.clone();
+                    }
+                    status_update = Some(if next {
+                        "Haze (distance fog) turned ON".to_string()
+                    } else {
+                        "Haze (distance fog) turned OFF".to_string()
+                    });
+                }
+            }
+            DebugMenuAction::CycleFloor => {
+                if let Some(fv) = floor_view.as_deref_mut() {
+                    fv.0 = (fv.0 + 1) % 3;
+                    let mode = fv.0;
+                    crate::terrain_view::apply_floor_view(mode, &mut ground_parts, &shared, "debug menu");
+                    let text = crate::terrain_view::floor_label_text(mode);
+                    for mut t in &mut floor_hud {
+                        t.0 = text.clone();
+                    }
+                    let name = ["surface (normal)", "both (see-through)", "floor only"][mode as usize];
+                    status_update = Some(format!("Water floor view: {name}"));
+                }
+            }
             DebugMenuAction::UnlockMap => {
                 if let Some(sim) = sim.as_mut() {
                     let msg = sim.active.debug_unlock_map_and_teleports();
@@ -908,10 +981,12 @@ pub fn debug_menu_interact(
     let ai_off = sim.as_deref().is_some_and(|s| s.active.world.ai_off);
     let god_on = sim.as_deref().is_some_and(|s| s.active.world.god_mode);
     let hidden_on = hidden.0;
+    let haze_on = object_light.as_deref().is_some_and(|l| l.haze_on);
+    let floor_mode = floor_view.as_deref().map_or(0, |f| f.0);
 
     // Refresh toggle button text labels.
     for (kind, mut t) in &mut toggle_labels {
-        let (want, _) = toggle_style(kind.0, ai_off, god_on, hidden_on);
+        let (want, _) = toggle_style(kind.0, ai_off, god_on, hidden_on, haze_on, floor_mode);
         if t.0 != want {
             t.0 = want;
         }
@@ -928,17 +1003,27 @@ pub fn debug_menu_interact(
                 bg.0 = if hovered || pressed { ACTION_CLOSE_HOVER_BG } else { ACTION_CLOSE_BG };
             }
             DebugMenuAction::ToggleAi => {
-                let (_, base) = toggle_style(DebugToggleKind::Ai, ai_off, god_on, hidden_on);
+                let (_, base) = toggle_style(DebugToggleKind::Ai, ai_off, god_on, hidden_on, haze_on, floor_mode);
                 bg.0 = base;
                 *border = BorderColor::all(if hovered { TEXT_MAIN } else { TAB_BORDER });
             }
             DebugMenuAction::ToggleGod => {
-                let (_, base) = toggle_style(DebugToggleKind::God, ai_off, god_on, hidden_on);
+                let (_, base) = toggle_style(DebugToggleKind::God, ai_off, god_on, hidden_on, haze_on, floor_mode);
                 bg.0 = base;
                 *border = BorderColor::all(if hovered { TEXT_MAIN } else { TAB_BORDER });
             }
             DebugMenuAction::ToggleHidden => {
-                let (_, base) = toggle_style(DebugToggleKind::Hidden, ai_off, god_on, hidden_on);
+                let (_, base) = toggle_style(DebugToggleKind::Hidden, ai_off, god_on, hidden_on, haze_on, floor_mode);
+                bg.0 = base;
+                *border = BorderColor::all(if hovered { TEXT_MAIN } else { TAB_BORDER });
+            }
+            DebugMenuAction::ToggleHaze => {
+                let (_, base) = toggle_style(DebugToggleKind::Haze, ai_off, god_on, hidden_on, haze_on, floor_mode);
+                bg.0 = base;
+                *border = BorderColor::all(if hovered { TEXT_MAIN } else { TAB_BORDER });
+            }
+            DebugMenuAction::CycleFloor => {
+                let (_, base) = toggle_style(DebugToggleKind::Floor, ai_off, god_on, hidden_on, haze_on, floor_mode);
                 bg.0 = base;
                 *border = BorderColor::all(if hovered { TEXT_MAIN } else { TAB_BORDER });
             }

@@ -50,7 +50,7 @@ use kq8_data::lightmap::Channels;
 use crate::light_view::LightMode;
 use crate::load::Look;
 use crate::object_light::{texture_image, ObjectLight};
-use crate::{Shared, UNITS_PER_METRE};
+use crate::UNITS_PER_METRE;
 
 const SHADER: &str = concat!("embedded://", env!("CARGO_CRATE_NAME"), "/building_light.wesl");
 
@@ -372,30 +372,6 @@ pub fn surface_haze(haze: &kq8_data::haze::Haze, corners: &[[f32; 3]], camera: [
         (true, true) => Some(WALL_MAX_HAZE),
         (false, _) => Some(h),
     }
-}
-
-/// F7: the building materials follow the objects' light mode (which follows
-/// the ground's). F8 runs through the shared `HazeBuffer`.
-pub fn follow_mode(
-    light: Res<ObjectLight>,
-    mut applied: Local<Option<LightMode>>,
-    mut materials: ResMut<Assets<BuildingMaterial>>,
-    shared: Res<Shared>,
-) {
-    if applied.is_none() {
-        *applied = Some(light.mode);
-    }
-    if *applied == Some(light.mode) {
-        return;
-    }
-    *applied = Some(light.mode);
-    let code = mode_code(light.mode);
-    let mut changed = 0;
-    for (_, m) in materials.iter_mut() {
-        m.settings.mode = code;
-        changed += 1;
-    }
-    shared.log.lock().unwrap().summary(format!("building materials: light mode {} ({changed} materials)", light.mode.name()));
 }
 
 #[cfg(test)]

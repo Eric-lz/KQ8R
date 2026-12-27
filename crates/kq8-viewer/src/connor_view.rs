@@ -1545,7 +1545,7 @@ pub fn connor_keys(
     }
 
     let start = start_lift.0.take().map(|h| ("--lift".to_string(), h));
-    let pressed = [(KeyCode::KeyG, 5000.0), (KeyCode::KeyB, 2000.0)]
+    let pressed = [(KeyCode::F7, 5000.0), (KeyCode::F8, 2000.0)]
         .into_iter()
         .filter(|(k, _)| keys.just_pressed(*k))
         .map(|(k, h)| (format!("key {k:?}"), h));

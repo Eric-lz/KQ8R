@@ -11,6 +11,22 @@ pub const KQ8R_CONFIG_FILE: &str = "kq8r.cfg";
 pub const DEFAULT_WINDOW_WIDTH: u32 = 960;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 720;
 
+/// Default smooth-join blend duration in milliseconds (`smooth_view.rs`).
+pub const DEFAULT_SMOOTH_JOIN_MS: u32 = 150;
+/// Maximum smooth-join duration represented at 100% on the menu slider (`0.50 s`).
+pub const MAX_SMOOTH_JOIN_SLIDER_MS: u32 = 500;
+
+/// Converts a smooth-join duration (`0..=500 ms`) to a `0..=100` slider position.
+pub fn smooth_join_to_slider(ms: u32) -> i32 {
+    ((ms.min(MAX_SMOOTH_JOIN_SLIDER_MS) as f32 / MAX_SMOOTH_JOIN_SLIDER_MS as f32) * 100.0).round()
+        as i32
+}
+
+/// Converts a `0..=100` slider position to a smooth-join duration (`0..=500 ms`).
+pub fn slider_to_smooth_join_ms(val: i32) -> u32 {
+    ((val.clamp(0, 100) as f32 / 100.0) * MAX_SMOOTH_JOIN_SLIDER_MS as f32).round() as u32
+}
+
 /// Launch mode controlling whether the new M7 Enhanced menus/settings or the
 /// untouched original 1998 menus/settings are used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,11 +105,91 @@ impl DisplayMode {
     }
 }
 
+/// Optional frame-rate cap for Enhanced Graphics (`--original` is always `Cap15`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FpsLimit {
+    #[default]
+    Unlimited,
+    Cap15,
+    Cap30,
+    Cap60,
+    Cap120,
+    Cap144,
+}
+
+impl FpsLimit {
+    pub const ALL: [FpsLimit; 6] = [
+        FpsLimit::Unlimited,
+        FpsLimit::Cap15,
+        FpsLimit::Cap30,
+        FpsLimit::Cap60,
+        FpsLimit::Cap120,
+        FpsLimit::Cap144,
+    ];
+
+    pub fn fps(self) -> Option<u32> {
+        match self {
+            FpsLimit::Unlimited => None,
+            FpsLimit::Cap15 => Some(15),
+            FpsLimit::Cap30 => Some(30),
+            FpsLimit::Cap60 => Some(60),
+            FpsLimit::Cap120 => Some(120),
+            FpsLimit::Cap144 => Some(144),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FpsLimit::Unlimited => "Unlimited",
+            FpsLimit::Cap15 => "15",
+            FpsLimit::Cap30 => "30",
+            FpsLimit::Cap60 => "60",
+            FpsLimit::Cap120 => "120",
+            FpsLimit::Cap144 => "144",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            FpsLimit::Unlimited => "unlimited",
+            FpsLimit::Cap15 => "15",
+            FpsLimit::Cap30 => "30",
+            FpsLimit::Cap60 => "60",
+            FpsLimit::Cap120 => "120",
+            FpsLimit::Cap144 => "144",
+        }
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "unlimited" | "off" | "0" | "none" => Some(FpsLimit::Unlimited),
+            "15" => Some(FpsLimit::Cap15),
+            "30" => Some(FpsLimit::Cap30),
+            "60" => Some(FpsLimit::Cap60),
+            "120" => Some(FpsLimit::Cap120),
+            "144" => Some(FpsLimit::Cap144),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&m| m == self).unwrap_or(0) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        let next = (idx + step).rem_euclid(Self::ALL.len() as isize) as usize;
+        Self::ALL[next]
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
     pub display_mode: DisplayMode,
+    pub fps_limit: FpsLimit,
     pub smooth_animations: bool,
+    pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
     /// Placeholder for future M7 enhanced 3rd-person camera.
     pub enhanced_3p_camera: bool,
@@ -105,7 +201,9 @@ impl Default for Kq8rSettings {
     fn default() -> Self {
         Kq8rSettings {
             display_mode: DisplayMode::Windowed,
+            fps_limit: FpsLimit::Unlimited,
             smooth_animations: false,
+            smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
             enhanced_3p_camera: false,
             enhanced_1p_camera: false,
@@ -150,9 +248,19 @@ impl Kq8rSettings {
                         s.display_mode = m;
                     }
                 }
+                "fps_limit" => {
+                    if let Some(f) = FpsLimit::parse_value(val) {
+                        s.fps_limit = f;
+                    }
+                }
                 "smooth_animations" => {
                     if let Some(b) = parse_bool(val) {
                         s.smooth_animations = b;
+                    }
+                }
+                "smooth_join_ms" => {
+                    if let Ok(ms) = val.parse::<u32>() {
+                        s.smooth_join_ms = ms.min(2000);
                     }
                 }
                 "widescreen_hud" => {
@@ -181,12 +289,16 @@ impl Kq8rSettings {
         format!(
             "# KQ8R M7 settings\r\n\
              display_mode = {}\r\n\
+             fps_limit = {}\r\n\
              smooth_animations = {}\r\n\
+             smooth_join_ms = {}\r\n\
              widescreen_hud = {}\r\n\
              enhanced_3p_camera = {}\r\n\
              enhanced_1p_camera = {}\r\n",
             self.display_mode.config_value(),
+            self.fps_limit.config_value(),
             self.smooth_animations,
+            self.smooth_join_ms.min(2000),
             self.widescreen_hud,
             self.enhanced_3p_camera,
             self.enhanced_1p_camera,
@@ -202,7 +314,9 @@ mod tests {
     fn defaults_match_m7_first_launch_spec() {
         let s = Kq8rSettings::default();
         assert_eq!(s.display_mode, DisplayMode::Windowed);
+        assert_eq!(s.fps_limit, FpsLimit::Unlimited);
         assert!(!s.smooth_animations);
+        assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
         assert!(!s.enhanced_3p_camera);
         assert!(!s.enhanced_1p_camera);
@@ -221,10 +335,37 @@ mod tests {
     }
 
     #[test]
+    fn fps_limit_step_and_parse_value() {
+        assert_eq!(FpsLimit::Unlimited.step(1), FpsLimit::Cap15);
+        assert_eq!(FpsLimit::Cap15.step(1), FpsLimit::Cap30);
+        assert_eq!(FpsLimit::Cap144.step(1), FpsLimit::Unlimited);
+        assert_eq!(FpsLimit::Unlimited.step(-1), FpsLimit::Cap144);
+        assert_eq!(FpsLimit::Cap30.step(0), FpsLimit::Cap30);
+        assert_eq!(FpsLimit::Cap15.fps(), Some(15));
+        assert_eq!(FpsLimit::Unlimited.fps(), None);
+        assert_eq!(FpsLimit::parse_value("off"), Some(FpsLimit::Unlimited));
+        assert_eq!(FpsLimit::parse_value("60"), Some(FpsLimit::Cap60));
+        assert_eq!(FpsLimit::parse_value("999"), None);
+    }
+
+    #[test]
+    fn smooth_join_slider_conversion() {
+        assert_eq!(smooth_join_to_slider(0), 0);
+        assert_eq!(smooth_join_to_slider(150), 30);
+        assert_eq!(smooth_join_to_slider(500), 100);
+        assert_eq!(smooth_join_to_slider(900), 100);
+        assert_eq!(slider_to_smooth_join_ms(0), 0);
+        assert_eq!(slider_to_smooth_join_ms(30), 150);
+        assert_eq!(slider_to_smooth_join_ms(100), 500);
+    }
+
+    #[test]
     fn parse_and_format_round_trip() {
         let original = Kq8rSettings {
             display_mode: DisplayMode::Borderless,
+            fps_limit: FpsLimit::Cap60,
             smooth_animations: true,
+            smooth_join_ms: 250,
             widescreen_hud: true,
             enhanced_3p_camera: false,
             enhanced_1p_camera: true,
