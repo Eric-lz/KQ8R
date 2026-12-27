@@ -72,7 +72,7 @@ pub enum EnhancedAction {
     PlaySound(&'static str),
     UpdateVolumes { music: f32, sfx: f32, speech: f32 },
     ApplyGraphics { dynamic_lighting: bool, shadow_mask: u32, brightness: i32 },
-    ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool },
+    ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool, enhanced_3p_camera: bool },
     SwitchScreen(MenuScreen),
     SaveAndReturnToMain,
     Note(String),
@@ -85,6 +85,7 @@ fn apply_kq8r_action(kq8r: &Kq8rSettings) -> EnhancedAction {
         smooth_animations: kq8r.smooth_animations,
         smooth_join_ms: kq8r.smooth_join_ms,
         widescreen_hud: kq8r.widescreen_hud,
+        enhanced_3p_camera: kq8r.enhanced_3p_camera,
     }
 }
 
@@ -698,10 +699,10 @@ impl EnhancementsState {
     }
 
     /// `Smooth Join` (row 1) is enabled only while `Smooth Animations` is on;
-    /// future camera rows (`3` and `4`) stay disabled until built.
+    /// future `1st-Person Camera` (row 4) stays disabled until built.
     pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
         match row {
-            0 | 2 | 5 => true,
+            0 | 2 | 3 | 5 => true,
             1 => kq8r.smooth_animations,
             _ => false,
         }
@@ -780,6 +781,18 @@ impl EnhancementsState {
         ]
     }
 
+    fn toggle_enhanced_3p_camera(&self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        kq8r.enhanced_3p_camera = !kq8r.enhanced_3p_camera;
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            apply_kq8r_action(kq8r),
+            EnhancedAction::Note(format!(
+                "enhancements 3rd-Person Camera -> {}",
+                if kq8r.enhanced_3p_camera { "On" } else { "Off" }
+            )),
+        ]
+    }
+
     pub fn adjust_left_right(&mut self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
         if delta == 0 {
             return Vec::new();
@@ -788,6 +801,7 @@ impl EnhancementsState {
             0 => self.toggle_smooth(kq8r),
             1 => self.step_join(delta, kq8r),
             2 => self.toggle_widescreen_hud(kq8r),
+            3 => self.toggle_enhanced_3p_camera(kq8r),
             _ => Vec::new(),
         }
     }
@@ -796,6 +810,7 @@ impl EnhancementsState {
         match self.selected {
             0 => self.toggle_smooth(kq8r),
             2 => self.toggle_widescreen_hud(kq8r),
+            3 => self.toggle_enhanced_3p_camera(kq8r),
             5 => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
@@ -855,7 +870,7 @@ impl EnhancementsState {
                 enabled: kq8r.smooth_animations,
             },
             value(2, "Widescreen HUD", on_off(kq8r.widescreen_hud, texts).to_string(), true),
-            value(3, "3rd-Person Camera", "Coming Soon".into(), false),
+            value(3, "3rd-Person Camera", on_off(kq8r.enhanced_3p_camera, texts).to_string(), true),
             value(4, "1st-Person Camera", "Coming Soon".into(), false),
             EnhancedRow {
                 row_rect: ENH_PAGE_ROW_RECTS[5],
@@ -925,6 +940,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: false,
+            enhanced_3p_camera: false,
         }));
         st.adjust_left_right(1, &mut opts, &mut kq8r);
         assert_eq!(kq8r.display_mode, DisplayMode::Fullscreen);
@@ -943,6 +959,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: false,
+            enhanced_3p_camera: false,
         }));
         st.adjust_left_right(1, &mut opts, &mut kq8r);
         assert_eq!(kq8r.fps_limit, FpsLimit::Cap30);
@@ -978,9 +995,11 @@ mod tests {
         let mut kq8r = Kq8rSettings::default();
         let mut st = EnhancementsState::default();
 
-        // With Smooth Animations off, row 1 (Smooth Join) and rows 3-4 (cameras) are skipped.
+        // With Smooth Animations off, row 1 (Smooth Join) and row 4 (1st-Person Camera) are skipped.
         st.move_selection(1, &kq8r);
         assert_eq!(st.selected, 2);
+        st.move_selection(1, &kq8r);
+        assert_eq!(st.selected, 3);
         st.move_selection(1, &kq8r);
         assert_eq!(st.selected, 5);
         st.move_selection(1, &kq8r);
@@ -988,11 +1007,12 @@ mod tests {
         st.move_selection(-1, &kq8r);
         assert_eq!(st.selected, 5);
         st.move_selection(-1, &kq8r);
+        assert_eq!(st.selected, 3);
+        st.move_selection(-1, &kq8r);
         assert_eq!(st.selected, 2);
 
-        // Clicking disabled camera rows or disabled Smooth Join slider does nothing.
+        // Clicking disabled 1st-Person Camera row or disabled Smooth Join slider does nothing.
         assert!(st.click_at([430.0, 153.0], &mut kq8r).0.is_empty());
-        assert!(st.click_at([200.0, 245.0], &mut kq8r).0.is_empty());
         assert!(st.click_at([200.0, 280.0], &mut kq8r).0.is_empty());
         assert_eq!(st.selected, 2);
 
@@ -1006,7 +1026,22 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
+            enhanced_3p_camera: false,
         }));
+
+        // Toggle 3rd-Person Camera on.
+        st.selected = 3;
+        let a_3p = st.activate(&mut kq8r);
+        assert!(kq8r.enhanced_3p_camera);
+        assert!(a_3p.contains(&EnhancedAction::ApplyKq8rSettings {
+            display_mode: DisplayMode::Windowed,
+            fps_limit: FpsLimit::Unlimited,
+            smooth_animations: false,
+            smooth_join_ms: 150,
+            widescreen_hud: true,
+            enhanced_3p_camera: true,
+        }));
+
         st.selected = 0;
         let a_smooth = st.adjust_left_right(1, &mut kq8r);
         assert!(kq8r.smooth_animations);
@@ -1016,6 +1051,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 150,
             widescreen_hud: true,
+            enhanced_3p_camera: true,
         }));
 
         // Now Smooth Join (row 1) is enabled, navigable, steppable, and draggable.
@@ -1029,6 +1065,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 175,
             widescreen_hud: true,
+            enhanced_3p_camera: true,
         }));
         let (a_drag, dragging) = st.click_at([430.0, 153.0], &mut kq8r);
         assert!(dragging);
@@ -1039,6 +1076,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
+            enhanced_3p_camera: true,
         }));
 
         let view = st.view(&SubmenuTexts::default(), &kq8r);
@@ -1051,9 +1089,9 @@ mod tests {
                 track_rect: ENH_JOIN_SLIDER_RECT,
             }
         );
-        assert!(!view.rows[3].enabled);
+        assert!(view.rows[3].enabled);
+        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "On".into() });
         assert!(!view.rows[4].enabled);
-        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "Coming Soon".into() });
         assert_eq!(view.rows[4].kind, EnhancedRowKind::Value { value: "Coming Soon".into() });
     }
 }

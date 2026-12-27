@@ -3,6 +3,36 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Adjust Enhanced 3rd-Person Camera framing lower with downward tilt (2026-12-27)
+
+- **Changed:** `crates/kq8-core/src/camera.rs`, `MODLOG.md`.
+- **Why:** Keep the camera lower near Connor's head height while applying the original camera's slight downward framing offset (`DEFAULT_TILT = -0.2` rad) so Connor stays centered in frame when zoomed out and zoom closes in on his head.
+  - Added `ENHANCED_VIEW_TILT_OFFSET = DEFAULT_TILT` (`-0.2`), applied to `view_tilt` (clamped to `[-TILT_LIMIT, TILT_LIMIT]`) in `update_enhanced_3p`.
+  - Adjusted `ENHANCED_DEFAULT_PITCH` `-0.25 -> -0.05` and widened orbit pitch limits `[-1.25, +0.95] -> [-1.15, +1.15]` (effective `view_tilt` range `[-1.35, +0.95]`).
+  - Updated the 3 corresponding `enhanced_3p_*` unit-test assertions in `camera.rs` to match `ENHANCED_VIEW_TILT_OFFSET`.
+- **Tested how:** `cargo build --release -p kq8-viewer` (tests skipped per user request).
+- **Result:** Release build succeeded (`1` pre-existing dead-code warning: `LightMode::next`); `cargo test -p kq8-core camera::` `42 passed; 0 failed`; confirmed live by user (2026-12-27).
+
+## M7 Step 2: Enhanced 3rd-Person Orbit Camera (2026-12-27)
+
+- **Changed:** `crates/kq8-core/src/{camera,kq8r_menu}.rs`, `crates/kq8-viewer/src/{game_camera,world_build,main,menu_view}.rs`, `docs/{DESIGN,FEATURES,provenance/README}.md`, `STATUS.md`, `README.md`, `MODLOG.md`.
+- **Why:** Add an optional modern 3D orbit third-person camera wired to **Options → Enhancements → 3rd-Person Camera** (`kq8r.cfg`: `enhanced_3p_camera`), keeping the classic 1998 camera unchanged when disabled or in `--original` mode.
+  - `camera.rs`: added `Input::mouse_scroll`, enhanced 3P spherical orbit state (`orbit_yaw`, `orbit_pitch`, `orbit_distance`, `actual_distance`, `orbit_synced`), `set_enhanced_3p`/`reset_enhanced_sync`/`sync_enhanced_from_current`/`enhanced_3p_needs_update`, right-click drag yaw/pitch orbit (clamped to `[−1.25, +0.95]` rad), mouse-wheel zoom within `[min(range.0, 900), range.1]`, `Home` center behind Connor + pitch reset, `Page Up/Down` vertical tilt, padded 5-ray spring-arm cone wall avoidance (`±120` whiskers, `140` margin, `250` min wall distance) with instant pull-in and smooth ease-out (`0.25`/tick), and `180`-unit ground clearance floor check. Re-syncs cleanly in `placed()`.
+  - `kq8r_menu.rs`: added `enhanced_3p_camera` to `EnhancedAction::ApplyKq8rSettings` and enabled row 3 (`3rd-Person Camera`) on `EnhancementsState` (`On`/`Off`).
+  - `game_camera.rs`, `world_build.rs`, `main.rs`, `menu_view.rs`: added `AccumulatedMouseScroll` accumulation in `camera_input` (skipped while `debug_menu.open` or `map_drag.0.is_some()`), drained into `Input::mouse_scroll` in `camera_step`, added `GameCam::{is_enhanced_3p,set_enhanced_3p}` and `reset_enhanced_sync()` on `restore`/`exit_first_person`/`follow(true, ...)`, propagated `Options::enhanced_3p_camera` across world builds and save restores, locked it off in `--original`, and wired live toggling and config logging.
+- **Tested how:**
+  - `cargo test -p kq8-core camera::`
+  - `cargo test -p kq8-core kq8r_menu::`
+  - `cargo test -p kq8-core kq8r_settings::`
+  - `cargo test -p kq8-viewer`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Enhanced menu check (`--menu --turbo`), toggling row 3 (`3rd-Person Camera`) On and saving `kq8r.cfg`.
+  - Headless Daventry save/reload check (`--world Daventry --turbo --no-ai --god --console "save m7cam",10 --console "load m7cam",20 --frames 600`) with `enhanced_3p_camera = true`.
+  - Headless `--original` check verifying `enhanced_3p=false` even with `enhanced_3p_camera = true` in `kq8r.cfg`.
+  - Restored user configs and deleted temp `savem7cam.vol` afterward.
+- **Result:** `camera::` `42 passed` (incl. 6 new enhanced 3P tests), `kq8r_menu::` `3 passed`, `kq8r_settings::` `6 passed`, `kq8-viewer` `58 passed`, release build clean (`1` pre-existing dead-code warning: `LightMode::next`). Enhanced menu wrote `enhanced_3p_camera = true` to `kq8r.cfg`; Daventry save/reload completed `RESULT: PASS` with `enhanced 3rd-person camera -> on` before and after reload and clean `camera restore:`; `--original` logged `enhanced_3p=false`.
+- **Still broken / Next:** Live interactive feel (right-click orbit, scroll wheel zoom, wall-grazing/corner behaviour, `Home` reset, cutscene/FP transitions) is **not tested** yet. Next: user live playtest check, then tune sensitivity/damping if needed.
+
 ## Add Smooth Join slider to Options → Enhancements (2026-12-27)
 
 - **Changed:** `crates/kq8-core/src/{kq8r_settings,kq8r_menu}.rs`, `crates/kq8-viewer/src/{main,menu_view}.rs`, `docs/{DESIGN,FEATURES}.md`, `MODLOG.md`.

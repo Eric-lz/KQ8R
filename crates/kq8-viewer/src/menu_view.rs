@@ -3163,9 +3163,12 @@ pub fn menu_step(
                     if let Some(g) = gui.as_ref() {
                         menu.kq8r_settings.widescreen_hud = g.corners;
                     }
+                    if let Some(cam) = game_cam.as_ref() {
+                        menu.kq8r_settings.enhanced_3p_camera = cam.is_enhanced_3p();
+                    }
                     menu.enh_options_state.reset_on_open(&opts_snapshot);
                     let msg = format!(
-                        "opened Enhanced Options screen: music={}%, sfx={}%, speech={}%, captions={}, notStartingHelp={}, display={}, smooth={}, widescreen_hud={}",
+                        "opened Enhanced Options screen: music={}%, sfx={}%, speech={}%, captions={}, notStartingHelp={}, display={}, smooth={}, widescreen_hud={}, enhanced_3p={}",
                         menu.enh_options_state.music_slider,
                         menu.enh_options_state.sfx_slider,
                         menu.enh_options_state.speech_slider,
@@ -3174,6 +3177,7 @@ pub fn menu_step(
                         menu.kq8r_settings.display_mode.config_value(),
                         menu.kq8r_settings.smooth_animations,
                         menu.kq8r_settings.widescreen_hud,
+                        menu.kq8r_settings.enhanced_3p_camera,
                     );
                     menu.summary(&shared, msg);
                 } else {
@@ -3548,7 +3552,7 @@ pub fn menu_step(
                     "applied Enhanced Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2})"
                 ));
             }
-            EnhancedAction::ApplyKq8rSettings { display_mode, fps_limit, smooth_animations, smooth_join_ms, widescreen_hud } => {
+            EnhancedAction::ApplyKq8rSettings { display_mode, fps_limit, smooth_animations, smooth_join_ms, widescreen_hud, enhanced_3p_camera } => {
                 if display_mode != menu.applied_display_mode {
                     if let Ok(mut win) = window.single_mut() {
                         crate::menu_enhanced::apply_window_mode(&mut win, display_mode, is_turbo);
@@ -3563,11 +3567,15 @@ pub fn menu_step(
                 if let Some(g) = gui.as_deref_mut() {
                     g.corners = widescreen_hud;
                 }
+                if let Some(cam) = game_cam.as_deref_mut() {
+                    cam.set_enhanced_3p(enhanced_3p_camera);
+                }
                 if let Some(o) = change.options.as_mut() {
                     o.corners = widescreen_hud;
+                    o.enhanced_3p_camera = enhanced_3p_camera;
                 }
                 menu.note(format!(
-                    "applied KQ8R settings: display={}, fps={}, smooth={smooth_animations}, join_ms={smooth_join_ms}, widescreen_hud={widescreen_hud} ({smooth_msg}; {join_msg})",
+                    "applied KQ8R settings: display={}, fps={}, smooth={smooth_animations}, join_ms={smooth_join_ms}, widescreen_hud={widescreen_hud}, enhanced_3p={enhanced_3p_camera} ({smooth_msg}; {join_msg})",
                     display_mode.config_value(),
                     fps_limit.config_value(),
                 ));
@@ -3607,15 +3615,19 @@ pub fn menu_step(
                 if let Some(g) = gui.as_ref() {
                     menu.kq8r_settings.widescreen_hud = g.corners;
                 }
+                if let Some(cam) = game_cam.as_ref() {
+                    menu.kq8r_settings.enhanced_3p_camera = cam.is_enhanced_3p();
+                }
                 menu.enhancements_state.reset_on_open();
                 menu.enh_join_drag = false;
                 menu.screen = MenuScreen::Enhancements;
                 menu.last_drawn_key = None;
                 let msg = format!(
-                    "opened Enhancements screen: smooth={}, join_ms={}, widescreen_hud={}",
+                    "opened Enhancements screen: smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}",
                     menu.kq8r_settings.smooth_animations,
                     menu.kq8r_settings.smooth_join_ms,
                     menu.kq8r_settings.widescreen_hud,
+                    menu.kq8r_settings.enhanced_3p_camera,
                 );
                 menu.summary(&shared, msg);
             }
@@ -3672,13 +3684,14 @@ pub fn menu_step(
                 match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
                     Ok(path) => {
                         let msg = format!(
-                            "saved {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}) and returned to Main Menu",
+                            "saved {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}) and returned to Main Menu",
                             path.display(),
                             menu.kq8r_settings.display_mode.config_value(),
                             menu.kq8r_settings.fps_limit.config_value(),
                             menu.kq8r_settings.smooth_animations,
                             menu.kq8r_settings.smooth_join_ms,
                             menu.kq8r_settings.widescreen_hud,
+                            menu.kq8r_settings.enhanced_3p_camera,
                         );
                         menu.summary(&shared, msg);
                     }

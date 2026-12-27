@@ -211,6 +211,24 @@ pub const FP_YAW_OFFSET: f32 = std::f32::consts::PI;
 pub const FP_MOUSE_TILT_PER_UNIT: f32 = 1.0;
 /// Airborne updates that hold the previous slope tilt before resetting to 0 (`first-person.md` 2.4).
 pub const FP_AIR_GRACE: u32 = 3;
+/// Enhanced 3rd-person orbit camera constants (M7 Step 2).
+pub const ENHANCED_YAW_PER_UNIT: f32 = std::f32::consts::PI * 1.25;
+pub const ENHANCED_PITCH_PER_UNIT: f32 = std::f32::consts::FRAC_PI_2 * 1.5;
+pub const ENHANCED_PITCH_MIN: f32 = -1.15;
+pub const ENHANCED_PITCH_MAX: f32 = 1.15;
+pub const ENHANCED_DEFAULT_PITCH: f32 = -0.05;
+/// Matches the original camera's downward framing offset (`DEFAULT_TILT = -0.2`)
+/// so the camera pivots/zooms around Connor's head while keeping him centered
+/// in frame when zoomed out.
+pub const ENHANCED_VIEW_TILT_OFFSET: f32 = DEFAULT_TILT;
+pub const ENHANCED_TILT_PER_UPDATE: f32 = 0.04;
+pub const ENHANCED_ZOOM_PER_NOTCH: f32 = 350.0;
+pub const ENHANCED_MIN_DISTANCE: f32 = 900.0;
+pub const ENHANCED_WALL_PROBE_RADIUS: f32 = 120.0;
+pub const ENHANCED_WALL_MARGIN: f32 = 140.0;
+pub const ENHANCED_MIN_WALL_DISTANCE: f32 = 250.0;
+pub const ENHANCED_GROUND_CLEARANCE: f32 = 180.0;
+pub const ENHANCED_RECOVER_RATE: f32 = 0.25;
 /// Tilt snaps back once the followed object moved more than this
 /// (|Δx| + |Δy|) in one update, in normal mode.
 pub const MOVE_RESETS_TILT: f32 = 10.0;
@@ -425,6 +443,8 @@ pub struct Input {
     pub mouse_x: f32,
     /// Forward (positive) / back mouse movement since the last update.
     pub mouse_forward: f32,
+    /// Mouse wheel scroll notches since the last update (positive = zoom in).
+    pub mouse_scroll: f32,
     /// Shift held (`ModifyDn`).
     pub shift: bool,
     /// Page Up (+1) / Page Down (−1) held (`RotateX`).
@@ -553,6 +573,13 @@ pub struct Camera {
     fp_slope_tilt: f32,
     fp_off_ground: u32,
     saved_3p: Option<Saved3p>,
+    /// Enhanced 3rd-person orbit camera state (M7 Step 2).
+    enhanced_3p: bool,
+    orbit_yaw: f32,
+    orbit_pitch: f32,
+    orbit_distance: f32,
+    actual_distance: f32,
+    orbit_synced: bool,
     /// Connor's facing at the previous camera update.
     last_facing: Option<f32>,
 }
@@ -651,6 +678,27 @@ fn length(v: [f32; 3]) -> f32 {
 
 fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn scale(v: [f32; 3], s: f32) -> [f32; 3] {
+    [v[0] * s, v[1] * s, v[2] * s]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normalize_or(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
+    let len = length(v);
+    if len < 1e-4 { fallback } else { scale(v, 1.0 / len) }
 }
 
 /// `follow Connor` after a cutscene (camera.md "Shake and cutscene
@@ -777,12 +825,75 @@ impl Camera {
             fp_slope_tilt: 0.0,
             fp_off_ground: 0,
             saved_3p: None,
+            enhanced_3p: false,
+            orbit_yaw: 0.0,
+            orbit_pitch: ENHANCED_DEFAULT_PITCH,
+            orbit_distance: 3000.0,
+            actual_distance: 3000.0,
+            orbit_synced: false,
             last_facing: None,
         }
     }
 
     pub fn is_first_person(&self) -> bool {
         self.first_person
+    }
+
+    pub fn is_enhanced_3p(&self) -> bool {
+        self.enhanced_3p
+    }
+
+    /// Enables or disables the M7 enhanced 3rd-person orbit camera.
+    pub fn set_enhanced_3p(&mut self, on: bool) {
+        self.enhanced_3p = on;
+        if on {
+            self.orbit_synced = false;
+        } else {
+            self.tilt = DEFAULT_TILT;
+            self.prev_offset = None;
+            self.swing = None;
+            self.heading_state = HeadingState::Idle;
+        }
+    }
+
+    /// Marks the enhanced orbit camera out of sync so its next update derives
+    /// yaw, pitch, and distance from the current pose without snapping.
+    pub fn reset_enhanced_sync(&mut self) {
+        self.orbit_synced = false;
+    }
+
+    fn enhanced_distance_bounds(&self) -> (f32, f32) {
+        let min_d = self.range.0.min(ENHANCED_MIN_DISTANCE).max(ENHANCED_MIN_WALL_DISTANCE);
+        let max_d = self.range.1.max(min_d + 1.0);
+        (min_d, max_d)
+    }
+
+    /// Derives enhanced orbit angles and distance from the current camera pose
+    /// relative to Connor's aim point at `base`.
+    pub fn sync_enhanced_from_current(&mut self, base: [f32; 3]) {
+        let aim = self.aim_point(base);
+        let to_aim = sub(aim, self.position);
+        let dist = length(to_aim);
+        let (min_d, max_d) = self.enhanced_distance_bounds();
+        if dist > 1.0 {
+            let (pitch, yaw) = view_angles(to_aim);
+            self.orbit_yaw = wrap(yaw);
+            self.orbit_pitch = pitch.clamp(ENHANCED_PITCH_MIN, ENHANCED_PITCH_MAX);
+            self.orbit_distance = dist.clamp(min_d, max_d);
+            self.actual_distance = dist.clamp(ENHANCED_MIN_WALL_DISTANCE, max_d);
+        } else {
+            self.orbit_yaw = wrap(self.heading);
+            self.orbit_pitch = ENHANCED_DEFAULT_PITCH;
+            self.orbit_distance = 3000.0f32.clamp(min_d, max_d);
+            self.actual_distance = self.orbit_distance;
+        }
+        self.orbit_synced = true;
+    }
+
+    /// True while the enhanced 3P camera needs an update (initial sync or
+    /// easing back out after wall pull-in / zoom).
+    pub fn enhanced_3p_needs_update(&self) -> bool {
+        self.enhanced_3p && (!self.orbit_synced || (self.actual_distance - self.orbit_distance).abs() > 1.0)
     }
 
     pub fn fp_tilt(&self) -> f32 {
@@ -979,6 +1090,7 @@ impl Camera {
     /// hold the camera in place or to back out of a wall).
     pub fn placed(&mut self) {
         self.prev_offset = None;
+        self.orbit_synced = false;
     }
 
     /// `follow` (and a flight or cut): the previous record of the aim point
@@ -991,6 +1103,9 @@ impl Camera {
     /// steps 6–9) when `view` is given. `moved`: a "Connor moved" message is
     /// among this update's causes.
     pub fn update_with(&mut self, followed: Followed, moved: bool, input: &Input, ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>) -> Report {
+        if self.enhanced_3p {
+            return self.update_enhanced_3p(followed, moved, input, ground, view);
+        }
         let base = followed.base;
         let start = self.position;
         // The direction to the aim point before this update's swing (a
@@ -1124,6 +1239,135 @@ impl Camera {
         }
         self.tilt = self.tilt.clamp(-TILT_LIMIT, TILT_LIMIT);
         report.heading = Some(self.aim_view(aim, followed, input.mouse_held, moving_now, towards_start));
+        self.last_base = Some(base);
+        self.last_facing = Some(followed.facing);
+        report.aim = aim;
+        report.distance = length(sub(self.position, aim));
+        report
+    }
+
+    /// M7 Step 2: modern 3D orbit third-person camera with right-click yaw/pitch
+    /// orbit, scroll zoom, padded 5-ray spring-arm wall avoidance, asymmetric
+    /// damping (instant pull-in, smooth ease-out), and ground clearance.
+    fn update_enhanced_3p(
+        &mut self,
+        followed: Followed,
+        moved: bool,
+        input: &Input,
+        ground: &dyn GroundLookup,
+        view: Option<&dyn ViewBlockers>,
+    ) -> Report {
+        let base = followed.base;
+        let aim = self.aim_point(base);
+        if !self.orbit_synced {
+            self.sync_enhanced_from_current(base);
+        }
+        let mut report = Report::default();
+        let moving_now = self.moving;
+        if moved {
+            self.moving = true;
+        }
+        report.moving = moving_now;
+
+        let (mx, mf) = if input.mouse_held && self.mouse_was_held {
+            (input.mouse_x, input.mouse_forward)
+        } else {
+            (0.0, 0.0)
+        };
+        self.mouse_was_held = input.mouse_held;
+
+        if mx != 0.0 {
+            self.orbit_yaw = wrap(self.orbit_yaw + mx * ENHANCED_YAW_PER_UNIT);
+        }
+        if mf != 0.0 {
+            self.orbit_pitch = (self.orbit_pitch - mf * ENHANCED_PITCH_PER_UNIT)
+                .clamp(ENHANCED_PITCH_MIN, ENHANCED_PITCH_MAX);
+        }
+        if input.tilt_keys != 0 {
+            self.orbit_pitch = (self.orbit_pitch + f32::from(input.tilt_keys) * ENHANCED_TILT_PER_UPDATE)
+                .clamp(ENHANCED_PITCH_MIN, ENHANCED_PITCH_MAX);
+        }
+        if input.reset_tilt {
+            self.orbit_pitch = ENHANCED_DEFAULT_PITCH;
+            self.orbit_yaw = wrap(followed.facing + std::f32::consts::PI);
+            report.events.push("enhanced 3P camera centered behind Connor".into());
+        }
+
+        let (min_d, max_d) = self.enhanced_distance_bounds();
+        self.orbit_distance =
+            (self.orbit_distance - input.mouse_scroll * ENHANCED_ZOOM_PER_NOTCH).clamp(min_d, max_d);
+
+        let look_dir = view_direction(self.orbit_pitch, self.orbit_yaw);
+        let dir_from_aim = [-look_dir[0], -look_dir[1], -look_dir[2]];
+
+        let mut safe_dist = self.orbit_distance;
+        if self.avoid {
+            if let Some(v) = view {
+                let world_up = [0.0, 0.0, 1.0];
+                let right = normalize_or(cross(world_up, dir_from_aim), [1.0, 0.0, 0.0]);
+                let up = normalize_or(cross(dir_from_aim, right), world_up);
+                let r = ENHANCED_WALL_PROBE_RADIUS;
+                let offsets = [
+                    [0.0, 0.0, 0.0],
+                    scale(right, r),
+                    scale(right, -r),
+                    scale(up, r),
+                    scale(up, -r),
+                ];
+                let mut closest_hit: Option<(f32, [f32; 3], String)> = None;
+                let end_center = add(aim, scale(dir_from_aim, self.orbit_distance));
+                for off in offsets {
+                    let target = add(end_center, off);
+                    if let Some((hit, what)) = v.first_block(aim, target) {
+                        let along = dot(sub(hit, aim), dir_from_aim);
+                        let cand = (along - ENHANCED_WALL_MARGIN)
+                            .clamp(ENHANCED_MIN_WALL_DISTANCE, self.orbit_distance);
+                        if cand < safe_dist {
+                            safe_dist = cand;
+                            closest_hit = Some((cand, hit, what));
+                        }
+                    }
+                }
+                if let Some((d, hit, what)) = closest_hit {
+                    report.blocked = Some((hit, what));
+                    report.pulled_in = Some(d);
+                }
+            }
+        }
+
+        if safe_dist <= self.actual_distance {
+            self.actual_distance = safe_dist;
+        } else {
+            let gap = safe_dist - self.actual_distance;
+            if gap <= 1.0 {
+                self.actual_distance = safe_dist;
+            } else {
+                self.actual_distance += gap * ENHANCED_RECOVER_RATE;
+            }
+        }
+
+        let mut pos = add(aim, scale(dir_from_aim, self.actual_distance));
+        let floor_z = ground.ground(pos[0], pos[1]).map(|g| g.0);
+        report.terrain_below = floor_z;
+        if let Some(g) = floor_z {
+            if pos[2] < g + ENHANCED_GROUND_CLEARANCE {
+                pos[2] = g + ENHANCED_GROUND_CLEARANCE;
+            }
+        }
+        self.position = pos;
+
+        let (mut vt, mut hd) = view_angles(sub(aim, self.position));
+        vt = (vt + ENHANCED_VIEW_TILT_OFFSET).clamp(-TILT_LIMIT, TILT_LIMIT);
+        if self.shaking {
+            vt = (vt + (self.tilt - DEFAULT_TILT)).clamp(-TILT_LIMIT, TILT_LIMIT);
+            hd = wrap(hd + self.shake_yaw);
+        }
+        self.view_tilt = vt;
+        self.heading = wrap(hd);
+        self.last_shake_yaw = self.shake_yaw;
+
+        self.prev_offset = Some(sub(self.position, aim));
+        self.prev_aim = Some(aim);
         self.last_base = Some(base);
         self.last_facing = Some(followed.facing);
         report.aim = aim;
@@ -2098,5 +2342,177 @@ mod tests {
         c.enter_first_person([0.0; 3], 0.0);
         c.exit_first_person([1000.0, -500.0, 0.0]);
         assert_eq!(c.position, [saved_pos[0] + 1000.0, saved_pos[1] - 500.0, saved_pos[2]]);
+    }
+
+    struct WallAtY {
+        y: f32,
+        name: &'static str,
+    }
+    impl ViewBlockers for WallAtY {
+        fn first_block(&self, from: [f32; 3], to: [f32; 3]) -> Option<([f32; 3], String)> {
+            let dy = to[1] - from[1];
+            if dy.abs() < 1e-6 {
+                return None;
+            }
+            let t = (self.y - from[1]) / dy;
+            if (0.0..=1.0).contains(&t) {
+                Some((std::array::from_fn(|k| from[k] + (to[k] - from[k]) * t), self.name.into()))
+            } else {
+                None
+            }
+        }
+    }
+
+    struct GrazingWall {
+        x_min: f32,
+        y_hit: f32,
+    }
+    impl ViewBlockers for GrazingWall {
+        fn first_block(&self, from: [f32; 3], to: [f32; 3]) -> Option<([f32; 3], String)> {
+            let dy = to[1] - from[1];
+            if dy.abs() < 1e-6 {
+                return None;
+            }
+            let t = (self.y_hit - from[1]) / dy;
+            if (0.0..=1.0).contains(&t) {
+                let hit: [f32; 3] = std::array::from_fn(|k| from[k] + (to[k] - from[k]) * t);
+                if hit[0] >= self.x_min {
+                    return Some((hit, "grazing_wall".into()));
+                }
+            }
+            None
+        }
+    }
+
+    #[test]
+    fn enhanced_3p_orbits_yaw_and_pitch_and_clamps_pitch() {
+        let mut c = Camera::new([0.0, 3000.0, AIM_HEIGHT]);
+        c.set_enhanced_3p(true);
+        let base = [0.0; 3];
+        // First tick arms mouse_was_held without moving orbit.
+        let hold = Input { mouse_held: true, mouse_x: -0.2, mouse_forward: -0.1, ..Input::default() };
+        c.update_with(Followed { base, facing: 0.0 }, false, &hold, &Flat(-5000.0), None);
+        let yaw0 = c.heading;
+        let pitch0 = c.view_tilt;
+
+        // Second tick orbits right (negative mouse_x) and pitches up (negative mouse_forward).
+        c.update_with(Followed { base, facing: 0.0 }, false, &hold, &Flat(-5000.0), None);
+        assert!(wrap(c.heading - yaw0) < -0.5, "mouse right should swing yaw clockwise: {} -> {}", yaw0, c.heading);
+        assert!(c.view_tilt > pitch0 + 0.1, "mouse up should look up: {} -> {}", pitch0, c.view_tilt);
+
+        // Extreme downward/upward pitch clamps safely inside [ENHANCED_PITCH_MIN, ENHANCED_PITCH_MAX] + ENHANCED_VIEW_TILT_OFFSET.
+        let up = Input { mouse_held: true, mouse_forward: -10.0, ..Input::default() };
+        c.update_with(Followed { base, facing: 0.0 }, false, &up, &Flat(-5000.0), None);
+        assert!((c.view_tilt - (ENHANCED_PITCH_MAX + ENHANCED_VIEW_TILT_OFFSET)).abs() < 1e-3, "pitch max clamp: {}", c.view_tilt);
+        let down = Input { mouse_held: true, mouse_forward: 10.0, ..Input::default() };
+        c.update_with(Followed { base, facing: 0.0 }, false, &down, &Flat(-5000.0), None);
+        assert!((c.view_tilt - (ENHANCED_PITCH_MIN + ENHANCED_VIEW_TILT_OFFSET)).abs() < 1e-3, "pitch min clamp: {}", c.view_tilt);
+    }
+
+    #[test]
+    fn enhanced_3p_scroll_zooms_in_and_out_within_range() {
+        let mut c = Camera::new([0.0, 3000.0, AIM_HEIGHT]);
+        c.set_enhanced_3p(true);
+        let base = [0.0; 3];
+        c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+        let d0 = length(sub(c.position, Camera::aim_for(base)));
+        assert!((d0 - 3000.0).abs() < 1.0);
+
+        // Zoom in far past min -> clamped to ENHANCED_MIN_DISTANCE (900).
+        let zoom_in = Input { mouse_scroll: 20.0, ..Input::default() };
+        c.update_with(Followed { base, facing: 0.0 }, false, &zoom_in, &Flat(-5000.0), None);
+        assert!((length(sub(c.position, Camera::aim_for(base))) - ENHANCED_MIN_DISTANCE).abs() < 1.0);
+
+        // Zoom out far past max -> orbit_distance clamped to range.1 (5000), easing out smoothly.
+        let zoom_out = Input { mouse_scroll: -40.0, ..Input::default() };
+        c.update_with(Followed { base, facing: 0.0 }, false, &zoom_out, &Flat(-5000.0), None);
+        let d1 = length(sub(c.position, Camera::aim_for(base)));
+        assert!(d1 > ENHANCED_MIN_DISTANCE && d1 < DEFAULT_RANGE.1, "should ease smoothly out: {d1}");
+        for _ in 0..50 {
+            c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+        }
+        assert!((length(sub(c.position, Camera::aim_for(base))) - DEFAULT_RANGE.1).abs() < 2.0);
+    }
+
+    #[test]
+    fn enhanced_3p_home_centers_behind_connor_and_resets_pitch() {
+        let mut c = Camera::new([3000.0, 0.0, AIM_HEIGHT + 1200.0]);
+        c.set_enhanced_3p(true);
+        let base = [0.0; 3];
+        let facing = std::f32::consts::FRAC_PI_2;
+        let r = c.update_with(
+            Followed { base, facing },
+            false,
+            &Input { reset_tilt: true, ..Input::default() },
+            &Flat(-5000.0),
+            None,
+        );
+        assert!(r.events.iter().any(|e| e.contains("centered behind Connor")));
+        assert!((c.view_tilt - (ENHANCED_DEFAULT_PITCH + ENHANCED_VIEW_TILT_OFFSET)).abs() < 1e-3);
+        let expected_yaw = wrap(facing + std::f32::consts::PI);
+        assert!(wrap(c.heading - expected_yaw).abs() < 1e-3, "got {} expected {}", c.heading, expected_yaw);
+    }
+
+    #[test]
+    fn enhanced_3p_wall_avoidance_pulls_in_immediately_and_recovers_smoothly_without_corrupting_orbit() {
+        let mut c = Camera::new([0.0, 3000.0, AIM_HEIGHT]);
+        c.set_enhanced_3p(true);
+        let base = [0.0; 3];
+        c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+
+        // Wall at y = 1200 pulls the camera in immediately with ENHANCED_WALL_MARGIN.
+        let wall = WallAtY { y: 1200.0, name: "stone_wall" };
+        let r = c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), Some(&wall));
+        assert!(r.blocked.is_some());
+        let expected = 1200.0 - ENHANCED_WALL_MARGIN;
+        assert!((length(sub(c.position, Camera::aim_for(base))) - expected).abs() < 1.0);
+        assert!(c.enhanced_3p_needs_update());
+
+        // Once clear, first tick eases smoothly part-way back toward 3000 without snapping or drifting yaw/pitch.
+        let r2 = c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+        let d_after_1 = length(sub(c.position, Camera::aim_for(base)));
+        let want_after_1 = expected + (3000.0 - expected) * ENHANCED_RECOVER_RATE;
+        assert!((d_after_1 - want_after_1).abs() < 1.0, "got {d_after_1} expected {want_after_1}");
+        assert!(r2.blocked.is_none());
+
+        for _ in 0..50 {
+            c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+        }
+        assert!((length(sub(c.position, Camera::aim_for(base))) - 3000.0).abs() < 2.0);
+        assert!(!c.enhanced_3p_needs_update());
+    }
+
+    #[test]
+    fn enhanced_3p_whisker_ray_avoids_grazing_wall_and_ground_clearance_lifts_camera() {
+        let mut c = Camera::new([0.0, 3000.0, AIM_HEIGHT]);
+        c.set_enhanced_3p(true);
+        let base = [0.0; 3];
+        c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+
+        // Center ray (x=0) misses, but +right whisker (x=120 at y=3000) grazes wall at y=1500.
+        let wall = GrazingWall { x_min: 50.0, y_hit: 1500.0 };
+        let r = c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), Some(&wall));
+        assert_eq!(r.blocked.as_ref().map(|(_, w)| w.as_str()), Some("grazing_wall"));
+        assert!((r.distance - (1500.0 - ENHANCED_WALL_MARGIN)).abs() < 1.0);
+
+        // Ground at z=2500 under camera lifts it to 2500 + ENHANCED_GROUND_CLEARANCE and aims back at aim point.
+        let mut c2 = Camera::new([0.0, 3000.0, AIM_HEIGHT]);
+        c2.set_enhanced_3p(true);
+        c2.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(2500.0), None);
+        assert!((c2.position[2] - (2500.0 + ENHANCED_GROUND_CLEARANCE)).abs() < 1e-3);
+        let (expected_vt, _) = view_angles(sub(Camera::aim_for(base), c2.position));
+        assert!((c2.view_tilt - (expected_vt + ENHANCED_VIEW_TILT_OFFSET).clamp(-TILT_LIMIT, TILT_LIMIT)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn enhanced_3p_syncs_from_saved_pose_without_snapping() {
+        let pos = [1800.0, 1800.0, AIM_HEIGHT + 900.0];
+        let mut c = Camera::new(pos);
+        c.set_enhanced_3p(true);
+        c.placed();
+        c.update_with(Followed { base: [0.0; 3], facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+        assert!((c.position[0] - pos[0]).abs() < 1.0);
+        assert!((c.position[1] - pos[1]).abs() < 1.0);
+        assert!((c.position[2] - pos[2]).abs() < 1.0);
     }
 }

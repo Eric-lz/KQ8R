@@ -54,7 +54,7 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 - **Bug fixing & playthrough verification:** Fix edge-case bugs found during live playthroughs
   and complete remaining eye/ear checks across all worlds.
 - **M7 – Improve on the original.** The improvements this project was started for:
-  better controls, better graphics and gameplay fixes.
+  better controls, better graphics and gameplay fixes (Enhanced menus, optional orbit 3rd-person camera, smooth animations, widescreen HUD).
 
 ## Running a prebuilt release
 

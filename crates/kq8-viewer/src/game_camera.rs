@@ -10,7 +10,7 @@
 //! width sideways, one window height forward/back; camera.md "Swinging and
 //! zooming" rule 1, M3 3o-3).
 
-use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use kq8_core::camera::{connor_moved, follow_switch, ground_line_hit, view_angles, view_direction, wrap, Camera, Followed, Input, Mode, ViewBlockers, DEFAULT_TILT, FOLLOW_TURN_FROM};
 use kq8_core::camera_flight::{Flight, Spots, View};
@@ -146,6 +146,26 @@ impl GameCam {
         self.cam.is_first_person()
     }
 
+    /// Whether the M7 enhanced 3rd-person orbit camera is enabled.
+    pub fn is_enhanced_3p(&self) -> bool {
+        self.cam.is_enhanced_3p()
+    }
+
+    /// Enables or disables the M7 enhanced 3rd-person orbit camera without
+    /// snapping from the current pose.
+    pub fn set_enhanced_3p(&mut self, on: bool) {
+        if self.cam.is_enhanced_3p() == on {
+            return;
+        }
+        self.cam.set_enhanced_3p(on);
+        self.pending.push("enhanced_3p");
+        self.log.detail(format!(
+            "camera update {}: enhanced 3rd-person camera -> {} (M7 Step 2)",
+            self.updates,
+            onoff(on)
+        ));
+    }
+
     /// Enters first-person mode, snapping `previous = current` so there is
     /// no 1-frame camera fly between third-person and eyes (`first-person.md` 1, 2).
     pub fn enter_first_person(&mut self, connor_pos: [f32; 3], connor_yaw: f32) {
@@ -172,6 +192,7 @@ impl GameCam {
     /// and rotation, snapping `previous = current` (`first-person.md` 1.5).
     pub fn exit_first_person(&mut self, connor_pos: [f32; 3]) {
         self.cam.exit_first_person(connor_pos);
+        self.cam.reset_enhanced_sync();
         self.view.tilt = self.cam.view_tilt;
         self.view.heading = self.cam.heading;
         self.view.roll = 0.0;
@@ -250,6 +271,7 @@ impl GameCam {
             Mode::Normal
         };
         self.cam.set_first_person_flag(s.first_person);
+        self.cam.reset_enhanced_sync();
         self.last_fp_log = None;
         self.cam.placed();
         self.current = (s.position, s.view_tilt, self.cam.heading);
@@ -295,6 +317,8 @@ pub struct GameCam {
     keys: Keys,
     /// Mouse movement (pixels) and presses gathered between updates.
     mouse: Vec2,
+    /// Accumulated mouse wheel scroll notches between updates (M7 Step 2).
+    scroll_zoom: f32,
     /// The button was held at the last tick (its press and release are
     /// causes for a camera update).
     mouse_was_held: bool,
@@ -399,6 +423,7 @@ impl GameCam {
             return format!("the camera stays where it is (places and aims off){flying}");
         }
         self.cam.avoid = true;
+        self.cam.reset_enhanced_sync();
         let ended = match self.flight.take() {
             Some(f) => format!(" (the flight ends at update {} of {}: STAND-IN, the original adds its steps until the end, overruled by the leash)", f.k, f.n),
             None => String::new(),
@@ -815,6 +840,7 @@ pub fn make(
         cam,
         keys,
         mouse: Vec2::ZERO,
+        scroll_zoom: 0.0,
         mouse_was_held: false,
         pressed_mode: false,
         pressed_fp: false,
@@ -857,6 +883,7 @@ pub fn camera_input(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
     game: Option<ResMut<GameCam>>,
     mut choice: ResMut<CameraChoice>,
     mut fly: ResMut<Fly>,
@@ -864,6 +891,7 @@ pub fn camera_input(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     shared: Res<Shared>,
     map_drag: Res<crate::gui_view::MapDrag>,
+    debug_menu: Res<crate::debug_menu::DebugMenu>,
 ) {
     let Some(mut game) = game else { return };
     if keys.just_pressed(KeyCode::F5) {
@@ -884,9 +912,18 @@ pub fn camera_input(
     // The mouse's own movement (not the cursor's place, so a drag doesn't
     // stop at the window's edge: our method) as a share of the window.
     // M6 6d-4: not while a drag that started on the magic map runs.
-    if let (true, Ok(w)) = (game.keys.mouse.is_some_and(|b| buttons.pressed(b)) && map_drag.0.is_none(), windows.single()) {
-        if w.width() > 0.0 && w.height() > 0.0 {
-            game.mouse += motion.delta / Vec2::new(w.width(), w.height());
+    if !debug_menu.open && map_drag.0.is_none() {
+        if let (true, Ok(w)) = (game.keys.mouse.is_some_and(|b| buttons.pressed(b)), windows.single()) {
+            if w.width() > 0.0 && w.height() > 0.0 {
+                game.mouse += motion.delta / Vec2::new(w.width(), w.height());
+            }
+        }
+        let dy = match scroll.unit {
+            MouseScrollUnit::Line => scroll.delta.y,
+            MouseScrollUnit::Pixel => scroll.delta.y / 48.0,
+        };
+        if dy != 0.0 {
+            game.scroll_zoom += dy;
         }
     }
     if game.keys.change_mode.is_some_and(|k| keys.just_pressed(k)) {
@@ -962,6 +999,7 @@ pub fn camera_step(
         g.log.detail(format!("camera tick {}: Connor's first move since the rope was taken at the top: not followed, the camera stays (ropeandhook.md rule 9); the flag is cleared", g.updates));
     }
     let script_moves = std::mem::take(&mut g.script_moves);
+    let scroll_zoom = std::mem::take(&mut g.scroll_zoom);
     let shake_step = g.shake.as_mut().map(|s| s.step());
     if matches!(shake_step, Some(kq8_core::camera::ShakeStep::Ended)) {
         g.shake = None;
@@ -1003,6 +1041,7 @@ pub fn camera_step(
         // (towards you; screen y grows downwards) zooms in.
         mouse_x: -g.mouse.x,
         mouse_forward: g.mouse.y,
+        mouse_scroll: if choice.game && !sim.hands_off { scroll_zoom } else { 0.0 },
         shift: held(g.keys.shift),
         tilt_keys: i8::from(held(g.keys.tilt_up)) - i8::from(held(g.keys.tilt_down)),
         reset_tilt: g.pressed_reset,
@@ -1115,6 +1154,12 @@ pub fn camera_step(
     let pressed_or_released = std::mem::replace(&mut g.mouse_was_held, input.mouse_held) != input.mouse_held;
     if mouse_moved || pressed_or_released || input.tilt_keys != 0 || input.reset_tilt || input.change_mode {
         causes.push("player".into());
+    }
+    if input.mouse_scroll != 0.0 {
+        causes.push("scroll".into());
+    }
+    if g.cam.enhanced_3p_needs_update() {
+        causes.push("enhanced_3p".into());
     }
     if causes.is_empty() {
         return;

@@ -4601,4 +4601,25 @@ classic 1998 behaviour 100% preserved behind `--original`.
   - **M7-1c — Done:** `crates/kq8-viewer/src/menu_enhanced.rs` renderer and live window-mode helper, wired into `menu_view.rs`.
   - **M7-1d — Done:** Targeted tests, headless verification (Enhanced, Original, save/reload), and doc updates.
 
+### M7 Step 2 — Enhanced 3rd-Person Camera
+
+Optional modern 3D orbit third-person camera attached to **Options → Enhancements → 3rd-Person Camera** (`kq8r.cfg`: `enhanced_3p_camera`). Classic 1998 camera behaviour remains 100% unchanged when disabled or in `--original` mode.
+
+- **Controls:**
+  - Hold **right mouse button + drag** to freely orbit around Connor's aim point (`aim_height = 1,400`): horizontal drag orbits yaw around Connor, vertical drag pitches up and down (clamped to `[−1.25, +0.95]` rad to prevent gimbal lock).
+  - **Mouse wheel** zooms smoothly in and out within the camera's allowed range (`[min(range.0, 900), range.1]`).
+  - **Page Up / Page Down** tilts vertically; **Home** (Center Camera) resets pitch to `−0.25` rad and centers the camera behind Connor.
+- **Anti-snag wall & ground avoidance:**
+  - Padded **5-ray spring-arm cone** from Connor's aim point to `desired_pos ± right/up * 120` with a `140`-unit pull-in margin and `250`-unit minimum distance from the aim point.
+  - **Asymmetric damping**: pulls in immediately when an obstacle blocks the rays (never clips inside walls), and eases smoothly back out (`0.25` per 15 Hz tick) once clear, without corrupting the player's desired orbit distance or yaw/pitch.
+  - **Ground clearance**: keeps the camera at least `180` units above the terrain under it and always re-aims cleanly at Connor's aim point.
+- **Integration & persistence:**
+  - Wired to **Options → Enhancements → 3rd-Person Camera** (`kq8r.cfg`: `enhanced_3p_camera`), locked off in `--original`.
+  - Syncs smoothly from the current camera pose when toggled on, after cutscenes/flights/cuts, after exiting first-person mode, and after save reload (`GameCam::restore`), and carries across world transitions via `WorldChange::options`.
+- **Steps:**
+  - **M7-2a — Done:** Core enhanced 3P orbit math, padded 5-ray spring-arm avoidance, ground clearance, and unit tests in `crates/kq8-core/src/camera.rs`.
+  - **M7-2b — Done:** Enable **3rd-Person Camera** toggle (row 3) in `crates/kq8-core/src/kq8r_menu.rs`.
+  - **M7-2c — Done:** Wire scroll input, `set_enhanced_3p`, save/world-change sync, and live menu toggle in `crates/kq8-viewer/src/{game_camera,world_build,main,menu_view}.rs`.
+  - **M7-2d — Done:** Targeted unit tests, headless Enhanced/Original/save-reload checks, framing tuned (`ENHANCED_VIEW_TILT_OFFSET = -0.2`, default pitch `-0.05`, pitch range `[-1.15, +1.15]`), and confirmed live by user (2026-12-27).
+
 

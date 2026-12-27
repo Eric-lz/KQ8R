@@ -152,6 +152,17 @@ again. The view looks a little below the point 1,400 above his feet, so
 it points at about his chest (M3 3o). Checked in the logs (`camera.log`)
 and by eye: the user (2026-10-19) found it matches the original.
 
+**Enhanced 3rd-Person Camera (M7 Step 2, 2026-12-27):** optional toggle
+under **Options → Enhancements → 3rd-Person Camera** (`kq8r.cfg`:
+`enhanced_3p_camera`, locked off in `--original`). Hold right mouse button
+and drag to freely orbit around Connor (left/right yaw and up/down pitch),
+scroll the mouse wheel to zoom in and out, use `Page Up`/`Page Down` to
+tilt, and press `Home` to re-center behind Connor. Uses a padded 5-ray
+spring-arm cone with instant wall pull-in, smooth ease-out recovery, and
+ground clearance to avoid snagging on walls and corners. Verified by unit
+tests, headless menu/save-reload/`--original` runs, and live playtest
+(confirmed by user, 2026-12-27).
+
 **First-person mode (F2 / `setFirstPerson`, 2026-12-23):** toggles between
 third person and Connor's eye view (`(0, +50, +1,200)` in his local space,
 with terrain slope tilt and a 3-update airborne grace counter), lazy-loads
@@ -1243,10 +1254,11 @@ repeated and checked in the logs. They do not change the game's rules.
   mode, optional `FPS Limit` `Unlimited`/`15`/`30`/`60`/`120`/`144`,
   lighting, shadows, and brightness; **Enhancements** with Smooth
   Animations, a `Smooth Join` blend slider (`0–500 ms`, default
-  `150 ms`, active when Smooth Animations is on), Widescreen HUD, and
-  greyed-out `"Coming Soon"` placeholders
-  for future 3rd-Person and 1st-Person cameras) using the original KQ8
-  fonts, background, and sounds. Default Enhanced first launch is
+  `150 ms`, active when Smooth Animations is on), Widescreen HUD,
+  Enhanced `3rd-Person Camera` orbit toggle, and a greyed-out
+  `"Coming Soon"` placeholder for the future 1st-Person camera) using
+  the original KQ8 fonts, background, and sounds. Default Enhanced first
+  launch is
   Windowed `960×720` (4:3) with Unlimited FPS, Smooth Animations off, and
   Widescreen HUD off; M7 settings are saved in `kq8r.cfg` alongside
   `Options.cs`.

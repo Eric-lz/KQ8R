@@ -54,6 +54,7 @@ pub struct Options {
     pub light: light_view::LightMode,
     pub haze: bool,
     pub corners: bool,
+    pub enhanced_3p_camera: bool,
     pub sound: bool,
     pub kept_maps: Option<String>,
     /// `--check-pack`: compare the packed animations with their models
@@ -734,6 +735,9 @@ pub fn build_pending(world: &mut World) {
     let (name, read_ms) = (read.name.clone(), read.took_ms);
     insert_world(world, read, &opts);
     world.run_schedule(BuildWorld);
+    if let Some(mut cam) = world.get_resource_mut::<crate::game_camera::GameCam>() {
+        cam.set_enhanced_3p(opts.enhanced_3p_camera);
+    }
     {
         let mut change = world.resource_mut::<WorldChange>();
         change.current = name.clone();

@@ -770,9 +770,15 @@ fn main() -> ExitCode {
     } else {
         kq8r_settings.fps_limit
     };
+    let effective_enhanced_3p = if game_mode.is_original() {
+        false
+    } else {
+        kq8r_settings.enhanced_3p_camera
+    };
     kq8r_settings.fps_limit = effective_fps_limit;
     kq8r_settings.smooth_animations = effective_smooth;
     kq8r_settings.widescreen_hud = effective_corners;
+    kq8r_settings.enhanced_3p_camera = effective_enhanced_3p;
     let smooth_line = smooth_view::set(effective_smooth);
     let join_line = if game_mode.is_enhanced() {
         Some(smooth_view::set_join(kq8r_settings.smooth_join_ms as f32 / 1000.0))
@@ -797,13 +803,14 @@ fn main() -> ExitCode {
         app_paths.logs_dir.display(),
     ));
     log.summary(format!(
-        "mode: {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={})",
+        "mode: {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={})",
         game_mode.label(),
         kq8r_settings.display_mode.config_value(),
         effective_fps_limit.config_value(),
         effective_smooth,
         kq8r_settings.smooth_join_ms,
         effective_corners,
+        effective_enhanced_3p,
     ));
     log.summary(smooth_line);
     if let Some(j) = join_line {
@@ -823,6 +830,7 @@ fn main() -> ExitCode {
         light: args.light,
         haze: args.haze,
         corners: effective_corners,
+        enhanced_3p_camera: effective_enhanced_3p,
         sound: args.sound,
         kept_maps: args.kept_maps.clone(),
         check_pack: args.check_pack,
