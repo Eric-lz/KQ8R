@@ -163,6 +163,8 @@ ground clearance to avoid snagging on walls and corners. Verified by unit
 tests, headless menu/save-reload/`--original` runs, and live playtest
 (confirmed by user, 2026-12-27).
 
+**Enhanced third-person trailing** gently brings the camera behind Connor while he moves and the camera controls are idle.
+
 **First-person mode (F2 / `setFirstPerson`, 2026-12-23):** toggles between
 third person and Connor's eye view (`(0, +50, +1,200)` in his local space,
 with terrain slope tilt and a 3-update airborne grace counter), lazy-loads
@@ -181,6 +183,12 @@ by the user (2026-12-23), including the Swamp `Rtswdoor` cutscene.
 **Enhanced first-person inventory clicks** keep the cursor free for remarks, and mouse look uses only the center aim point.
 
 **Enhanced first-person mouse look** holds the chosen look angle over hills and ramps.
+
+**Enhanced first-person pushing** keeps the view at Connor's eyes and uses the game's hand animation.
+
+**First-person save reloads** return to a view behind Connor when switching back to third person.
+
+**F2** keeps the current view while Connor is jumping or falling and can switch views again after landing.
 
 ## Daventry comes alive (milestone M3)
 

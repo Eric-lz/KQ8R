@@ -3,6 +3,34 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## F2 during a jump (2026-12-27)
+
+- **Changed** `connor_view.rs` so F2 keeps the current view during Jump and Fall in both first-person camera modes. The press is discarded and a new press can switch the view on the landing update.
+- **Source** The user's observation and [first-person.md](docs/behaviour/first-person.md) section 5. The exact refusal sound is open in [Q228](docs/behaviour/QUESTIONS.md).
+- **Tested** with `cargo build --release --offline -p kq8-viewer` and headless Temple 3 runs. Classic and enhanced camera settings both blocked mid-jump F2 in both directions, allowed it after landing, and restored first person on load. A separate run blocked F2 during the fall at update 33 and accepted it on the landing update at 35.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, jump with **Insert** by default, and press **F2** before and after landing. The first press should keep the view and the fresh press after landing should switch it.
+
+## Third-person camera return after loading a first-person save (2026-12-27)
+
+- **Changed** camera restoration so leaving first person after a load starts behind Connor at a moderate zoom within the camera's range. The first frame uses the result of the normal follow and obstacle checks. Ordinary switches restore the remembered third-person pose from [first-person.md](docs/behaviour/first-person.md) section 1.5.
+- **Tested** with `cargo test --offline -p kq8-core camera::` (47 passed), `cargo test --offline -p kq8-core save_game::` (3 passed), and `cargo build --release --offline -p kq8-viewer` (passed with the existing `LightMode::next` warning).
+- **Headless checks** saved in first person in Temple 3, reloaded, and switched to third person with F2 using classic and enhanced camera settings. An early run reached the eye position on exit with the old code. The first fix put the classic camera inside the nearby wall. The final check used the obstacle adjustment and placed the camera outside the building at 2,064.6 units from the aim point in classic mode and 1,876.7 in enhanced mode. Another F2 cycle reused that third-person pose in each mode. Logs are under `kq8-artifacts/fp-return-check-classic/` and `kq8-artifacts/fp-return-check-enhanced/`.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, load a save made in first person, and press **F2**. The camera should appear behind Connor and pull closer if a wall is in the way.
+
+## Enhanced first-person pushing (2026-12-27)
+
+- **Changed** `connor_view.rs` so ordinary pushes keep enhanced first person active and use the stock `Connerfp.anm/push` hand animation. The animation keeps its cadence, and the steps it applies to Connor are scaled to match the existing push speed.
+- **Source** User request, `GAME/Kq/Connerfp.anm`, `GAME/Common/fp_push.kqs`, [first-person.md](docs/behaviour/first-person.md) section 5.2, and [pushing.md](docs/behaviour/pushing.md) rules 6 and 13c.
+- **Tested** with `cargo build --release --offline -p kq8-viewer` and headless pushes with `--console "save test",N` and `--console "load test",M`. Daventry's barrel used `connerfp.anm/push` and moved about 38.7 units per update. The first run ended during reload. The longer run restored the first-person camera and saved push pose before the arrival script took over. Temple 3 used `tempushf` for a successful push and `trypushf` for a blocked push after reload. Logs are under `kq8-artifacts/fp-push-reload/` and `kq8-artifacts/fp-push-temple/`.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, enable **1st-Person Camera** under **Options → Enhancements**, then enter first person with **F2**. With empty hands, walk forward into a movable barrel. Connor's hands should come into view as the barrel moves.
+
+## Enhanced third-person trailing camera (2026-12-27)
+
+- **Changed** the enhanced orbit to ease behind Connor during horizontal movement. Manual camera input and scripted control pause the automatic turn. Each turn uses the existing obstacle checks, and `viewer.log` records the current angle, target, and turn size.
+- **Source** The user's request and the classic distance and view-heading rules in [camera.md](docs/behaviour/camera.md#distance-normal-mode-the-default).
+- **Tested** with `cargo test --offline -p kq8-core camera::` (45 passed), `cargo test --offline -p kq8-core save_game::` (3 passed), and `cargo test --offline -p kq8-core kq8r_settings::tests::parse_and_format_round_trip` (1 passed). The release build passed with the existing `LightMode::next` warning.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu` and enable **3rd-Person Camera** under **Options → Enhancements**. Right-drag to place the camera beside Connor, release the button, and walk. The camera should ease behind him, stop turning when he stops, and follow the mouse when you drag again.
+
 ## Enhanced first-person terrain tilt (2026-12-27)
 
 - **Changed** `camera.rs` and `game_camera.rs` so enhanced first person uses the player's look angle on hills and ramps. Eye height still follows Connor. The camera log reports zero slope tilt in this mode.

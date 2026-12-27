@@ -201,6 +201,8 @@ pub const DEFAULT_TILT: f32 = -0.2;
 pub const FP_OFFSET: [f32; 3] = [0.0, 50.0, 1200.0];
 /// First-person entry tilt (`first-person.md` 2.1).
 pub const FP_ENTRY_TILT: f32 = -0.175;
+/// Default return distance when a first-person save has no third-person pose.
+const THIRD_PERSON_RETURN_DISTANCE: f32 = 2500.0;
 /// First-person tilt clamp limits (`first-person.md` 2.2).
 pub const FP_TILT_MIN: f32 = -0.54;
 pub const FP_TILT_MAX: f32 = 1.57;
@@ -233,6 +235,10 @@ pub const ENHANCED_WALL_MARGIN: f32 = 140.0;
 pub const ENHANCED_MIN_WALL_DISTANCE: f32 = 250.0;
 pub const ENHANCED_GROUND_CLEARANCE: f32 = 180.0;
 pub const ENHANCED_RECOVER_RATE: f32 = 0.25;
+/// Share of the yaw gap to close per update, limited to about 39 degrees per second at 15 Hz.
+const ENHANCED_TRAIL_SHARE: f32 = 0.08;
+const ENHANCED_TRAIL_MAX_STEP: f32 = 0.045;
+const ENHANCED_TRAIL_SETTLE_ANGLE: f32 = 0.01;
 /// Tilt snaps back once the followed object moved more than this
 /// (|Δx| + |Δy|) in one update, in normal mode.
 pub const MOVE_RESETS_TILT: f32 = 10.0;
@@ -459,6 +465,8 @@ pub struct Input {
     pub reset_tilt: bool,
     /// F11 pressed (`CameraChangeMode`).
     pub change_mode: bool,
+    /// The player is in the free camera or Connor is under script control.
+    pub suspend_orbit_trailing: bool,
 }
 
 /// `KQCamera::shake <seconds> <xMax> <xPeriod> <zMax> <zPeriod>` (`camera.md`).
@@ -579,6 +587,8 @@ pub struct Camera {
     fp_slope_tilt: f32,
     fp_off_ground: u32,
     saved_3p: Option<Saved3p>,
+    /// Check obstacles on the first follow update after positioning a missing third-person pose.
+    check_return_clearance: bool,
     /// Enhanced 3rd-person orbit camera state (M7 Step 2).
     enhanced_3p: bool,
     /// Enhanced 1st-person FPS camera flag (M7 Step 3).
@@ -833,6 +843,7 @@ impl Camera {
             fp_slope_tilt: 0.0,
             fp_off_ground: 0,
             saved_3p: None,
+            check_return_clearance: false,
             enhanced_3p: false,
             enhanced_1p: false,
             orbit_yaw: 0.0,
@@ -934,6 +945,7 @@ impl Camera {
     /// Sets the first-person flag directly (for save restore).
     pub fn set_first_person_flag(&mut self, on: bool) {
         self.first_person = on;
+        self.saved_3p = None;
     }
 
     /// Enters first-person mode, saving the current third-person state
@@ -958,11 +970,11 @@ impl Camera {
         self.view_tilt = FP_ENTRY_TILT;
     }
 
-    /// Exits first-person mode, restoring the saved third-person camera
-    /// offset and rotation (`first-person.md` 1.5).
-    pub fn exit_first_person(&mut self, connor_pos: [f32; 3]) {
+    /// Restores the third-person pose (`first-person.md` 1.5). Returns true
+    /// if a missing pose after loading had to be rebuilt behind Connor.
+    pub fn exit_first_person(&mut self, connor_pos: [f32; 3], connor_yaw: f32) -> bool {
         if !self.first_person {
-            return;
+            return false;
         }
         self.first_person = false;
         self.fp_slope_tilt = 0.0;
@@ -976,7 +988,30 @@ impl Camera {
             self.heading = s.heading;
             self.tilt = s.tilt;
             self.view_tilt = s.view_tilt;
+            return false;
         }
+
+        // A first-person save restores the eye position. Seed the follow
+        // camera before it uses that position to infer its angle or zoom.
+        let aim = self.aim_point(connor_pos);
+        let heading = wrap(connor_yaw + FP_YAW_OFFSET);
+        let (min, max, pitch) = if self.enhanced_3p {
+            let (min, max) = self.enhanced_distance_bounds();
+            (min, max, ENHANCED_DEFAULT_PITCH)
+        } else {
+            (self.range.0, self.range.1, 0.0)
+        };
+        let distance = THIRD_PERSON_RETURN_DISTANCE.clamp(min, max);
+        let offset = scale(view_direction(pitch, heading), -distance);
+        self.position = add(aim, offset);
+        self.prev_offset = Some(offset);
+        if matches!(self.mode, Mode::Fixed { .. }) {
+            self.mode = Mode::Fixed { distance };
+        }
+        self.tilt = DEFAULT_TILT;
+        self.look_at(aim);
+        self.check_return_clearance = true;
+        true
     }
 
     /// One first-person camera update (`first-person.md` sections 1, 2, 4).
@@ -1140,6 +1175,7 @@ impl Camera {
     pub fn placed(&mut self) {
         self.prev_offset = None;
         self.orbit_synced = false;
+        self.check_return_clearance = false;
     }
 
     /// `follow` (and a flight or cut): the previous record of the aim point
@@ -1152,6 +1188,7 @@ impl Camera {
     /// steps 6–9) when `view` is given. `moved`: a "Connor moved" message is
     /// among this update's causes.
     pub fn update_with(&mut self, followed: Followed, moved: bool, input: &Input, ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>) -> Report {
+        let check_return_clearance = std::mem::take(&mut self.check_return_clearance);
         if self.enhanced_3p {
             return self.update_enhanced_3p(followed, moved, input, ground, view);
         }
@@ -1272,7 +1309,7 @@ impl Camera {
         report.terrain_below = floor(self.position[0], self.position[1]);
 
         if let Some(view) = view {
-            self.avoid_obstacles(aim, base, mx != 0.0 || mf != 0.0, moving_now, ground, view, &mut report);
+            self.avoid_obstacles(aim, base, mx != 0.0 || mf != 0.0, moving_now || check_return_clearance, ground, view, &mut report);
         }
         self.prev_offset = Some(sub(self.position, aim));
         self.prev_aim = Some(aim);
@@ -1308,6 +1345,11 @@ impl Camera {
     ) -> Report {
         let base = followed.base;
         let aim = self.aim_point(base);
+        // On the first update after a cut or load, use the restored pose as
+        // the starting orbit before applying any automatic turn.
+        let moved_horizontally = self.orbit_synced && moved && self.last_base.is_some_and(|last| {
+            (base[0] - last[0]).abs() > MOVED_POSITION || (base[1] - last[1]).abs() > MOVED_POSITION
+        });
         if !self.orbit_synced {
             self.sync_enhanced_from_current(base);
         }
@@ -1336,10 +1378,30 @@ impl Camera {
             self.orbit_pitch = (self.orbit_pitch + f32::from(input.tilt_keys) * ENHANCED_TILT_PER_UPDATE)
                 .clamp(ENHANCED_PITCH_MIN, ENHANCED_PITCH_MAX);
         }
+        let behind = wrap(followed.facing + std::f32::consts::PI);
         if input.reset_tilt {
             self.orbit_pitch = ENHANCED_DEFAULT_PITCH;
-            self.orbit_yaw = wrap(followed.facing + std::f32::consts::PI);
+            self.orbit_yaw = behind;
             report.events.push("enhanced 3P camera centered behind Connor".into());
+        } else if moved_horizontally
+            && !input.suspend_orbit_trailing
+            && !input.mouse_held
+            && input.mouse_scroll == 0.0
+            && input.tilt_keys == 0
+        {
+            let error = wrap(behind - self.orbit_yaw);
+            let step = if error.abs() <= ENHANCED_TRAIL_SETTLE_ANGLE {
+                error
+            } else {
+                (error * ENHANCED_TRAIL_SHARE).clamp(-ENHANCED_TRAIL_MAX_STEP, ENHANCED_TRAIL_MAX_STEP)
+            };
+            if step != 0.0 {
+                self.orbit_yaw = wrap(self.orbit_yaw + step);
+                report.events.push(format!(
+                    "enhanced 3P trail: yaw {:+.3} rad, target {behind:+.3}, step {step:+.3}",
+                    self.orbit_yaw
+                ));
+            }
         }
 
         let (min_d, max_d) = self.enhanced_distance_bounds();
@@ -2405,7 +2467,7 @@ mod tests {
         assert_eq!(c.position, fp_pos);
         assert_eq!(c.view_tilt, fp_vt);
 
-        c.exit_first_person([0.0; 3]);
+        assert!(!c.exit_first_person([0.0; 3], 0.5));
         assert!(!c.is_first_person());
         assert_eq!(c.position, saved_pos);
         assert_eq!(c.heading, saved_heading);
@@ -2415,8 +2477,47 @@ mod tests {
 
         // If Connor walked while in FP, exit restores the saved 3P offset relative to new position.
         c.enter_first_person([0.0; 3], 0.0);
-        c.exit_first_person([1000.0, -500.0, 0.0]);
+        assert!(!c.exit_first_person([1000.0, -500.0, 0.0], 0.0));
         assert_eq!(c.position, [saved_pos[0] + 1000.0, saved_pos[1] - 500.0, saved_pos[2]]);
+    }
+
+    #[test]
+    fn returning_from_a_loaded_first_person_pose_seeds_a_third_person_view() {
+        let base = [1200.0, 1600.0, 30.0];
+        let yaw = std::f32::consts::FRAC_PI_2;
+        for enhanced in [false, true] {
+            let mut c = Camera::new(fp_eye_position(base, yaw));
+            c.set_enhanced_3p(enhanced);
+            c.set_first_person_flag(true);
+            c.range = (1000.0, 2200.0);
+            c.mode = Mode::Fixed { distance: 1000.0 };
+
+            assert!(c.exit_first_person(base, yaw));
+            assert!(!c.is_first_person());
+            assert_eq!(c.mode, Mode::Fixed { distance: 2200.0 });
+            let offset = sub(c.position, c.aim_point(base));
+            assert!(offset[0] < -2100.0 && offset[1].abs() < 0.001);
+            assert!((length(offset) - 2200.0).abs() < 0.001);
+
+            let report = c.update_with(Followed { base, facing: yaw }, false, &Input::default(), &Flat(base[2]), None);
+            assert!((report.distance - 2200.0).abs() < 0.001);
+            assert!(c.position[0] < base[0] - 2100.0);
+        }
+    }
+
+    #[test]
+    fn classic_third_person_return_checks_walls_even_when_connor_stands_still() {
+        let base = [0.0; 3];
+        let mut c = Camera::new(fp_eye_position(base, 0.0));
+        c.set_first_person_flag(true);
+        assert!(c.exit_first_person(base, 0.0));
+        c.not_moved(base);
+        let wall = WallAtY { y: 1800.0, name: "wall behind Connor" };
+        let report = c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(0.0), Some(&wall));
+        assert!(!report.moving);
+        assert_eq!(report.blocked.map(|(_, name)| name), Some("wall behind Connor".into()));
+        assert!((report.distance - (wall.y - PULL_IN_MARGIN)).abs() < 0.001);
+        assert!(c.position[1] < wall.y);
     }
 
     struct WallAtY {
@@ -2482,6 +2583,71 @@ mod tests {
         let down = Input { mouse_held: true, mouse_forward: 10.0, ..Input::default() };
         c.update_with(Followed { base, facing: 0.0 }, false, &down, &Flat(-5000.0), None);
         assert!((c.view_tilt - (ENHANCED_PITCH_MIN + ENHANCED_VIEW_TILT_OFFSET)).abs() < 1e-3, "pitch min clamp: {}", c.view_tilt);
+    }
+
+    #[test]
+    fn enhanced_3p_trails_behind_only_during_unassisted_horizontal_movement() {
+        let mut c = Camera::new([3000.0, 0.0, AIM_HEIGHT + 900.0]);
+        c.set_enhanced_3p(true);
+        let ground = Flat(-5000.0);
+        let idle = Input::default();
+        let mut followed = Followed { base: [0.0; 3], facing: 0.0 };
+        c.update_with(followed, false, &idle, &ground, None);
+        let start_yaw = c.orbit_yaw;
+        let pitch = c.orbit_pitch;
+        let zoom = c.orbit_distance;
+
+        // Turning in place and rising vertically still send a move message.
+        followed.facing = 0.2;
+        c.update_with(followed, true, &idle, &ground, None);
+        followed.base[2] = 200.0;
+        c.update_with(followed, true, &idle, &ground, None);
+        assert_eq!(c.orbit_yaw, start_yaw);
+
+        // Give the player's orbit control and a scripted move priority over trailing.
+        for input in [
+            Input { mouse_held: true, ..idle },
+            Input { suspend_orbit_trailing: true, ..idle },
+        ] {
+            followed.base[1] -= 75.0;
+            c.update_with(followed, true, &input, &ground, None);
+            assert_eq!(c.orbit_yaw, start_yaw);
+        }
+
+        let behind = wrap(followed.facing + std::f32::consts::PI);
+        followed.base[1] -= 75.0;
+        c.update_with(followed, true, &idle, &ground, None);
+        let first_step = wrap(c.orbit_yaw - start_yaw);
+        assert!(first_step.abs() > 0.0 && first_step.abs() <= ENHANCED_TRAIL_MAX_STEP + 1e-6);
+        assert!(wrap(behind - c.orbit_yaw).abs() < wrap(behind - start_yaw).abs());
+
+        let stopped_yaw = c.orbit_yaw;
+        c.update_with(followed, false, &idle, &ground, None);
+        assert_eq!(c.orbit_yaw, stopped_yaw);
+        for _ in 0..90 {
+            followed.base[1] -= 75.0;
+            c.update_with(followed, true, &idle, &ground, None);
+        }
+        assert!(wrap(behind - c.heading).abs() < 1e-5);
+        assert_eq!(c.orbit_pitch, pitch);
+        assert_eq!(c.orbit_distance, zoom);
+    }
+
+    #[test]
+    fn enhanced_3p_trails_across_the_yaw_wrap_by_the_shortest_route() {
+        use std::f32::consts::PI;
+        let mut c = Camera::new([0.0, 3000.0, AIM_HEIGHT]);
+        c.set_enhanced_3p(true);
+        let input = Input::default();
+        let ground = Flat(-5000.0);
+        c.update_with(Followed { base: [0.0; 3], facing: 0.0 }, false, &input, &ground, None);
+        let start_yaw = -PI + 0.15;
+        c.orbit_yaw = start_yaw;
+
+        c.update_with(Followed { base: [0.0, -75.0, 0.0], facing: -0.15 }, true, &input, &ground, None);
+        let turn = wrap(c.orbit_yaw - start_yaw);
+        assert!(turn < 0.0 && turn > -ENHANCED_TRAIL_MAX_STEP);
+        assert!(wrap((PI - 0.15) - c.orbit_yaw).abs() < 0.3);
     }
 
     #[test]
@@ -2584,8 +2750,9 @@ mod tests {
         let pos = [1800.0, 1800.0, AIM_HEIGHT + 900.0];
         let mut c = Camera::new(pos);
         c.set_enhanced_3p(true);
+        c.last_base = Some([0.0, 75.0, 0.0]);
         c.placed();
-        c.update_with(Followed { base: [0.0; 3], facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
+        c.update_with(Followed { base: [0.0; 3], facing: 0.0 }, true, &Input::default(), &Flat(-5000.0), None);
         assert!((c.position[0] - pos[0]).abs() < 1.0);
         assert!((c.position[1] - pos[1]).abs() < 1.0);
         assert!((c.position[2] - pos[2]).abs() < 1.0);

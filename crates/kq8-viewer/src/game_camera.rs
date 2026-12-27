@@ -234,8 +234,8 @@ impl GameCam {
 
     /// Leaves first-person mode and restores the saved third-person offset
     /// and rotation, snapping `previous = current` (`first-person.md` 1.5).
-    pub fn exit_first_person(&mut self, connor_pos: [f32; 3]) {
-        self.cam.exit_first_person(connor_pos);
+    pub fn exit_first_person(&mut self, connor_pos: [f32; 3], connor_yaw: f32) {
+        let used_fallback = self.cam.exit_first_person(connor_pos, connor_yaw);
         self.cam.reset_enhanced_sync();
         self.view.tilt = self.cam.view_tilt;
         self.view.heading = self.cam.heading;
@@ -247,8 +247,8 @@ impl GameCam {
         self.pending.push("exit_fp");
         let p = self.cam.position;
         self.log.detail(format!(
-            "camera update {}: EXIT first-person: pos ({:.1}, {:.1}, {:.1}) heading {:.3} view_tilt {:+.3} tilt {:+.3} (first-person.md 1.5)",
-            self.updates, p[0], p[1], p[2], self.cam.heading, self.cam.view_tilt, self.cam.tilt
+            "camera update {}: EXIT first-person: pos ({:.1}, {:.1}, {:.1}) heading {:.3} view_tilt {:+.3} tilt {:+.3} fallback={used_fallback}",
+            self.updates, p[0], p[1], p[2], self.cam.heading, self.cam.view_tilt, self.cam.tilt,
         ));
     }
 
@@ -1079,7 +1079,8 @@ pub fn camera_step(
     let g = &mut *game;
     g.updates += 1;
     g.roll_before = g.view.roll;
-    let snap_follow = std::mem::take(&mut g.just_cut) && g.glide_from.is_none() && g.following && g.pending.contains(&"follow");
+    let cut_follow = std::mem::take(&mut g.just_cut) && g.pending.contains(&"follow");
+    let snap_follow = (cut_follow || g.pending.contains(&"exit_fp")) && g.glide_from.is_none() && g.following;
     let flight_stepped = std::mem::take(&mut g.flight_stepped_this_tick);
     // A gliding move since the last tick (the rope climb) is drawn from
     // where the camera was before it.
@@ -1155,6 +1156,7 @@ pub fn camera_step(
         tilt_keys: i8::from(held(g.keys.tilt_up)) - i8::from(held(g.keys.tilt_down)),
         reset_tilt: g.pressed_reset,
         change_mode: g.pressed_mode,
+        suspend_orbit_trailing: !choice.game || sim.hands_off || !script_moves.is_empty(),
     };
     g.mouse = Vec2::ZERO;
     g.pressed_mode = false;
@@ -1232,7 +1234,7 @@ pub fn camera_step(
         g.cam.not_moved(base);
         causes.extend(pending.iter().map(|c| c.replace(' ', "_")));
     }
-    if snap_follow {
+    if cut_follow && snap_follow {
         causes.push("snap_after_cut".into());
     }
     if g.cam.turn_back {
@@ -1280,8 +1282,7 @@ pub fn camera_step(
     let inside: Vec<&str> = view.buildings.iter().filter(|b| b.solid_at(g.cam.position)).map(|b| b.name.as_str()).collect();
     g.current = (g.cam.position, g.cam.view_tilt, g.cam.heading);
     if snap_follow {
-        // Q197 (`fighting.md` 7a): frame 0 sits at the pulled `follow` spot
-        // with no interpolation from the pre-pull cut position.
+        // Draw the adjusted view on frame 0 after a cut (Q197) or FP exit.
         g.previous = g.current;
     }
     let p = g.cam.position;

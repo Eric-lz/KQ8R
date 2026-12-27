@@ -4609,6 +4609,7 @@ Optional modern 3D orbit third-person camera attached to **Options → Enhanceme
   - Hold **right mouse button + drag** to freely orbit around Connor's aim point (`aim_height = 1,400`): horizontal drag orbits yaw around Connor, vertical drag pitches up and down (clamped to `[−1.25, +0.95]` rad to prevent gimbal lock).
   - **Mouse wheel** zooms smoothly in and out within the camera's allowed range (`[min(range.0, 900), range.1]`).
   - **Page Up / Page Down** tilts vertically; **Home** (Center Camera) resets pitch to `−0.25` rad and centers the camera behind Connor.
+  - **Trailing orbit** gradually turns behind Connor while he moves horizontally. Holding the orbit button, tilting, or zooming gives the player control of that update. Standing still leaves the chosen angle in place.
 - **Anti-snag wall & ground avoidance:**
   - Padded **5-ray spring-arm cone** from Connor's aim point to `desired_pos ± right/up * 120` with a `140`-unit pull-in margin and `250`-unit minimum distance from the aim point.
   - **Asymmetric damping**: pulls in immediately when an obstacle blocks the rays (never clips inside walls), and eases smoothly back out (`0.25` per 15 Hz tick) once clear, without corrupting the player's desired orbit distance or yaw/pitch.
@@ -4621,6 +4622,7 @@ Optional modern 3D orbit third-person camera attached to **Options → Enhanceme
   - **M7-2b — Done:** Enable **3rd-Person Camera** toggle (row 3) in `crates/kq8-core/src/kq8r_menu.rs`.
   - **M7-2c — Done:** Wire scroll input, `set_enhanced_3p`, save/world-change sync, and live menu toggle in `crates/kq8-viewer/src/{game_camera,world_build,main,menu_view}.rs`.
   - **M7-2d — Done:** Targeted unit tests, headless Enhanced/Original/save-reload checks, framing tuned (`ENHANCED_VIEW_TILT_OFFSET = -0.2`, default pitch `-0.05`, pitch range `[-1.15, +1.15]`), and confirmed live by user (2026-12-27).
+  - **Trailing orbit — Implemented:** Based on the user's request for the feel of the classic distance rule in [camera.md](behaviour/camera.md#distance-normal-mode-the-default). Each eligible update closes 8% of the angle toward the spot behind Connor, up to 0.045 rad per update at 15 Hz. Auto-turn pauses during scripted control and starts from the restored angle after a cut or load.
 
 ### M7 Step 3 — Enhanced 1st-Person Camera (FPS Mode)
 
@@ -4638,5 +4640,7 @@ Optional modern FPS first-person camera attached to **Options → Enhancements �
   - **Cursor polish — Implemented:** The aim marker and the free pointer share an image. Right-click releases the native grab before moving the pointer, and `gui.log` records the center coordinates and the result. Live play **not tested**.
   - **Camera sensitivity — Implemented:** The slider directly below the first-person toggle adjusts horizontal and vertical mouse look from 30% to 150%. The midpoint keeps the original enhanced camera speed. The preference is stored in `kq8r.cfg` and reapplied when a world is built, including when loading a save.
   - **First-person input fixes — Implemented:** The camera reads the same panel positions as the interface before deciding whether to re-lock. The inventory ignores the hidden pointer during mouse look, and the mini-map slot uses the carried map's remark.
+  - **First-person pushing — Implemented:** Enhanced first person stays active during ordinary `Push` and uses `Connerfp.anm` and `fp_push.kqs` from the install. The animation keeps its cadence and its movement is scaled to the third-person push speed. The classic push camera follows [first-person.md](behaviour/first-person.md) section 5.2, and Temple 3 uses its own push animations from [pushing.md](behaviour/pushing.md) rule 13c.
+  - **Third-person return after load — Implemented:** A loaded first-person save uses a fallback behind Connor on the return to third person. The starting zoom is 2,500 units, limited by the camera's range. The first drawn frame uses the follow update with obstacle checking even while Connor stands still. Ordinary switches still use the remembered third-person pose described in [first-person.md](behaviour/first-person.md) section 1.5.
 
 

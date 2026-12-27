@@ -761,7 +761,30 @@ fn load_connor_anm_now(
     let mut new = 0;
     for m in &movements {
         if !c.movements.iter().any(|d| d.name == m.name) {
-            c.movements.push(drawn_movement(m, &loops, &frames, &parts, &anims));
+            let mut drawn = drawn_movement(m, &loops, &frames, &parts, &anims);
+            if m.name.eq_ignore_ascii_case("connerfp.anm/push") {
+                if let Some(classic_push) = find(&c.movements, None, "push") {
+                    let forward_rate = |movement: &MovementLoop| {
+                        -movement.step_sum[1] * movement.speed / movement.duration
+                    };
+                    let fp = &mut drawn.movement_loop;
+                    let speed = forward_rate(fp);
+                    let target_speed = forward_rate(&classic_push.movement_loop);
+                    let scale = target_speed / speed;
+                    if scale.is_finite() && scale > 0.0 {
+                        for axis in 0..3 {
+                            fp.step_sum[axis] *= scale;
+                            for step in &mut fp.frame_steps {
+                                step[axis] *= scale;
+                            }
+                        }
+                        log.detail(format!(
+                            "connor: FP push root motion scaled {scale:.3}: {speed:.1} -> {target_speed:.1} units/s"
+                        ));
+                    }
+                }
+            }
+            c.movements.push(drawn);
             new += 1;
         }
     }
@@ -937,9 +960,13 @@ pub fn first_person_step(
         c.fp_dead_cleared = false;
     }
 
+    // The enhanced camera can use the stock first-person push loop.
+    // The classic Push scope follows first-person.md section 5.2.
+    let enhanced_push = game_cam.as_deref().is_some_and(|cam| cam.is_enhanced_1p());
+    let pushing = c.walker.mode == Mode::Push;
     // Track forced-3P scopes cleanly (handling overlaps without leaking locks).
     let scopes: [(&'static str, bool); 6] = [
-        ("Push", c.walker.mode == Mode::Push),
+        ("Push", pushing && !enhanced_push),
         ("ThrowRock", c.rock.is_some()),
         ("Rope", c.rope.is_some() || sim.active.world.connor_roping),
         ("Talk", c.walker.mode == Mode::Talk || sim.active.world.conversation.is_some()),
@@ -994,7 +1021,9 @@ pub fn first_person_step(
                 let line = format!("connor update {}: F2 blocked by handsOff (first-person.md 5.1)", c.updates);
                 c.log.detail(&line);
                 shared.log.lock().unwrap().summary(line);
-            } else if !sim.active.world.can_change_fp() {
+            } else if matches!(c.walker.mode, Mode::Jump | Mode::Fall) {
+                c.log.detail(format!("connor update {}: F2 blocked while airborne ({})", c.updates, c.walker.mode.name()));
+            } else if pushing || !sim.active.world.can_change_fp() {
                 c.log.detail(format!("connor update {}: F2 silently ignored (first-person locked; first-person.md 5.1)", c.updates));
             } else {
                 let target = !c.first_person;
@@ -1051,7 +1080,7 @@ pub fn first_person_step(
             if on && !gc.is_first_person() {
                 gc.enter_first_person(c.mover.position, c.walker.heading);
             } else if !on && gc.is_first_person() {
-                gc.exit_first_person(c.mover.position);
+                gc.exit_first_person(c.mover.position, c.walker.heading);
             }
         }
         return;

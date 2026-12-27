@@ -13,6 +13,10 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
   - **M7 (in progress):** Step 1 (`--original` mode & Enhanced Options/Graphics/Enhancements menus) implemented 2026-12-26; Step 2 (Enhanced 3rd-Person orbit camera) implemented and confirmed live 2026-12-27; Step 3 (Enhanced 1st-Person FPS camera with zero-latency mouse look, responsive WASD strafing, center crosshair, and right-click cursor toggle) implemented and confirmed live 2026-12-27. Ongoing bug fixing from live playthroughs and improvements over the original (ideas in `docs/M7-IDEAS.md`).
 
 - **Recent completed work (Nov–Dec 2026):**
+  - **2026-12-27 (F2 during jumps):** The camera keeps its current view until landing. The exact blocked sound is open in `docs/behaviour/QUESTIONS.md` (Q228).
+  - **2026-12-27 (Third-person return after loading):** Returning from a loaded first-person save starts the follow camera behind Connor. Live play **not tested**.
+  - **2026-12-27 (Enhanced first-person pushing):** Daventry barrel and Temple 3 logs show the first-person push animations. Save/load restored the first-person camera, and the Temple 3 push also worked after reload. Confirmed in live play by the user.
+  - **2026-12-27 (Enhanced third-person trailing):** The orbit eases behind Connor as he moves, with priority given to manual camera controls. Live play **not tested**.
   - **2026-12-27 (Enhanced first-person terrain tilt):** Hills and ramps change eye height as Connor moves, while the look angle stays where the player aimed. Live play **not tested**.
   - **2026-12-27 (First-person input fixes):** The slider starts at 30%. Right-clicking the inventory plays the item's remark with the cursor free, and mouse look uses the center for clicks. Confirmed in live play by the user.
   - **2026-12-27 (First-person camera sensitivity):** The slider beneath **1st-Person Camera** adjusts both mouse axes and stores the preference in `kq8r.cfg`. Initial slider confirmed in live play by the user.
