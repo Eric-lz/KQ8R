@@ -174,6 +174,14 @@ teleports, river dip, paddle, tower skeleton, death), and saves/restores
 the mode. Checked in unit tests, headless Daventry/Swamp logs, and live
 by the user (2026-12-23), including the Swamp `Rtswdoor` cutscene.
 
+**Enhanced first-person camera** shows the active interaction or combat cursor at the aim point and releases it from the center on right-click, confirmed in live play by the user.
+
+**Camera Sensitivity** under **Options → Enhancements** adjusts and saves the enhanced first-person mouse speed from 30% to 150%.
+
+**Enhanced first-person inventory clicks** keep the cursor free for remarks, and mouse look uses only the center aim point.
+
+**Enhanced first-person mouse look** holds the chosen look angle over hills and ramps.
+
 ## Daventry comes alive (milestone M3)
 
 - **Doors:** a left click on a door uses it, as with the game's play

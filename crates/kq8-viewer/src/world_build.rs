@@ -56,6 +56,7 @@ pub struct Options {
     pub corners: bool,
     pub enhanced_3p_camera: bool,
     pub enhanced_1p_camera: bool,
+    pub first_person_sensitivity: i32,
     pub sound: bool,
     pub kept_maps: Option<String>,
     /// `--check-pack`: compare the packed animations with their models
@@ -739,6 +740,7 @@ pub fn build_pending(world: &mut World) {
     if let Some(mut cam) = world.get_resource_mut::<crate::game_camera::GameCam>() {
         cam.set_enhanced_3p(opts.enhanced_3p_camera);
         cam.set_enhanced_1p(opts.enhanced_1p_camera);
+        cam.set_first_person_sensitivity(opts.first_person_sensitivity);
     }
     {
         let mut change = world.resource_mut::<WorldChange>();

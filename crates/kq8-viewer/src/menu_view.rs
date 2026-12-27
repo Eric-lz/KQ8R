@@ -21,7 +21,7 @@ use kq8_core::gui_draw::{self, Pic, Piece};
 use kq8_core::journey::{belongs_to_world, Journey};
 use kq8_core::kq8r_menu::{
     EnhancedAction, EnhancedGraphicsState, EnhancedOptionsState, EnhancementsState,
-    ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS,
+    ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS, ENH_SENSITIVITY_ROW,
 };
 use kq8_core::kq8r_settings::{DisplayMode, GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
@@ -373,7 +373,7 @@ pub struct MenuView {
     pub credits_state: Option<CreditsState>,
     pub slider_drag: Option<usize>,
     pub gra_brightness_drag: bool,
-    pub enh_join_drag: bool,
+    pub enh_slider_drag: Option<usize>,
     pub msg400: Option<MessageFile>,
     #[allow(dead_code)]
     pub msg500: Option<MessageFile>,
@@ -628,7 +628,7 @@ impl MenuView {
             credits_state: None,
             slider_drag: None,
             gra_brightness_drag: false,
-            enh_join_drag: false,
+            enh_slider_drag: None,
             msg400,
             msg500,
             palette,
@@ -2679,7 +2679,8 @@ pub fn menu_step(
                                 "hud" | "corners" | "row2" => Some(2),
                                 "cam3p" | "row3" => Some(3),
                                 "cam1p" | "row4" => Some(4),
-                                "back" | "row5" => Some(5),
+                                "sensitivity" | "row5" => Some(ENH_SENSITIVITY_ROW),
+                                "back" | "row6" => Some(ENH_BACK_ROW),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -3004,18 +3005,15 @@ pub fn menu_step(
                 if buttons.just_pressed(MouseButton::Left) {
                     if let Some(pos) = cursor_layout {
                         let (acts, drag) = mv.enhancements_state.click_at(pos, &mut mv.kq8r_settings);
-                        mv.enh_join_drag = drag;
+                        mv.enh_slider_drag = drag;
                         enh_actions.extend(acts);
                     }
-                } else if buttons.pressed(MouseButton::Left) && mv.enh_join_drag {
-                    if let Some(pos) = cursor_layout {
-                        enh_actions.extend(mv.enhancements_state.set_join_from_x(pos[0], &mut mv.kq8r_settings));
+                } else if buttons.pressed(MouseButton::Left) {
+                    if let (Some(row), Some(pos)) = (mv.enh_slider_drag, cursor_layout) {
+                        enh_actions.extend(mv.enhancements_state.set_slider_from_x(row, pos[0], &mut mv.kq8r_settings));
                     }
                 } else {
-                    mv.enh_join_drag = false;
-                }
-                if buttons.just_released(MouseButton::Left) {
-                    mv.enh_join_drag = false;
+                    mv.enh_slider_drag = None;
                 }
             }
             MenuScreen::MoveKeys => {
@@ -3586,7 +3584,7 @@ pub fn menu_step(
             }
             EnhancedAction::SwitchScreen(MenuScreen::Options) => {
                 menu.gra_brightness_drag = false;
-                menu.enh_join_drag = false;
+                menu.enh_slider_drag = None;
                 menu.screen = MenuScreen::Options;
                 menu.last_drawn_key = None;
                 menu.summary(&shared, "returned to Enhanced Options screen");
@@ -3624,16 +3622,17 @@ pub fn menu_step(
                     menu.kq8r_settings.enhanced_1p_camera = cam.is_enhanced_1p();
                 }
                 menu.enhancements_state.reset_on_open();
-                menu.enh_join_drag = false;
+                menu.enh_slider_drag = None;
                 menu.screen = MenuScreen::Enhancements;
                 menu.last_drawn_key = None;
                 let msg = format!(
-                    "opened Enhancements screen: smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}, enhanced_1p={}",
+                    "opened Enhancements screen: smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}, enhanced_1p={}, first_person_sensitivity={}%",
                     menu.kq8r_settings.smooth_animations,
                     menu.kq8r_settings.smooth_join_ms,
                     menu.kq8r_settings.widescreen_hud,
                     menu.kq8r_settings.enhanced_3p_camera,
                     menu.kq8r_settings.enhanced_1p_camera,
+                    menu.kq8r_settings.first_person_sensitivity,
                 );
                 menu.summary(&shared, msg);
             }
@@ -3690,7 +3689,7 @@ pub fn menu_step(
                 match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
                     Ok(path) => {
                         let msg = format!(
-                            "saved {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}, enhanced_1p={}) and returned to Main Menu",
+                            "saved {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}, enhanced_1p={}, first_person_sensitivity={}%) and returned to Main Menu",
                             path.display(),
                             menu.kq8r_settings.display_mode.config_value(),
                             menu.kq8r_settings.fps_limit.config_value(),
@@ -3699,6 +3698,7 @@ pub fn menu_step(
                             menu.kq8r_settings.widescreen_hud,
                             menu.kq8r_settings.enhanced_3p_camera,
                             menu.kq8r_settings.enhanced_1p_camera,
+                            menu.kq8r_settings.first_person_sensitivity,
                         );
                         menu.summary(&shared, msg);
                     }
@@ -3713,9 +3713,18 @@ pub fn menu_step(
                 }
                 menu.slider_drag = None;
                 menu.gra_brightness_drag = false;
-                menu.enh_join_drag = false;
+                menu.enh_slider_drag = None;
                 menu.screen = MenuScreen::MainMenu;
                 menu.last_drawn_key = None;
+            }
+            EnhancedAction::SetFirstPersonSensitivity(percent) => {
+                if let Some(cam) = game_cam.as_deref_mut() {
+                    cam.set_first_person_sensitivity(percent);
+                }
+                if let Some(options) = change.options.as_mut() {
+                    options.first_person_sensitivity = percent;
+                }
+                menu.note(format!("enhancements Camera Sensitivity -> {percent}%"));
             }
             EnhancedAction::Note(line) => {
                 menu.note(line);

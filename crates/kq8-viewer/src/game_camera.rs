@@ -174,6 +174,13 @@ impl GameCam {
         ));
     }
 
+    pub fn set_first_person_sensitivity(&mut self, percent: i32) {
+        if self.first_person_sensitivity != percent {
+            self.first_person_sensitivity = percent;
+            self.log.detail(format!("first-person mouse sensitivity -> {percent}%"));
+        }
+    }
+
     /// True while enhanced 1P FPS cursor lock and mouse-look are currently active.
     pub fn is_fps_locked(&self) -> bool {
         self.fps_locked
@@ -359,6 +366,8 @@ pub struct GameCam {
     /// Live per-frame FPS yaw (Connor heading) and pitch (zero-latency mouse look, M7 Step 3).
     pub fps_yaw: f32,
     pub fps_pitch: f32,
+    /// Percent of the default mouse speed for enhanced first-person look.
+    first_person_sensitivity: i32,
     /// When true in enhanced 1P mode, right-click unlocked the cursor for UI/world clicks.
     pub fps_free_cursor: bool,
     /// Discards one frame of `motion.delta` immediately after locking the cursor.
@@ -889,6 +898,7 @@ pub fn make(
         scroll_zoom: 0.0,
         fps_yaw: heading,
         fps_pitch: kq8_core::camera::FP_ENTRY_TILT,
+        first_person_sensitivity: kq8_core::kq8r_settings::DEFAULT_FIRST_PERSON_SENSITIVITY,
         fps_free_cursor: false,
         fps_just_locked: false,
         fps_locked: false,
@@ -932,16 +942,18 @@ pub fn make(
 #[allow(clippy::too_many_arguments)]
 pub fn camera_input(
     keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     game: Option<ResMut<GameCam>>,
     mut choice: ResMut<CameraChoice>,
     mut fly: ResMut<Fly>,
     camera: Query<&Transform, With<Camera3d>>,
-    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     shared: Res<Shared>,
     map_drag: Res<crate::gui_view::MapDrag>,
+    cover: Res<crate::gui_view::GuiCover>,
+    gui: Option<Res<crate::gui_view::Gui>>,
     debug_menu: Res<crate::debug_menu::DebugMenu>,
     mut sim: Option<ResMut<ConnorSim>>,
 ) {
@@ -966,22 +978,26 @@ pub fn camera_input(
         && map_drag.0.is_none()
         && sim.as_deref().is_some_and(|s| !s.hands_off);
     if enhanced_1p_live {
-        if buttons.just_pressed(MouseButton::Right) {
-            game.fps_free_cursor = !game.fps_free_cursor;
-            if game.fps_free_cursor {
-                if let Ok(mut w) = windows.single_mut() {
-                    let center = Vec2::new(w.width() * 0.5, w.height() * 0.5);
-                    w.set_cursor_position(Some(center));
-                }
+        if buttons.just_pressed(MouseButton::Right) && gui.as_deref().is_some_and(|g| g.allows_fps_lock()) {
+            let panel = windows.single().ok().and_then(|w| cover.panel_at(w, game.fps_locked));
+            if let Some(panel) = panel {
+                game.log.detail(format!("FPS cursor stays free: right click on {panel}"));
             } else {
-                game.fps_just_locked = true;
+                game.fps_free_cursor = !game.fps_free_cursor;
+                if !game.fps_free_cursor {
+                    game.fps_just_locked = true;
+                }
+                // Presses in the same frame as a cursor handoff have no
+                // settled cursor position to use for a world click.
+                buttons.clear_just_pressed(MouseButton::Left);
             }
         }
         if game.fps_locked && !game.fps_free_cursor {
             if std::mem::take(&mut game.fps_just_locked) {
                 // Skip one frame of motion delta after re-locking to prevent any jump.
             } else if motion.delta != Vec2::ZERO {
-                let sens = kq8_core::camera::ENHANCED_FP_MOUSE_SENS;
+                let sens = kq8_core::camera::ENHANCED_FP_MOUSE_SENS
+                    * (game.first_person_sensitivity as f32 / 100.0);
                 game.fps_yaw = wrap(game.fps_yaw - motion.delta.x * sens);
                 game.fps_pitch = (game.fps_pitch - motion.delta.y * sens)
                     .clamp(kq8_core::camera::ENHANCED_FP_PITCH_MIN, kq8_core::camera::ENHANCED_FP_PITCH_MAX);
@@ -1328,7 +1344,7 @@ pub fn camera_draw(
     // In enhanced 1P FPS mode, render rotation directly from live per-frame
     // fps_yaw / fps_pitch for zero-latency mouse look and glitch-free fast flicks.
     let dir = if game.is_enhanced_1p_active() && !game.cam.shaking {
-        let tilt = (game.fps_pitch - game.cam.fp_slope_tilt())
+        let tilt = game.fps_pitch
             .clamp(kq8_core::camera::ENHANCED_FP_PITCH_MIN, kq8_core::camera::ENHANCED_FP_PITCH_MAX);
         let heading = wrap(game.fps_yaw + kq8_core::camera::FP_YAW_OFFSET);
         view_direction(tilt, heading)

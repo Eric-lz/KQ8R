@@ -809,7 +809,7 @@ fn main() -> ExitCode {
         app_paths.logs_dir.display(),
     ));
     log.summary(format!(
-        "mode: {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}, enhanced_1p={})",
+        "mode: {} (display={}, fps={}, smooth={}, join_ms={}, widescreen_hud={}, enhanced_3p={}, enhanced_1p={}, first_person_sensitivity={}%)",
         game_mode.label(),
         kq8r_settings.display_mode.config_value(),
         effective_fps_limit.config_value(),
@@ -818,6 +818,7 @@ fn main() -> ExitCode {
         effective_corners,
         effective_enhanced_3p,
         effective_enhanced_1p,
+        kq8r_settings.first_person_sensitivity,
     ));
     log.summary(smooth_line);
     if let Some(j) = join_line {
@@ -839,6 +840,7 @@ fn main() -> ExitCode {
         corners: effective_corners,
         enhanced_3p_camera: effective_enhanced_3p,
         enhanced_1p_camera: effective_enhanced_1p,
+        first_person_sensitivity: kq8r_settings.first_person_sensitivity,
         sound: args.sound,
         kept_maps: args.kept_maps.clone(),
         check_pack: args.check_pack,
@@ -1057,8 +1059,8 @@ fn main() -> ExitCode {
                 .add_systems(Update, debug_menu::debug_menu_toggle.before(menu_view::menu_step))
                 .add_systems(Update, (debug_menu::debug_menu_interact, debug_menu::debug_menu_scroll).chain().after(debug_menu::debug_menu_toggle))
                 .add_systems(Update, (menu_view::menu_camera_step, menu_view::menu_step, movie_view::movie_step, menu_view::menu_pointer_draw).chain().after(gui_view::fit_screen))
-                .add_systems(Update, gui_view::pointer_draw.after(menu_view::menu_pointer_draw))
-                .add_systems(Update, (gui_view::gui_layout_log, gui_view::popup_step, gui_view::gui_draw, talk_view::caption_draw, talk_view::caption_picture_draw, talk_view::mouth_draw).chain().after(menu_view::menu_step).run_if(world_build::playing))
+                .add_systems(Update, gui_view::pointer_draw.after(menu_view::menu_pointer_draw).after(door_view::door_click_input))
+                .add_systems(Update, (gui_view::gui_layout_log, gui_view::popup_step, gui_view::gui_draw.before(game_camera::camera_input), talk_view::caption_draw, talk_view::caption_picture_draw, talk_view::mouth_draw).chain().after(menu_view::menu_step).run_if(world_build::playing))
                 // Sound effects (M3 3h-2) and menu theme / SFX (M4 4f-3).
                 .add_systems(Update, sound_view::sound_step.after(menu_view::menu_step).after(game_camera::camera_draw))
                 .add_systems(Update, (object_light::apply_set_haze, object_light::sync_background, object_light::report_haze, draw_distance::update_activity, scene_lights::gather_lights, smooth_view::write_joins, light_view::paint_ground, wall_lights::light_walls).chain().after(game_camera::camera_draw).run_if(world_build::running));

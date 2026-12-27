@@ -427,6 +427,28 @@ pub struct Gui {
 #[derive(Resource, Default)]
 pub struct GuiCover(pub Vec<(&'static str, [f32; 4])>);
 
+fn interface_pointer(window: &Window, fps_locked: bool) -> Option<Vec2> {
+    if fps_locked {
+        return None;
+    }
+    window.cursor_position()
+}
+
+impl GuiCover {
+    pub(crate) fn panel_at(&self, window: &Window, fps_locked: bool) -> Option<&'static str> {
+        let at = interface_pointer(window, fps_locked)? / window.size();
+        self.0.iter().find_map(|&(panel, [l, t, r, b])| {
+            (at.x >= l && at.x < r && at.y >= t && at.y < b).then_some(panel)
+        })
+    }
+}
+
+impl Gui {
+    pub(crate) fn allows_fps_lock(&self) -> bool {
+        self.popup.is_none() && !self.panels.shown(Panel::Map)
+    }
+}
+
 /// M6 6d-4 (`magic-map.md` rules 23, 24): a drag that started on the map
 /// area: left (pan) or right (zoom), the pointer's last place (screen
 /// pixels), and the movements so far. The camera leaves the mouse alone
@@ -825,6 +847,7 @@ impl Gui {
             "IDCTL_INVBAR_GOLD" => self.inv.gold.as_ref().map(|(n, ..)| n.clone()),
             "IDCTL_INVBAR_ROPE" => self.inv.rope.clone(),
             "IDCTL_INVBAR_ROCKS" => self.inv.rocks.as_ref().map(|(n, ..)| n.clone()),
+            MINIMAP => self.inv.map_item.clone(),
             _ => None,
         }
     }
@@ -1846,7 +1869,12 @@ pub fn gui_draw(
     mut caption: ResMut<CaptionPlace>,
     frame: Res<ScreenFrame>,
     mut status_at: Local<Option<[i32; 4]>>,
-    (mut drag, change, mut seen): (ResMut<MapDrag>, Res<crate::world_build::WorldChange>, Local<u64>),
+    (mut drag, change, mut seen, game_cam): (
+        ResMut<MapDrag>,
+        Res<crate::world_build::WorldChange>,
+        Local<u64>,
+        Option<Res<crate::game_camera::GameCam>>,
+    ),
 ) {
     // A new world's panels (M6 6e-2): the status icons are placed again.
     if crate::world_build::new_world(&change, &mut seen) {
@@ -2029,7 +2057,8 @@ pub fn gui_draw(
     }
     cover.0 = covered;
     // The pointer: on the screen's 800 x 600 (or 640 x 480).
-    let pointer = window.single().ok().and_then(|w| w.cursor_position());
+    let fps_locked = game_cam.as_deref().is_some_and(|cam| cam.is_fps_locked());
+    let pointer = window.single().ok().and_then(|w| interface_pointer(w, fps_locked));
     if let Some(c) = pointer {
         let (x, y) = ((c.x - fl) / k, (c.y - ft) / k);
         // interface.md rule 12: the top bar follows the pointer: down at
@@ -2163,14 +2192,15 @@ pub fn gui_draw(
     }
 }
 
-/// 4c-4: the mouse pointer is the game's: the play pointer `curs04.pba`,
-/// or the held item's cursor picture (`inventory.md` rule 9), as a
-/// cursor image scaled like the screen (whole steps, nearest pixel).
-/// STAND-IN (Q110): the click point is the picture's top-left corner.
-/// Marker for the centered FPS crosshair overlay shown while the cursor is
-/// locked in Enhanced 1st-Person mode (M7 Step 3).
+/// The active gameplay pointer drawn with its hotspot at the locked aim point.
 #[derive(Component)]
 pub struct FpsCrosshair;
+
+#[derive(Default)]
+pub struct PointerImage {
+    key: Option<(String, u32)>,
+    handle: Option<Handle<Image>>,
+}
 
 pub fn pointer_draw(
     gui: Option<ResMut<Gui>>,
@@ -2179,150 +2209,68 @@ pub fn pointer_draw(
     mut window: Query<(Entity, &Window, &mut bevy::window::CursorOptions), With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    mut shown: Local<Option<(String, u32)>>,
+    mut shown: Local<PointerImage>,
     frame: Res<ScreenFrame>,
+    ui_scale: Res<bevy::ui::UiScale>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
     (mut game_cam, choice, connor, mut crosshair): (
         Option<ResMut<crate::game_camera::GameCam>>,
         Option<Res<crate::game_camera::CameraChoice>>,
         Option<Res<crate::connor_view::ConnorSim>>,
-        Query<&mut Visibility, With<FpsCrosshair>>,
+        Query<(&mut Visibility, &mut ImageNode, &mut Node), With<FpsCrosshair>>,
     ),
 ) {
     use bevy::window::{CursorGrabMode, CursorIcon, CustomCursor, CustomCursorImage, SystemCursorIcon};
-    let set_crosshair = |crosshair: &mut Query<&mut Visibility, With<FpsCrosshair>>, commands: &mut Commands, visible: bool| {
-        let vis = if visible { Visibility::Visible } else { Visibility::Hidden };
-        if let Ok(mut v) = crosshair.single_mut() {
-            if *v != vis {
-                *v = vis;
-            }
-        } else if visible {
-            // Spawn a crisp, subtle center '+' crosshair once on first lock.
-            commands
-                .spawn((
-                    FpsCrosshair,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Percent(50.0),
-                        top: Val::Percent(50.0),
-                        width: Val::Px(0.0),
-                        height: Val::Px(0.0),
-                        ..default()
-                    },
-                    ZIndex(90),
-                    Pickable::IGNORE,
-                    vis,
-                ))
-                .with_children(|parent| {
-                    // Horizontal bar (dark outline + white core)
-                    parent.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(-8.0),
-                            top: Val::Px(-2.0),
-                            width: Val::Px(16.0),
-                            height: Val::Px(4.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
-                        Pickable::IGNORE,
-                    ));
-                    parent.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(-7.0),
-                            top: Val::Px(-1.0),
-                            width: Val::Px(14.0),
-                            height: Val::Px(2.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
-                        Pickable::IGNORE,
-                    ));
-                    // Vertical bar (dark outline + white core)
-                    parent.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(-2.0),
-                            top: Val::Px(-8.0),
-                            width: Val::Px(4.0),
-                            height: Val::Px(16.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
-                        Pickable::IGNORE,
-                    ));
-                    parent.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(-1.0),
-                            top: Val::Px(-7.0),
-                            width: Val::Px(2.0),
-                            height: Val::Px(14.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
-                        Pickable::IGNORE,
-                    ));
-                });
+
+    let Ok((entity, window, mut cursor_options)) = window.single_mut() else { return };
+    let menu_open = menu.is_some_and(|m| m.state.open);
+    let debug_open = debug_menu.is_some_and(|d| d.open);
+    if menu_open || debug_open || gui.is_none() {
+        if let Ok((mut visibility, _, _)) = crosshair.single_mut() {
+            visibility.set_if_neq(Visibility::Hidden);
         }
-    };
-    if menu.is_some_and(|m| m.state.open) {
-        set_crosshair(&mut crosshair, &mut commands, false);
         if let Some(cam) = game_cam.as_deref_mut() {
             cam.fps_locked = false;
         }
-        if let Ok((_, _, mut cursor_options)) = window.single_mut() {
-            if cursor_options.grab_mode != CursorGrabMode::None {
-                cursor_options.grab_mode = CursorGrabMode::None;
-            }
-            if !cursor_options.visible {
-                cursor_options.visible = true;
-            }
+        if cursor_options.grab_mode != CursorGrabMode::None {
+            cursor_options.grab_mode = CursorGrabMode::None;
         }
-        *shown = None;
+        if !cursor_options.visible {
+            cursor_options.visible = true;
+        }
+        if debug_open && !menu_open && shown.key.is_some() {
+            commands.entity(entity).insert(CursorIcon::System(SystemCursorIcon::Default));
+        }
+        *shown = PointerImage::default();
         return;
     }
-    if debug_menu.is_some_and(|d| d.open) {
-        set_crosshair(&mut crosshair, &mut commands, false);
-        if let Some(cam) = game_cam.as_deref_mut() {
-            cam.fps_locked = false;
-        }
-        if let Ok((entity, _, mut cursor_options)) = window.single_mut() {
-            if cursor_options.grab_mode != CursorGrabMode::None {
-                cursor_options.grab_mode = CursorGrabMode::None;
-            }
-            if !cursor_options.visible {
-                cursor_options.visible = true;
-            }
-            if shown.is_some() {
-                commands.entity(entity).insert(CursorIcon::System(SystemCursorIcon::Default));
-            }
-        }
-        *shown = None;
-        return;
-    }
-    let Some(mut gui) = gui else {
-        set_crosshair(&mut crosshair, &mut commands, false);
-        return;
-    };
-    let Ok((entity, _, mut cursor_options)) = window.single_mut() else { return };
-    let want_fps_lock = game_cam
-        .as_deref()
-        .is_some_and(|c| c.is_enhanced_1p_active() && !c.fps_free_cursor)
+    let Some(mut gui) = gui else { return };
+    let can_lock = game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active())
         && choice.as_deref().is_some_and(|c| c.game)
         && connor.as_deref().is_some_and(|c| !c.hands_off)
-        && gui.popup.is_none()
-        && !gui.panels.shown(kq8_core::panels::Panel::Map);
+        && gui.allows_fps_lock();
+    let want_fps_lock = can_lock && game_cam.as_deref().is_some_and(|c| !c.fps_free_cursor);
     if let Some(cam) = game_cam.as_deref_mut() {
-        cam.fps_locked = want_fps_lock;
+        if can_lock && cam.fps_locked && cam.fps_free_cursor && window.focused {
+            // Release before moving the native pointer. Bevy applies its grab
+            // change after its cursor-position change when both are queued.
+            let center = window.physical_size() / 2;
+            let result = bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+                windows.get_window(entity).map(|native| {
+                    native.set_cursor_grab(winit::window::CursorGrabMode::None)?;
+                    native.set_cursor_position(winit::dpi::PhysicalPosition::new(center.x as i32, center.y as i32))
+                })
+            });
+            gui.note(format!("FPS cursor release at ({}, {}) physical pixels: {result:?}", center.x, center.y));
+        }
+        if cam.fps_locked != want_fps_lock {
+            gui.note(format!("FPS cursor locked -> {want_fps_lock}"));
+            cam.fps_locked = want_fps_lock;
+        }
     }
-    set_crosshair(&mut crosshair, &mut commands, want_fps_lock);
     let want_grab = if want_fps_lock { CursorGrabMode::Locked } else { CursorGrabMode::None };
     if cursor_options.grab_mode != want_grab {
         cursor_options.grab_mode = want_grab;
-        if !want_fps_lock {
-            *shown = None;
-        }
     }
     let want_visible = !gui.hide_pointer && !want_fps_lock;
     if cursor_options.visible != want_visible {
@@ -2333,29 +2281,71 @@ pub fn pointer_draw(
         );
         gui.note(line);
     }
-    if !want_visible {
-        return;
-    }
+
     let step = ((frame.0[3] / gui.screen[1] as f32).round() as u32).max(1);
-    let wanted = (gui.pointer.clone(), step);
-    if shown.as_ref() == Some(&wanted) {
-        return;
+    if (want_visible || want_fps_lock)
+        && (gui.is_added() || shown.key.as_ref().is_none_or(|(tag, scale)| *tag != gui.pointer || *scale != step))
+    {
+        let tag = gui.pointer.clone();
+        shown.handle = load_pointer_image(&mut gui, &mut images, &tag, step);
+        shown.key = Some((tag, step));
+        if let Some(handle) = &shown.handle {
+            commands.entity(entity).insert(CursorIcon::Custom(CustomCursor::Image(CustomCursorImage {
+                handle: handle.clone(),
+                hotspot: (0, 0),
+                ..default()
+            })));
+        }
     }
-    let Some(file) = gui.file_of(&gui.pointer.clone()) else {
-        let line = format!("pointer {}: no file in the tag file; the system pointer stays", gui.pointer);
-        gui.note(line);
-        *shown = Some(wanted);
-        return;
+
+    let marker = shown.handle.as_ref().filter(|_| want_fps_lock);
+    let marker_image = marker.and_then(|handle| images.get(handle).map(|image| (handle, image)));
+    if let Some((handle, image)) = marker_image {
+        // The existing native cursor hotspot is at (0, 0). Put that corner
+        // at the center so the marker and the released pointer share an aim point.
+        let scale = window.scale_factor() * ui_scale.0;
+        let width = Val::Px(image.width() as f32 / scale);
+        let height = Val::Px(image.height() as f32 / scale);
+        if let Ok((mut visibility, mut image_node, mut node)) = crosshair.single_mut() {
+            visibility.set_if_neq(Visibility::Visible);
+            if image_node.image != *handle {
+                image_node.image = handle.clone();
+            }
+            if node.width != width || node.height != height {
+                node.width = width;
+                node.height = height;
+            }
+        } else {
+            commands.spawn((
+                FpsCrosshair,
+                ImageNode::new(handle.clone()),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    top: Val::Percent(50.0),
+                    width,
+                    height,
+                    ..default()
+                },
+                ZIndex(90),
+                Pickable::IGNORE,
+                Visibility::Visible,
+            ));
+        }
+    } else if let Ok((mut visibility, _, _)) = crosshair.single_mut() {
+        visibility.set_if_neq(Visibility::Hidden);
+    }
+}
+
+/// Build the existing gameplay cursor at its usual scale for both displays.
+fn load_pointer_image(gui: &mut Gui, images: &mut Assets<Image>, tag: &str, step: u32) -> Option<Handle<Image>> {
+    let Some(file) = gui.file_of(tag) else {
+        gui.note(format!("pointer {tag}: no file in the tag file; the system pointer stays"));
+        return None;
     };
     gui.load_file(&file);
-    let Some(Some(frames)) = gui.files.get(&file.to_ascii_lowercase()) else {
-        *shown = Some(wanted);
-        return;
-    };
-    let Some(pic) = frames.first().and_then(Pic::of) else {
-        *shown = Some(wanted);
-        return;
-    };
+    let frames = gui.files.get(&file.to_ascii_lowercase())?.as_ref()?;
+    let pic = frames.first().and_then(Pic::of)?;
     let (pw, ph) = (pic.width * step, pic.height * step);
     let mut rgba = vec![0u8; (pw * ph * 4) as usize];
     for y in 0..ph {
@@ -2369,12 +2359,11 @@ pub fn pointer_draw(
             rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
         }
     }
-    let image = Image::new(Extent3d { width: pw, height: ph, depth_or_array_layers: 1 }, TextureDimension::D2, rgba, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    let mut image = Image::new(Extent3d { width: pw, height: ph, depth_or_array_layers: 1 }, TextureDimension::D2, rgba, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.sampler = ImageSampler::nearest();
     let handle = images.add(image);
-    commands.entity(entity).insert(CursorIcon::Custom(CustomCursor::Image(CustomCursorImage { handle, hotspot: (0, 0), ..default() })));
-    let line = format!("pointer: {} ({file}, {}x{} drawn x{step}; click point at its top-left, stand-in Q110)", gui.pointer, pic.width, pic.height);
-    gui.note(line);
-    *shown = Some(wanted);
+    gui.note(format!("pointer: {tag} ({file}, {}x{} drawn x{step}; click point at its top-left, stand-in Q110)", pic.width, pic.height));
+    Some(handle)
 }
 
 /// 4c-9: where the engine actually put the bottom panels, in physical
@@ -2903,8 +2892,26 @@ fn apply_corners_left(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_corners_left, screen_hands_off};
+    use super::{apply_corners_left, interface_pointer, screen_hands_off, GuiCover};
+    use bevy::prelude::{Vec2, Window};
     use kq8_core::panels::{self, Panel};
+
+    #[test]
+    fn locked_cursor_cannot_click_inventory_at_its_old_position() {
+        let mut window = Window { resolution: (800, 600).into(), ..Default::default() };
+        let cover = GuiCover(vec![("inventory", [0.0, 0.9, 1.0, 1.0])]);
+        let old_inventory_position = Vec2::new(200.0, 570.0);
+        window.set_cursor_position(Some(old_inventory_position));
+
+        assert_eq!(interface_pointer(&window, false), Some(old_inventory_position));
+        assert_eq!(cover.panel_at(&window, false), Some("inventory"));
+        assert_eq!(interface_pointer(&window, true), None);
+        assert_eq!(cover.panel_at(&window, true), None);
+        assert_eq!(window.cursor_position(), Some(old_inventory_position));
+
+        window.set_cursor_position(Some(Vec2::new(400.0, 300.0)));
+        assert_eq!(cover.panel_at(&window, false), None);
+    }
 
     #[test]
     fn screen_hands_off_keeps_pointer_only_during_hammer_throw() {

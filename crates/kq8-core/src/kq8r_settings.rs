@@ -16,6 +16,32 @@ pub const DEFAULT_SMOOTH_JOIN_MS: u32 = 150;
 /// Maximum smooth-join duration represented at 100% on the menu slider (`0.50 s`).
 pub const MAX_SMOOTH_JOIN_SLIDER_MS: u32 = 500;
 
+pub const DEFAULT_FIRST_PERSON_SENSITIVITY: i32 = 100;
+pub const MIN_FIRST_PERSON_SENSITIVITY: i32 = 30;
+pub const MAX_FIRST_PERSON_SENSITIVITY: i32 = 150;
+
+/// Positions 0, 50 and 100 represent the minimum, default and maximum speed.
+pub fn first_person_sensitivity_from_slider(position: i32) -> i32 {
+    let position = position.clamp(0, 100);
+    let (start, end, offset) = if position <= 50 {
+        (MIN_FIRST_PERSON_SENSITIVITY, DEFAULT_FIRST_PERSON_SENSITIVITY, position)
+    } else {
+        (DEFAULT_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY, position - 50)
+    };
+    start + ((end - start) * offset + 25) / 50
+}
+
+pub fn first_person_sensitivity_to_slider(percent: i32) -> i32 {
+    let percent = percent.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY);
+    let (start, end, offset) = if percent <= DEFAULT_FIRST_PERSON_SENSITIVITY {
+        (MIN_FIRST_PERSON_SENSITIVITY, DEFAULT_FIRST_PERSON_SENSITIVITY, 0)
+    } else {
+        (DEFAULT_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY, 50)
+    };
+    let span = end - start;
+    offset + ((percent - start) * 50 + span / 2) / span
+}
+
 /// Converts a smooth-join duration (`0..=500 ms`) to a `0..=100` slider position.
 pub fn smooth_join_to_slider(ms: u32) -> i32 {
     ((ms.min(MAX_SMOOTH_JOIN_SLIDER_MS) as f32 / MAX_SMOOTH_JOIN_SLIDER_MS as f32) * 100.0).round()
@@ -191,10 +217,12 @@ pub struct Kq8rSettings {
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
-    /// Placeholder for future M7 enhanced 3rd-person camera.
+    /// Whether the M7 enhanced 3rd-person camera is enabled.
     pub enhanced_3p_camera: bool,
-    /// Placeholder for future M7 enhanced 1st-person camera.
+    /// Whether the M7 enhanced 1st-person camera is enabled.
     pub enhanced_1p_camera: bool,
+    /// Mouse look speed as a percentage of the default.
+    pub first_person_sensitivity: i32,
 }
 
 impl Default for Kq8rSettings {
@@ -207,6 +235,7 @@ impl Default for Kq8rSettings {
             widescreen_hud: false,
             enhanced_3p_camera: false,
             enhanced_1p_camera: false,
+            first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
         }
     }
 }
@@ -278,6 +307,12 @@ impl Kq8rSettings {
                         s.enhanced_1p_camera = b;
                     }
                 }
+                "first_person_sensitivity" => {
+                    if let Ok(percent) = val.parse::<i32>() {
+                        s.first_person_sensitivity =
+                            percent.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY);
+                    }
+                }
                 _ => {}
             }
         }
@@ -294,7 +329,8 @@ impl Kq8rSettings {
              smooth_join_ms = {}\r\n\
              widescreen_hud = {}\r\n\
              enhanced_3p_camera = {}\r\n\
-             enhanced_1p_camera = {}\r\n",
+             enhanced_1p_camera = {}\r\n\
+             first_person_sensitivity = {}\r\n",
             self.display_mode.config_value(),
             self.fps_limit.config_value(),
             self.smooth_animations,
@@ -302,6 +338,7 @@ impl Kq8rSettings {
             self.widescreen_hud,
             self.enhanced_3p_camera,
             self.enhanced_1p_camera,
+            self.first_person_sensitivity.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY),
         )
     }
 }
@@ -320,6 +357,7 @@ mod tests {
         assert!(!s.widescreen_hud);
         assert!(!s.enhanced_3p_camera);
         assert!(!s.enhanced_1p_camera);
+        assert_eq!(s.first_person_sensitivity, 100);
         assert_eq!(DEFAULT_WINDOW_WIDTH * 3, DEFAULT_WINDOW_HEIGHT * 4);
     }
 
@@ -369,6 +407,7 @@ mod tests {
             widescreen_hud: true,
             enhanced_3p_camera: false,
             enhanced_1p_camera: true,
+            first_person_sensitivity: 135,
         };
         let text = original.format();
         let parsed = Kq8rSettings::parse(text.as_bytes());
@@ -393,5 +432,24 @@ no_equals_line
         assert!(!parsed.widescreen_hud);
         assert!(parsed.enhanced_3p_camera);
         assert!(!parsed.enhanced_1p_camera);
+        assert_eq!(parsed.first_person_sensitivity, 100);
+    }
+
+    #[test]
+    fn first_person_sensitivity_keeps_config_values_in_slider_range() {
+        for (input, expected) in [("invalid", 100), ("-1", 30), ("200", 150)] {
+            let config = format!("first_person_sensitivity = {input}");
+            assert_eq!(Kq8rSettings::parse(config.as_bytes()).first_person_sensitivity, expected);
+        }
+    }
+
+    #[test]
+    fn sensitivity_slider_keeps_midpoint_and_round_trips_every_position() {
+        assert_eq!(first_person_sensitivity_from_slider(0), 30);
+        assert_eq!(first_person_sensitivity_from_slider(50), 100);
+        assert_eq!(first_person_sensitivity_from_slider(100), 150);
+        for position in 0..=100 {
+            assert_eq!(first_person_sensitivity_to_slider(first_person_sensitivity_from_slider(position)), position);
+        }
     }
 }

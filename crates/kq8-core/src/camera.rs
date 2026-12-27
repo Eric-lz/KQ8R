@@ -1001,24 +1001,17 @@ impl Camera {
                 self.fp_tilt = DEFAULT_TILT;
             }
             self.fp_tilt = self.fp_tilt.clamp(ENHANCED_FP_PITCH_MIN, ENHANCED_FP_PITCH_MAX);
-            let slope_tilt = compute_slope_tilt(
-                on_ground,
-                ground_normal,
-                connor_yaw,
-                self.fp_slope_tilt,
-                &mut self.fp_off_ground,
-            );
-            self.fp_slope_tilt = slope_tilt;
-            let effective_pitch = (self.fp_tilt - slope_tilt).clamp(ENHANCED_FP_PITCH_MIN, ENHANCED_FP_PITCH_MAX);
+            self.fp_slope_tilt = 0.0;
+            self.fp_off_ground = if on_ground { 0 } else { self.fp_off_ground.saturating_add(1) };
             let eye_pos = fp_eye_position(connor_pos, connor_yaw);
             self.position = eye_pos;
             self.heading = wrap(connor_yaw + FP_YAW_OFFSET);
-            self.view_tilt = effective_pitch;
+            self.view_tilt = self.fp_tilt;
             return FpStep {
                 eye_pos,
                 player_tilt: self.fp_tilt,
-                slope_tilt,
-                effective_pitch,
+                slope_tilt: 0.0,
+                effective_pitch: self.fp_tilt,
                 off_ground: self.fp_off_ground,
             };
         }
@@ -2320,6 +2313,32 @@ mod tests {
         let reset = compute_slope_tilt(false, [0.0, 0.0, 1.0], 0.0, uphill, &mut off);
         assert_eq!(off, 4);
         assert_eq!(reset, 0.0);
+    }
+
+    #[test]
+    fn enhanced_fp_keeps_player_pitch_on_slopes_and_in_air() {
+        let mut camera = Camera::new([0.0; 3]);
+        let uphill = [0.0, 0.3f32.sin(), 0.3f32.cos()];
+        let downhill = [0.0, -uphill[1], uphill[2]];
+        let input = Input::default();
+        camera.enter_first_person([0.0; 3], 0.0);
+        let classic = camera.update_first_person([0.0; 3], 0.0, true, uphill, &input, 0.0);
+        assert!(classic.slope_tilt < 0.0);
+
+        camera.set_enhanced_1p(true);
+        camera.set_fp_tilt(0.25);
+        for (height, on_ground, normal) in [
+            (200.0, false, uphill),
+            (300.0, true, uphill),
+            (100.0, true, downhill),
+        ] {
+            let step = camera.update_first_person([0.0, -100.0, height], 0.0, on_ground, normal, &input, 100.0);
+            assert_eq!(step.eye_pos[2], height + 1200.0);
+            assert_eq!(camera.fp_slope_tilt(), 0.0);
+            assert_eq!(step.slope_tilt, 0.0);
+            assert_eq!(step.effective_pitch, 0.25);
+            assert_eq!(camera.view_tilt, 0.25);
+        }
     }
 
     #[test]

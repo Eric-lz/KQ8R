@@ -3,6 +3,33 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Enhanced first-person terrain tilt (2026-12-27)
+
+- **Changed** `camera.rs` and `game_camera.rs` so enhanced first person uses the player's look angle on hills and ramps. Eye height still follows Connor. The camera log reports zero slope tilt in this mode.
+- **Tested** with `cargo test --offline -p kq8-core camera::` (43 passed), `cargo test --offline -p kq8-core save_game::` (3 passed), and `cargo test --offline -p kq8-core kq8r_settings::tests::parse_and_format_round_trip` (1 passed). The release build passed with the existing `LightMode::next` warning.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, enable **1st-Person Camera** in **Options → Enhancements**, and press **F2** in game. Walk up and down a hill with the mouse held still. Eye height should change as Connor moves and the look angle should hold steady.
+
+## First-person inventory clicks and lower sensitivity (2026-12-27)
+
+- **Changed** the minimum first-person mouse speed from 50% to 30%. The slider midpoint is still 100%, the maximum is 150%, and saved percentages keep their speed.
+- **Fixed** mouse input ownership in `gui_view.rs`, `game_camera.rs`, `door_view.rs`, and `main.rs`. A right-click on a visible panel keeps the pointer free. Inventory slots use their normal remarks, including the mini-map slot. During mouse look, the panels ignore the hidden pointer and world clicks use the center.
+- **Tested** with `cargo test --offline -p kq8-core kq8r_menu::` (4 passed), `cargo test --offline -p kq8-core kq8r_settings::` (8 passed), `cargo test --offline -p kq8-core save_game::tests::kq8r_snapshot_round_trips_connor_journey_and_kept_worlds` (1 passed), and `cargo test --release --offline -p kq8-viewer gui_view::` (3 passed). The viewer test covers a hidden pointer left on an inventory slot. The release build passed with the existing `LightMode::next` warning.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`. Move **Camera Sensitivity** to the left end, enter enhanced first person with **F2**, and right-click to free the pointer. Right-click a mushroom, crystal, or the mini-map. The pointer should stay free while Connor describes the item. Right-click over the world to re-lock, then left-click through the crosshair and check that the item count stays the same.
+
+## Enhanced first-person camera sensitivity (2026-12-27)
+
+- **Changed** Options → Enhancements to show **Camera Sensitivity** directly under **1st-Person Camera**. Mouse drag and Left/Right adjust both look axes from 50% to 150%. The midpoint preserves the previous speed.
+- **Saved** the preference in `kq8r.cfg` so it can be applied on startup and when a world is rebuilt. Older settings files default to 100%.
+- **Tested** with `cargo test --offline -p kq8-core kq8r_menu::` (4 passed), `cargo test --offline -p kq8-core kq8r_settings::` (7 passed), and `cargo build --release --offline -p kq8-viewer` (passed with the existing `LightMode::next` warning). The first menu test run clicked the track's excluded right edge. Moving the test click inside the track verified the maximum and the follow-up drag verified the minimum.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, turn on **1st-Person Camera**, then try the two ends of the slider with **F2** in game. The same mouse movement should turn less at the left end and more at the right. Return to the main menu from Options to save, then restart and check the slider position.
+
+## Enhanced first-person cursor (2026-12-27)
+
+- **Changed** the viewer's camera input and cursor drawing so the aim point shows the active gameplay pointer, including the sword or bow when drawn.
+- **Fixed** right-click release by moving the system pointer after releasing the grab. The pointer starts with its click point at the window center. `gui.log` records the coordinates and the window's response.
+- **Tested** with `cargo build --release --offline -p kq8-viewer`, `cargo test --release --offline -p kq8-viewer gui_view::`, and `cargo test --release --offline -p kq8-viewer game_camera::`. The build passed with the existing `LightMode::next` warning, and all three targeted tests passed.
+- **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, enable **1st-Person Camera** in **Options → Enhancements**, and use **F2** in game. Draw and put away a weapon to check the pointer image. Release the pointer, move it to a corner, re-lock, then release again. The pointer's click point should start at the center on both releases.
+
 ## Polish Enhanced 1st-Person FPS Camera: zero-latency mouse look, crosshair, responsive WASD, right-click cursor toggle (2026-12-27)
 
 - **Changed:** `crates/kq8-core/src/{camera,connor_update}.rs`, `crates/kq8-viewer/src/{game_camera,connor_view,gui_view}.rs`, `MODLOG.md`.

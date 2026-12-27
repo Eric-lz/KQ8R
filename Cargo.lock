@@ -3514,6 +3514,7 @@ dependencies = [
  "kq8-data",
  "libmimalloc-sys",
  "mimalloc",
+ "winit",
 ]
 
 [[package]]

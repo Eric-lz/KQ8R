@@ -2378,12 +2378,8 @@ pub fn door_click_input(
     }
     let fps_locked = game_cam.as_deref().is_some_and(|c| c.is_fps_locked());
     // M4 4c-2: a click on a shown panel is the interface's, not the world's.
-    if due.is_none() && !fps_locked {
-        let on_panel = window.single().ok().and_then(|w| {
-            let c = w.cursor_position()?;
-            let (x, y) = (c.x / w.width(), c.y / w.height());
-            cover.0.iter().find(|(_, [l, t, r, b])| x >= *l && x < *r && y >= *t && y < *b).map(|(n, _)| *n)
-        });
+    if due.is_none() {
+        let on_panel = window.single().ok().and_then(|w| cover.panel_at(w, fps_locked));
         if let Some(panel) = on_panel {
             sim.log.detail(format!("update {updates}: mouse click on the panel {panel}: not a world click"));
             return;
