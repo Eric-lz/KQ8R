@@ -25,6 +25,8 @@ pub enum MenuScreen {
     SaveGame = 6,
     MoveKeys = 7,
     Credits = 8,
+    /// KQ8R M7-only Enhancements sub-page (never opened in `--original` mode).
+    Enhancements = 9,
 }
 
 /// Persisted user settings matching the 10 lines of `Options.cs`

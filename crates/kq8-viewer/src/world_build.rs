@@ -135,7 +135,7 @@ pub struct WorldChange {
     /// between frames reset them when it changes ([`new_world`]).
     pub generation: u64,
     /// The launch options, for building the next world.
-    options: Option<Options>,
+    pub(crate) options: Option<Options>,
     /// Kept worlds, first stage (6e-8): by lower-case world name.
     kept: std::collections::BTreeMap<String, KeptWorld>,
     /// Combat level chosen on the Main Menu's difficulty popup when starting a

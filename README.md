@@ -29,7 +29,7 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 | M4 | Talk, listen, use the menus | ✅ Done |
 | M5 | Fight | ✅ Done |
 | M6 | Match the original | ✅ Done |
-| M7 | Improve on the original | ⬜ Not started |
+| M7 | Improve on the original | 🟡 In progress |
 
 ### Done
 
@@ -116,8 +116,9 @@ Other worlds:
 temple1–temple4, CastleD`
 
 For smoother animation (drawn between the original's 15 frames a second,
-and blended across a change of movement), add `--smooth`;
-type `smooth` in the console to switch it while playing
+and blended across a change of movement), add `--smooth` or toggle it in
+**Options → Enhancements**; pass `--original` to launch with the untouched
+1998 menus and defaults.
 (`smooth join 0` turns animation blending off).
 
 There are other launch options, you can find them in

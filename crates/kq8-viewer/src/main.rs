@@ -73,6 +73,7 @@ mod load;
 mod loading_screen;
 mod log;
 mod memory;
+mod menu_enhanced;
 mod menu_view;
 mod movie_view;
 mod object_light;
@@ -128,6 +129,9 @@ struct Args {
     /// `--skip-menu` / `--no-menu`: launch straight into the world instead of
     /// starting on the Main Menu (M4 4f-3).
     skip_menu: bool,
+    /// `--original`: run in classic 1998 mode (original Options/Graphics menus,
+    /// `kq8r.cfg` ignored, M7 settings off by default).
+    original: bool,
     /// `--menu`: start on the Main Menu even when other options are passed.
     menu: bool,
     palette: Option<String>,
@@ -197,6 +201,7 @@ struct Args {
     /// `--corners on|off`: the bottom bar's corner panels at the window's
     /// edges (M4 4c-11, default off); F6 switches it.
     corners: bool,
+    corners_explicit: bool,
     /// `--renderer auto|vulkan|dx12`: the graphics API (default auto).
     renderer: renderer::Renderer,
     /// `--dynamic on|off`: overrides `Options.cs`'s `useDynamicLighting`
@@ -204,6 +209,7 @@ struct Args {
     dynamic: Option<bool>,
     /// `--smooth` (ours; DESIGN S-1): smooth animation on; without it, off.
     smooth: bool,
+    smooth_explicit: bool,
     /// `--sound on|off`: open the sound card (default on); off still runs
     /// the sound rules and `sound.log` (M3 3h-2).
     sound: bool,
@@ -222,6 +228,7 @@ fn parse_args() -> Result<Args, String> {
         world: "Daventry".into(),
         world_explicit: false,
         skip_menu: false,
+        original: false,
         menu: false,
         palette: None,
         game: std::env::var_os("KQ8_GAME_DIR").map(PathBuf::from),
@@ -249,9 +256,11 @@ fn parse_args() -> Result<Args, String> {
         light: light_view::LightMode::X1,
         haze: true,
         corners: false,
+        corners_explicit: false,
         renderer: renderer::Renderer::Auto,
         dynamic: None,
         smooth: false,
+        smooth_explicit: false,
         sound: true,
         turbo: false,
         audit_watchdog: false,
@@ -267,6 +276,7 @@ fn parse_args() -> Result<Args, String> {
                 a.world_explicit = true;
             }
             "--skip-menu" | "--no-menu" => a.skip_menu = true,
+            "--original" => a.original = true,
             "--menu" => a.menu = true,
             "--palette" => a.palette = Some(value()?),
             "--game" => a.game = Some(value()?.into()),
@@ -377,7 +387,8 @@ fn parse_args() -> Result<Args, String> {
                     "on" | "1" => true,
                     "off" | "0" => false,
                     v => return Err(format!("--corners needs on or off, not '{v}'")),
-                }
+                };
+                a.corners_explicit = true;
             }
             "--renderer" => a.renderer = renderer::Renderer::parse(&value()?)?,
             "--sound" => {
@@ -394,7 +405,10 @@ fn parse_args() -> Result<Args, String> {
                     v => return Err(format!("--dynamic needs on or off, not '{v}'")),
                 })
             }
-            "--smooth" => a.smooth = true,
+            "--smooth" => {
+                a.smooth = true;
+                a.smooth_explicit = true;
+            }
             "--turbo" => {
                 a.turbo = true;
                 a.sound = false;
@@ -514,6 +528,7 @@ Usage:
   cargo play --world <world> [OPTIONS]  loads a specific world. 
 
 Showing things:
+  --original                 classic 1998 mode (original menus & options, M7 settings disabled)
   --skip-menu, --no-menu     skip the Main Menu and launch straight into the world
   --menu                     start on the Main Menu even when other options are passed
   --world <name>             world to load (default Daventry; implies --skip-menu; no name: list the worlds)
@@ -726,7 +741,35 @@ fn main() -> ExitCode {
     if let Some(on) = args.dynamic {
         load::override_dynamic_lighting(on);
     }
-    let smooth_line = smooth_view::set(args.smooth);
+    let game_mode = if args.original {
+        kq8_core::kq8r_settings::GameMode::Original
+    } else {
+        kq8_core::kq8r_settings::GameMode::Enhanced
+    };
+    let mut kq8r_settings = if game_mode.is_enhanced() {
+        std::fs::read(paths::user_file(kq8_core::kq8r_settings::KQ8R_CONFIG_FILE))
+            .map(|b| kq8_core::kq8r_settings::Kq8rSettings::parse(&b))
+            .unwrap_or_default()
+    } else {
+        kq8_core::kq8r_settings::Kq8rSettings::default()
+    };
+    let effective_smooth = if args.smooth_explicit {
+        args.smooth
+    } else if game_mode.is_enhanced() {
+        kq8r_settings.smooth_animations
+    } else {
+        false
+    };
+    let effective_corners = if args.corners_explicit {
+        args.corners
+    } else if game_mode.is_enhanced() {
+        kq8r_settings.widescreen_hud
+    } else {
+        false
+    };
+    kq8r_settings.smooth_animations = effective_smooth;
+    kq8r_settings.widescreen_hud = effective_corners;
+    let smooth_line = smooth_view::set(effective_smooth);
     let mut log = match Log::create("viewer") {
         Ok(l) => l,
         Err(e) => {
@@ -743,6 +786,13 @@ fn main() -> ExitCode {
         app_paths.user_dir.display(),
         app_paths.logs_dir.display(),
     ));
+    log.summary(format!(
+        "mode: {} (display={}, smooth={}, widescreen_hud={})",
+        game_mode.label(),
+        kq8r_settings.display_mode.config_value(),
+        effective_smooth,
+        effective_corners,
+    ));
     log.summary(smooth_line);
     timeline::mark(&mut log, "the program runs, its log is open (cargo's own checks come before this)");
     // Made once at start-up, so the size difference between the two
@@ -757,7 +807,7 @@ fn main() -> ExitCode {
         game: app_paths.game_dir.clone(),
         light: args.light,
         haze: args.haze,
-        corners: args.corners,
+        corners: effective_corners,
         sound: args.sound,
         kept_maps: args.kept_maps.clone(),
         check_pack: args.check_pack,
@@ -816,7 +866,16 @@ fn main() -> ExitCode {
             ..default()
         }
     } else {
-        Window { title, ..default() }
+        Window {
+            title,
+            resolution: (
+                kq8_core::kq8r_settings::DEFAULT_WINDOW_WIDTH,
+                kq8_core::kq8r_settings::DEFAULT_WINDOW_HEIGHT,
+            )
+                .into(),
+            mode: menu_enhanced::to_bevy_window_mode(kq8r_settings.display_mode),
+            ..default()
+        }
     };
     app.add_plugins(
         DefaultPlugins
@@ -875,6 +934,8 @@ fn main() -> ExitCode {
                 let menu_res = menu_view::MenuView::load(
                     &game_dir,
                     skip_menu,
+                    game_mode,
+                    kq8r_settings.clone(),
                     &mut shared.log.lock().unwrap(),
                 );
                 let factor = kq8_core::submenus::brightness_factor(menu_res.options.brightness);

@@ -1231,6 +1231,16 @@ repeated and checked in the logs. They do not change the game's rules.
 
 ### Showing things
 
+- `--original`: classic 1998 mode — uses the untouched original Options
+  and Graphics menus, ignores `kq8r.cfg`, and leaves M7 enhancements off
+  by default. Without `--original`, KQ8R launches with the Enhanced Options
+  menu (**Enhanced Graphics** with Windowed/Borderless/Fullscreen display
+  mode, lighting, shadows, and brightness; **Enhancements** with Smooth
+  Animations, Widescreen HUD, and greyed-out `"Coming Soon"` placeholders
+  for future 3rd-Person and 1st-Person cameras) using the original KQ8
+  fonts, background, and sounds. Default Enhanced first launch is
+  Windowed `960×720` (4:3) with Smooth Animations and Widescreen HUD off;
+  M7 settings are saved in `kq8r.cfg` alongside `Options.cs`.
 - `--skip-menu`, `--no-menu`: skip the startup Main Menu and launch
   straight into the world (`--world` and gameplay test options also imply
   `--skip-menu`; pass `--menu` to start on the Main Menu even with other

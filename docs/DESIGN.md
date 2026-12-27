@@ -4577,4 +4577,28 @@ Already studied in `docs/behaviour/main-menu.md` (rules 7, 22, "Do not reproduce
    - `menu_view.rs`: split `open_from_gameplay` into `request_open_from_gameplay` (pauses audio, clears stale thumbnail, hides visible gameplay UI nodes, spawns `Screenshot::primary_window()` with `On<ScreenshotCaptured>` observer) and `finish_open_from_gameplay` (restores UI visibility, preserves captured thumbnail, opens Main Menu). Handle both `RGBA` and `BGRA` swapchain formats in `extract_image_rgba`. Track `sl_preview_rev` in `MenuDrawKey` so switching directly between two non-empty previews always redraws. Decode non-`999` original saves using the archive's `worldName` palette.
    - `gui_view.rs`: route top-bar mask button and Portal Yes/No Escape menu opens through `request_open_from_gameplay`.
 
+---
+
+## M7 — Improvements over the original
+
+Optional modern improvements built on top of the finished 1998 game, keeping
+classic 1998 behaviour 100% preserved behind `--original`.
+
+### M7 Step 1 — Separate Original Menu (`--original`) & New Enhanced Options Menu
+
+- **Two launch modes (`GameMode`):**
+  - **Enhanced (default):** Launches the same KQ8-styled Main Menu, while **Options** opens the new KQ8R pages (**Options**, **Enhanced Graphics**, and **Enhancements**) using the original fonts, images, palette, and sounds on the `640×480` layout. Default first-launch window is **Windowed** at 4:3 (`960×720`), with **Smooth Animations** off and **Widescreen HUD** off.
+  - **Original (`--original`):** Launches in a 4:3 windowed `960×720` window, runs the untouched 1998 Options and Graphics menus (`DirectDraw`/`Direct3D`/`3Dfx`, `640×480`/`800×600`), never reads `kq8r.cfg`, and leaves all M7 enhancements off by default.
+- **Two config files (never touching `MASK/`):**
+  - `Options.cs` stays in the exact original 10-line format for shared classic settings (volumes, subtitles, starting help, dynamic lighting, shadows, brightness).
+  - `kq8r.cfg` (plain-text `key = value` in `kq8r/` or `kq8-artifacts/user/`) stores M7-only settings (`display_mode`, `smooth_animations`, `widescreen_hud`, and future camera flags `enhanced_3p_camera`, `enhanced_1p_camera`).
+- **Sub-pages under Enhanced Options:**
+  - **Enhanced Graphics:** `Display Mode` (`Windowed` / `Borderless` / `Fullscreen`), `Dynamic Lighting`, the four shadow toggles, `Brightness`, `Back to Options Menu`. Outdated renderer and `640×480`/`800×600` rows are removed.
+  - **Enhancements:** `Smooth Animations` (`On`/`Off`), `Widescreen HUD` (`On`/`Off`), and greyed-out `"Coming Soon"` rows for `3rd-Person Camera` and `1st-Person Camera`.
+- **Steps:**
+  - **M7-1a — Done:** `crates/kq8-core/src/kq8r_settings.rs` and `--original` CLI flag / startup config loading in `main.rs`.
+  - **M7-1b — Done:** `crates/kq8-core/src/kq8r_menu.rs` reusable row/page state machine (`EnhancedOptionsState`, `EnhancedGraphicsState`, `EnhancementsState`) and `MenuScreen::Enhancements = 9`.
+  - **M7-1c — Done:** `crates/kq8-viewer/src/menu_enhanced.rs` renderer and live window-mode helper, wired into `menu_view.rs`.
+  - **M7-1d — Done:** Targeted tests, headless verification (Enhanced, Original, save/reload), and doc updates.
+
 

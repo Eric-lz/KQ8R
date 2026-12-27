@@ -3,6 +3,32 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## M7 Step 1: Separate original menu (`--original`) and add Enhanced Options menu (2026-12-26)
+
+- **Changed:** `crates/kq8-core/src/{kq8r_settings,kq8r_menu,lib,submenus}.rs`, `crates/kq8-viewer/src/{menu_enhanced,main,menu_view,world_build}.rs`, `docs/DESIGN.md`, `docs/FEATURES.md`, `docs/provenance/README.md`, `STATUS.md`, `README.md`, `MODLOG.md`.
+- **Why:**
+  - Kick off M7 by giving players the new KQ8R Options/Graphics/Enhancements menus by default while keeping the untouched 1998 menus and defaults intact behind `--original`.
+  - Added `kq8r_settings.rs` (`GameMode::{Enhanced, Original}`, `DisplayMode::{Windowed, Borderless, Fullscreen}`, `Kq8rSettings` persisted to separate `kq8r.cfg` under `kq8r/` or `kq8-artifacts/user/`, leaving `Options.cs` in the authentic 10-line format and never touching `MASK/`). Default Enhanced launch is Windowed `960×720` (4:3), `smooth_animations = false`, `widescreen_hud = false`.
+  - Added `kq8r_menu.rs` data-driven page/row state machines (`EnhancedOptionsState`, `EnhancedGraphicsState`, `EnhancementsState`) and `MenuScreen::Enhancements = 9`. Removed outdated renderer (`DirectDraw`/`Direct3D`/`3Dfx`) and resolution (`640×480`/`800×600`) rows from Enhanced Graphics in favor of `Display Mode`, and added greyed-out `"Coming Soon"` rows for `3rd-Person Camera` and `1st-Person Camera` on Enhancements.
+  - Added `menu_enhanced.rs` to render all three Enhanced pages using KQ8's existing `blkbkgd.pbm`, `45.pft`/`20.pft`/`27.pft`, `slider.pba`, `mskicng.pba`, and `Menus.ppl`, and to switch `WindowMode` live (skipped in `--turbo`).
+  - Wired `main.rs`, `menu_view.rs`, and `world_build.rs` so `--original` ignores `kq8r.cfg`, launches windowed 4:3 (`960×720`), and runs the untouched original `OptionsState`/`GraphicsState`, while Enhanced mode applies and persists `Display Mode`, `Smooth Animations`, and `Widescreen HUD` (including across world transitions/save-reload via `WorldChange::options`).
+- **Tested how:**
+  - `cargo test -p kq8-core kq8r_settings::`
+  - `cargo test -p kq8-core kq8r_menu::`
+  - `cargo test -p kq8-core submenus::`
+  - `cargo test -p kq8-viewer`
+  - `cargo build --release -p kq8-viewer`
+  - Headless Enhanced menu run (`.\target\release\kq8r.exe --menu --turbo --key menu:click:options,20 --key menu:enter,24 --key menu:enter,28 --key menu:right,32 --key menu:left,36 --key menu:escape,40 --key menu:down,44 --key menu:enter,48 --key menu:enter,52 --key menu:down,56 --key menu:enter,60 --key menu:down,64 --key menu:enter,68 --key menu:escape,72 --frames 80`)
+  - Headless Original mode run (`.\target\release\kq8r.exe --original --menu --turbo --key menu:click:options,20 --key menu:enter,24 --key menu:escape,28 --key menu:escape,32 --frames 40`)
+  - Headless Enhanced save/reload run (`.\target\release\kq8r.exe --world Daventry --turbo --no-ai --god --console "save m7tmp",20 --console "load m7tmp",35 --frames 55`) with `kq8r.cfg` set to `borderless`/`true`/`true`, then cleaned up temp save/cfg and restored `Options.cs`.
+- **Result:**
+  - Unit tests: `kq8r_settings::` `4 passed`, `kq8r_menu::` `3 passed` (fixed test right-edge click from `530.0` to `529.0` for exclusive rect check), `submenus::` `13 passed`, `kq8-viewer` `56 passed`. Release build clean (`0` errors, `0` warnings).
+  - Headless Enhanced menu (`menu.log` + `kq8r.cfg`): cycled `Windowed -> Borderless -> Fullscreen -> Borderless`, toggled `Smooth Animations -> On` and `Widescreen HUD -> On`, skipped disabled camera rows (`row 1 -> row 4`), and saved both `Options.cs` and `kq8r.cfg`.
+  - Headless Original mode: ignored `kq8r.cfg` (`display=windowed, smooth=false, widescreen_hud=false`), opened classic `Options`/`Graphics` screens (`submenus.md`), wrote only `Options.cs`.
+  - Headless save/reload: loaded `display=borderless, smooth=true, widescreen_hud=true` and completed `RESULT: PASS`.
+  - Confirmed `GAME/8Gui/20.pft` and `45.pft` cover all 224 characters `32–255` in `font-verify.log`.
+- **Still broken / Next:** Live visual inspection of the new Enhanced Options/Graphics/Enhancements pages and live switching between Windowed, Borderless, and Exclusive Fullscreen are **not tested** yet. Next: user eye-check, then continue M7 enhancements.
+
 ## Implement live save slot thumbnail capture & 8-bit world-palette decode (2026-12-26)
 
 - **Changed:** `crates/kq8-core/src/submenus.rs`, `crates/kq8-viewer/src/{menu_view,world_build,gui_view}.rs`, `docs/DESIGN.md`, `docs/provenance/README.md`, `docs/FEATURES.md`, `STATUS.md`, `MODLOG.md`.

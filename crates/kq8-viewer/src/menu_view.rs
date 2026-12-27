@@ -19,6 +19,11 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use kq8_core::gui_draw::{self, Pic, Piece};
 use kq8_core::journey::{belongs_to_world, Journey};
+use kq8_core::kq8r_menu::{
+    EnhancedAction, EnhancedGraphicsState, EnhancedOptionsState, EnhancementsState,
+    ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS,
+};
+use kq8_core::kq8r_settings::{DisplayMode, GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
 use kq8_core::main_menu::{
     self, MainMenuState, MenuAction, MenuItem, MenuPopup, MenuTexts, SaveScan, BG_PICTURE,
@@ -59,13 +64,13 @@ use crate::Shared;
 /// Mask cursor animation speed (`interface.md` rule 26a / Q108 d: 10 fps real time).
 const CURSOR_FPS: f64 = 10.0;
 
-const SUBMENU_BG_PICTURE: &str = "blkbkgd.pbm";
+pub(crate) const SUBMENU_BG_PICTURE: &str = "blkbkgd.pbm";
 const BLACK_PICTURE: &str = "4black.pbm";
 const SUBMENU_CURSOR_PICTURE: &str = "mskicng.pba";
 const SLIDER_PICTURE: &str = "slider.pba";
 const SAVELOAD_PALETTE_FILE: &str = "Saveload.ppl";
 const SL_POINTER_FILE: &str = "slcurgui.pba";
-const OPT_FONT: &str = "20.pft";
+pub(crate) const OPT_FONT: &str = "20.pft";
 const CREDITS_SMALL_FONT: &str = "20sl.pft";
 const CREDITS_LARGE_FONT: &str = "27sl.pft";
 
@@ -347,6 +352,9 @@ pub struct PendingMenuOpen {
 #[derive(Resource)]
 pub struct MenuView {
     pub game: GameDir,
+    pub game_mode: GameMode,
+    pub kq8r_settings: Kq8rSettings,
+    pub applied_display_mode: DisplayMode,
     pub state: MainMenuState,
     pub screen: MenuScreen,
     pub texts: MenuTexts,
@@ -354,6 +362,9 @@ pub struct MenuView {
     pub options: UserOptions,
     pub options_state: OptionsState,
     pub graphics_state: GraphicsState,
+    pub enh_options_state: EnhancedOptionsState,
+    pub enh_graphics_state: EnhancedGraphicsState,
+    pub enhancements_state: EnhancementsState,
     pub movekeys_state: MoveKeysState,
     pub saveload_state: Option<SaveLoadState>,
     pub sl_preview_rgba: Option<Vec<u8>>,
@@ -368,7 +379,7 @@ pub struct MenuView {
     pub palette: [Rgb; 256],
     pub saveload_palette: [Rgb; 256],
     files: HashMap<String, Vec<Bitmap>>,
-    fonts: HashMap<String, Font>,
+    pub(crate) fonts: HashMap<String, Font>,
     pub now_ms: f64,
     pub total_frames: u64,
     pub pending_actions: Vec<MenuAction>,
@@ -395,9 +406,13 @@ struct MenuDrawKey {
     cursor_frame: usize,
     popup: Option<MenuPopup>,
     options_selected: usize,
+    enh_options_selected: usize,
     options_sliders: [i32; 3],
     options_flags: (bool, u8, bool, u32, i32, bool),
     graphics_selected: usize,
+    enh_graphics_selected: usize,
+    enhancements_selected: usize,
+    kq8r_settings: Kq8rSettings,
     movekeys_state: (usize, Option<usize>, Option<usize>, Vec<(u32, String)>),
     saveload_state: Option<(bool, usize, usize, usize, Option<ButtonPress>, String, bool, Option<SaveLoadPopup>, Option<ButtonPress>, usize, u64)>,
     credits_page: Option<usize>,
@@ -427,7 +442,13 @@ fn load_saveload_bg(game: &GameDir) -> Option<(String, Vec<Bitmap>)> {
 }
 
 impl MenuView {
-    pub fn load(game: &GameDir, skip_at_startup: bool, main_log: &mut Log) -> Self {
+    pub fn load(
+        game: &GameDir,
+        skip_at_startup: bool,
+        game_mode: GameMode,
+        kq8r_settings: Kq8rSettings,
+        main_log: &mut Log,
+    ) -> Self {
         let mut log = match Log::create("menu") {
             Ok(l) => Some(l),
             Err(e) => {
@@ -472,6 +493,8 @@ impl MenuView {
             .map(|b| UserOptions::parse(&b))
             .unwrap_or_default();
         let options_state = OptionsState::from_options(&options);
+        let enh_options_state = EnhancedOptionsState::from_options(&options);
+        let applied_display_mode = kq8r_settings.display_mode;
         let movekeys_file = read_user_or_game(game, "movekeys.kq")
             .map(|b| MoveKeysFile::parse(&b))
             .unwrap_or_default();
@@ -564,7 +587,11 @@ impl MenuView {
         };
 
         let head = format!(
-            "menu: {GUI_FILE} ({gui_ok} controls) in {PALETTE_FILE}; title {:?} / {:?}; {} pictures, {} fonts loaded; startup {}",
+            "menu: mode={} (display={}, smooth={}, widescreen_hud={}); {GUI_FILE} ({gui_ok} controls) in {PALETTE_FILE}; title {:?} / {:?}; {} pictures, {} fonts loaded; startup {}",
+            game_mode.label(),
+            kq8r_settings.display_mode.config_value(),
+            kq8r_settings.smooth_animations,
+            kq8r_settings.widescreen_hud,
             texts.title[0],
             texts.title[1],
             files.len(),
@@ -578,6 +605,9 @@ impl MenuView {
 
         MenuView {
             game: game.clone(),
+            game_mode,
+            kq8r_settings,
+            applied_display_mode,
             state,
             screen: MenuScreen::MainMenu,
             texts,
@@ -585,6 +615,9 @@ impl MenuView {
             options,
             options_state,
             graphics_state: GraphicsState::default(),
+            enh_options_state,
+            enh_graphics_state: EnhancedGraphicsState::default(),
+            enhancements_state: EnhancementsState::default(),
             movekeys_state,
             saveload_state: None,
             sl_preview_rgba: None,
@@ -875,11 +908,20 @@ impl MenuView {
             cursor_frame,
             popup: self.state.popup.clone(),
             options_selected: self.options_state.selected,
-            options_sliders: [
-                self.options_state.music_slider,
-                self.options_state.sfx_slider,
-                self.options_state.speech_slider,
-            ],
+            enh_options_selected: self.enh_options_state.selected,
+            options_sliders: if self.game_mode.is_enhanced() {
+                [
+                    self.enh_options_state.music_slider,
+                    self.enh_options_state.sfx_slider,
+                    self.enh_options_state.speech_slider,
+                ]
+            } else {
+                [
+                    self.options_state.music_slider,
+                    self.options_state.sfx_slider,
+                    self.options_state.speech_slider,
+                ]
+            },
             options_flags: (
                 self.options.captions,
                 self.options.not_starting_help,
@@ -889,6 +931,9 @@ impl MenuView {
                 self.options.mode_800,
             ),
             graphics_selected: self.graphics_state.selected,
+            enh_graphics_selected: self.enh_graphics_state.selected,
+            enhancements_selected: self.enhancements_state.selected,
+            kq8r_settings: self.kq8r_settings.clone(),
             movekeys_state: (
                 self.movekeys_state.selected,
                 self.movekeys_state.capturing,
@@ -920,7 +965,7 @@ impl MenuView {
         }
     }
 
-    fn push_slider<'a>(&'a self, pieces: &mut Vec<Piece<'a>>, rect: [i32; 4], val: i32) {
+    pub(crate) fn push_slider<'a>(&'a self, pieces: &mut Vec<Piece<'a>>, rect: [i32; 4], val: i32) {
         let Some(frames) = self.files.get(&SLIDER_PICTURE.to_ascii_lowercase()) else {
             return;
         };
@@ -944,7 +989,7 @@ impl MenuView {
         }
     }
 
-    fn push_submenu_cursors<'a>(&'a self, pieces: &mut Vec<Piece<'a>>, rects: [[i32; 4]; 2]) {
+    pub(crate) fn push_submenu_cursors<'a>(&'a self, pieces: &mut Vec<Piece<'a>>, rects: [[i32; 4]; 2]) {
         if let Some(frames) = self.files.get(&SUBMENU_CURSOR_PICTURE.to_ascii_lowercase()) {
             let f = self.submenu_cursor_frame().min(frames.len().saturating_sub(1));
             if let Some(pic) = frames.get(f).and_then(Pic::of) {
@@ -955,7 +1000,7 @@ impl MenuView {
         }
     }
 
-    fn push_submenu_bg<'a>(&'a self, pieces: &mut Vec<Piece<'a>>, file: &str) {
+    pub(crate) fn push_submenu_bg<'a>(&'a self, pieces: &mut Vec<Piece<'a>>, file: &str) {
         if let Some(bmp) = self.files.get(&file.to_ascii_lowercase()).and_then(|v| v.first()) {
             if let Some(mut pic) = Pic::of(bmp) {
                 pic.see_through = false;
@@ -977,6 +1022,22 @@ impl MenuView {
     /// Renders the active menu screen into a [`gui_draw::Canvas`].
     pub fn render_canvas(&self, target_px: [u32; 2]) -> gui_draw::Canvas {
         match self.screen {
+            MenuScreen::Options if self.game_mode.is_enhanced() => {
+                let page = self.enh_options_state.view(&self.submenu_texts, &self.options);
+                return crate::menu_enhanced::render_enhanced_page(&page, self);
+            }
+            MenuScreen::Graphics if self.game_mode.is_enhanced() => {
+                let page = self
+                    .enh_graphics_state
+                    .view(&self.submenu_texts, &self.options, &self.kq8r_settings);
+                return crate::menu_enhanced::render_enhanced_page(&page, self);
+            }
+            MenuScreen::Enhancements => {
+                let page = self
+                    .enhancements_state
+                    .view(&self.submenu_texts, &self.kq8r_settings);
+                return crate::menu_enhanced::render_enhanced_page(&page, self);
+            }
             MenuScreen::Options => return self.render_options(),
             MenuScreen::Graphics => return self.render_graphics(),
             MenuScreen::MoveKeys => return self.render_movekeys(),
@@ -2136,15 +2197,16 @@ pub fn menu_step(
     mut sim: Option<ResMut<crate::door_view::DoorSim>>,
     mut connor: Option<ResMut<crate::connor_view::ConnorSim>>,
     mut change: ResMut<WorldChange>,
-    (time, mut keys, mut buttons, window, frame, mut key_at, mut char_events, mut movie): (
+    (time, mut keys, mut buttons, mut window, frame, mut key_at, mut char_events, mut movie, turbo): (
         Res<Time<Real>>,
         ResMut<ButtonInput<KeyCode>>,
         ResMut<ButtonInput<MouseButton>>,
-        Query<&Window, With<bevy::window::PrimaryWindow>>,
+        Query<&mut Window, With<bevy::window::PrimaryWindow>>,
         Res<ScreenFrame>,
         Option<ResMut<KeyAt>>,
         MessageReader<KeyboardInput>,
         Option<ResMut<crate::movie_view::MoviePlayer>>,
+        Option<Res<crate::audit_view::TurboMode>>,
     ),
     mut root_vis: Query<&mut Visibility, With<MenuRoot>>,
     canvas_node: Query<&ImageNode, With<MenuCanvasNode>>,
@@ -2362,6 +2424,7 @@ pub fn menu_step(
 
     let mut actions = std::mem::take(&mut menu.pending_actions);
     let mut sub_actions: Vec<SubmenuAction> = Vec::new();
+    let mut enh_actions: Vec<EnhancedAction> = Vec::new();
     let was_open = menu.state.open;
 
     if menu.screen == MenuScreen::Credits {
@@ -2483,6 +2546,40 @@ pub fn menu_step(
                         _ => {}
                     }
                 }
+                MenuScreen::Options if menu.game_mode.is_enhanced() => {
+                    let mv = &mut *menu;
+                    match sub.as_str() {
+                        "up" | "opt:up" => enh_actions.extend(mv.enh_options_state.move_selection(-1, &mv.options)),
+                        "down" | "opt:down" => enh_actions.extend(mv.enh_options_state.move_selection(1, &mv.options)),
+                        "left" | "opt:left" => enh_actions.extend(mv.enh_options_state.adjust_left_right(-1, &mut mv.options)),
+                        "right" | "opt:right" => enh_actions.extend(mv.enh_options_state.adjust_left_right(1, &mut mv.options)),
+                        "enter" | "opt:enter" => enh_actions.extend(mv.enh_options_state.activate(&mut mv.options)),
+                        "escape" | "close" | "opt:escape" => enh_actions.extend(mv.enh_options_state.press_escape()),
+                        click if click.starts_with("click:") => {
+                            let target = &click[6..];
+                            let row_idx = match target {
+                                "graphics" | "row0" => Some(0),
+                                "enhancements" | "row1" => Some(1),
+                                "movekeys" | "keys" | "row2" => Some(2),
+                                "music" | "row3" => Some(3),
+                                "sfx" | "row4" => Some(4),
+                                "speech" | "row5" => Some(5),
+                                "subtitles" | "row6" => Some(6),
+                                "help" | "row7" => Some(7),
+                                "credits" | "row8" => Some(8),
+                                "back" | "row9" => Some(9),
+                                _ => None,
+                            };
+                            if let Some(row) = row_idx {
+                                let r = ENH_OPT_ROW_RECTS[row];
+                                let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
+                                let (acts, _) = mv.enh_options_state.click_at(mid, &mut mv.options);
+                                enh_actions.extend(acts);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 MenuScreen::Options => {
                     let mv = &mut *menu;
                     match sub.as_str() {
@@ -2516,6 +2613,38 @@ pub fn menu_step(
                         _ => {}
                     }
                 }
+                MenuScreen::Graphics if menu.game_mode.is_enhanced() => {
+                    let mv = &mut *menu;
+                    match sub.as_str() {
+                        "up" | "gra:up" => enh_actions.extend(mv.enh_graphics_state.move_selection(-1)),
+                        "down" | "gra:down" => enh_actions.extend(mv.enh_graphics_state.move_selection(1)),
+                        "left" | "gra:left" => enh_actions.extend(mv.enh_graphics_state.adjust_left_right(-1, &mut mv.options, &mut mv.kq8r_settings)),
+                        "right" | "gra:right" => enh_actions.extend(mv.enh_graphics_state.adjust_left_right(1, &mut mv.options, &mut mv.kq8r_settings)),
+                        "enter" | "gra:enter" => enh_actions.extend(mv.enh_graphics_state.activate(&mut mv.options, &mut mv.kq8r_settings)),
+                        "escape" | "close" | "gra:escape" => enh_actions.extend(mv.enh_graphics_state.press_escape()),
+                        click if click.starts_with("click:") => {
+                            let target = &click[6..];
+                            let row_idx = match target {
+                                "display" | "row0" => Some(0),
+                                "dynamic" | "row1" => Some(1),
+                                "connor_shadow" | "row2" => Some(2),
+                                "monster_shadow" | "row3" => Some(3),
+                                "char_shadow" | "row4" => Some(4),
+                                "obj_shadow" | "row5" => Some(5),
+                                "brightness" | "row6" => Some(6),
+                                "back" | "row7" => Some(7),
+                                _ => None,
+                            };
+                            if let Some(row) = row_idx {
+                                let r = ENH_GRA_ROW_RECTS[row];
+                                let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
+                                let (acts, _) = mv.enh_graphics_state.click_at(mid, &mut mv.options, &mut mv.kq8r_settings);
+                                enh_actions.extend(acts);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 MenuScreen::Graphics => {
                     let mv = &mut *menu;
                     match sub.as_str() {
@@ -2525,6 +2654,34 @@ pub fn menu_step(
                         "right" | "gra:right" => sub_actions.extend(mv.graphics_state.adjust_left_right(1, &mut mv.options)),
                         "enter" | "gra:enter" => sub_actions.extend(mv.graphics_state.activate(&mut mv.options)),
                         "escape" | "close" | "gra:escape" => sub_actions.extend(mv.graphics_state.press_escape()),
+                        _ => {}
+                    }
+                }
+                MenuScreen::Enhancements => {
+                    let mv = &mut *menu;
+                    match sub.as_str() {
+                        "up" | "enh:up" => enh_actions.extend(mv.enhancements_state.move_selection(-1)),
+                        "down" | "enh:down" => enh_actions.extend(mv.enhancements_state.move_selection(1)),
+                        "left" | "enh:left" => enh_actions.extend(mv.enhancements_state.adjust_left_right(-1, &mut mv.kq8r_settings)),
+                        "right" | "enh:right" => enh_actions.extend(mv.enhancements_state.adjust_left_right(1, &mut mv.kq8r_settings)),
+                        "enter" | "enh:enter" => enh_actions.extend(mv.enhancements_state.activate(&mut mv.kq8r_settings)),
+                        "escape" | "close" | "enh:escape" => enh_actions.extend(mv.enhancements_state.press_escape()),
+                        click if click.starts_with("click:") => {
+                            let target = &click[6..];
+                            let row_idx = match target {
+                                "smooth" | "row0" => Some(0),
+                                "hud" | "corners" | "row1" => Some(1),
+                                "cam3p" | "row2" => Some(2),
+                                "cam1p" | "row3" => Some(3),
+                                "back" | "row4" => Some(4),
+                                _ => None,
+                            };
+                            if let Some(row) = row_idx {
+                                let r = ENH_PAGE_ROW_RECTS[row];
+                                let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
+                                enh_actions.extend(mv.enhancements_state.click_at(mid, &mut mv.kq8r_settings));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -2664,6 +2821,44 @@ pub fn menu_step(
                     actions.extend(menu.state.release_mouse(cursor_layout, &texts));
                 }
             }
+            MenuScreen::Options if menu.game_mode.is_enhanced() => {
+                let mv = &mut *menu;
+                if keys.just_pressed(KeyCode::ArrowUp) {
+                    enh_actions.extend(mv.enh_options_state.move_selection(-1, &mv.options));
+                }
+                if keys.just_pressed(KeyCode::ArrowDown) {
+                    enh_actions.extend(mv.enh_options_state.move_selection(1, &mv.options));
+                }
+                if keys.just_pressed(KeyCode::ArrowLeft) {
+                    enh_actions.extend(mv.enh_options_state.adjust_left_right(-1, &mut mv.options));
+                }
+                if keys.just_pressed(KeyCode::ArrowRight) {
+                    enh_actions.extend(mv.enh_options_state.adjust_left_right(1, &mut mv.options));
+                }
+                if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+                    enh_actions.extend(mv.enh_options_state.activate(&mut mv.options));
+                }
+                if keys.just_pressed(KeyCode::Escape) {
+                    keys.clear_just_pressed(KeyCode::Escape);
+                    enh_actions.extend(mv.enh_options_state.press_escape());
+                }
+                if buttons.just_pressed(MouseButton::Left) {
+                    if let Some(pos) = cursor_layout {
+                        let (acts, drag) = mv.enh_options_state.click_at(pos, &mut mv.options);
+                        mv.slider_drag = drag;
+                        enh_actions.extend(acts);
+                    }
+                } else if buttons.pressed(MouseButton::Left) {
+                    if let (Some(row), Some(pos)) = (mv.slider_drag, cursor_layout) {
+                        enh_actions.extend(mv.enh_options_state.set_slider_from_x(row, pos[0], &mut mv.options));
+                    }
+                } else {
+                    mv.slider_drag = None;
+                }
+                if buttons.just_released(MouseButton::Left) {
+                    mv.slider_drag = None;
+                }
+            }
             MenuScreen::Options => {
                 let mv = &mut *menu;
                 if keys.just_pressed(KeyCode::ArrowUp) {
@@ -2702,6 +2897,44 @@ pub fn menu_step(
                     mv.slider_drag = None;
                 }
             }
+            MenuScreen::Graphics if menu.game_mode.is_enhanced() => {
+                let mv = &mut *menu;
+                if keys.just_pressed(KeyCode::ArrowUp) {
+                    enh_actions.extend(mv.enh_graphics_state.move_selection(-1));
+                }
+                if keys.just_pressed(KeyCode::ArrowDown) {
+                    enh_actions.extend(mv.enh_graphics_state.move_selection(1));
+                }
+                if keys.just_pressed(KeyCode::ArrowLeft) {
+                    enh_actions.extend(mv.enh_graphics_state.adjust_left_right(-1, &mut mv.options, &mut mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::ArrowRight) {
+                    enh_actions.extend(mv.enh_graphics_state.adjust_left_right(1, &mut mv.options, &mut mv.kq8r_settings));
+                }
+                if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+                    enh_actions.extend(mv.enh_graphics_state.activate(&mut mv.options, &mut mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::Escape) {
+                    keys.clear_just_pressed(KeyCode::Escape);
+                    enh_actions.extend(mv.enh_graphics_state.press_escape());
+                }
+                if buttons.just_pressed(MouseButton::Left) {
+                    if let Some(pos) = cursor_layout {
+                        let (acts, drag) = mv.enh_graphics_state.click_at(pos, &mut mv.options, &mut mv.kq8r_settings);
+                        mv.gra_brightness_drag = drag;
+                        enh_actions.extend(acts);
+                    }
+                } else if buttons.pressed(MouseButton::Left) && mv.gra_brightness_drag {
+                    if let Some(pos) = cursor_layout {
+                        enh_actions.extend(mv.enh_graphics_state.set_brightness_from_x(pos[0], &mut mv.options));
+                    }
+                } else {
+                    mv.gra_brightness_drag = false;
+                }
+                if buttons.just_released(MouseButton::Left) {
+                    mv.gra_brightness_drag = false;
+                }
+            }
             MenuScreen::Graphics => {
                 let mv = &mut *menu;
                 if keys.just_pressed(KeyCode::ArrowUp) {
@@ -2738,6 +2971,33 @@ pub fn menu_step(
                 }
                 if buttons.just_released(MouseButton::Left) {
                     mv.gra_brightness_drag = false;
+                }
+            }
+            MenuScreen::Enhancements => {
+                let mv = &mut *menu;
+                if keys.just_pressed(KeyCode::ArrowUp) {
+                    enh_actions.extend(mv.enhancements_state.move_selection(-1));
+                }
+                if keys.just_pressed(KeyCode::ArrowDown) {
+                    enh_actions.extend(mv.enhancements_state.move_selection(1));
+                }
+                if keys.just_pressed(KeyCode::ArrowLeft) {
+                    enh_actions.extend(mv.enhancements_state.adjust_left_right(-1, &mut mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::ArrowRight) {
+                    enh_actions.extend(mv.enhancements_state.adjust_left_right(1, &mut mv.kq8r_settings));
+                }
+                if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+                    enh_actions.extend(mv.enhancements_state.activate(&mut mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::Escape) {
+                    keys.clear_just_pressed(KeyCode::Escape);
+                    enh_actions.extend(mv.enhancements_state.press_escape());
+                }
+                if buttons.just_pressed(MouseButton::Left) {
+                    if let Some(pos) = cursor_layout {
+                        enh_actions.extend(mv.enhancements_state.click_at(pos, &mut mv.kq8r_settings));
+                    }
                 }
             }
             MenuScreen::MoveKeys => {
@@ -2876,19 +3136,39 @@ pub fn menu_step(
                     }
                 }
                 let opts_snapshot = menu.options.clone();
-                menu.options_state.reset_on_open(&opts_snapshot);
                 menu.slider_drag = None;
                 menu.screen = MenuScreen::Options;
                 menu.last_drawn_key = None;
-                let msg = format!(
-                    "opened Options screen (submenus.md rules 12-16): music={}%, sfx={}%, speech={}%, captions={}, notStartingHelp={}",
-                    menu.options_state.music_slider,
-                    menu.options_state.sfx_slider,
-                    menu.options_state.speech_slider,
-                    menu.options.captions,
-                    menu.options.not_starting_help
-                );
-                menu.summary(&shared, msg);
+                if menu.game_mode.is_enhanced() {
+                    menu.kq8r_settings.smooth_animations = crate::smooth_view::on();
+                    if let Some(g) = gui.as_ref() {
+                        menu.kq8r_settings.widescreen_hud = g.corners;
+                    }
+                    menu.enh_options_state.reset_on_open(&opts_snapshot);
+                    let msg = format!(
+                        "opened Enhanced Options screen: music={}%, sfx={}%, speech={}%, captions={}, notStartingHelp={}, display={}, smooth={}, widescreen_hud={}",
+                        menu.enh_options_state.music_slider,
+                        menu.enh_options_state.sfx_slider,
+                        menu.enh_options_state.speech_slider,
+                        menu.options.captions,
+                        menu.options.not_starting_help,
+                        menu.kq8r_settings.display_mode.config_value(),
+                        menu.kq8r_settings.smooth_animations,
+                        menu.kq8r_settings.widescreen_hud,
+                    );
+                    menu.summary(&shared, msg);
+                } else {
+                    menu.options_state.reset_on_open(&opts_snapshot);
+                    let msg = format!(
+                        "opened Options screen (submenus.md rules 12-16): music={}%, sfx={}%, speech={}%, captions={}, notStartingHelp={}",
+                        menu.options_state.music_slider,
+                        menu.options_state.sfx_slider,
+                        menu.options_state.speech_slider,
+                        menu.options.captions,
+                        menu.options.not_starting_help
+                    );
+                    menu.summary(&shared, msg);
+                }
             }
             MenuAction::OpenSubScreen(item @ (MenuItem::Load | MenuItem::Save)) => {
                 let is_save = item == MenuItem::Save;
@@ -3199,6 +3479,193 @@ pub fn menu_step(
                 );
             }
             SubmenuAction::Note(line) => {
+                menu.note(line);
+            }
+        }
+    }
+
+    // 4c. Execute emitted EnhancedActions (M7 Enhanced Options / Graphics / Enhancements).
+    let is_turbo = turbo.as_ref().is_some_and(|t| t.0);
+    for action in enh_actions {
+        match action {
+            EnhancedAction::PlaySound(file) => {
+                menu.note(format!("sound: {file} (enhanced menu)"));
+                if let Some(snd) = sound.as_mut() {
+                    snd.play_menu_sound(file, format!("enhanced menu {:?}", menu.screen));
+                }
+            }
+            EnhancedAction::UpdateVolumes { music, sfx, speech } => {
+                if let Some(snd) = sound.as_mut() {
+                    snd.set_group_volumes(music, sfx, speech);
+                }
+            }
+            EnhancedAction::ApplyGraphics { dynamic_lighting, shadow_mask, brightness } => {
+                if let Some(sw) = shadow_world.as_deref_mut() {
+                    sw.mask = shadow_mask;
+                }
+                if let Some(gl) = ground_light.as_deref_mut() {
+                    crate::light_view::set_dynamic_lighting(
+                        dynamic_lighting,
+                        "Enhanced Graphics menu",
+                        &shared,
+                        gl,
+                        &mut images,
+                        &mut ground_materials,
+                        &mut light_label,
+                    );
+                }
+                let factor = brightness_factor(brightness);
+                if let Some(ol) = object_light.as_deref_mut() {
+                    ol.brightness = factor;
+                    crate::object_light::write_haze_buffer(
+                        &mut shader_buffers,
+                        &ol.haze_buffer,
+                        &ol.haze,
+                        ol.haze_on,
+                        factor,
+                    );
+                }
+                menu.note(format!(
+                    "applied Enhanced Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2})"
+                ));
+            }
+            EnhancedAction::ApplyKq8rSettings { display_mode, smooth_animations, widescreen_hud } => {
+                if display_mode != menu.applied_display_mode {
+                    if let Ok(mut win) = window.single_mut() {
+                        crate::menu_enhanced::apply_window_mode(&mut win, display_mode, is_turbo);
+                    }
+                    menu.applied_display_mode = display_mode;
+                }
+                let smooth_msg = crate::smooth_view::set(smooth_animations);
+                if let Some(g) = gui.as_deref_mut() {
+                    g.corners = widescreen_hud;
+                }
+                if let Some(o) = change.options.as_mut() {
+                    o.corners = widescreen_hud;
+                }
+                menu.note(format!(
+                    "applied KQ8R settings: display={}, smooth={smooth_animations}, widescreen_hud={widescreen_hud} ({smooth_msg})",
+                    display_mode.config_value(),
+                ));
+            }
+            EnhancedAction::SwitchScreen(MenuScreen::Options) => {
+                menu.gra_brightness_drag = false;
+                menu.screen = MenuScreen::Options;
+                menu.last_drawn_key = None;
+                menu.summary(&shared, "returned to Enhanced Options screen");
+            }
+            EnhancedAction::SwitchScreen(MenuScreen::Graphics) => {
+                if let Some(gl) = ground_light.as_ref() {
+                    menu.options.dynamic_lighting = gl.dynamic;
+                }
+                if let Some(sw) = shadow_world.as_ref() {
+                    menu.options.shadow_mask = sw.mask;
+                }
+                menu.enh_graphics_state.reset_on_open();
+                menu.gra_brightness_drag = false;
+                menu.screen = MenuScreen::Graphics;
+                menu.last_drawn_key = None;
+                let msg = format!(
+                    "opened Enhanced Graphics screen: display={}, dynamic={}, shadow_mask={}, brightness={} ({:.2})",
+                    menu.kq8r_settings.display_mode.config_value(),
+                    menu.options.dynamic_lighting,
+                    menu.options.shadow_mask,
+                    menu.options.brightness,
+                    brightness_factor(menu.options.brightness),
+                );
+                menu.summary(&shared, msg);
+            }
+            EnhancedAction::SwitchScreen(MenuScreen::Enhancements) => {
+                menu.kq8r_settings.smooth_animations = crate::smooth_view::on();
+                if let Some(g) = gui.as_ref() {
+                    menu.kq8r_settings.widescreen_hud = g.corners;
+                }
+                menu.enhancements_state.reset_on_open();
+                menu.screen = MenuScreen::Enhancements;
+                menu.last_drawn_key = None;
+                let msg = format!(
+                    "opened Enhancements screen: smooth={}, widescreen_hud={}",
+                    menu.kq8r_settings.smooth_animations,
+                    menu.kq8r_settings.widescreen_hud,
+                );
+                menu.summary(&shared, msg);
+            }
+            EnhancedAction::SwitchScreen(MenuScreen::MoveKeys) => {
+                menu.movekeys_state.reset_on_open();
+                menu.screen = MenuScreen::MoveKeys;
+                menu.last_drawn_key = None;
+                menu.summary(&shared, "opened Remap Move Keys screen (submenus.md rules 20-22)");
+            }
+            EnhancedAction::SwitchScreen(MenuScreen::Credits) => {
+                let (level, xp, score) = sim
+                    .as_ref()
+                    .and_then(|s| {
+                        s.active.world.connor_stats.map(|c| {
+                            (
+                                c.level,
+                                c.stats.0[4],
+                                credits_total_score(c.level, c.stats.0[4]),
+                            )
+                        })
+                    })
+                    .unwrap_or((0, 0, 0));
+                let cs = CreditsState::from_msg(menu.msg400.as_ref(), score);
+                let count = cs.pages.len();
+                menu.credits_state = Some(cs);
+                menu.screen = MenuScreen::Credits;
+                menu.last_drawn_key = None;
+                menu.summary(
+                    &shared,
+                    format!("opened Credits screen ({count} pages from 400.MSG, level={level}, xp={xp}, score={score}; submenus.md rules 23-25, Q206)"),
+                );
+            }
+            EnhancedAction::SwitchScreen(target) => {
+                menu.summary(&shared, format!("{target:?} screen selected: not wired"));
+            }
+            EnhancedAction::SaveAndReturnToMain => {
+                let opt_text = menu.options.format();
+                match write_user_config("Options.cs", &opt_text) {
+                    Ok(path) => {
+                        let msg = format!(
+                            "saved {} (music={:.2}, sfx={:.2}, speech={:.2}, captions={}, notStartingHelp={})",
+                            path.display(),
+                            menu.options.music_vol,
+                            menu.options.sfx_vol,
+                            menu.options.speech_vol,
+                            menu.options.captions,
+                            menu.options.not_starting_help,
+                        );
+                        menu.summary(&shared, msg);
+                    }
+                    Err(e) => menu.summary(&shared, format!("failed to write Options.cs: {e}")),
+                }
+                let cfg_text = menu.kq8r_settings.format();
+                match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
+                    Ok(path) => {
+                        let msg = format!(
+                            "saved {} (display={}, smooth={}, widescreen_hud={}) and returned to Main Menu",
+                            path.display(),
+                            menu.kq8r_settings.display_mode.config_value(),
+                            menu.kq8r_settings.smooth_animations,
+                            menu.kq8r_settings.widescreen_hud,
+                        );
+                        menu.summary(&shared, msg);
+                    }
+                    Err(e) => menu.summary(&shared, format!("failed to write {KQ8R_CONFIG_FILE}: {e}")),
+                }
+                if let Some(s) = sim.as_deref_mut() {
+                    s.active.world.help.set_not_starting_help(menu.options.not_starting_help);
+                    s.active.scripts.vars.set(
+                        "Options::Captions",
+                        if menu.options.captions { "true".into() } else { "false".into() },
+                    );
+                }
+                menu.slider_drag = None;
+                menu.gra_brightness_drag = false;
+                menu.screen = MenuScreen::MainMenu;
+                menu.last_drawn_key = None;
+            }
+            EnhancedAction::Note(line) => {
                 menu.note(line);
             }
         }
