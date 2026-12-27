@@ -188,7 +188,7 @@ by the user (2026-12-23), including the Swamp `Rtswdoor` cutscene.
 
 **First-person save reloads** return to a view behind Connor when switching back to third person.
 
-**F2** keeps the current view while Connor is jumping or falling and can switch views again after landing.
+**F2** plays the refusal sound and keeps the current view while Connor is airborne. It can switch views again after landing.
 
 ## Daventry comes alive (milestone M3)
 

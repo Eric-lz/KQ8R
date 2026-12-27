@@ -9,6 +9,13 @@ Format: date and title, then Changed / Why / Tested how / Result / Still broken 
 - **Tested** with `cargo test --release --offline -p kq8-viewer game_camera::` (1 passed), `cargo build --release --offline -p kq8-viewer` (passed), and logged Temple 3 runs with both camera settings. The first run showed that Connor's stopping animation still moved him after F5. After the fix, his position and heading held steady for 34 updates and walking resumed after the next F5 press. The enhanced run also saved during free camera and reloaded Connor at the saved position in first person.
 - **Live play not tested.** Run `cargo run --release -p kq8-viewer -- --menu`, start walking, and press **F5**. Fly with **W/A/S/D** and try Connor's turn and jump controls. The camera should fly while Connor stays put on level ground. Press **F5** again to regain movement control.
 
+## F2 refusal sound (2026-12-27)
+
+- **Changed** `connor_view.rs` so each F2 press that is blocked by a jump or fall plays the stock `no.aud` effect.
+- **Source** The user's Weirdling example identified the weapon-draw response in `vol:Barren/kq/TW_WEIRD.CS`. It plays `no.aud` before putting Connor's weapon away. This answers [Q228](docs/behaviour/QUESTIONS.md).
+- **Tested** with `cargo build --release --offline -p kq8-viewer` and a headless Temple 3 run. `sound.log` recorded one start from `GAME/SOUND/no.aud` (0.361 s) on the jump and one on the fall. F2 switched views on landing with no refusal sound. The log is under `kq8-artifacts/fp-jump-sound/`.
+- **Live audio not tested.** Run `cargo run --release -p kq8-viewer -- --menu` with sound enabled, jump with **Insert** by default, and press **F2** before and after landing. The airborne press should play the refusal sound and keep the view. The grounded press should switch the view.
+
 ## F2 during a jump (2026-12-27)
 
 - **Changed** `connor_view.rs` so F2 keeps the current view during Jump and Fall in both first-person camera modes. The press is discarded and a new press can switch the view on the landing update.

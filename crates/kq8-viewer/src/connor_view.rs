@@ -1039,6 +1039,8 @@ pub fn first_person_step(
                 shared.log.lock().unwrap().summary(line);
             } else if matches!(c.walker.mode, Mode::Jump | Mode::Fall) {
                 c.log.detail(format!("connor update {}: F2 blocked while airborne ({})", c.updates, c.walker.mode.name()));
+                // The Weirdling uses this sound before putting Connor's weapon away.
+                c.sounds.push(kq8_core::sound::Start::plain_one_shot("no.aud", "F2 blocked while airborne".into()));
             } else if pushing || !sim.active.world.can_change_fp() {
                 c.log.detail(format!("connor update {}: F2 silently ignored (first-person locked; first-person.md 5.1)", c.updates));
             } else {
