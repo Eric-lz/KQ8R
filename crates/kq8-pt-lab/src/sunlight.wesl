@@ -40,7 +40,7 @@ struct Hit { valid: bool, first: u32, distance: f32, caster: bool }
 fn trace_to(start: vec3f, dir: vec3f, limit: f32) -> Hit {
     var q: ray_query;
     // Negative eye.w selects a diagnostic inclusion mask. Static geometry
-    // accepts every mask. The door and Connor use bits 2 and 4 respectively.
+    // accepts every mask. The door, Connor and other characters use bits 2, 4 and 8.
     let mask = u32(select(255.0, -frame.eye.w, frame.eye.w < 0.0));
     rayQueryInitialize(&q,world,RayDesc(0u,mask,0.001,limit,start,dir));
     _ = rayQueryProceed(&q);

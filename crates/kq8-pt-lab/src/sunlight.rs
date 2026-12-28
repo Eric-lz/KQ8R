@@ -21,9 +21,19 @@ const SIZE: Extent3d = Extent3d {
 // for each moving group so walking doesn't rebuild the door.
 struct Casters {
     tree: Tlas,
-    moving: [MovingGroup; 2],
+    moving: [MovingGroup; 3],
     updates: u64,
     submit_time: std::time::Duration,
+}
+
+// Keep all other groups, including the static world, in a measurement.
+fn comparison_mask(group: usize) -> u8 {
+    0b1111 & !(1 << (group + 1))
+}
+
+#[test]
+fn comparison_removes_only_the_selected_moving_group() {
+    assert_eq!([0, 1, 2].map(comparison_mask), [13, 11, 7]);
 }
 
 #[derive(Default)]
@@ -71,7 +81,7 @@ impl TriangleBuffers {
 }
 
 impl Casters {
-    fn update(&mut self, device: &Device, queue: &Queue, poses: [&[[f32; 3]]; 2]) {
+    fn update(&mut self, device: &Device, queue: &Queue, poses: [&[[f32; 3]]; 3]) {
         let start = std::time::Instant::now();
         let mut changed = false;
         let mut builds = Vec::new();
@@ -293,7 +303,7 @@ impl Sunlight {
         params: &SunParams,
         frame_number: u64,
         near_pub: bool,
-        poses: [&[[f32; 3]]; 2],
+        poses: [&[[f32; 3]]; 3],
         model_target: &Texture,
         model: &[crate::Sample],
     ) -> Result<Option<(String, Option<f64>)>> {
@@ -302,13 +312,13 @@ impl Sunlight {
         let measure = frame_number == 62;
         // On the measurement frame only, render the identical view without
         // local lights first. Submit the real view last for display.
-        let mut comparisons = [None, None];
+        let mut comparisons = [None, None, None];
         for (i, points) in poses.iter().enumerate() {
             if !measure || points.is_empty() {
                 continue;
             }
             let mut off = *params;
-            off[4][3] = if i == 0 { -5. } else { -3. };
+            off[4][3] = -f32::from(comparison_mask(i));
             comparisons[i] = self
                 .submit(device, queue, target, geometry, &off, 0, None)
                 .0;
@@ -382,7 +392,7 @@ impl Sunlight {
                     loss += delta;
                 }
             }
-            let name = if i == 0 { "caster" } else { "connor" };
+            let name = ["caster", "connor", "characters"][i];
             report.push_str(&format!(
                 " {name}_pixels={darker} {name}_channel_loss={loss:.4}"
             ));

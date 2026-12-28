@@ -4852,3 +4852,16 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
    on camera switches and rebuild the lookup from the live pose on load.
 4. Measure coverage and colour outside and inside the pub. Compare lights
    on and off, both graphics APIs, camera modes, Original and a reload.
+
+### Animated character shadows in Daventry (2026-12-28)
+
+1. Reuse the live character roster and displayed animation slots. Include
+   nearby, shown, solid characters allowed by the world and their shadow
+   settings. Exclude deleted, unborn, hidden and translucent characters.
+   Switch off the old character projection only in traced views.
+2. Put those poses in one moving group alongside the door and Connor.
+   Reuse the existing GPU allocation while its size is stable. Keep model
+   lighting unchanged. The group is rebuilt from the current world on load.
+3. Log membership, triangle counts, pose preparation time and the lighting
+   difference with only this group excluded. Test a goblin, multiple
+   characters, removal, comparison mode, both APIs and save/reload.

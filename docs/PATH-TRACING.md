@@ -19,11 +19,47 @@ Keep Original mode isolated. Art tuning and presets can wait.
 4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
 5. **Dynamic lights (surface point lights implemented).** Next, check
    emitting materials, spells and switches.
-6. **Movement.** The pub door and Connor cast shadows. Next, evaluate monsters.
+6. **Movement.** Connor, the pub door and nearby animated characters cast shadows.
 7. **Noise.** Filter samples across pixels and frames. Check for trails.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Monster and character shadows
+
+From the path-tracing worktree, start near a goblin in Daventry:
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 284684,192527,-1.57 --god
+```
+
+Watch the ground as the goblin walks and turns. Press **]** to cycle
+direct sunlight, original maps with projected shadows, and bounced light.
+The optional `--god` makes Connor invulnerable during the check.
+
+Nearby animated characters share one group of moving triangles. Each
+uses its displayed pose, including animation blends. Hidden, deleted,
+underground and translucent characters are excluded, as are those
+disabled by the world shadow settings. The existing projection returns
+when tracing is off. Characters keep their existing model lighting.
+A corpse spawned as a separate prop does not inherit the animated shadow.
+
+For repeatable checks replace `--at 284684,192527,-1.57 --god` with the
+location below followed by `--turbo --no-ai --frames 105`. The renderer
+logs the names and triangle counts in `kq8-artifacts/logs/viewer.log`.
+At trace frame 62, `characters_pixels` counts samples darkened by more
+than 0.001 in any channel compared with the same frame without this group.
+The door and Connor remain in both measurements.
+
+| Location | Characters | Triangles | Darker samples (Vulkan / DX12) | Mean CPU pose time (Vulkan / DX12) |
+| --- | ---: | ---: | ---: | ---: |
+| `--at 289284,187727,0` | 1 | 224 | 108,833 / 108,826 | 0.020 / 0.030 ms |
+| `--at 143575,244900,0` | 4 | 906 | 6,282 / 6,301 | 0.066 / 0.080 ms |
+
+Timings cover gathering the character poses over the first 62 frames.
+GPU upload, building the ray scene and tracing are separate costs.
+The normal-speed command above measured 35,077 darker samples on Vulkan.
+With `--pt-sun` alone and `--turbo --frames 100`, it measured 2,795.
 
 ### Connor model lighting
 
@@ -87,8 +123,7 @@ cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- 
 Connor blocks light reaching ground and buildings and receives
 [traced lighting](#connor-model-lighting) in third person. Original lighting still uses his projected shadow. Tracing
 replaces that projection and follows the displayed parts, lean, movement
-blends, visibility, translucency and world shadow settings. Other characters
-keep their existing shadows. The GPU reuses each moving group's storage
+blends, visibility, translucency and world shadow settings. Nearby [characters](#monster-and-character-shadows) also cast traced shadows. The GPU reuses each moving group's storage
 until its triangle count changes.
 
 Append `--frames 700` for a logged run. In `kq8-artifacts/logs/viewer.log`,
@@ -344,7 +379,7 @@ The renderer follows the live list of surface lights. Each animation
 frame can change the colour, position or number of sources. Up to 128
 active points light the static terrain and buildings directly and at
 each bounce. The shader checks distance and angle before tracing a
-shadow ray to each source. The pub door and Connor can block these rays.
+shadow ray to each source. The pub door, Connor and nearby characters can block these rays.
 
 - `--pt-light-range 1` uses the original full-strength radius and linear
   fade length. Values above one extend the combined radius up to 65 m
@@ -519,8 +554,8 @@ frame, with experimental RGB multipliers of 4, 1.25 and 0.45 for a
 warm flame. Its light stays at full strength to 10 metres and fades
 over the next 15. The shader checks the angle and traces from the
 surface to the flame for direct light and each diffuse bounce.
-Terrain, buildings, Connor and the pub door block the ray. The lantern mesh,
-other characters and other moving doors are outside the ray scene.
+Terrain, buildings, Connor, nearby characters and the pub door block the ray.
+The lantern mesh and other moving doors are outside the ray scene.
 
 Use `--dynamic off` for the same sky and sun without the lantern.
 This switch also affects the existing game lighting. **]** still
@@ -619,7 +654,7 @@ Daventry. The ambient conversion (power 2.2) and fourfold direct strength
 are experimental. This mode leaves the bounce disabled.
 
 Ground and building materials use [surface-aware reconstruction](#fullscreen-lighting-reconstruction)
-before fog and brightness. Connor and the pub door can block rays. Other characters keep their projected shadows.
+before fog and brightness. Connor, the pub door and nearby characters can block rays.
 Direct-only mode excludes local lights and authored map switches
 where the new sun replaces the map. Bounce mode includes active point lights. Switch back to check
 those effects. No new assets or lighting data are saved.

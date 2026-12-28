@@ -8,12 +8,14 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-28)
 
+- **Animated character shadows.** [Daventry tests](docs/PATH-TRACING.md#monster-and-character-shadows) measured one goblin and a group of four on Vulkan and DX12. Vulkan removal, translucency, shadow switches, original comparison and reload checks passed. The player confirmed Vulkan Connor lighting and performance before this change. New monster shadow appearance and sustained FPS **not tested**.
+
 ### Session B handoff ? Connor model lighting on DX12
 
-- Worktree `.worktrees/path-tracing`, branch `path-tracing`, last commit `0d1c04a`. The door, Connor shadows and model lighting remain uncommitted. The player confirmed the door and Connor shadows. Model appearance and sustained FPS **not tested**.
+- Worktree `.worktrees/path-tracing`, branch `path-tracing`, door and Connor work committed as `ef24cb7`. The player confirmed the door and Connor shadows. Model appearance and sustained FPS **not tested**.
 - Vulkan passed the [model checks](docs/PATH-TRACING.md#connor-model-lighting). DX12 calculates 194/194 matching samples on the GPU with the same mean RGB as Vulkan. In the final model shader DX12 reports 0 matched and 34,558 unmatched tagged pixels. Normal playback uses the old corner lighting for unmatched keys. The cause is unresolved.
 - Reproduce from the worktree with `cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer dx12 --pt-bounces 1 --pt-material corrected --dynamic on --turbo --key pt-reconstruct,75 --frames 155`. Repeat with `--renderer vulkan`. Check `model_valid` and `PT: reconstruction Connor lit pixels` in `kq8-artifacts/logs/viewer.log`. Vulkan measured 2,132 matched and 0 unmatched. First-person DX12 correctly returned zero for both. The check marks successful lookups magenta and misses cyan only during the in-memory diagnostic.
-- Two fixes did not improve the DX12 result. First, reading node offsets and joins directly as integer fields in object_light.wesl gave identical counts. Second, setting NoIndirectDrawing on the traced DX12 camera did too. Both experiments were removed. The latest test binary may still contain the second attempt, so use Cargo. Logs are `model-vkmarker.log`, `model-dxmarker.log`, `model-dxfp.log`, `model-dxints.log` and `model-dxdirect.log` under kq8-artifacts/logs.
+- Two fixes did not improve the DX12 result. First, reading node offsets and joins directly as integer fields in object_light.wesl gave identical counts. Second, setting NoIndirectDrawing on the traced DX12 camera did too. Both experiments were removed. Logs are `model-vkmarker.log`, `model-dxmarker.log`, `model-dxfp.log`, `model-dxints.log` and `model-dxdirect.log` under kq8-artifacts/logs.
 - Next investigation should compare the live mesh tag and normal index reaching object_light.wesl with the ones in anim_gpu.rs for the same slot. The unusually large unmatched area on DX12 is unexplained. No changes to game data or save formats.
 
 - **Connor shadows.** [Third-person tracing](docs/PATH-TRACING.md#connor-shadows) passed Vulkan and DX12 movement checks and Vulkan F2, comparison and reload checks. Appearance and sustained FPS **not tested**.

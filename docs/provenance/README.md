@@ -13,6 +13,16 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Animated character shadows (2026-12-28, path-tracing branch)
+
+Viewer anim_view.rs uses [characters](../behaviour/characters.md) rules
+22 and 36 for translucency and shadow masks, the same range list as
+projected shadows, and [character movement](../behaviour/character-movement.md)
+rules 28 and 30 for hidden characters. Viewer anim_gpu.rs and path_tracing.rs
+use the live animation slots. Grouping the poses and measuring their effect
+in lab scene.rs and sunlight.rs are rendering experiments. No simulation or
+save format changes.
+
 ## Connor receiving traced lighting (2026-12-28, path-tracing branch)
 
 The [model lighting notes](../behaviour/object-lighting.md) rules 4?9,

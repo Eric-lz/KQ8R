@@ -3,6 +3,14 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Animated character shadows (2026-12-28, path-tracing branch)
+
+- Committed the previous door and Connor work as `ef24cb7` at the player's request. Added [monster and character shadows](docs/PATH-TRACING.md#monster-and-character-shadows) as a separate change. The group uses the live poses and shadow settings, with the original projection disabled while tracing. Character model lighting is unchanged.
+- Passed release build, ordinary release check, `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (4) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- path_tracing:: anim_gpu:: smooth_view:: shadow_view:: anim_view:: object_light:: connor_view::` (25, one manual study ignored).
+- The linked one- and four-character checks passed Vulkan and DX12. Vulkan normal speed, direct sun and Original bypass passed. The first scripted direct-only switch measured zero darker samples after the goblin wandered. The documented test angle measured 2,795. The original comparison restored the projected shadow in characters.log.
+- Using the linked one-goblin test, replace the frame limit with `--command "allowShadows 0,20" --command "allowShadows 1,90" --frames 145` for 224 ? 0 ? 224 triangles. With `--command "makeTranslucent goblin22 120,15" --console "save ptmob,50" --command "makeTranslucent goblin22 256,75" --console "load ptmob,110" --frames 2200` the restored active goblin stayed out of the shadow group, and Ravens joined during the opening sequence. No new state to save.
+- Vulkan `--at 289284,189027,0 --turbo --god --console "kill goblin22,80" --frames 260` measured 224 ? 324 ? 236 ? 200 ? 0 triangles as the death animation ended and the goblin was removed. Logs in kq8-artifacts/logs/mob-*.log. Appearance and sustained FPS **not tested**. The existing DX12 Connor lighting issue remains.
+
 ## Connor receiving traced lighting (2026-12-28, path-tracing branch)
 
 - Added [third-person model lighting](docs/PATH-TRACING.md#connor-model-lighting) for Connor. The renderer uses packed normals and positions, a sorted GPU lighting row and the model's existing texture, fog and brightness. Arms and unmatched points retain standard lighting. No new saved state.

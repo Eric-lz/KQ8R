@@ -242,6 +242,7 @@ struct SunFrame {
     light: [[f32; 4]; 3],
     door: Vec<[f32; 3]>,
     connor: Vec<[f32; 3]>,
+    characters: Vec<[f32; 3]>,
     receivers: Vec<kq8_pt_lab::Sample>,
     model_light: Handle<Image>,
     diagnostic: bool,
@@ -335,6 +336,7 @@ fn setup_sun(
         timing: default(),
         door: Vec::new(),
         connor: Vec::new(),
+        characters: Vec::new(),
         receivers: Vec::new(),
         model_light,
         diagnostic: false,
@@ -595,6 +597,8 @@ fn surface_points(
 
 #[derive(Default)]
 struct PoseStats {
+    characters: Vec<(Entity, usize)>,
+    character_time: std::time::Duration,
     count: u64,
     elapsed: std::time::Duration,
     triangles: usize,
@@ -605,6 +609,7 @@ fn extract_sun(
     mut commands: Commands,
     scene: Extract<Option<Res<DisplayScene>>>,
     doors: Extract<Option<Res<crate::door_view::DoorSim>>>,
+    animations: Extract<Option<Res<crate::anim_view::AnimSim>>>,
     gpu: Extract<Option<Res<crate::anim_gpu::AnimGpu>>>,
     buffers: Extract<Option<Res<crate::anim_gpu::AnimBuffers>>>,
     bodies: Extract<Query<(&GlobalTransform, &InheritedVisibility)>>,
@@ -628,7 +633,7 @@ fn extract_sun(
             ) {
                 if let Ok((body, visible)) = bodies.get(entity) {
                     if visible.get() {
-                        current.door = slots.shadow_vertices(gpu, buffers, body, None);
+                        slots.append_shadow_vertices(gpu, buffers, body, &mut current.door, None);
                     }
                 }
             }
@@ -642,11 +647,11 @@ fn extract_sun(
             }
             // The shown root already includes the interpolated body placement
             // and lean. Inherited visibility also accounts for a hidden parent.
+            let mask = shadows.as_ref().map_or(15, |w| if w.allow { w.mask } else { 0 });
             let started = Instant::now();
             if let (Some(c), Some(gpu), Some(buffers)) =
                 (connor.as_ref(), gpu.as_ref(), buffers.as_ref())
             {
-                let mask = shadows.as_ref().map_or(15, |w| if w.allow { w.mask } else { 0 });
                 let translucent = doors.as_ref().and_then(|d| d.active.world.connor_translucency)
                     .is_some_and(|t| t < 256.);
                 if !c.first_person && !translucent {
@@ -654,9 +659,9 @@ fn extract_sun(
                         if let Ok((body, visible)) = bodies.get(root) {
                             if visible.get() {
                                 // A world can turn off cast shadows without turning off lighting.
-                                let pose = slots.shadow_vertices(gpu, buffers, body, Some(&mut current.receivers));
-                                if crate::shadow_view::connor_casts_shadow(mask, c.first_person, translucent) {
-                                    current.connor = pose;
+                                slots.append_shadow_vertices(gpu, buffers, body, &mut current.connor, Some(&mut current.receivers));
+                                if !crate::shadow_view::connor_casts_shadow(mask, c.first_person, translucent) {
+                                    current.connor.clear();
                                 }
                             }
                         }
@@ -678,6 +683,34 @@ fn extract_sun(
                 ));
             }
             stats.triangles = triangles;
+
+            let started = Instant::now();
+            let mut members = Vec::new();
+            let mut names = Vec::new();
+            if let (Some(sim), Some(doors), Some(gpu), Some(buffers)) =
+                (animations.as_ref(), doors.as_ref(), gpu.as_ref(), buffers.as_ref())
+            {
+                for (name, slots) in sim.shadow_characters(doors, mask) {
+                    let Ok((body, visible)) = bodies.get(slots.root()) else { continue };
+                    if !visible.get() { continue; }
+                    let before = current.characters.len();
+                    slots.append_shadow_vertices(gpu, buffers, body, &mut current.characters, None);
+                    let count = (current.characters.len() - before) / 3;
+                    if count > 0 {
+                        members.push((slots.root(), count));
+                        names.push((name, count));
+                    }
+                }
+            }
+            stats.character_time += started.elapsed();
+            if stats.characters != members || matches!(stats.count, 1 | 62) || stats.count % 300 == 0 {
+                frame.shared.log.lock().unwrap().summary(format!(
+                    "PT: characters triangles={} members={names:?} mask={mask} frames={} pose_cpu_us_mean={:.1}",
+                    current.characters.len() / 3, stats.count,
+                    stats.character_time.as_secs_f64() * 1e6 / stats.count as f64
+                ));
+                stats.characters = members;
+            }
             if let Some(control) = control.as_ref() {
                 current.depth = control.depth;
                 current.material = control.material;
@@ -795,7 +828,7 @@ fn draw_sun(
         &params,
         n,
         near_pub,
-        [&frame.door, &frame.connor],
+        [&frame.door, &frame.connor, &frame.characters],
         &row.texture,
         &frame.receivers,
     ) {

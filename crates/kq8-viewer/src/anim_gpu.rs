@@ -429,12 +429,11 @@ impl Slots {
     // Mirror object_light.wesl model_corner. The part centre subtracted
     // in the shader is added back by the child transform, so use the body.
     #[cfg(feature = "path-tracing")]
-    pub fn shadow_vertices(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
-        mut receivers: Option<&mut Vec<kq8_pt_lab::Sample>>) -> Vec<[f32; 3]> {
+    pub fn append_shadow_vertices(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
+        vertices: &mut Vec<[f32; 3]>, mut receivers: Option<&mut Vec<kq8_pt_lab::Sample>>) {
         let parts = self.shown_parts(gpu);
         let amount = (tag(0, self.amount, 0) >> 18) as f32 / 63.;
         let pack = &gpu.pack;
-        let mut vertices = Vec::new();
         let rotation = body.rotation();
         for (part, join) in parts.iter().zip(self.join_tags(gpu, parts)) {
             let mesh = &pack.topologies[part.topology as usize];
@@ -479,7 +478,6 @@ impl Slots {
         if let Some(row) = receivers {
             order_receivers(row);
         }
-        vertices
     }
 
     /// The parts of the frame shown and their node-frames.

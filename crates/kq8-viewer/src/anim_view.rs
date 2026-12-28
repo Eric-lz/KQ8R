@@ -180,6 +180,27 @@ pub struct AnimSim {
 }
 
 impl AnimSim {
+    /// Only live, drawn characters can cast. Range comes from the same
+    /// simulation list as the projected shadow, independent of camera angle.
+    #[cfg(feature = "path-tracing")]
+    pub fn shadow_characters<'a>(&'a self, doors: &'a DoorSim, mask: u32)
+        -> impl Iterator<Item = (&'a str, &'a crate::anim_gpu::Slots)> + 'a
+    {
+        let world = &doors.active.world;
+        self.playing.iter().filter_map(move |p| {
+            let Source::Core(i) = p.source else { return None };
+            if p.shadow_mask == 0 || p.shown.is_none() || p.birth_shown != Some(true) {
+                return None;
+            }
+            let a = world.anims.get(i)?;
+            if a.gone || !kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, a.translucency.unwrap_or(p.translucency))
+                || !world.characters_in_range.contains(&p.name.to_ascii_lowercase()) {
+                return None;
+            }
+            Some((p.name.as_str(), p.new_draw.as_ref()?))
+        })
+    }
+
     /// Looks up a preloaded `swap_looks` texture by name (`characters.md` rule 4a / `KQSwampTile` Reveal).
     pub fn swap_image(&self, name: &str) -> Option<&Handle<Image>> {
         self.swap_images.get(&name.to_ascii_lowercase())
@@ -1552,7 +1573,9 @@ pub fn shadow_draw(
         }
     }
     *prev_allow = Some(allow_shadows);
-    if !allow_shadows {
+    // Traced ground and buildings already include these shadows.
+    let traced = light.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5)));
+    if !allow_shadows || traced {
         crate::shadow_view::show_shadow(&[], &mut connor_shadow, &mut commands, &mut meshes, &material);
         for p in sim.playing.iter_mut().filter(|p| p.casts) {
             crate::shadow_view::show_shadow(&[], &mut p.shadow, &mut commands, &mut meshes, &material);
@@ -1560,7 +1583,8 @@ pub fn shadow_draw(
         *spent += started.elapsed();
         if report {
             if let Some(log) = sim.characters.as_mut() {
-                log.detail(format!("update {}: shadows of Connor and the characters: off (allowShadows 0; rule 36)", sim.updates));
+                let reason = if traced { "traced lighting" } else { "allowShadows 0; rule 36" };
+                log.detail(format!("update {}: projected shadows of Connor and the characters: off ({reason})", sim.updates));
             }
         }
         return;
@@ -1599,9 +1623,7 @@ pub fn shadow_draw(
         .and_then(|d| d.active.world.connor_translucency)
         .is_some_and(|t| t < 256.0);
     if let Some(c) = connor.as_ref() {
-        // The traced ground and building lighting already contains his shadow.
-        let traced = light.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5)));
-        if traced || !crate::shadow_view::connor_casts_shadow(world_mask, c.first_person, connor_translucent) {
+        if !crate::shadow_view::connor_casts_shadow(world_mask, c.first_person, connor_translucent) {
             crate::shadow_view::show_shadow(&[], &mut connor_shadow, &mut commands, &mut meshes, &material);
         } else {
             let body = connor_body.iter().next();
