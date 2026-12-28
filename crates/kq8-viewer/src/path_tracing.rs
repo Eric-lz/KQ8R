@@ -1,6 +1,6 @@
 //! Daventry sunlight and diffuse bounce, diagnostics and the earlier terrain bake.
 //! The normal ground renderer owns both the result and the comparison map.
-use crate::{light_view, load, Log, Shared};
+use crate::{light_view, load, BounceMaterial, Log, Shared};
 use bevy::prelude::*;
 use kq8_data::{lightmap::LightMap, lights::Lights};
 use kq8_pt_lab::scene::Vertex;
@@ -26,7 +26,7 @@ fn paint(look: &load::Look) -> Option<[f32; 4]> {
         }
         load::Look::Missing(_) => return None,
     };
-    let [r, g, b] = rgb.map(|x| (x / 255.).powf(2.2).clamp(0.04, 0.85));
+    let [r, g, b] = rgb.map(|x| (x / 255.).powf(2.2));
     Some([r, g, b, 0.])
 }
 
@@ -165,7 +165,13 @@ pub fn bake(
         .suns
         .first()
         .and_then(|s| (-Vec3::from(s.aim)).try_normalize())?;
-    let (vertices, terrain) = triangles(ground, objects);
+    let (mut vertices, terrain) = triangles(ground, objects);
+    // The older terrain bake has no live material selector.
+    for [_, paint] in &mut vertices {
+        for channel in &mut paint[..3] {
+            *channel = channel.clamp(0.04, 0.85);
+        }
+    }
     let walls = vertices.len() / 3 - terrain;
     if terrain == 0 || walls == 0 {
         log.summary("PT: missing terrain or buildings, keeping original map");
@@ -231,6 +237,7 @@ struct SunFrame {
     // None keeps the two-way --pt-sun comparison.
     bounce: Option<bool>,
     depth: u32,
+    material: BounceMaterial,
     pub_center: Option<Vec3>,
     timing: Arc<std::sync::Mutex<PassTime>>,
     target: Handle<Image>,
@@ -306,6 +313,7 @@ fn setup_sun(
         pass: Arc::new(pass),
         bounce: bounce.then_some(true),
         depth: 1,
+        material: BounceMaterial::Original,
         pub_center,
         timing: default(),
         lamp: [[0.; 4]; 2],
@@ -330,7 +338,18 @@ struct BounceLabel;
 #[derive(Resource)]
 pub(crate) struct BounceControl {
     depth: u32,
+    material: BounceMaterial,
     hidden: bool,
+}
+
+impl BounceMaterial {
+    fn next(self) -> Self {
+        match self {
+            Self::Original => Self::Corrected,
+            Self::Corrected => Self::Neutral,
+            Self::Neutral => Self::Original,
+        }
+    }
 }
 
 fn step_depth(depth: u32, reverse: bool) -> u32 {
@@ -381,7 +400,10 @@ fn bounce_label(
             PassTime::Measured(ms) => format!("{ms:.2} ms"),
             PassTime::Unavailable => "n/a".to_string(),
         };
-        format!("{} {unit}   Lighting GPU {cost}", control.depth)
+        format!(
+            "{} {unit}   {:?}   Lighting GPU {cost}",
+            control.depth, control.material
+        )
     } else {
         "Direct sun".to_string()
     };
@@ -391,10 +413,11 @@ fn bounce_label(
     }
 }
 
-pub fn add_sun(app: &mut App, depth: Option<u32>) {
+pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial) {
     if let Some(depth) = depth {
         app.insert_resource(BounceControl {
             depth,
+            material,
             hidden: false,
         })
         .add_systems(
@@ -442,6 +465,7 @@ fn extract_sun(
             let mut current = frame.clone();
             if let Some(control) = control.as_ref() {
                 current.depth = control.depth;
+                current.material = control.material;
             }
             if let Some(sources) = sources.as_ref() {
                 current.lamp = cottage_lamp(
@@ -462,7 +486,7 @@ fn draw_sun(
     images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    mut progress: Local<(Option<AssetId<Image>>, Option<u32>, u64)>,
+    mut progress: Local<(Option<AssetId<Image>>, Option<(u32, BounceMaterial)>, u64)>,
 ) {
     let Some(frame) = frame else {
         progress.0 = None;
@@ -482,17 +506,15 @@ fn draw_sun(
     params[8..].copy_from_slice(&frame.lamp);
     let bounce = frame.bounce == Some(true);
     params[5][3] = if bounce { 1. } else { 0. };
-    let depth = bounce.then_some(frame.depth);
-    params[6][3] = depth.unwrap_or(0) as f32;
-    if bounce
+    let settings = bounce.then_some((frame.depth, frame.material));
+    params[6][3] = if bounce { frame.depth as f32 } else { 0. };
+    params[7][3] = frame.material as u8 as f32;
+    let near_pub = bounce
         && frame
             .pub_center
-            .is_some_and(|pos| pos.distance(view.world_from_view.translation()) < 270.)
-    {
-        params[7][3] = 1.;
-    }
-    if progress.0 != Some(frame.target.id()) || progress.1 != depth {
-        *progress = (Some(frame.target.id()), depth, 0);
+            .is_some_and(|pos| pos.distance(view.world_from_view.translation()) < 270.);
+    if progress.0 != Some(frame.target.id()) || progress.1 != settings {
+        *progress = (Some(frame.target.id()), settings, 0);
     }
     progress.2 += 1;
     let n = progress.2;
@@ -502,16 +524,20 @@ fn draw_sun(
             params[8], params[9]
         ));
     }
-    match frame
-        .pass
-        .draw(device.wgpu_device(), &queue, &target.texture, &params, n)
-    {
+    match frame.pass.draw(
+        device.wgpu_device(),
+        &queue,
+        &target.texture,
+        &params,
+        n,
+        near_pub,
+    ) {
         Ok(Some((report, median))) => {
             *frame.timing.lock().unwrap() =
                 median.map_or(PassTime::Unavailable, PassTime::Measured);
             frame.shared.log.lock().unwrap().summary(format!(
-                "PT: sun frame={n} bounce={bounce} depth={} {report}",
-                params[6][3]
+                "PT: sun frame={n} bounce={bounce} depth={} material={:?} {report}",
+                params[6][3], frame.material
             ));
         }
         Ok(None) if n == 1 || n % 300 == 0 => frame.shared.log.lock().unwrap().summary(format!(
@@ -635,11 +661,20 @@ pub fn toggle(
     }
     let test = sim.and_then(|s| {
         scheduled.0.iter().position(|(k, n)| {
-            (k.eq_ignore_ascii_case("pt") || k.eq_ignore_ascii_case("pt-depth")) && s.updates >= *n
+            ["pt", "pt-depth", "pt-material"]
+                .iter()
+                .any(|name| k.eq_ignore_ascii_case(name))
+                && s.updates >= *n
         })
     });
     let scripted = test.map(|index| scheduled.0.remove(index).0);
-    let step = keys.just_pressed(KeyCode::BracketLeft)
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let material_step = (shift && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
+        || scripted
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pt-material"));
+    let step = material_step
+        || keys.just_pressed(KeyCode::BracketLeft)
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-depth"));
@@ -654,15 +689,17 @@ pub fn toggle(
             control.hidden = !control.hidden;
             return;
         }
-        let reverse = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        control.depth = step_depth(control.depth, reverse);
+        if material_step {
+            control.material = control.material.next();
+        } else {
+            control.depth = step_depth(control.depth, shift);
+        }
         frame.bounce = Some(true);
         frame.timing = default();
-        shared
-            .log
-            .lock()
-            .unwrap()
-            .summary(format!("PT: selected {} bounces", control.depth));
+        shared.log.lock().unwrap().summary(format!(
+            "PT: selected {} bounces material={:?}",
+            control.depth, control.material
+        ));
         if scene.surface_view == Some(4) {
             return;
         }
@@ -732,6 +769,15 @@ pub fn toggle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn material_cycle_returns_to_original() {
+        use BounceMaterial::*;
+        assert_eq!(BounceMaterial::default(), Original);
+        assert_eq!(Original.next(), Corrected);
+        assert_eq!(Corrected.next(), Neutral);
+        assert_eq!(Neutral.next(), Original);
+    }
+
     #[test]
     fn depth_cycle_wraps_and_reverses() {
         assert_eq!(

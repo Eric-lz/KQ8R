@@ -4856,6 +4856,14 @@ requested on 2026-12-27, expanding [M7 ideas, section 2](../M7-IDEAS.md).
 The standalone binary in `crates/kq8-pt-lab` uses only synthetic inputs.
 The opt-in viewer also links its GPU helper library.
 
+The [bounce material modes](../PATH-TRACING.md#compare-bounce-materials)
+use the same stock colour and texture groups as the Daventry bounce
+comparison below. The correction curve and neutral 50% reference in
+sunlight.wesl are original renderer experiments. Viewer main.rs,
+gui_view.rs and path_tracing.rs select the experiment and sunlight.rs
+keeps the pub measurement separate. No original material rules or new
+game behaviour are assumed.
+
 The [Daventry bounce comparison](../PATH-TRACING.md#compare-bounce-counts-in-the-pub)
 in viewer main.rs, gui_view.rs and path_tracing.rs and lab sunlight.rs
 and sunlight.wesl is an original graphics enhancement. It reuses the

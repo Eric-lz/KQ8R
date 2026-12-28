@@ -3,6 +3,13 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Daventry bounce materials (2026-12-28, path-tracing branch)
+
+- Added [three live reflectivity modes](docs/PATH-TRACING.md#compare-bounce-materials) to investigate the dark pub. Original remains the default. Shift+] cycles at the current depth.
+- Passed release build, ordinary viewer check, `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (2) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (9). Invalid mode rejected.
+- Scripted two-bounce Vulkan and DX12 cycles matched, including return to the starting mode. Corrected wall light rose from 0.0001229 to 0.0007087. Zero-bounce Vulkan lighting stayed unchanged. A normal-speed corrected launch opened the door at update 19.
+- Physical shortcut, visual quality and sustained FPS **not tested**. Await player comparison. Reload checks skipped for this visual change.
+
 ## Daventry bounce counts (2026-12-28, path-tracing branch)
 
 - Added `--pt-bounces`, live depth controls, FPS and lighting time to [compare pub lighting](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) without tuning brightness or shipping assets.

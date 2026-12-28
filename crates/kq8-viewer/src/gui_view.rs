@@ -1463,6 +1463,7 @@ pub fn gui_step(
                 && lower != "f5"
                 && lower != "pt"
                 && lower != "pt-depth"
+                && lower != "pt-material"
                 && lower != "escape"
         });
     key_at.0 = later;

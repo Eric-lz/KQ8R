@@ -6,7 +6,7 @@ struct Frame {
     eye: vec4f,
     sun: vec4f,
     ambient: vec4f,
-    direct: vec4f,
+    direct: vec4f, // RGB sun intensity, w selects bounce material
     lamp: vec4f, // position in metres, full-strength radius
     flame: vec4f, // current RGB, fade length (zero disables)
 }
@@ -84,6 +84,19 @@ fn direction(n: vec3f, angle: f32, u: f32) -> vec3f {
     return sqrt(u)*(cos(angle)*x+sin(angle)*y)+sqrt(1.0-u)*n;
 }
 
+// The display shader still samples the original texture. Only reflected
+// light uses this estimate. Lift the brightest channel toward 35% at
+// the dark end, retaining channel ratios and capping the peak at 85%.
+// Below 1% fade the lift to zero so true black stays black.
+fn reflectance(rgb: vec3f) -> vec3f {
+    if frame.direct.w == 2.0 { return vec3f(0.5); }
+    if frame.direct.w == 1.0 {
+        let peak = max(rgb.r, max(rgb.g, rgb.b));
+        return rgb * (min(0.85, 0.35 + 0.65 * peak) / max(0.01, peak));
+    }
+    return clamp(rgb, vec3f(0.04), vec3f(0.85));
+}
+
 // Each hit consumes one diffuse reflection. A terminal sky lookup is
 // direct illumination at the last surface, including when the limit is 0.
 // Use the same random prefix at every limit so each step only adds energy.
@@ -107,7 +120,7 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec3f {
         let n = normalize(cross(vertices[i+1u].p.xyz-a, vertices[i+2u].p.xyz-a));
         let face = select(-n,n,dot(n,dir)<0.0);
         start = start + hit.distance*dir + 0.005*face;
-        weight *= vertices[i].paint.rgb;
+        weight *= reflectance(vertices[i].paint.rgb);
         var direct = lantern(start,face);
         let c = dot(face,frame.sun.xyz);
         if c > 0.0 && !trace(start,frame.sun.xyz).valid {
@@ -161,7 +174,7 @@ fn illuminate(s: Surface) -> @location(0) vec4f {
     if frame.eye.w == 0.0 {
         let group = select(select(2.0,3.0,s.normal.y < -0.8),1.0,s.normal.y > 0.8);
         let luma = vec3f(0.2126,0.7152,0.0722);
-        return vec4f(dot(light,luma),dot(s.paint.rgb,luma),0.0,group*s.paint.w);
+        return vec4f(dot(light,luma),dot(reflectance(s.paint.rgb),luma),0.0,group*s.paint.w);
     }
     return vec4f(light,depth);
 }

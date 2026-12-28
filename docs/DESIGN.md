@@ -4644,9 +4644,17 @@ separate for comparison. Original mode always bypasses both.
    Show the active count, frame rate and a new GPU timing sample after
    changes. Compare pub floor, wall and ceiling orientations in the log.
    Keep the setting local to the launch. Retain **]** and Original bypass.
-7. Follow moving geometry and scripted lights. Preserve puzzle lighting
+7. **Bounce material comparison (implemented).** Keep the original texture estimate
+   by default. Use Shift+] to cycle original, corrected and neutral at the
+   same depth. Corrected lifts dark texture averages while keeping their
+   tint. Neutral returns 50% in every channel. Apply this only when
+   reflecting light, leaving visible textures, direct light and sky alone.
+   Pass the choice to the GPU each frame. Restart timing and report the
+   effective reflectance on switches. Compare the same pub view at two
+   bounces and use zero as a control. No asset or save changes.
+8. Follow moving geometry and scripted lights. Preserve puzzle lighting
    until replacements work. Test reload and transitions.
-8. Introduce material responses and reflections, then profile other worlds.
+9. Extend material responses and reflections, then profile other worlds.
    Defer art tuning and presets.
 
 

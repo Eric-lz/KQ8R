@@ -1,5 +1,7 @@
 # What works, in detail
 
+Daventry [bounce materials](PATH-TRACING.md#compare-bounce-materials) can change reflected light while keeping the original visible textures.
+
 The [cottage lantern](PATH-TRACING.md#cottage-lantern) adds animated, shadowed local lighting and reflected light in bounce mode.
 
 Daventry [adjustable bounce mode](PATH-TRACING.md#compare-bounce-counts-in-the-pub) traces sky visibility and reflected light for terrain and buildings, measured in shade on Vulkan and DX12.

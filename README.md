@@ -235,6 +235,7 @@ Other debugging tools:
 - [MODLOG.md](MODLOG.md): change log
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
+- **Shift+]** cycles [bounce materials](docs/PATH-TRACING.md#compare-bounce-materials) in Daventry bounce mode.
 - **[** and **Shift+[** cycle [Daventry bounce counts](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) with `--pt-bounces 1`, and **Ctrl+[** toggles timing.
 - The [cottage lantern](docs/PATH-TRACING.md#cottage-lantern) casts flickering light on Daventry terrain and buildings with `--pt-bounce --dynamic on`.
 - **]** cycles direct sun, original maps and traced skylight with reflected light in [Daventry bounce mode](docs/PATH-TRACING.md#try-one-real-time-bounce) with `--pt-bounce` (optional path-tracing build).

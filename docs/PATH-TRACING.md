@@ -24,6 +24,47 @@ Keep Original mode isolated. Art tuning and presets can wait.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+### Compare bounce materials
+
+Start inside the pub with two reflections and the experimental correction.
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 2 --pt-material corrected --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
+```
+
+Press **Shift+]** to cycle Original, Corrected and Neutral. The overlay
+shows the current choice and restarts the timing sample. **]** alone
+still compares lighting methods. The choice lasts for this launch.
+Use `--pt-material` with any of these values to start bounce mode.
+
+- `original` (default) keeps the previous texture estimate with each
+  linear colour channel limited to 4% through 85%.
+- `corrected` takes the average texture colour before those limits.
+  It scales all channels together so the strongest reaches 35% plus
+  65% of its previous value, capped at 85%. Below a 1% peak the lift
+  fades toward black. This experimental curve preserves tint.
+- `neutral` reflects 50% in every channel to help isolate lighting
+  problems from texture colour.
+
+The choice affects light reflected from terrain and building triangles.
+Visible textures, sky and direct sources stay the same. These estimates
+come from texture groups across Daventry, without special pub overrides.
+
+In the fixed pub view at two bounces, Vulkan and DX12 agreed on the
+mean incoming light before texture, brightness and fog (2026-12-28).
+
+| Mode | Up | Walls | Down | Wall reflectance |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 0.0002360 | 0.0001229 | 0.0000526 | 4.03% |
+| Corrected | 0.0004973 | 0.0007087 | 0.0002696 | 33.38% |
+| Neutral | 0.0012189 | 0.0014909 | 0.0005590 | 50.00% |
+
+At zero bounces all three gave identical incoming light on Vulkan.
+To repeat the scripted cycle append
+`--turbo --key pt-material,85 --key pt-material,165 --key pt-material,245 --frames 325`.
+Check `PT: sun frame=62` in `kq8-artifacts/logs/viewer.log`. Use normal
+speed to judge play performance.
+
 ### Compare bounce counts in the pub
 
 From the path-tracing worktree, start inside the pub in first person

@@ -122,6 +122,7 @@ impl Sunlight {
         target: &Texture,
         params: &[[f32; 4]; 10],
         frame_number: u64,
+        near_pub: bool,
     ) -> Result<Option<(String, Option<f64>)>> {
         // Warm up for 30 frames and sample 32 consecutive passes per mode.
         let measure = frame_number == 62;
@@ -134,7 +135,7 @@ impl Sunlight {
         } else {
             None
         };
-        let pub_sample = if measure && params[7][3] > 0. {
+        let pub_sample = if measure && near_pub {
             let mut probe = *params;
             probe[4][3] = 0.;
             self.submit(device, queue, target, &probe, 0).0
