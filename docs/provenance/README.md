@@ -13,6 +13,16 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Lighting nearby characters (2026-12-28, path-tracing branch)
+
+Viewer anim_view.rs uses its private material copies and displayed sets,
+including [character changes](../behaviour/characters.md) rule 22. The
+existing [model lighting](../behaviour/object-lighting.md) rules for
+textures, flat and smooth normals, haze and brightness still apply.
+Viewer object_light.rs, object_light.wesl and path_tracing.rs and lab
+sunlight.rs and sunlight.wesl assign model rows, update the live poses
+and measure light with and without lamps. These are renderer choices.
+
 ## Animated character shadows (2026-12-28, path-tracing branch)
 
 Viewer anim_view.rs uses [characters](../behaviour/characters.md) rules

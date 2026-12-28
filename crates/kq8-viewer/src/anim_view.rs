@@ -112,6 +112,8 @@ struct Playing {
     /// Its drawing (Animation memory step 4); `None` if its animations
     /// couldn't be packed.
     new_draw: Option<crate::anim_gpu::Slots>,
+    #[cfg(feature = "path-tracing")]
+    lighting: Option<(u32, Handle<Image>)>,
     /// `changeBmp` (batch 2 D-6, `characters.md` rule 4a; Batch 3 B3-2 multi-pair):
     /// its materials' original texture names, the pair(s) drawn now, and the
     /// pictures replaced (put back when it changes).
@@ -164,6 +166,8 @@ struct AltAnmSet {
 
 #[derive(Resource)]
 pub struct AnimSim {
+    #[cfg(feature = "path-tracing")]
+    lighting_rows: LightingRows,
     playing: Vec<Playing>,
     /// The unused objects' recipes, by lower-case name (M5 5d-4).
     recipes: std::collections::BTreeMap<String, Recipe>,
@@ -179,25 +183,60 @@ pub struct AnimSim {
     fight: Option<Log>,
 }
 
+// Each character gets private animated material copies at Slots::spawn.
+// Bind those copies only. The template and its peers remain untouched.
+#[cfg(feature = "path-tracing")]
+struct LightingRows {
+    image: Option<Handle<Image>>,
+    next: u32,
+}
+
+#[cfg(feature = "path-tracing")]
+impl LightingRows {
+    fn allocate(&mut self) -> Option<(u32, Handle<Image>)> {
+        let image = self.image.as_ref()?;
+        if self.next >= kq8_pt_lab::sunlight::MODEL_ROWS { return None; }
+        let index = self.next;
+        self.next += 1;
+        Some((index, image.clone()))
+    }
+}
+
+#[cfg(feature = "path-tracing")]
+impl Playing {
+    fn bind_lighting(&self, materials: &mut Assets<ObjectMaterial>) {
+        let (Some((row, image)), Some(slots)) = (&self.lighting, &self.new_draw) else { return };
+        for handle in slots.materials.values() {
+            if let Some(mut mat) = materials.get_mut(handle) {
+                mat.model_light = Some(image.clone());
+                mat.settings.model_row = *row;
+            }
+        }
+    }
+}
+
 impl AnimSim {
-    /// Only live, drawn characters can cast. Range comes from the same
-    /// simulation list as the projected shadow, independent of camera angle.
+    /// A shadow category controls casting only. A solid character still
+    /// receives light when its own shadow has been switched off.
     #[cfg(feature = "path-tracing")]
-    pub fn shadow_characters<'a>(&'a self, doors: &'a DoorSim, mask: u32)
-        -> impl Iterator<Item = (&'a str, &'a crate::anim_gpu::Slots)> + 'a
+    pub fn traced_characters<'a>(&'a self, doors: &'a DoorSim, mask: u32)
+        -> impl Iterator<Item = (&'a str, &'a crate::anim_gpu::Slots, bool, Option<u32>)> + 'a
     {
         let world = &doors.active.world;
         self.playing.iter().filter_map(move |p| {
             let Source::Core(i) = p.source else { return None };
-            if p.shadow_mask == 0 || p.shown.is_none() || p.birth_shown != Some(true) {
+            if p.shown.is_none() || p.birth_shown == Some(false) {
                 return None;
             }
+            let row = p.lighting.as_ref().map(|(index, _)| *index);
+            if row.is_none() && p.shadow_mask == 0 { return None; }
             let a = world.anims.get(i)?;
-            if a.gone || !kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, a.translucency.unwrap_or(p.translucency))
-                || !world.characters_in_range.contains(&p.name.to_ascii_lowercase()) {
+            let opacity = a.translucency.unwrap_or(p.translucency);
+            if a.gone || opacity < 256.0 || !world.characters_in_range.contains(&p.name.to_ascii_lowercase()) {
                 return None;
             }
-            Some((p.name.as_str(), p.new_draw.as_ref()?))
+            let cast = kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, opacity);
+            Some((p.name.as_str(), p.new_draw.as_ref()?, cast, row))
         })
     }
 
@@ -272,9 +311,15 @@ impl AnimSim {
         index: usize,
         gpu: (Option<&crate::anim_gpu::AnimGpu>, &mut Assets<ObjectMaterial>),
     ) -> String {
-        let line = self.spawn_copy(commands, prototype, name, placement, index, gpu);
+        let (gpu, materials) = gpu;
+        let line = self.spawn_copy(commands, prototype, name, placement, index, (gpu, materials));
         let test = self.playing.iter().find(|p| p.name.eq_ignore_ascii_case(prototype)).and_then(|p| p.test.clone());
         let Some(last) = self.playing.last_mut().filter(|p| p.name == name) else { return line };
+        #[cfg(feature = "path-tracing")]
+        {
+            last.lighting = self.lighting_rows.allocate();
+            last.bind_lighting(materials);
+        }
         match test {
             Some(mut t) => {
                 t.name = name.to_string();
@@ -355,6 +400,8 @@ impl AnimSim {
             shadow: None,
             birth_shown: None,
             new_draw,
+            #[cfg(feature = "path-tracing")]
+            lighting: None,
             texture_names: r.textures.clone(),
             bmp_shown: None,
             bmp_saved: Vec::new(),
@@ -425,6 +472,8 @@ fn swap_playing_set(
             &mut Default::default(),
         )
     });
+    #[cfg(feature = "path-tracing")]
+    p.bind_lighting(materials);
     p.movements = set.drawn_movements.clone();
     p.texture_names = set.textures.clone();
     p.shown = None;
@@ -533,6 +582,8 @@ pub fn spawn_animated(
     log.detail(format!("characters: per-world RNG entropy {world_entropy:#018x} (character-movement.md rule 3, Q220)"));
     let mut characters: Vec<String> = Vec::new();
     let mut playing = Vec::new();
+    #[cfg(feature = "path-tracing")]
+    let mut lighting_rows = LightingRows { image: light.model_light.clone(), next: 1 };
     let mut core = Vec::new();
     let mut dormant_core = Vec::new();
     // M5 5d-4: the unused objects' players and recipes (templates),
@@ -978,6 +1029,8 @@ pub fn spawn_animated(
             shadow: None,
             birth_shown: a.character.is_some().then_some(!unborn),
             new_draw,
+            #[cfg(feature = "path-tracing")]
+            lighting: if a.character.is_some() { lighting_rows.allocate() } else { None },
             texture_names,
             bmp_shown: None,
             bmp_saved: Vec::new(),
@@ -985,6 +1038,10 @@ pub fn spawn_animated(
             own_set,
             shown_anim_list: None,
         });
+    }
+    #[cfg(feature = "path-tracing")]
+    for p in &playing {
+        p.bind_lighting(materials);
     }
     let new_way = playing.iter().filter(|p| p.new_draw.is_some()).count();
     let slots: usize = playing.iter().filter_map(|p| p.new_draw.as_ref()).map(|n| n.len()).sum();
@@ -1077,7 +1134,10 @@ pub fn spawn_animated(
         .iter()
         .map(|(k, v)| (k.clone(), v.core_movements.clone()))
         .collect();
-    commands.insert_resource(AnimSim { playing, recipes, alt_anms, swap_images, updates: 0, log, characters: clog, fight });
+    commands.insert_resource(AnimSim {
+        #[cfg(feature = "path-tracing")]
+        lighting_rows,
+        playing, recipes, alt_anms, swap_images, updates: 0, log, characters: clog, fight });
     (core, dormant_core, own_players, template_players, core_alt_anms)
 }
 
@@ -1699,6 +1759,19 @@ pub(crate) fn dedup_texture_names(entries: Vec<((usize, i32), String)>) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::dedup_texture_names;
+
+    #[cfg(feature = "path-tracing")]
+    #[test]
+    fn lighting_rows_do_not_wrap_into_connor_or_another_character() {
+        let mut rows = super::LightingRows { image: Some(Default::default()), next: 1 };
+        for index in 1..kq8_pt_lab::sunlight::MODEL_ROWS {
+            assert_eq!(rows.allocate().unwrap().0, index);
+        }
+        assert!(rows.allocate().is_none());
+        rows.image = None;
+        rows.next = 1;
+        assert!(rows.allocate().is_none());
+    }
 
     #[test]
     fn dedup_texture_names_keeps_unique_shape_material_pairs() {

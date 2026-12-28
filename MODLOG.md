@@ -3,6 +3,13 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Lighting monsters and other characters (2026-12-28, path-tracing branch)
+
+- Committed the player-confirmed shadows as `1816ab4`. Added [traced character lighting](docs/PATH-TRACING.md#lighting-monsters-and-other-characters) with separate light samples for each animated character, including those sharing a model.
+- Release build and ordinary release check passed. The targeted commands below passed 6 sunlight tests and 26 viewer tests, with one manual study ignored.
+- Vulkan measured 122/122 goblin samples, 493/493 across four characters and zero missed visible lookups in both goblin captures. Shadow switches, original lighting and translucency checks passed. Adding `--turbo --console "save ptactor,50" --console "load ptactor,90" --frames 2400` to the goblin command restored all 122 samples. No new saved state.
+- Comparing lamps on different frames was inconclusive as the goblin moved. The linked same-frame pub check confirmed warmer light. DX12 generated samples but showed no tagged monster pixels and still missed Connor. Logs in kq8-artifacts/logs/litmob-*.log. The player confirmed the appearance. Sustained FPS **not tested**.
+
 ## Animated character shadows (2026-12-28, path-tracing branch)
 
 - Committed the previous door and Connor work as `ef24cb7` at the player's request. Added [monster and character shadows](docs/PATH-TRACING.md#monster-and-character-shadows) as a separate change. The group uses the live poses and shadow settings, with the original projection disabled while tracing. Character model lighting is unchanged.

@@ -19,11 +19,49 @@ Keep Original mode isolated. Art tuning and presets can wait.
 4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
 5. **Dynamic lights (surface point lights implemented).** Next, check
    emitting materials, spells and switches.
-6. **Movement.** Connor, the pub door and nearby animated characters cast shadows.
+6. **Movement.** Connor, the pub door and nearby animated characters cast shadows. Connor and nearby characters also receive traced lighting on Vulkan.
 7. **Noise.** Filter samples across pixels and frames. Check for trails.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Lighting monsters and other characters
+
+Start with the [goblin command](#monster-and-character-shadows) below.
+Watch the goblin as it moves and turns, then use **]** to compare direct
+sun, original lighting and bounced light. **Ctrl+]** switches the local
+lamps in bounce mode. Use Vulkan for model lighting.
+
+Each character has a separate row in the GPU lighting texture. This lets
+two copies of a creature share animation data while receiving different
+light. The renderer reserves row zero for Connor and assigns the next
+127 rows to characters in this world. It updates only active rows and
+clears unused entries. Each row fits 2,048 distinct surface directions.
+Excess models or unmatched entries keep ordinary lighting. Animation
+set changes preserve the row. Reloading builds new rows from live poses.
+A solid character can receive light even with shadow casting turned off.
+Translucent models use ordinary lighting. Full-bright materials stay unlit.
+
+Append `--turbo --key pt-reconstruct,75 --frames 155` for a brief diagnostic.
+In `kq8-artifacts/logs/viewer.log`, the member list gives name, triangles
+casting shadows and lighting row. At frame 62, each row reports the number
+of valid samples and mean linear RGB before textures. When local lamps
+are active, `lamps_off_rgb` measures the same pose without those lamps.
+The reconstruction capture counts visible pixels marked by the shader
+during a lookup, separately for Connor and the other characters.
+
+Two Vulkan goblin checks found 122 of 122 samples and 1,527 and 1,578
+visible character pixels with no misses. The four-character check below found
+493 of 493 samples across four rows. Two spriggans using the same model
+had 108 samples each with different mean colours. On DX12, the goblin
+row was populated but the capture found no tagged monster pixels and
+Connor's lookup still failed. Visible DX12 monster lighting is unverified.
+
+For a pub lamp check, replace the goblin command from `--at` onward with
+`--at 197470,262650,0 --god --command "move goblin22 0 197470 265650 8374 0 0 3.14,2" --turbo --no-ai --frames 105`.
+The goblin's 122 samples averaged RGB (0.08030, 0.03406, 0.01473) with
+lamps and (0.01727, 0.01733, 0.01726) without them in the same frame.
+This measures the light supplied to the model before drawing.
 
 ### Monster and character shadows
 
@@ -41,7 +79,7 @@ Nearby animated characters share one group of moving triangles. Each
 uses its displayed pose, including animation blends. Hidden, deleted,
 underground and translucent characters are excluded, as are those
 disabled by the world shadow settings. The existing projection returns
-when tracing is off. Characters keep their existing model lighting.
+when tracing is off. See [character lighting](#lighting-monsters-and-other-characters) for the receiving side.
 A corpse spawned as a separate prop does not inherit the animated shadow.
 
 For repeatable checks replace `--at 284684,192527,-1.57 --god` with the
@@ -76,7 +114,7 @@ sun, original lighting and bounce mode. For a walk in daylight, replace
 
 The renderer takes surface positions and directions from the same blended
 pose as the shadow. It traces illumination for each distinct normal and
-stores the results in a single row on the GPU. The model shader looks up
+stores the results in Connor's own row on the GPU. The model shader looks up
 each corner by its normal index. Smooth triangles blend the results.
 Flat materials keep the first corner's grey light. The original texture,
 opacity, fog and brightness still apply. This adds light received by
@@ -84,7 +122,7 @@ Connor, without adding coloured reflections from his clothing to the scene.
 
 The row holds 2,048 samples. Unmatched corners, first-person arms and
 translucent Connor use the ordinary model lighting. Full-bright materials
-remain unlit. The other models retain their existing lighting. The pass
+remain unlit. Props retain their existing lighting. The pass
 timer covers terrain and buildings only.
 
 Append `--turbo --key pt-lights,85 --key pt-lights,165 --frames 245` to
@@ -373,7 +411,7 @@ cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\
 Press **Ctrl+]** to switch the traced point lights off and on while
 watching the floor beneath the chandelier and the walls away from the
 door. The overlay reports the switch. The game setting `--dynamic off`
-takes priority. Connor follows the switch in third person. Other models keep their existing lighting.
+takes priority. Nearby solid characters and third-person Connor follow the switch. Props keep their existing lighting.
 
 The renderer follows the live list of surface lights. Each animation
 frame can change the colour, position or number of sources. Up to 128

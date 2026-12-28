@@ -100,6 +100,8 @@ pub struct Settings {
     /// 1 = texture pixels with alpha below one half are holes (Connor
     /// while Invisible runs, `potions.md` rule 29; M5 5g-6).
     pub cutout: u32,
+    /// Row zero is Connor. Other characters get separate rows on spawn.
+    pub model_row: u32,
 }
 
 /// Each corner's model part ball (rule 24): centre in model space (Bevy
@@ -412,6 +414,7 @@ impl ObjectLight {
             game_units: UNITS_PER_METRE,
             haze_from: Vec4::ZERO,
             cutout: 0,
+            model_row: 0,
         }
     }
 

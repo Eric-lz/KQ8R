@@ -4865,3 +4865,17 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
 3. Log membership, triangle counts, pose preparation time and the lighting
    difference with only this group excluded. Test a goblin, multiple
    characters, removal, comparison mode, both APIs and save/reload.
+
+### Lighting nearby animated characters (Daventry, 2026-12-28)
+
+1. Give each character its own row in the model lighting texture. Keep
+   row zero for Connor. Characters can share the same animation and
+   normal indices while standing in different light. Keep the row when
+   the displayed animation set changes and allocate fresh rows on load.
+2. Use each visible solid character's current blended pose for both
+   lighting and shadows. Turning off a shadow category must not turn
+   off light received by the model. Keep ordinary lighting for missing
+   samples, unlit materials, translucent models and the original view.
+3. Trace only active rows and clear unused ones. Measure per-row colour
+   and final material lookups. Test a goblin, shared monster animations,
+   a lamp change, visibility, original comparison and a save reload.

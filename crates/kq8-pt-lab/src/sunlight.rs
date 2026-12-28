@@ -7,8 +7,85 @@ use wgpu::*;
 // light header and three vectors for each surface point light.
 pub const MAX_LIGHTS: usize = 128;
 pub type SunParams = [[f32; 4]; 9 + 3 * MAX_LIGHTS];
-// One sorted row of lit model normals. See model_point in sunlight.wesl.
+// One sorted row per character. Row zero belongs to Connor.
+// These dimensions also determine the pixel centres in model_point.
 pub const MODEL_WIDTH: u32 = 2048;
+pub const MODEL_ROWS: u32 = 128;
+
+/// Switching back to the original maps must invalidate all previous poses.
+pub fn clear_model_light(queue: &Queue, texture: &Texture) {
+    let pitch = texture.width() * 16;
+    queue.write_texture(
+        texture.as_image_copy(),
+        &vec![0; (pitch * texture.height()) as usize],
+        TexelCopyBufferLayout {
+            bytes_per_row: Some(pitch),
+            ..Default::default()
+        },
+        texture.size(),
+    );
+}
+
+#[derive(Clone, Default)]
+pub struct ModelRow {
+    pub index: u32,
+    pub samples: Vec<crate::Sample>,
+}
+
+impl ModelRow {
+    fn range(&self) -> std::ops::Range<u32> {
+        if self.index >= MODEL_ROWS {
+            return 0..0;
+        }
+        let start = self.index * MODEL_WIDTH;
+        start..start + self.samples.len().min(MODEL_WIDTH as usize) as u32
+    }
+}
+
+fn model_mean(row: &[[f32; 4]], source: &ModelRow) -> (usize, [f32; 3]) {
+    let mut mean = [0.; 3];
+    let mut valid = 0;
+    for (p, sample) in row.iter().zip(&source.samples) {
+        if p[3].abs() == sample[0][3] && p.iter().all(|v| v.is_finite()) {
+            valid += 1;
+            for i in 0..3 {
+                mean[i] += p[i];
+            }
+        }
+    }
+    (valid, mean.map(|v| v / valid.max(1) as f32))
+}
+
+#[test]
+fn model_samples_ignore_stale_indices_and_invalid_values() {
+    let source = ModelRow {
+        index: 1,
+        samples: vec![[[1.; 4]; 2]; 3],
+    };
+    let values = [[1., 0.5, 0.25, -1.], [2.; 4], [f32::NAN, 0., 0., 1.]];
+    assert_eq!(model_mean(&values, &source), (1, [1., 0.5, 0.25]));
+}
+
+#[test]
+fn separate_rows_for_shared_animation_keys() {
+    let sample = [[1.0; 4]; 2];
+    let a = ModelRow {
+        index: 1,
+        samples: vec![sample; MODEL_WIDTH as usize + 1],
+    };
+    let b = ModelRow {
+        index: 2,
+        samples: vec![sample],
+    };
+    assert_eq!(a.range().end, b.range().start);
+    assert_eq!(b.range().len(), 1);
+    assert!(ModelRow {
+        index: MODEL_ROWS,
+        ..b
+    }
+    .range()
+    .is_empty());
+}
 pub const WIDTH: u32 = 960;
 pub const HEIGHT: u32 = 720;
 const SIZE: Extent3d = Extent3d {
@@ -188,7 +265,7 @@ impl Sunlight {
             cache: None,
         });
         let model_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Connor vertex lighting"),
+            label: Some("Animated model vertex lighting"),
             layout: None,
             vertex: VertexState {
                 module: &module,
@@ -217,7 +294,7 @@ impl Sunlight {
         });
         let model_points = gpu::buffer(
             device,
-            u64::from(MODEL_WIDTH) * 32,
+            u64::from(MODEL_WIDTH * MODEL_ROWS) * 32,
             BufferUsages::VERTEX | BufferUsages::COPY_DST,
         );
         if let Some(e) = block_on(scope.pop()) {
@@ -305,7 +382,7 @@ impl Sunlight {
         near_pub: bool,
         poses: [&[[f32; 3]]; 3],
         model_target: &Texture,
-        model: &[crate::Sample],
+        model: &[ModelRow],
     ) -> Result<Option<(String, Option<f64>)>> {
         self.casters.lock().unwrap().update(device, queue, poses);
         // Warm up for 30 frames and sample 32 consecutive passes per mode.
@@ -323,13 +400,21 @@ impl Sunlight {
                 .submit(device, queue, target, geometry, &off, 0, None)
                 .0;
         }
-        let reference = if measure && params[8][0] > 0. {
+        let (reference, model_reference) = if measure && params[8][0] > 0. {
             let mut off = *params;
             off[8][0] = 0.;
-            self.submit(device, queue, target, geometry, &off, 0, None)
-                .0
+            let (surface, _, rows) = self.submit(
+                device,
+                queue,
+                target,
+                geometry,
+                &off,
+                0,
+                Some((model_target, model)),
+            );
+            (surface, rows)
         } else {
-            None
+            (None, None)
         };
         let pub_sample = if measure && near_pub {
             let mut probe = *params;
@@ -339,7 +424,6 @@ impl Sunlight {
         } else {
             None
         };
-        let model = &model[..model.len().min(MODEL_WIDTH as usize)];
         let (sample, timing, model_sample) = self.submit(
             device,
             queue,
@@ -353,22 +437,26 @@ impl Sunlight {
         let pixels = gpu::read::<[u16; 4]>(device, buf)?;
         let mut report = count_samples(&pixels, params[6][0]);
         if let Some(buf) = model_sample {
-            let row = gpu::read::<[f32; 4]>(device, buf)?;
-            let mut mean = [0.; 3];
-            let mut valid = 0;
-            for (p, sample) in row.iter().zip(model) {
-                if p[3].abs() == sample[0][3] && p.iter().all(|v| v.is_finite()) {
-                    valid += 1;
-                    for i in 0..3 {
-                        mean[i] += p[i];
-                    }
+            let data = gpu::read::<[f32; 4]>(device, buf)?;
+            let off = model_reference
+                .map(|buf| gpu::read::<[f32; 4]>(device, buf))
+                .transpose()?;
+            let width = MODEL_WIDTH as usize;
+            for (i, source) in model.iter().enumerate() {
+                let range = i * width..(i + 1) * width;
+                let (valid, rgb) = model_mean(&data[range.clone()], source);
+                report.push_str(&format!(
+                    " row={} model_valid={valid}/{} model_rgb={rgb:.5?}",
+                    source.index,
+                    source.samples.len()
+                ));
+                if let Some(off) = &off {
+                    let (matched, unlit) = model_mean(&off[range], source);
+                    report.push_str(&format!(
+                        " lamps_off_valid={matched} lamps_off_rgb={unlit:.5?}"
+                    ));
                 }
             }
-            let rgb = mean.map(|v| v / valid.max(1) as f32);
-            report.push_str(&format!(
-                " model_valid={valid}/{} model_rgb={rgb:.5?}",
-                model.len()
-            ));
         }
         {
             let c = self.casters.lock().unwrap();
@@ -449,16 +537,23 @@ impl Sunlight {
         queue: &Queue,
         target: &Texture,
         encoder: &mut CommandEncoder,
-        points: &[crate::Sample],
+        rows: &[ModelRow],
         measure: bool,
     ) -> Option<Buffer> {
-        if !points.is_empty() {
-            queue.write_buffer(&self.model_points, 0, bytemuck::cast_slice(points));
+        for row in rows {
+            let range = row.range();
+            if !range.is_empty() {
+                queue.write_buffer(
+                    &self.model_points,
+                    u64::from(range.start) * 32,
+                    bytemuck::cast_slice(&row.samples[..range.len()]),
+                );
+            }
         }
         let view = target.create_view(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("trace Connor"),
+                label: Some("trace animated models"),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
@@ -470,27 +565,47 @@ impl Sunlight {
                 })],
                 ..Default::default()
             });
-            if !points.is_empty() {
+            if !rows.is_empty() {
                 pass.set_pipeline(&self.model_pipeline);
                 pass.set_bind_group(0, &self.model_bindings, &[]);
                 pass.set_vertex_buffer(0, self.model_points.slice(..));
-                pass.draw(0..points.len() as u32, 0..1);
+                for row in rows {
+                    let range = row.range();
+                    if !range.is_empty() {
+                        pass.draw(range, 0..1);
+                    }
+                }
             }
         }
         let sample = measure.then(|| {
             let buf = gpu::buffer(
                 device,
-                u64::from(MODEL_WIDTH) * 16,
+                u64::from(MODEL_WIDTH) * 16 * rows.len().max(1) as u64,
                 BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             );
-            encoder.copy_texture_to_buffer(
-                target.as_image_copy(),
-                TexelCopyBufferInfo {
-                    buffer: &buf,
-                    layout: TexelCopyBufferLayout::default(),
-                },
-                target.size(),
-            );
+            // Only read back the active rows, packed in submission order.
+            for (i, row) in rows.iter().enumerate() {
+                if row.range().is_empty() {
+                    continue;
+                }
+                let mut source = target.as_image_copy();
+                source.origin.y = row.index;
+                encoder.copy_texture_to_buffer(
+                    source,
+                    TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: TexelCopyBufferLayout {
+                            offset: i as u64 * u64::from(MODEL_WIDTH) * 16,
+                            ..Default::default()
+                        },
+                    },
+                    Extent3d {
+                        width: MODEL_WIDTH,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
             buf
         });
         sample
@@ -504,7 +619,7 @@ impl Sunlight {
         geometry: &TextureView,
         params: &SunParams,
         frame_number: u64,
-        model: Option<(&Texture, &[crate::Sample])>,
+        model: Option<(&Texture, &[ModelRow])>,
     ) -> (Option<Buffer>, Option<Buffer>, Option<Buffer>) {
         let timestamp_writes = self
             .timestamps
@@ -527,7 +642,7 @@ impl Sunlight {
                 texture,
                 &mut encoder,
                 points,
-                frame_number == 62,
+                matches!(frame_number, 0 | 62),
             )
         });
         {

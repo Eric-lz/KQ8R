@@ -8,7 +8,9 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-28)
 
-- **Animated character shadows.** [Daventry tests](docs/PATH-TRACING.md#monster-and-character-shadows) measured one goblin and a group of four on Vulkan and DX12. Vulkan removal, translucency, shadow switches, original comparison and reload checks passed. The player confirmed Vulkan Connor lighting and performance before this change. New monster shadow appearance and sustained FPS **not tested**.
+- **Animated character lighting.** [Vulkan checks](docs/PATH-TRACING.md#lighting-monsters-and-other-characters) passed for a goblin, shared models, pub lamps and reload. The player confirmed the appearance. Sustained FPS **not tested**. DX12 generated the goblin samples but the capture showed no tagged monster pixels. Connor's known DX12 mismatch remains.
+
+- **Animated character shadows.** [Daventry tests](docs/PATH-TRACING.md#monster-and-character-shadows) measured one goblin and a group of four on Vulkan and DX12. Vulkan removal, translucency, shadow switches, original comparison and reload checks passed. The player confirmed Vulkan Connor lighting and performance before this change. The player also confirmed the monster shadows looked good and performance held up.
 
 ### Session B handoff ? Connor model lighting on DX12
 

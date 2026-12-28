@@ -59,6 +59,7 @@ struct Settings {
     haze_from: vec4<f32>,
     // 1 = texture pixels with alpha below one half are holes (Invisible).
     cutout: u32,
+    model_row: u32,
 };
 
 // Shared world haze buffer (`object_light.rs::HazeBuffer`), updated in O(1)
@@ -249,7 +250,7 @@ fn corner_light(normal: vec3<f32>, at: vec3<f32>, centre: vec3<f32>, radius: f32
     return clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// Only Connor binds a full row. Its keys descend to empty texels.
+// Each model searches its own row. Keys descend to empty texels.
 // Missing points and the one-pixel fallback keep the usual model light.
 @if(ANIMATED)
 fn traced_corner(v: ObjectIn) -> vec4f {
@@ -261,13 +262,13 @@ fn traced_corner(v: ObjectIn) -> vec4f {
     var lo = 0u;
     while lo < hi {
         let mid = (lo + hi) / 2u;
-        let entry = textureLoad(model_light, vec2i(i32(mid), 0), 0);
+        let entry = textureLoad(model_light, vec2i(i32(mid), i32(settings.model_row)), 0);
         if abs(entry.w) == key { return entry; }
         if abs(entry.w) > key { lo = mid + 1u; } else { hi = mid; }
     }
     // Distinguish an unmatched key from a successful lookup in the
     // diagnostic. An empty row (first person) stays unmarked.
-    if textureLoad(model_light, vec2i(0), 0).w < 0.0 { return vec4f(-1.0); }
+    if textureLoad(model_light, vec2i(0, i32(settings.model_row)), 0).w < 0.0 { return vec4f(-1.0); }
     return vec4f(0.0);
 }
 
@@ -370,6 +371,9 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     }
     if in.haze < 0.0 {
         // Fully saturated markers survive display colour conversion.
+        if settings.model_row != 0u {
+            return select(vec4f(1.,0.,0.25,1.), vec4f(0.,0.25,1.,1.), in.haze < -1.5);
+        }
         return select(vec4f(1.,0.,1.,1.), vec4f(0.,1.,1.,1.), in.haze < -1.5);
     }
     // STAND-IN (as the ground, M1 4c): the multiply is meant on the colour

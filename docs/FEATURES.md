@@ -1,6 +1,6 @@
 # What works, in detail
 
-Nearby [monsters and characters](PATH-TRACING.md#monster-and-character-shadows) cast animated shadows on Daventry terrain and buildings in traced views.
+Nearby [monsters and characters](PATH-TRACING.md#lighting-monsters-and-other-characters) cast animated shadows in Daventry and receive traced lighting on Vulkan.
 
 In Daventry, [Connor](PATH-TRACING.md#connor-model-lighting) casts a traced shadow and receives traced light in third person on Vulkan.
 

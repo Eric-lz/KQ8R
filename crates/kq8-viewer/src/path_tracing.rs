@@ -225,7 +225,7 @@ use bevy::render::{
     view::ExtractedView,
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
 };
-use kq8_pt_lab::sunlight::{SunParams, Sunlight, HEIGHT, MAX_LIGHTS, WIDTH};
+use kq8_pt_lab::sunlight::{ModelRow, SunParams, Sunlight, HEIGHT, MAX_LIGHTS, WIDTH};
 use std::sync::Arc;
 
 #[derive(Resource, Clone)]
@@ -243,7 +243,7 @@ struct SunFrame {
     door: Vec<[f32; 3]>,
     connor: Vec<[f32; 3]>,
     characters: Vec<[f32; 3]>,
-    receivers: Vec<kq8_pt_lab::Sample>,
+    receivers: Vec<ModelRow>,
     model_light: Handle<Image>,
     diagnostic: bool,
     points: Vec<SurfacePoint>,
@@ -292,7 +292,7 @@ fn setup_sun(
     let geometry = images.add(trace_image(TextureFormat::Rgba32Float, TextureUsages::empty()));
     let mut row = trace_image(TextureFormat::Rgba32Float, TextureUsages::COPY_SRC | TextureUsages::COPY_DST);
     row.texture_descriptor.size.width = kq8_pt_lab::sunlight::MODEL_WIDTH;
-    row.texture_descriptor.size.height = 1;
+    row.texture_descriptor.size.height = kq8_pt_lab::sunlight::MODEL_ROWS;
     let model_light = images.add(row);
     let mut light = world.resource_mut::<crate::object_light::ObjectLight>();
     light.model_light = Some(model_light.clone());
@@ -647,6 +647,7 @@ fn extract_sun(
             }
             // The shown root already includes the interpolated body placement
             // and lean. Inherited visibility also accounts for a hidden parent.
+            current.receivers.push(ModelRow::default()); // Connor always owns row zero.
             let mask = shadows.as_ref().map_or(15, |w| if w.allow { w.mask } else { 0 });
             let started = Instant::now();
             if let (Some(c), Some(gpu), Some(buffers)) =
@@ -659,7 +660,7 @@ fn extract_sun(
                         if let Ok((body, visible)) = bodies.get(root) {
                             if visible.get() {
                                 // A world can turn off cast shadows without turning off lighting.
-                                slots.append_shadow_vertices(gpu, buffers, body, &mut current.connor, Some(&mut current.receivers));
+                                slots.append_shadow_vertices(gpu, buffers, body, &mut current.connor, Some(&mut current.receivers[0].samples));
                                 if !crate::shadow_view::connor_casts_shadow(mask, c.first_person, translucent) {
                                     current.connor.clear();
                                 }
@@ -690,16 +691,20 @@ fn extract_sun(
             if let (Some(sim), Some(doors), Some(gpu), Some(buffers)) =
                 (animations.as_ref(), doors.as_ref(), gpu.as_ref(), buffers.as_ref())
             {
-                for (name, slots) in sim.shadow_characters(doors, mask) {
+                for (name, slots, cast, row) in sim.traced_characters(doors, mask) {
                     let Ok((body, visible)) = bodies.get(slots.root()) else { continue };
                     if !visible.get() { continue; }
                     let before = current.characters.len();
-                    slots.append_shadow_vertices(gpu, buffers, body, &mut current.characters, None);
+                    let mut model = row.map(|index| ModelRow { index, samples: Vec::new() });
+                    slots.append_shadow_vertices(gpu, buffers, body, &mut current.characters,
+                        model.as_mut().map(|r| &mut r.samples));
+                    if !cast { current.characters.truncate(before); }
                     let count = (current.characters.len() - before) / 3;
-                    if count > 0 {
-                        members.push((slots.root(), count));
-                        names.push((name, count));
+                    if let Some(model) = model {
+                        current.receivers.push(model);
                     }
+                    members.push((slots.root(), count));
+                    names.push((name, count, row));
                 }
             }
             stats.character_time += started.elapsed();
@@ -753,9 +758,7 @@ fn draw_sun(
     let Some(frame) = frame else {
         progress.0 = None;
         if let Some(row) = previous_model.take().and_then(|id| images.get(id)) {
-            queue.write_texture(row.texture.as_image_copy(),
-                &[0; kq8_pt_lab::sunlight::MODEL_WIDTH as usize * 16],
-                Default::default(), row.texture.size());
+            kq8_pt_lab::sunlight::clear_model_light(&queue, &row.texture);
         }
         return;
     };
@@ -962,6 +965,8 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
     let mut counts = [[[0u32; 16]; 2]; 4];
     let mut connor = 0;
     let mut missing = 0;
+    let mut character_hits = 0;
+    let mut character_misses = 0;
     for p in data.chunks_exact(4) {
         let (red, green, blue) = if bgra { (p[2], p[1], p[0]) } else { (p[0], p[1], p[2]) };
         if blue > 248 && red > 248 && green < 7 {
@@ -970,6 +975,16 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
         }
         if blue > 248 && green > 248 && red < 7 {
             missing += 1;
+            continue;
+        }
+        // The two character markers have a quarter-intensity linear
+        // channel (137 in sRGB), separate from Connor's saturated colours.
+        if red > 248 && green < 7 && blue.abs_diff(137) <= 2 {
+            character_hits += 1;
+            continue;
+        }
+        if blue > 248 && red < 7 && green.abs_diff(137) <= 2 {
+            character_misses += 1;
             continue;
         }
         // Unorm conversion can round an encoded colour by one level.
@@ -990,6 +1005,7 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
         return false;
     }
     let mut log = shared.log.lock().unwrap();
+    log.summary(format!("PT: reconstruction characters lit pixels={character_hits} unmatched={character_misses}"));
     log.summary(format!("PT: reconstruction Connor lit pixels={connor} unmatched={missing}"));
     for (group, [others, brighter]) in ["wall", "terrain", "wall_grazing", "terrain_grazing"]
         .into_iter()
