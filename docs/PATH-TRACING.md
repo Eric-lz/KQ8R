@@ -1,6 +1,6 @@
 # Path tracing in KQ8R
 
-**Daventry prototype · 2026-12-27 · branch `path-tracing` · base `5e87b3f`**
+**Daventry prototype · 2026-12-28 · branch `path-tracing` · base `5e87b3f`**
 
 ## Next session and lighting roadmap
 
@@ -17,19 +17,276 @@ Keep Original mode isolated. Art tuning and presets can wait.
 3. **Sun and shadow (implemented).** Check for blockers towards the sun per visible
    surface. Log occlusion and frame times.
 4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
-5. **Dynamic lights (cottage lantern implemented).** Next, check other
-   local lights and emitting materials, then spells and switches.
+5. **Dynamic lights (surface point lights implemented).** Next, check
+   emitting materials, spells and switches.
 6. **Movement.** Follow a door and Connor, then monsters.
 7. **Noise.** Filter samples across pixels and frames. Check for trails.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Fullscreen lighting reconstruction
+
+The traced lighting stays at 960×720. Ground and building shaders
+predict where the current surface should be at each nearby lighting
+sample. They compare the GPU's projected depth, which changes linearly
+across a projected triangle, and the direction the surface faces. The
+four nearest samples can contribute when they match the surface and
+the closest compatible sample's sunlight shadow state. At a silhouette,
+a one-texel search can find a matching surface beyond those four.
+When none matches, the material uses its existing light map. This
+covers unsupported geometry and surfaces that the trace grid misses,
+such as some features narrower than a texel.
+
+From the path-tracing worktree, start inside the pub with:
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --pt-ambient ao --pt-fill 0.04 --at 200395,263466,1.57 --key f2,2
+```
+
+Use **Options → Graphics → Display Mode** to switch between Windowed,
+Borderless and Fullscreen. Returning from Fullscreen to Windowed also
+passed the logged check on both APIs. Maximize and restore the window
+from its title bar in Windowed mode. Look along the ramp, floor and wall,
+and check the shadow edges at their junctions. For the grazing terrain
+stress view, use `--at 277800,193000,4.92`. Repeat with `--renderer dx12`.
+
+Append `--key pt-reconstruct,16 --frames 160` for numerical checks.
+The diagnostic briefly marks pixels in memory before restoring traced
+lighting. Keep normal light strength enabled. Search
+`kq8-artifacts/logs/viewer.log` for `PT: viewport`, `PT: reconstruction`
+and `GPU_ms`. Grazing counts cover surfaces seen within eight degrees
+of edge-on. `old_rejected_same_plane` counts rejected nearest samples
+that the new depth and direction check identifies as compatible.
+`brighter_map_same_plane` counts those cases where the old fallback
+exceeds the reconstructed linear luminance by more than both 0.005
+and 20% of the reconstructed luminance, measured before fog and brightness.
+`fallback` counts use of the original map after the search.
+
+#### Instrumented checks on the RTX 4060 Ti
+
+Both APIs ran the pub and outdoor views at 960×720 and 2560×1440.
+Maximizing and restoring a live window exercised 2560×1369 and a custom
+1264×781 client area. The trace stayed at 691,200 samples at each size.
+
+| Vulkan capture | Old map fallback | New map fallback |
+| --- | ---: | ---: |
+| Pub, 960×720 | 4 / 542,716 | 0 |
+| Pub, 2560×1440 | 335 / 2,834,224 | 1 |
+| Pub, maximized 2560×1369 | 912 / 2,673,048 | 0 |
+| Pub, resized 1264×781 | 114 / 761,706 | 0 |
+| Daventry countryside, 2560×1440, grazing terrain | 56 / 19,539 | 0 |
+| Terrain stress view, 960×720, grazing terrain | 22 / 28,119 | 14 |
+| Terrain stress view, 2560×1440, grazing terrain | 43,782 / 157,917 | 10 |
+
+Counts cover tagged, visible pixels. The final two Vulkan rows use the
+same camera. The old fullscreen test rejected 43,180 nearest samples
+on the correct plane. The original map was measurably brighter at ten
+of those pixels. In the maximized pub, 756 of the 912 rejected samples
+were on the correct wall plane.
+
+The first implementation matched reciprocal clip W, the inverse of
+camera depth. DX12's fullscreen terrain stress view still fell back at
+3,559 grazing pixels. Matching the GPU's projected depth reduced that
+to 13, out of 157,739 tagged pixels. With the final shader, the DX12
+terrain stress view measured 27 → 18 map fallbacks at 960×720 and
+11 → 13 at 2560×1440. The stricter filter still uses the map for a few
+pixels where it finds no compatible sample.
+
+Median GPU time for the pub **trace pass** at 2560×1440 was
+9.24 → 9.19 ms on Vulkan and 7.72 → 7.69 ms on DX12. At 960×720
+it was 9.25 → 9.16 ms and 7.74 → 7.71 ms respectively.
+Those timings exclude the display shader. Final appearance and sustained
+play performance are **not tested**.
+
+### Shadow detail under the balcony
+
+Start near the dartboards facing the ramp. Use the path-tracing worktree.
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 200395,263466,1.57 --key f2,2
+```
+
+- **Backslash** cycles AO (default), Off, Flat and back to AO.
+  Launch with `--pt-ambient ao`, `off` or `flat` alongside bounce mode.
+- **Shift+Backslash** cycles 0.005, 0.01, 0.02 (default) and 0.04.
+  Starting from Off also restores AO. `--pt-fill N` accepts 0.001 to 0.1.
+- Compare the wall and floor junctions. Off restores the previous
+  calculation. Flat sets the same minimum everywhere. AO (ambient
+  occlusion) keeps creases darker by reducing the added light near
+  geometry. These controls affect traced terrain and buildings only.
+
+The shader measures obstruction from the first hit of each existing
+diffuse path. The effect fades smoothly to zero by 12 renderer metres.
+At zero bounces AO needs additional short rays below the horizon.
+Obstruction reduces the selected minimum by up to 70%. For a resulting
+minimum F and incoming luminance L, the shader adds neutral light
+`F * max(0, 1 - L/(2*F))^2` when F is positive. The lift is zero above
+twice the minimum. It occurs after tracing, before texture and fog.
+It never enters the next reflection. The calculation uses no original
+lightmap samples. Existing comparison and fallback paths are unchanged.
+
+For a fixed view append `--turbo --key pt-ambient,85 --key pt-ambient,165 --frames 245`.
+The frame 62 diagnostic uses the same ramp and under-balcony box as
+the offline study. Read `pub_ramp` in `kq8-artifacts/logs/viewer.log`.
+Each pair compares incoming light before and after fill in one frame.
+At AO 0.02 both APIs measured a mean of 0.0027719 rising to 0.0185670.
+Vulkan counted 579,977 of 691,197 samples below 0.005 before fill
+and zero after. DX12 differed by one sample before fill. These are
+lighting values, independent of texture colour and monitor brightness.
+
+The measurements in the earlier light, material and bounce experiments
+below predate this change. Append `--pt-ambient off` to reproduce them.
+
+### Inferring lights from the pub map
+
+**2026-12-28, offline test only.** The map gives a useful clue to the
+main chandelier's neighbourhood. Evidence for another fixture under
+the balcony is weak. No lights or lightmap blending were added to play.
+
+Run from the path-tracing worktree. The test reads stock Daventry
+`resource.vol` in memory and prints measurements.
+
+```powershell
+$env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
+cargo test --offline --locked --release -p kq8-viewer --features path-tracing path_tracing::pub_probe::pub_probe -- --ignored --nocapture
+```
+
+- Sample PUB.DIL at the original texture coordinates on PUB.DIG
+  triangles, bilinearly interpolating RGB. Keep 2,347 area-weighted
+  samples on 76 surfaces visible from five selected viewpoints around
+  the dartboards, ramp and lower deck. Split by surface number modulo
+  five. Fit four sets at a time and score the fifth. Adjacent surfaces
+  can still share the same broad lighting pattern.
+- Try 1,472 positions, then 1,252 on a half-cell shifted grid. Search
+  spacing is 6 by 6 by 5 in renderer units. Use three fade scales,
+  angle and two-sided visibility through the pub geometry. Fit
+  nonnegative brightness coefficients. The blind search excludes the
+  three reference nodes. A separate model uses the logged chandelier
+  positions as one fixture with a shared intensity. Fit its spread
+  first, then keep that spread when adding a candidate light.
+- A simulated, 4-bit, on-grid light under the balcony at (21,10,16)
+  relative to game (200000,262700,8185) was recovered in all five
+  splits. This checks the search under its own assumptions.
+- On the real map the blind fit consistently placed a broad source
+  toward the main room near the chandelier. The second source moved
+  between the ramp and locations above the deck. Its best strength
+  and spread varied widely. An initial search capped at height 26
+  pushed the estimate to that limit, so both final grids extend above it.
+
+Root mean squared prediction error on held-back surfaces in linear
+light after sRGB conversion. Lower is closer to the original map.
+The background term is one fitted constant, independent of location.
+
+| Model | Whole area | Under balcony | Ramp side |
+| --- | ---: | ---: | ---: |
+| Chandelier only | 0.04351 | 0.03621 | 0.05968 |
+| Chandelier + background | 0.02902 | 0.02762 | 0.03269 |
+| Same + inferred light | 0.02797 | 0.02702 | 0.03053 |
+| Same + inferred light, shifted grid | 0.02882 | 0.02781 | 0.03152 |
+
+Holding the chandelier spread at the viewer setting also favoured
+background over a second point alone (0.03018 versus 0.03218 or
+0.03563). Fitting the stored channel values before linear conversion
+favoured an extra ramp light more strongly (9-13% lower overall error).
+That sensitivity is a reason to avoid treating the estimate as a
+recovered original source.
+
+This is a direct-light approximation. It omits bounced light, sun,
+other objects, the final texture and exposure. A fitted background
+can absorb several effects. The test cannot establish artistic intent,
+identify a unique lamp, or predict final image quality. Try a small
+independent shadow lift in the renderer before automating placement.
+
+### Dynamic point lights
+
+Launch the pub view with the existing game lights enabled.
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 2 --pt-material corrected --dynamic on --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
+```
+
+Press **Ctrl+]** to switch the traced point lights off and on while
+watching the floor beneath the chandelier and the walls away from the
+door. The overlay reports the switch. The game setting `--dynamic off`
+takes priority. Models keep their existing lighting in both cases.
+
+The renderer follows the live list of surface lights. Each animation
+frame can change the colour, position or number of sources. Up to 128
+active points light the static terrain and buildings directly and at
+each bounce. The shader checks distance and angle before tracing a
+shadow ray to each source. Moving objects still cannot block these rays.
+
+- `--pt-light-range 1` uses the original full-strength radius and linear
+  fade length. Values above one extend the combined radius up to 65 m
+  without shortening longer lights. The pub chandelier has a wider
+  outer fade, reaching 96 m at the default setting of 8. Extended lights use
+  a smooth cutoff and an inverse-square fade outside the bright core.
+- `--pt-light-power 1` is the default. Try 2 to double local illumination.
+  The lamp01 family keeps the cottage tint. Other lights use twice
+  their source RGB before the power multiplier.
+- `--pt-light-only chandlir` isolates the three chandelier nodes.
+  `--pt-light-only lamp01.03` isolates the entrance lamp.
+  These filters only affect the traced surfaces.
+
+To repeat the switch test append
+`--turbo --key pt-lights,85 --key pt-lights,165 --frames 245`.
+Check `PT: local frame=62` and `PT: sun frame=62` in
+`kq8-artifacts/logs/viewer.log`. The diagnostic renders a second pass at
+the same animation time with all points disabled. `lamp_pixels` counts
+samples gaining over 0.001 in any linear colour channel before texture
+and fog. Reading the results can briefly stall rendering.
+
+#### Pub chandelier flicker
+
+The three nodes of `chandlir` can hit their dimmest animation frame
+together. For traced light only, each position now determines its own
+random brightness targets, phase and rate (three to five targets per
+second). Smooth interpolation uses game time and limits each flame to
+8% either side of 0.70 peak channel intensity before the power control.
+The current frame still supplies hue, location and whether the flame
+is lit. The wider outer fade keeps the same central falloff scale.
+Other chandeliers and the cottage lantern retain their animation.
+
+The log's `pub_far` group covers visible pub surfaces more than 64 m
+from every active pub chandelier node. To check direct reach, use
+`--pt-bounces 0 --pt-light-only chandlir` in the pub command. Repeat
+with `--pt-light-range 1` for the original short range.
+
+The sum of the three peak channels ranged from 1.99 to 2.20 over
+20 logged samples, previously 1.20 to 2.25 over 13 samples. With the
+chandelier alone and zero bounces, 11,770 distant pub samples averaged
+0.0049104 incoming light versus zero at the original short range.
+At two bounces with all points Vulkan and DX12 measured 0.0096363
+and 0.0096364 on the same distant surfaces. Normal-speed Vulkan lighting
+pass medians were 11.5 ms at one bounce and 26.3 ms at two.
+
+#### Initial pub point light measurements, before flicker adjustment, 2026-12-28
+
+Corrected materials, two bounces, fixed camera, first scripted sample.
+The numbers are incoming linear light averaged by surface orientation.
+Animation changes brightness from frame to frame.
+
+| Vulkan source selection | Up | Walls | Down |
+| --- | ---: | ---: | ---: |
+| Points off | 0.0004973 | 0.0007087 | 0.0002696 |
+| Original range, all | 0.0006888 | 0.0008470 | 0.0003239 |
+| Extended, entrance lamp only | 0.0011274 | 0.0012532 | 0.0004330 |
+| Extended, chandelier only | 0.0638028 | 0.0339600 | 0.0044419 |
+| Extended, all | 0.0644331 | 0.0345046 | 0.0046054 |
+
+Vulkan and DX12 both measured 681,920 affected samples out of 691,200.
+On the RTX 4060 Ti, separate normal-speed Vulkan runs measured 9.9 ms
+at one bounce and 25.7 ms at two for the lighting pass alone. Use
+`--pt-bounces 1` in the command above for the cheaper comparison.
+
 ### Compare bounce materials
 
 Start inside the pub with two reflections and the experimental correction.
+Local lights are disabled to reproduce the original comparison.
 
 ```powershell
-cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 2 --pt-material corrected --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 2 --pt-material corrected --dynamic off --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
 ```
 
 Press **Shift+]** to cycle Original, Corrected and Neutral. The overlay
@@ -71,14 +328,14 @@ From the path-tracing worktree, start inside the pub in first person
 and open the door automatically.
 
 ```powershell
-cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic off --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
 ```
 
 - **[** cycles 0, 1, 2, 3, 4, 8 and wraps. **Shift+[** goes backwards.
   The count limits reflections along each of eight paths per sample.
   A path can reach the sky sooner. Each hit tints and weakens the light
   using average texture colour. Zero retains direct sun, visible sky
-  and direct lantern light where enabled. `--pt-bounce` defaults to one.
+  and direct point lights where enabled. `--pt-bounce` defaults to one.
 - **]** compares direct sun with flat ambient, original maps and the
   selected bounce setting. **[** resumes tracing at the next count.
 - **Ctrl+[** toggles the display. FPS updates about twice a second.
@@ -125,7 +382,7 @@ Leave off turbo for performance comparisons.
 From the path-tracing worktree, run
 
 ```powershell
-cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounce --dynamic on
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounce --dynamic on --pt-light-only lamp01.13 --pt-light-range 1
 ```
 
 The cottage lantern is `lamp01.13`. Its animated model carries a light
@@ -142,9 +399,9 @@ This switch also affects the existing game lighting. **]** still
 cycles direct sunlight, original maps and bounce. The original maps
 retain the existing dynamic lighting behaviour.
 
-Frame 62 renders an additional lighting image without the lamp at
-the same camera and animation time when the source is present.
-`lamp_pixels` counts static samples gaining more than 0.001 linear
+In the original cottage test, frame 62 rendered an additional image without the lamp at
+the same camera and animation time when the source was present.
+`lamp_pixels` counted static samples gaining more than 0.001 linear
 red. This precedes texture, haze, characters and UI. No image is saved.
 The same-frame comparison can briefly stall rendering.
 
@@ -174,8 +431,8 @@ linear units, rising to twice that strength overhead. This gradient is
 an experimental choice. A downward ray missing the map receives nothing.
 When a ray hits a triangle, test the sun and sample sky visibility there.
 The returning light picks up the average triangle texture colour.
-This replaces the constant ambient in bounce mode. Enclosed spaces
-can go black outside the lantern's reach. Sampling stays fixed at
+This replaces the constant ambient in bounce mode. With shadow fill
+off, enclosed spaces can go black outside the reach of local lights. Sampling stays fixed at
 rest but can produce grain or shimmer in motion. This mode shares
 the direct pass's geometry and limits.
 
@@ -233,13 +490,11 @@ scaled by the angle. The direction, ambient and sun colours come from
 Daventry. The ambient conversion (power 2.2) and fourfold direct strength
 are experimental. This mode leaves the bounce disabled.
 
-Ground and building materials sample the corresponding pixel before fog
-and brightness. Camera depth must agree within 5 cm or 0.5%, whichever
-is greater, or the material uses its original lighting. This helps at
-silhouettes. Other resolutions can show jagged edges. Characters, props,
-doors and cutouts are outside the static ray scene. Existing projected
-character shadows remain. Direct-only mode excludes local lights and authored map switches
-where the new sun replaces the map. Bounce mode includes the cottage lantern. Switch back to check
+Ground and building materials use [surface-aware reconstruction](#fullscreen-lighting-reconstruction)
+before fog and brightness. Characters, props, doors and cutouts are outside
+the static ray scene. Existing projected character shadows remain.
+Direct-only mode excludes local lights and authored map switches
+where the new sun replaces the map. Bounce mode includes active point lights. Switch back to check
 those effects. No new assets or lighting data are saved.
 
 For a log check append `--skip-menu --key pt,15 --key pt,30 --frames 900`.

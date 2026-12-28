@@ -3,6 +3,39 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Fullscreen lighting reconstruction (2026-12-28, path-tracing branch)
+
+- Added [surface-aware reconstruction](docs/PATH-TRACING.md#fullscreen-lighting-reconstruction) for traced ground and building lighting. The 960×720 trace stores face directions and projected depth. Compatible samples preserve the nearest direct sunlight shadow state. Surfaces with no compatible sample use their existing map.
+- Registered the shared shader as a loaded library after an initial unresolved import. Early captures sometimes returned a clear frame. The diagnostic now waits for the material update and retries an empty capture.
+- Release build, ordinary release check, `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (3) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (12, manual inference study ignored) passed. Vulkan and DX12 ran the pub at 960×720, borderless 2560×1440, maximized 2560×1369 and resized 1264×781. The outdoor views, live Windowed ↔ Fullscreen menu switches and Original bypass ran on both APIs.
+- In the maximized Vulkan pub view, 756 of the 912 samples rejected by the old test were on the correct wall plane. The new filter found traced lighting for all 912. Vulkan grazing terrain fallback fell from 43,782 to 10 in the fullscreen stress view, and ten of the same-plane old rejections met the brighter-map threshold. The first match used reciprocal clip W and still fell back on 3,559 grazing pixels on DX12. Switching to projected depth reduced that to 13. Trace GPU timing at 2560×1440 went from 9.24 to 9.19 ms on Vulkan and from 7.72 to 7.69 ms on DX12. The reported visual shine, shadow appearance and sustained frame rate are **not tested**. Save/reload verification was skipped for this visual change.
+
+## Shadow detail under the pub balcony (2026-12-28, path-tracing branch)
+
+- Added [minimum indirect light and ambient occlusion](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) to Daventry bounce mode. Backslash switches AO, Off and Flat. Shift+Backslash adjusts strength. Uses existing geometry without lightmap input, new assets or saved state.
+- Passed release build, ordinary viewer check, `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (3) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (12, offline inference study ignored). Invalid options rejected and Original bypass passed.
+- Vulkan and DX12 scripted switches agreed on mean ramp lighting. Tested Vulkan zero, one and two bounces, all four levels and custom flat 0.015. Normal-speed AO 0.02 measured 9.27 ms for the one-bounce lighting pass. The brighter pub view retained 0.0815164 mean ramp light before and after.
+- Physical keys, final appearance and sustained FPS **not tested**. No reload checks for this visual change. Await feedback on grain and contact shadows before exposure work.
+
+## Pub light inference study (2026-12-28, path-tracing branch)
+
+- Added a [manual offline test](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) for the ramp and dartboard area. No runtime lighting changes or asset output.
+- An early low search ceiling biased the second point upward. Expanded the search, checked a shifted grid and compared whole held-back surfaces. The simulated lamp was recovered in all five trials. The extra point improved linear error under the balcony by 2.2% on one grid and worsened it by 0.7% on the other.
+- The documented release test passed. The stock install path must be supplied to the test through KQ8_GAME_DIR. Visual quality and other buildings **not tested**. Keep inference as an investigative tool.
+
+## Pub chandelier flicker and reach (2026-12-28, path-tracing branch)
+
+- The player reported synchronized pulsing and dark corners. Gave the three [pub flames](docs/PATH-TRACING.md#pub-chandelier-flicker) separate smooth random curves and increased the default cutoff from 64 to 96 m while retaining the falloff scale. No other source uses this adjustment.
+- Release build and the targeted commands below passed (2 lab, 11 viewer). Logged combined peak channel range narrowed from 1.20-2.25 to 1.99-2.20. Both APIs measured light beyond the former cutoff. Checked chandelier alone at zero bounces, range 1, entrance lamp alone, local lights off/on, cottage lantern alone and normal-speed one/two bounce runs.
+- Appearance, sustained FPS and physical keys **not tested**. Await feedback on the corners. No save changes.
+
+## Dynamic point lights in Daventry (2026-12-28, path-tracing branch)
+
+- Replaced the single cottage source with [active surface point lights](docs/PATH-TRACING.md#dynamic-point-lights), finite shadows, bounce lighting, Ctrl+] and range, power and owner controls. Original model lighting stays unchanged.
+- The first extended fade kept the chandelier's short falloff and yielded only 0.0061135 mean wall light with all sources. Giving the fade a minimum scale of one quarter of the extended fade length raised this to 0.0345046. Both APIs measured 681,920 affected samples at two bounces in the scripted pub view.
+- Passed release build, ordinary viewer check, `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (2) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (10). Checked scripted on/off/on, dynamic off, isolated chandelier and entrance lamp, range 1, power 2, zero bounces, spawn sources, Original bypass and normal-speed one/two bounce launches. The pub door opened on update 19.
+- Moving blockers remain outside the ray scene. Physical shortcut, visual quality and sustained FPS **not tested**. Reload checks skipped for this visual change. Compare the pub at one and two bounces before further tuning.
+
 ## Daventry bounce materials (2026-12-28, path-tracing branch)
 
 - Added [three live reflectivity modes](docs/PATH-TRACING.md#compare-bounce-materials) to investigate the dark pub. Original remains the default. Shift+] cycles at the current depth.

@@ -13,6 +13,17 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Fullscreen lighting reconstruction (2026-12-28, path-tracing branch)
+
+The filter in `pt_reconstruction.wesl` is new renderer code derived from
+the existing viewer projection and the signed lighting depth in
+`kq8-pt-lab/src/sunlight.wesl`. It uses the linear screen-space change in
+projected depth and the trace triangle's direction to match a receiver.
+The existing ground and wall shaders provide the classic map fallback,
+fog and brightness. No game behaviour notes or asset formats were needed
+for this change. The numerical capture and API checks are recorded with
+the [reproduction steps](../PATH-TRACING.md#fullscreen-lighting-reconstruction).
+
 ## VOL archives — `crates/kq8-data/src/vol.rs`
 
 | Fact | Source |
@@ -4855,6 +4866,39 @@ The [branch plan](../PATH-TRACING.md) is an original KQ8R enhancement
 requested on 2026-12-27, expanding [M7 ideas, section 2](../M7-IDEAS.md).
 The standalone binary in `crates/kq8-pt-lab` uses only synthetic inputs.
 The opt-in viewer also links its GPU helper library.
+
+The [shadow fill](../PATH-TRACING.md#shadow-detail-under-the-balcony)
+in lab sunlight.wesl uses first-hit distances on the existing traced
+geometry. The neutral minimum, occlusion radius and strength, controls
+in viewer main.rs, gui_view.rs and path_tracing.rs, and the comparison
+in lab sunlight.rs are renderer experiments. The diagnostic region uses
+the logged pub and dartboard locations. The lift reads no stock light
+maps and adds no inferred game rules or lamps.
+
+The test-only [pub light inference study](../PATH-TRACING.md#inferring-lights-from-the-pub-map)
+in `crates/kq8-viewer/src/path_tracing/pub_probe.rs` uses the existing
+building and volume readers, [building geometry](../behaviour/buildings.md)
+and [object lighting](../behaviour/object-lighting.md) rules 12-13
+for map lookup. The stock viewer log supplies the pub placement, the
+dartboard area and the reference chandelier coordinates. Point search,
+occlusion tests, fitting and validation are independent experiments.
+No original lamp positions are asserted from the map.
+
+The [pub chandelier](../PATH-TRACING.md#pub-chandelier-flicker) keeps
+the active nodes and hue from [object lighting](../behaviour/object-lighting.md)
+rule 26b. The owner name and three node positions came from the viewer
+log. The random curves and extended cutoff in viewer path_tracing.rs
+are new visual choices. Lab sunlight.wesl and sunlight.rs apply the
+falloff and measure distant receivers.
+
+The [dynamic point lights](../PATH-TRACING.md#dynamic-point-lights)
+in viewer path_tracing.rs reuse scene_lights.rs and GroundLights from
+[object lighting](../behaviour/object-lighting.md) rules 3, 16, 26,
+26b and 37. The list supplies source positions, colours, attenuation
+and eligibility. In lab sunlight.rs and sunlight.wesl the finite shadow
+rays, extended fade, tint, strength, bounce response and comparison
+measurements are renderer experiments. Viewer main.rs and gui_view.rs
+provide launch and scripted controls. No new game logic is inferred.
 
 The [bounce material modes](../PATH-TRACING.md#compare-bounce-materials)
 use the same stock colour and texture groups as the Daventry bounce

@@ -6,9 +6,11 @@ M0–M6 are **done**. All 7 script-coverage batches are complete (`136/138` dist
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest entries at the top), `README.md`, and `docs/FEATURES.md`.
 
-## Where we are (2026-12-27)
+## Where we are (2026-12-28)
 
-- **Path-tracing branch only.** The [dynamic hybrid plan](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) replaces the atmosphere work. Daventry surface diagnostics passed scripted Vulkan and DX12 checks. The display GPU also passed 128/128 ray checks on both APIs and Vulkan reload. Static real-time sunlight (`--pt-sun`) passed both APIs, comparison, Vulkan reload and fallback. Traced skylight and one bounce (`--pt-bounce`) now replace uniform ambient. The cottage lantern now adds flickering light and a bounce with dynamic lights enabled. Both APIs and Vulkan reload passed. The [pub comparison](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) passed all six counts on Vulkan and DX12. At two bounces, [corrected materials](docs/PATH-TRACING.md#compare-bounce-materials) delivered 5.8 times the original incoming wall light. Await player feedback before changing defaults. Appearance and sustained performance are **not tested**.
+- **Path-tracing fullscreen lighting.** [Surface-aware reconstruction](docs/PATH-TRACING.md#fullscreen-lighting-reconstruction) passed logged 960×720, 2560×1440, maximize, custom resize and live fullscreen switch checks on Vulkan and DX12. In the Vulkan grazing-terrain stress view, the old test fell back to the map at 43,782 pixels at 2560×1440. The new filter fell back at 10. The final DX12 filter fell back at 13 in that view. Player confirmation of the reported shine and shadow edges is pending.
+
+- **Path-tracing branch only.** The [dynamic hybrid plan](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) replaces the atmosphere work. Daventry surface diagnostics passed scripted Vulkan and DX12 checks. The display GPU also passed 128/128 ray checks on both APIs and Vulkan reload. Static real-time sunlight (`--pt-sun`) passed both APIs, comparison, Vulkan reload and fallback. Traced skylight and one bounce (`--pt-bounce`) now replace uniform ambient. The [dynamic point lights](docs/PATH-TRACING.md#dynamic-point-lights) now include the pub chandelier and entrance lamp. The three [pub flames](docs/PATH-TRACING.md#pub-chandelier-flicker) now flicker independently with extended reach. Try one bounce for speed (11.5 ms versus 26.3 ms for two in the pub). The [pub comparison](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) passed all six counts on Vulkan and DX12. At two bounces, [corrected materials](docs/PATH-TRACING.md#compare-bounce-materials) delivered 5.8 times the original incoming wall light. The [offline pub study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) found weak evidence for an extra light under the balcony. No automatic placements. [Shadow fill with ambient occlusion](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) defaults to 0.02. Both APIs measured zero ramp samples below 0.005 after fill in the scripted view. Await player feedback on shadow detail. Appearance and sustained performance are **not tested**.
 
 - **Milestones:**
   - **M0–M6:** done (details in `docs/FEATURES.md` and `MODLOG.md`).
@@ -85,7 +87,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## What doesn't work yet / Untested / Known issues
 
-- **Path-tracing branch only.** The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
+- **Path-tracing branch only.** Visual verification of the fullscreen lighting fix and its shadow boundaries is **not tested**. The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
 
 - **Deferred / remaining minor items:**
   - **Low-priority parity details (non-blocking):** `setState Connor Wait` from jump/push/rope/talk/throw, full-armour arrival movement list (`world-change.md` 5.2), camera far plane following `setHaze`, deleted/far building walls staying solid, point lights on non-visible surfaces of a drawn building, `--smooth` shadows (whole frames) and walk↔run/some-monster smooth joins.

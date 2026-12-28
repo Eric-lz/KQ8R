@@ -132,6 +132,28 @@ enum BounceMaterial {
     Neutral = 2,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FillMode {
+    Off,
+    Flat,
+    Occluded,
+}
+
+#[derive(Clone)]
+struct PtLights {
+    fill_mode: FillMode,
+    fill: f32,
+    range: f32,
+    power: f32,
+    only: Option<String>,
+}
+
+impl Default for PtLights {
+    fn default() -> Self {
+        Self { range: 8., power: 1., only: None, fill_mode: FillMode::Occluded, fill: 0.02 }
+    }
+}
+
 struct Args {
     /// `--model NAME`: show this model alone instead of the ground.
     model: Option<String>,
@@ -151,6 +173,7 @@ struct Args {
     bounce: bool,
     bounce_count: u32,
     bounce_material: BounceMaterial,
+    pt_lights: PtLights,
     /// `--menu`: start on the Main Menu even when other options are passed.
     menu: bool,
     palette: Option<String>,
@@ -255,6 +278,7 @@ fn parse_args() -> Result<Args, String> {
         bounce: false,
         bounce_count: 1,
         bounce_material: BounceMaterial::Original,
+        pt_lights: PtLights::default(),
         menu: false,
         palette: None,
         game: std::env::var_os("KQ8_GAME_DIR").map(PathBuf::from),
@@ -307,6 +331,30 @@ fn parse_args() -> Result<Args, String> {
             "--pt-surfaces" => a.surface_views = true,
             "--pt-rays" => a.ray_check = true,
             "--pt-sun" => { a.direct_sun = true; a.ray_check = true; }
+            "--pt-ambient" => {
+                a.pt_lights.fill_mode = match value()?.as_str() {
+                    "off" => FillMode::Off,
+                    "flat" => FillMode::Flat,
+                    "ao" => FillMode::Occluded,
+                    _ => return Err("--pt-ambient needs off, flat or ao".into()),
+                };
+            }
+            "--pt-fill" => {
+                a.pt_lights.fill = value()?.parse::<f32>().ok()
+                    .filter(|v| (0.001..=0.1).contains(v))
+                    .ok_or("--pt-fill needs a level from 0.001 to 0.1")?;
+            }
+            "--pt-light-only" => a.pt_lights.only = Some(value()?),
+            "--pt-light-range" => {
+                a.pt_lights.range = value()?.parse::<f32>().ok()
+                    .filter(|v| (1.0..=16.0).contains(v))
+                    .ok_or("--pt-light-range needs a multiplier from 1 to 16")?;
+            }
+            "--pt-light-power" => {
+                a.pt_lights.power = value()?.parse::<f32>().ok()
+                    .filter(|v| (0.0..=16.0).contains(v))
+                    .ok_or("--pt-light-power needs a multiplier from 0 to 16")?;
+            }
             "--pt-bounce" | "--pt-bounces" | "--pt-material" => {
                 if arg == "--pt-material" {
                     a.bounce_material = match value()?.as_str() {
@@ -582,6 +630,11 @@ Showing things:
   --pt-rays                  check Daventry ray hits on the display GPU without baking (path-tracing build)
   --pt-sun                   Daventry real-time sunlight and shadows (path-tracing build, ] compares)
   --pt-bounce                Daventry bounce mode ([ steps depth, Shift+[ reverses, ] compares)
+  --pt-ambient MODE          bounce shadow fill off, flat or ao (default). Backslash cycles
+  --pt-fill N                shadow fill level (0.001..0.1, default 0.02). Shift+Backslash steps
+  --pt-light-range N         bounce light reach multiplier (1..16, default 8, extension capped at 65 m, pub chandelier 96 m)
+  --pt-light-power N         bounce light intensity multiplier (0..16, default 1)
+  --pt-light-only NAME       isolate one owner in bounce mode (Ctrl+] toggles local lights)
   --pt-material MODE         start bounce mode with original (default), corrected or neutral (Shift+] cycles)
   --pt-bounces N             start bounce mode with 0, 1 (default), 2, 3, 4 or 8 reflections
   --skip-menu, --no-menu     skip the Main Menu and launch straight into the world
@@ -1032,7 +1085,10 @@ fn main() -> ExitCode {
             world_build::add(&mut app);
             #[cfg(feature = "path-tracing")]
             if opts.direct_sun {
-                path_tracing::add_sun(&mut app, opts.bounce.then_some(args.bounce_count), args.bounce_material);
+                path_tracing::add_sun(
+                    &mut app, opts.bounce.then_some(args.bounce_count),
+                    args.bounce_material, args.pt_lights.clone(),
+                );
             }
             #[cfg(feature = "path-tracing")]
             if trace && (!args.ray_check || args.surface_views || args.direct_sun) {

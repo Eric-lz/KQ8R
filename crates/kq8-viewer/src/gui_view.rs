@@ -1464,6 +1464,10 @@ pub fn gui_step(
                 && lower != "pt"
                 && lower != "pt-depth"
                 && lower != "pt-material"
+                && lower != "pt-lights"
+                && lower != "pt-ambient"
+                && lower != "pt-fill"
+                && lower != "pt-reconstruct"
                 && lower != "escape"
         });
     key_at.0 = later;

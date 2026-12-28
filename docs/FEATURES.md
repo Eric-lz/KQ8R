@@ -1,8 +1,12 @@
 # What works, in detail
 
+Daventry [shadow fill](PATH-TRACING.md#shadow-detail-under-the-balcony) lifts deep shadows and uses nearby geometry to retain contact shadows.
+
 Daventry [bounce materials](PATH-TRACING.md#compare-bounce-materials) can change reflected light while keeping the original visible textures.
 
-The [cottage lantern](PATH-TRACING.md#cottage-lantern) adds animated, shadowed local lighting and reflected light in bounce mode.
+The [pub chandelier](PATH-TRACING.md#pub-chandelier-flicker) uses three independent gentle flickers and a longer fade in bounce mode.
+
+Daventry [point lights](PATH-TRACING.md#dynamic-point-lights) follow active animations and cast shadows and reflected light on static terrain and buildings in bounce mode.
 
 Daventry [adjustable bounce mode](PATH-TRACING.md#compare-bounce-counts-in-the-pub) traces sky visibility and reflected light for terrain and buildings, measured in shade on Vulkan and DX12.
 
@@ -1202,11 +1206,11 @@ delta `save<N>.vol` archives by user decision 2026-11-26):**
 
 ## Optional lighting experiment (path-tracing branch)
 
-On the [experimental launch](PATH-TRACING.md#try-it-in-daventry),
-Daventry terrain receives a GPU-generated map of sunlight, skylight and
-up to eight diffuse bounces. Press **]** to compare with the usual map. The
-original menus, saved state, models and building materials are unchanged.
-The launch request is ignored with `--original`.
+On the [experimental launch](PATH-TRACING.md#try-one-real-time-bounce),
+Daventry terrain and static buildings receive sunlight, skylight and up to
+eight diffuse bounces. [Lighting reconstruction](PATH-TRACING.md#fullscreen-lighting-reconstruction)
+adapts these samples to the display size. Press **]** to compare with the
+usual maps. The launch request is ignored with `--original`.
 
 `cargo run --release -p kq8-pt-lab` checks hardware ray queries in a
 synthetic room, measures one diffuse light bounce and writes comparison

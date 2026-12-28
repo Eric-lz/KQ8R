@@ -57,6 +57,8 @@ pub struct GroundMaterial {
     pub haze_params: Handle<ShaderBuffer>,
     #[texture(6)]
     pub sun_image: Option<Handle<Image>>,
+    #[texture(7, filterable = false)]
+    pub sun_geometry: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -118,6 +120,7 @@ pub fn ground_material(
         light_map,
         haze_params: light.haze_buffer.clone(),
         sun_image: light.sun_image.clone(),
+        sun_geometry: light.sun_geometry.clone(),
         alpha_mode: AlphaMode::Opaque,
     }
 }

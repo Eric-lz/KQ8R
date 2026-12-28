@@ -14,6 +14,8 @@
 // out, unless the building has b_hazeSolid (then it is drawn at 0.99).
 // Blended on screen colours (rule 23).
 
+import package::pt_reconstruction::{reconstruct, reconstruction_tag};
+
 import bevy_pbr::render::{
     mesh_functions,
     view_transformations::position_world_to_clip,
@@ -46,6 +48,7 @@ struct HazeParams {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_image: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var sun_geometry: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var colour_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var colour_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var light_texture: texture_2d<f32>;
@@ -70,6 +73,7 @@ struct WallIn {
 struct WallVertex {
     @location(3) world: vec3<f32>,
     @builtin(position) position: vec4<f32>,
+    @location(4) eye_relative: vec3f,
     @location(0) uv: vec2<f32>,
     @location(1) light_uv: vec2<f32>,
     // The surface's haze (rule 29); above 1 = left out.
@@ -108,6 +112,7 @@ fn vertex(vertex_in: WallIn) -> WallVertex {
     out.uv = vertex_in.uv;
     out.light_uv = vertex_in.uv_b;
     out.world = world_position.xyz;
+    out.eye_relative = world_position.xyz - view.world_position;
     out.haze = haze;
     return out;
 }
@@ -180,19 +185,20 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     // STAND-IN (as the ground and the objects): the multiply is meant on
     // the colour as shown on screen.
     var lit = colour.rgb * screen_to_linear(light);
-    if settings.surface_view == 4u && settings.mode != 2u {
-        let uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
-        let size = textureDimensions(sun_image);
-        let pixel = min(vec2u(uv * vec2f(size)), size - vec2u(1u));
-        let sun = textureLoad(sun_image, vec2i(pixel), 0);
-        // Reject holes, silhouettes and receivers at another depth.
-        let depth = 1.0 / in.position.w;
-        if sun.a != 0.0 && abs(abs(sun.a) - depth) < max(0.05, depth * 0.005) {
-            var factor = sun.rgb;
-            if settings.mode == 1u {
-                factor = screen_to_linear(min(linear_to_screen(factor) * 2.0, vec3f(1.0)));
-            }
-            lit = colour.rgb * factor;
+    if settings.surface_view >= 4u && settings.mode != 2u {
+        let sun = reconstruct(sun_image, sun_geometry, in.position, in.eye_relative, view.viewport);
+        var factor = sun.rgb;
+        if settings.mode == 1u {
+            factor = screen_to_linear(min(linear_to_screen(factor) * 2.0, vec3f(1.0)));
+        }
+        let enhanced = colour.rgb * factor;
+        if settings.surface_view == 5u {
+            let tag = reconstruction_tag(sun_image, in.position, in.eye_relative, view.viewport, sun, 0u, lit, enhanced);
+            if haze_params.colour_on.w > 0.5 && in.haze > 1.0 { discard; }
+            return vec4f(screen_to_linear(tag), colour.a);
+        }
+        if sun.quality != 0u {
+            lit = enhanced;
         }
     }
     if haze_params.colour_on.w > 0.5 {

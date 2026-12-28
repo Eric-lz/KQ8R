@@ -3,6 +3,10 @@ use crate::{gpu, scene::Scene, Result};
 use futures_lite::future::block_on;
 use wgpu::*;
 
+// Matches Frame in sunlight.wesl. Eight camera/sun vectors, one
+// light header and three vectors for each surface point light.
+pub const MAX_LIGHTS: usize = 128;
+pub type SunParams = [[f32; 4]; 9 + 3 * MAX_LIGHTS];
 pub const WIDTH: u32 = 960;
 pub const HEIGHT: u32 = 720;
 const SIZE: Extent3d = Extent3d {
@@ -40,7 +44,10 @@ impl Sunlight {
                 module: &module,
                 entry_point: Some("illuminate"),
                 compilation_options: Default::default(),
-                targets: &[Some(TextureFormat::Rgba16Float.into())],
+                targets: &[
+                    Some(TextureFormat::Rgba16Float.into()),
+                    Some(TextureFormat::Rgba32Float.into()),
+                ],
             }),
             primitive: Default::default(),
             depth_stencil: Some(DepthStencilState {
@@ -60,7 +67,7 @@ impl Sunlight {
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let frame = gpu::buffer(
             device,
-            std::mem::size_of::<[[f32; 4]; 10]>() as u64,
+            std::mem::size_of::<SunParams>() as u64,
             BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         );
         let depth = device
@@ -120,29 +127,30 @@ impl Sunlight {
         device: &Device,
         queue: &Queue,
         target: &Texture,
-        params: &[[f32; 4]; 10],
+        geometry: &TextureView,
+        params: &SunParams,
         frame_number: u64,
         near_pub: bool,
     ) -> Result<Option<(String, Option<f64>)>> {
         // Warm up for 30 frames and sample 32 consecutive passes per mode.
         let measure = frame_number == 62;
         // On the measurement frame only, render the identical view without
-        // the lantern first. Submit the real view last for display.
-        let reference = if measure && params[9][3] > 0. {
+        // local lights first. Submit the real view last for display.
+        let reference = if measure && params[8][0] > 0. {
             let mut off = *params;
-            off[9] = [0.; 4];
-            self.submit(device, queue, target, &off, 0).0
+            off[8][0] = 0.;
+            self.submit(device, queue, target, geometry, &off, 0).0
         } else {
             None
         };
         let pub_sample = if measure && near_pub {
             let mut probe = *params;
             probe[4][3] = 0.;
-            self.submit(device, queue, target, &probe, 0).0
+            self.submit(device, queue, target, geometry, &probe, 0).0
         } else {
             None
         };
-        let (sample, timing) = self.submit(device, queue, target, params, frame_number);
+        let (sample, timing) = self.submit(device, queue, target, geometry, params, frame_number);
         let Some(buf) = sample else { return Ok(None) };
         let pixels = gpu::read::<[u16; 4]>(device, buf)?;
         let mut report = count_samples(&pixels, params[6][0]);
@@ -151,13 +159,17 @@ impl Sunlight {
             let mut changed = 0;
             let mut peak = 0.0_f32;
             for (lit, unlit) in pixels.iter().zip(baseline) {
-                let gain = positive_half(lit[0]) - positive_half(unlit[0]);
+                let gain = (0..3)
+                    .map(|i| positive_half(lit[i]) - positive_half(unlit[i]))
+                    .fold(0.0_f32, f32::max);
                 if gain > 0.001 {
                     changed += 1;
                 }
                 peak = peak.max(gain);
             }
-            report.push_str(&format!(" lamp_pixels={changed} peak_red_gain={peak:.4}"));
+            report.push_str(&format!(
+                " lamp_pixels={changed} peak_channel_gain={peak:.4}"
+            ));
         }
         if let Some(buffer) = pub_sample {
             report.push_str(&pub_report(&gpu::read::<[u16; 4]>(device, buffer)?));
@@ -193,7 +205,8 @@ impl Sunlight {
         device: &Device,
         queue: &Queue,
         target: &Texture,
-        params: &[[f32; 4]; 10],
+        geometry: &TextureView,
+        params: &SunParams,
         frame_number: u64,
     ) -> (Option<Buffer>, Option<Buffer>) {
         let timestamp_writes = self
@@ -215,15 +228,26 @@ impl Sunlight {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("trace sunlight"),
                 timestamp_writes,
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(Color::TRANSPARENT),
-                        store: StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::TRANSPARENT),
+                            store: StoreOp::Store,
+                        },
+                    }),
+                    Some(RenderPassColorAttachment {
+                        view: geometry,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::TRANSPARENT),
+                            store: StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.depth,
                     depth_ops: Some(Operations {
@@ -280,17 +304,36 @@ impl Sunlight {
     }
 }
 
-// Probe values are linear luminance, average material reflectance, an
-// unused channel, and the orientation class as an exact half float.
+// Probe channels are final luminance, reflectance, pre-fill luminance
+// and an exact integer with orientation and region flags.
 fn pub_report(pixels: &[[u16; 4]]) -> String {
     let mut sums = [(0usize, 0_f64, 0_f64); 3];
-    for &[light, paint, _, tag] in pixels {
-        let i = match tag {
-            0x3c00 => 0,
-            0x4000 => 1,
-            0x4200 => 2,
-            _ => continue,
+    let mut far = (0usize, 0_f64);
+    let mut ramp_count = 0;
+    let mut ramp_sum = [0_f64; 2];
+    let mut dark = [0usize; 2];
+    let mut bright_changed = 0;
+    for &[light, paint, raw, tag] in pixels {
+        let tag = positive_half(tag) as usize;
+        let i = match tag & 3 {
+            0 => continue,
+            group => group - 1,
         };
+        if tag & 8 != 0 {
+            ramp_count += 1;
+            for (j, value) in [raw, light].into_iter().enumerate() {
+                let level = positive_half(value);
+                ramp_sum[j] += f64::from(level);
+                dark[j] += usize::from(level < 0.005);
+            }
+        }
+        if positive_half(raw) > 0.2 && raw != light {
+            bright_changed += 1;
+        }
+        if tag & 4 != 0 {
+            far.0 += 1;
+            far.1 += f64::from(positive_half(light));
+        }
         sums[i].0 += 1;
         sums[i].1 += f64::from(positive_half(light));
         sums[i].2 += f64::from(positive_half(paint));
@@ -305,7 +348,32 @@ fn pub_report(pixels: &[[u16; 4]]) -> String {
             ));
         }
     }
+    if far.0 > 0 {
+        report.push_str(&format!(
+            " pub_far={} light={:.7}",
+            far.0,
+            far.1 / far.0 as f64
+        ));
+    }
+    if ramp_count > 0 {
+        report.push_str(&format!(
+            " pub_ramp={ramp_count} mean={:.7}->{:.7} below_005={}->{}",
+            ramp_sum[0] / ramp_count as f64,
+            ramp_sum[1] / ramp_count as f64,
+            dark[0],
+            dark[1]
+        ));
+    }
+    report.push_str(&format!(" bright_changed={bright_changed}"));
     report
+}
+
+#[test]
+fn pub_probe_separates_shadow_lift_from_existing_light() {
+    // Two wall samples with both region flags (14), one bright and one black before fill.
+    let report = pub_report(&[[0x3800, 0, 0x3800, 0x4b00], [0x3400, 0, 0, 0x4b00]]);
+    assert!(report.contains("pub_far=2"));
+    assert!(report.contains("pub_ramp=2 mean=0.2500000->0.3750000 below_005=1->0 bright_changed=0"));
 }
 
 #[test]
@@ -313,7 +381,7 @@ fn pub_measurement_ignores_non_pub_pixels() {
     let data = [[0x3800, 0x3400, 0, 0x4000], [0x3c00, 0x3c00, 0, 0]];
     assert_eq!(
         pub_report(&data),
-        " pub_wall=1 light=0.5000000 reflectance=0.2500"
+        " pub_wall=1 light=0.5000000 reflectance=0.2500 bright_changed=0"
     );
 }
 

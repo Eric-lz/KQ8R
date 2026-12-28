@@ -221,6 +221,7 @@ pub fn bake(
     Some(map)
 }
 
+use crate::{FillMode, PtLights};
 use bevy::render::{
     render_asset::RenderAssets,
     renderer::{RenderDevice, RenderQueue},
@@ -228,7 +229,7 @@ use bevy::render::{
     view::ExtractedView,
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
 };
-use kq8_pt_lab::sunlight::{Sunlight, HEIGHT, WIDTH};
+use kq8_pt_lab::sunlight::{SunParams, Sunlight, HEIGHT, MAX_LIGHTS, WIDTH};
 use std::sync::Arc;
 
 #[derive(Resource, Clone)]
@@ -241,8 +242,12 @@ struct SunFrame {
     pub_center: Option<Vec3>,
     timing: Arc<std::sync::Mutex<PassTime>>,
     target: Handle<Image>,
+    geometry: Handle<Image>,
     light: [[f32; 4]; 3],
-    lamp: [[f32; 4]; 2],
+    points: Vec<SurfacePoint>,
+    light_range: f32,
+    fill: [f32; 2],
+    lights_enabled: bool,
     shared: Shared,
 }
 
@@ -265,21 +270,27 @@ fn setup_sun(
     // experimental strength for outdoor receivers in linear colour.
     let ambient = Vec3::from(light.lights.ambient).powf(2.2);
     let direct = Vec3::from(sun.colour) * 4.;
-    let mut image = Image::new_uninit(
-        Extent3d {
-            width: WIDTH,
-            height: HEIGHT,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        TextureFormat::Rgba16Float,
-        bevy::asset::RenderAssetUsages::default(),
-    );
-    image.texture_descriptor.usage =
-        TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
-    let target = world.resource_mut::<Assets<Image>>().add(image);
+    let trace_image = |format, usage| {
+        let mut image = Image::new_uninit(
+            Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            format,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        image.texture_descriptor.usage =
+            TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT | usage;
+        image
+    };
+    let mut images = world.resource_mut::<Assets<Image>>();
+    let target = images.add(trace_image(TextureFormat::Rgba16Float, TextureUsages::COPY_SRC));
+    let geometry = images.add(trace_image(TextureFormat::Rgba32Float, TextureUsages::empty()));
     let mut light = world.resource_mut::<crate::object_light::ObjectLight>();
     light.sun_image = Some(target.clone());
+    light.sun_geometry = Some(geometry.clone());
     light.surface_view = Some(4);
     let shared = world.resource::<Shared>().clone();
     shared.log.lock().unwrap().summary(format!("PT: sunlight {WIDTH}x{HEIGHT} direction={direction:?} ambient={ambient:?} direct={direct:?}"));
@@ -316,8 +327,12 @@ fn setup_sun(
         material: BounceMaterial::Original,
         pub_center,
         timing: default(),
-        lamp: [[0.; 4]; 2],
+        points: Vec::new(),
+        light_range: 1.,
+        fill: [0.; 2],
+        lights_enabled: false,
         target,
+        geometry,
         light: [direction, ambient, direct].map(|v| v.extend(0.).to_array()),
         shared,
     })
@@ -340,6 +355,8 @@ pub(crate) struct BounceControl {
     depth: u32,
     material: BounceMaterial,
     hidden: bool,
+    lights: PtLights,
+    lights_enabled: bool,
 }
 
 impl BounceMaterial {
@@ -352,6 +369,32 @@ impl BounceMaterial {
     }
 }
 
+impl FillMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Flat,
+            Self::Flat => Self::Occluded,
+            Self::Occluded => Self::Off,
+        }
+    }
+
+    // Only the additional shadow light can be occluded.
+    fn params(self, level: f32) -> [f32; 2] {
+        match self {
+            Self::Off => [0., 0.],
+            Self::Flat => [level, 0.],
+            Self::Occluded => [level, 0.7],
+        }
+    }
+}
+
+fn next_fill(level: f32) -> f32 {
+    [0.005, 0.01, 0.02, 0.04]
+        .into_iter()
+        .find(|&v| v > level)
+        .unwrap_or(0.005)
+}
+
 fn step_depth(depth: u32, reverse: bool) -> u32 {
     let values = crate::BOUNCE_COUNTS;
     let i = values.iter().position(|&n| n == depth).unwrap_or(1);
@@ -361,6 +404,7 @@ fn step_depth(depth: u32, reverse: bool) -> u32 {
 fn bounce_label(
     display: Option<Res<DisplayScene>>,
     control: Res<BounceControl>,
+    ground: Option<Res<light_view::GroundLight>>,
     scene: Option<Res<crate::object_light::ObjectLight>>,
     mut label: Query<(&mut Text, &mut Visibility), With<BounceLabel>>,
     time: Res<Time<Real>>,
@@ -400,8 +444,18 @@ fn bounce_label(
             PassTime::Measured(ms) => format!("{ms:.2} ms"),
             PassTime::Unavailable => "n/a".to_string(),
         };
+        let lights = if control.lights_enabled && ground.is_some_and(|g| g.dynamic) {
+            "on"
+        } else {
+            "off"
+        };
+        let fill = match control.lights.fill_mode {
+            FillMode::Off => "Off".to_string(),
+            FillMode::Flat => format!("Flat {}", control.lights.fill),
+            FillMode::Occluded => format!("AO {}", control.lights.fill),
+        };
         format!(
-            "{} {unit}   {:?}   Lighting GPU {cost}",
+            "{} {unit}   {:?}   Lights {lights}   Fill {fill}   Lighting GPU {cost}",
             control.depth, control.material
         )
     } else {
@@ -413,12 +467,14 @@ fn bounce_label(
     }
 }
 
-pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial) {
+pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial, lights: PtLights) {
     if let Some(depth) = depth {
         app.insert_resource(BounceControl {
             depth,
             material,
             hidden: false,
+            lights,
+            lights_enabled: true,
         })
         .add_systems(
             Update,
@@ -432,24 +488,98 @@ pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial) {
         .add_systems(Render, draw_sun.in_set(RenderSystems::PrepareBindGroups));
 }
 
-// Reuse the current animation frame, visibility and deletion decisions.
-// GroundLights is shared with the wall and terrain lighting systems.
-fn cottage_lamp(dynamic: bool, lights: &[crate::scene_lights::GroundLight]) -> [[f32; 4]; 2] {
-    if dynamic {
-        if let Some((_, position, colour, begin, end)) = lights
-            .iter()
-            .find(|l| l.0.eq_ignore_ascii_case("lamp01.13"))
-        {
-            let pos = Vec3::from(crate::to_bevy(*position, [0.; 3]));
-            // Experimental flame tint and strength in linear light.
-            let flame = Vec3::from(*colour) * Vec3::new(4., 1.25, 0.45);
-            return [
-                pos.extend(begin / crate::UNITS_PER_METRE).to_array(),
-                flame.extend(end / crate::UNITS_PER_METRE).to_array(),
-            ];
-        }
+#[derive(Clone, Debug)]
+struct SurfacePoint {
+    owner: String,
+    position: [f32; 4],
+    colour: [f32; 4],
+    falloff: [f32; 4],
+}
+
+// The pub's three fixed nodes share an animation that periodically dims
+// all of them together. Give each position its own stable random curve.
+// Sampling virtual time keeps this independent of FPS and render passes.
+fn pub_flame(position: [f32; 3], seconds: f64) -> f32 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let key = position.map(|v| v.round() as i32);
+    let sample = |tick: i64| {
+        let mut h = DefaultHasher::new();
+        (key, tick).hash(&mut h);
+        (h.finish() >> 40) as f64 / 16777216.
+    };
+    let time = seconds * (3. + 2. * sample(-2)) + sample(-1);
+    let tick = time.floor() as i64;
+    let t = time.fract();
+    let x = t * t * (3. - 2. * t);
+    let level = sample(tick) * (1. - x) + sample(tick + 1) * x;
+    (0.7 * (0.92 + 0.16 * level)) as f32
+}
+
+// GroundLights already follows animation, visibility, deletion and the
+// per-owner dynamic lighting flag. Keep separate nodes on the same owner.
+fn surface_points(
+    lights: &[crate::scene_lights::GroundLight],
+    options: &PtLights,
+    seconds: f64,
+) -> Vec<SurfacePoint> {
+    if options.power == 0. {
+        return Vec::new();
     }
-    [[0.; 4]; 2]
+    lights
+        .iter()
+        .filter_map(|(owner, position, colour, begin, end)| {
+            if options
+                .only
+                .as_ref()
+                .is_some_and(|name| !owner.eq_ignore_ascii_case(name))
+                || *end <= 0.
+                || colour.iter().all(|c| *c <= 0.)
+            {
+                return None;
+            }
+            let pos = Vec3::from(crate::to_bevy(*position, [0.; 3]));
+            // Retain the cottage flame treatment for the matching lanterns.
+            // Other point lights keep the animation's RGB ratios.
+            let tint = if owner
+                .split('.')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("lamp01"))
+            {
+                Vec3::new(4., 1.25, 0.45)
+            } else {
+                Vec3::splat(2.)
+            };
+            let pub_node = owner.eq_ignore_ascii_case("chandlir");
+            let mut rgb = Vec3::from(*colour) * tint;
+            if pub_node {
+                // Preserve the current flame hue. A black frame stays off.
+                rgb *= pub_flame(*position, seconds) / rgb.max_element().max(0.001);
+            }
+            let radius = begin.max(0.) / crate::UNITS_PER_METRE;
+            let fade = end / crate::UNITS_PER_METRE;
+            let base = radius + fade;
+            let usual = base.max((base * options.range).min(65.));
+            // Extend the outer cutoff independently of the bright core.
+            // Range 1 still gives the original linear fade.
+            let reach = if pub_node {
+                base.max((base * (1. + (options.range - 1.) * (11. / 7.))).min(96.))
+            } else {
+                usual
+            };
+            Some(SurfacePoint {
+                owner: owner.clone(),
+                position: pos.extend(radius).to_array(),
+                colour: (rgb * options.power).extend(fade).to_array(),
+                falloff: [
+                    reach,
+                    fade.max(0.25 * (usual - radius)),
+                    pub_node as u8 as f32,
+                    0.,
+                ],
+            })
+        })
+        .take(MAX_LIGHTS)
+        .collect()
 }
 
 fn extract_sun(
@@ -457,21 +587,29 @@ fn extract_sun(
     scene: Extract<Option<Res<DisplayScene>>>,
     control: Extract<Option<Res<BounceControl>>>,
     sources: Extract<Option<Res<crate::scene_lights::GroundLights>>>,
+    time: Extract<Res<Time<Virtual>>>,
     ground: Extract<Option<Res<light_view::GroundLight>>>,
     lights: Extract<Option<Res<crate::object_light::ObjectLight>>>,
 ) {
-    if lights.as_ref().is_some_and(|l| l.surface_view == Some(4)) {
+    if lights.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5))) {
         if let Some(frame) = scene.as_ref().and_then(|s| s.sunlight.as_ref()) {
             let mut current = frame.clone();
             if let Some(control) = control.as_ref() {
                 current.depth = control.depth;
                 current.material = control.material;
-            }
-            if let Some(sources) = sources.as_ref() {
-                current.lamp = cottage_lamp(
-                    frame.bounce == Some(true) && ground.as_ref().is_some_and(|g| g.dynamic),
-                    &sources.0,
-                );
+                current.light_range = control.lights.range;
+                if frame.bounce == Some(true) {
+                    current.fill = control.lights.fill_mode.params(control.lights.fill);
+                }
+                current.lights_enabled = frame.bounce == Some(true)
+                    && control.lights_enabled
+                    && ground.as_ref().is_some_and(|g| g.dynamic);
+                if current.lights_enabled {
+                    if let Some(sources) = sources.as_ref() {
+                        current.points =
+                            surface_points(&sources.0, &control.lights, time.elapsed_secs_f64());
+                    }
+                }
             }
             commands.insert_resource(current);
             return;
@@ -486,48 +624,81 @@ fn draw_sun(
     images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    mut progress: Local<(Option<AssetId<Image>>, Option<(u32, BounceMaterial)>, u64)>,
+    mut progress: Local<(
+        Option<AssetId<Image>>,
+        Option<(u32, BounceMaterial, bool, [f32; 2])>,
+        u64,
+        UVec4,
+    )>,
 ) {
     let Some(frame) = frame else {
         progress.0 = None;
         return;
     };
     let Ok(view) = views.single() else { return };
-    let Some(target) = images.get(&frame.target) else {
+    let (Some(target), Some(geometry)) = (images.get(&frame.target), images.get(&frame.geometry))
+    else {
         return;
     };
     let clip = view
         .clip_from_world
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
-    let mut params = [[0.; 4]; 10];
+    let mut params: SunParams = [[0.; 4]; 9 + 3 * MAX_LIGHTS];
     params[..4].copy_from_slice(&clip.to_cols_array_2d());
     params[4] = view.world_from_view.translation().extend(1.).to_array();
     params[5..8].copy_from_slice(&frame.light);
-    params[8..].copy_from_slice(&frame.lamp);
+    params[8] = [
+        frame.points.len() as f32,
+        frame.light_range,
+        frame.fill[0],
+        frame.fill[1],
+    ];
+    for (slot, point) in params[9..].chunks_exact_mut(3).zip(&frame.points) {
+        slot[0] = point.position;
+        slot[1] = point.colour;
+        slot[2] = point.falloff;
+    }
     let bounce = frame.bounce == Some(true);
     params[5][3] = if bounce { 1. } else { 0. };
-    let settings = bounce.then_some((frame.depth, frame.material));
+    let settings = bounce.then_some((
+        frame.depth,
+        frame.material,
+        frame.lights_enabled,
+        frame.fill,
+    ));
     params[6][3] = if bounce { frame.depth as f32 } else { 0. };
     params[7][3] = frame.material as u8 as f32;
     let near_pub = bounce
         && frame
             .pub_center
             .is_some_and(|pos| pos.distance(view.world_from_view.translation()) < 270.);
-    if progress.0 != Some(frame.target.id()) || progress.1 != settings {
-        *progress = (Some(frame.target.id()), settings, 0);
+    if progress.0 != Some(frame.target.id()) || progress.1 != settings || progress.3 != view.viewport {
+        *progress = (Some(frame.target.id()), settings, 0, view.viewport);
+        frame.shared.log.lock().unwrap().summary(format!(
+            "PT: viewport origin={:?} display={}x{} trace={WIDTH}x{HEIGHT}",
+            view.viewport.xy(), view.viewport.z, view.viewport.w
+        ));
     }
     progress.2 += 1;
     let n = progress.2;
     if n == 1 || n == 62 || (n < 180 && n % 15 == 0) {
         frame.shared.log.lock().unwrap().summary(format!(
-            "PT: lamp01.13 frame={n} position_begin={:?} flame_fade={:?}",
-            params[8], params[9]
+            "PT: local frame={n} enabled={} count={} range={} sources={:?}",
+            frame.lights_enabled,
+            frame.points.len(),
+            frame.light_range,
+            frame
+                .points
+                .iter()
+                .map(|p| (&p.owner, p.position, p.colour))
+                .collect::<Vec<_>>()
         ));
     }
     match frame.pass.draw(
         device.wgpu_device(),
         &queue,
         &target.texture,
+        &geometry.texture_view,
         &params,
         n,
         near_pub,
@@ -536,8 +707,10 @@ fn draw_sun(
             *frame.timing.lock().unwrap() =
                 median.map_or(PassTime::Unavailable, PassTime::Measured);
             frame.shared.log.lock().unwrap().summary(format!(
-                "PT: sun frame={n} bounce={bounce} depth={} material={:?} {report}",
-                params[6][3], frame.material
+                "PT: sun frame={n} bounce={bounce} depth={} material={:?} points={} fill={:?} {report}",
+                params[6][3],
+                frame.material,
+                frame.points.len(), frame.fill
             ));
         }
         Ok(None) if n == 1 || n % 300 == 0 => frame.shared.log.lock().unwrap().summary(format!(
@@ -617,6 +790,101 @@ fn measure_frame(commands: &mut Commands, name: &'static str, comparison: FrameC
     );
 }
 
+fn capture_reconstruction(commands: &mut Commands, attempts_left: u8) {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+
+    commands.spawn(Screenshot::primary_window()).observe(
+        move |event: On<ScreenshotCaptured>,
+              shared: Res<Shared>,
+              mut commands: Commands,
+              mut scene: ResMut<crate::object_light::ObjectLight>,
+              mut ground: ResMut<Assets<crate::ground_haze::GroundMaterial>>,
+              mut walls: ResMut<Assets<crate::building_light::BuildingMaterial>>| {
+            if scene.surface_view != Some(5) {
+                return;
+            }
+            let captured = report_reconstruction(&event.image, &shared);
+            if !captured && attempts_left > 1 {
+                // The screenshot can return a frame queued before the
+                // diagnostic materials reached the render world.
+                capture_reconstruction(&mut commands, attempts_left - 1);
+                return;
+            }
+            if !captured {
+                shared.log.lock().unwrap().summary(
+                    "PT: reconstruction capture failed to find diagnostic pixels",
+                );
+            }
+            set_surface_view(&mut scene, &mut ground, &mut walls, 4);
+        },
+    );
+}
+
+fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
+    use bevy::render::render_resource::TextureFormat;
+    let bgra = matches!(
+        image.texture_descriptor.format,
+        TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb
+    );
+    let Some(data) = image.data.as_deref() else { return false };
+    if data.len() != image.width() as usize * image.height() as usize * 4 {
+        return false;
+    }
+    let mut counts = [[[0u32; 16]; 2]; 4];
+    for p in data.chunks_exact(4) {
+        let (red, green, blue) = if bgra { (p[2], p[1], p[0]) } else { (p[0], p[1], p[2]) };
+        // Unorm conversion can round an encoded colour by one level.
+        let brighter = green.abs_diff(241) <= 1;
+        if !brighter && green.abs_diff(197) > 1 {
+            continue;
+        }
+        let kind = (u16::from(red).saturating_sub(41) + 9) / 19;
+        let decision = (u16::from(blue).saturating_sub(24) + 6) / 13;
+        if kind < 4 && decision < 16
+            && u16::from(red).abs_diff(41 + 19 * kind) <= 1
+            && u16::from(blue).abs_diff(24 + 13 * decision) <= 1
+        {
+            counts[kind as usize][usize::from(brighter)][decision as usize] += 1;
+        }
+    }
+    if counts.iter().flatten().flatten().all(|&n| n == 0) {
+        return false;
+    }
+    let mut log = shared.log.lock().unwrap();
+    for (group, [others, brighter]) in ["wall", "terrain", "wall_grazing", "terrain_grazing"]
+        .into_iter()
+        .zip(counts)
+    {
+        let counts: [u32; 16] = std::array::from_fn(|i| others[i] + brighter[i]);
+        let brighter_same_plane = brighter[9..12].iter().sum::<u32>();
+        let total = counts.iter().sum::<u32>();
+        let old_rejected = counts[..4].iter().chain(&counts[8..12]).sum::<u32>();
+        let old_rejected_same_plane = counts[8..12].iter().sum::<u32>();
+        let [fallback, single, filtered, ring] =
+            std::array::from_fn(|i| counts.iter().skip(i).step_by(4).sum::<u32>());
+        log.summary(format!(
+            "PT: reconstruction {}x{} {group} pixels={total} old_rejected={old_rejected} old_rejected_same_plane={old_rejected_same_plane} brighter_map_same_plane={brighter_same_plane} fallback={fallback} single={single} filtered={filtered} edge_search={ring}",
+            image.width(), image.height()
+        ));
+    }
+    true
+}
+
+fn set_surface_view(
+    scene: &mut crate::object_light::ObjectLight,
+    ground: &mut Assets<crate::ground_haze::GroundMaterial>,
+    walls: &mut Assets<crate::building_light::BuildingMaterial>,
+    view: u32,
+) {
+    scene.surface_view = Some(view);
+    for (_, m) in ground.iter_mut() {
+        m.settings.surface_view = view;
+    }
+    for (_, m) in walls.iter_mut() {
+        m.settings.surface_view = view;
+    }
+}
+
 fn next_view(view: u32) -> u32 {
     (view + 1) % 4
 }
@@ -653,7 +921,11 @@ pub fn toggle(
 ) {
     if let Some((delay, name)) = *sample {
         if delay == 0 {
-            measure_frame(&mut commands, name, comparison.clone());
+            if name == "reconstruction" {
+                capture_reconstruction(&mut commands, 3);
+            } else {
+                measure_frame(&mut commands, name, comparison.clone());
+            }
             *sample = None;
         } else {
             *sample = Some((delay - 1, name));
@@ -661,19 +933,54 @@ pub fn toggle(
     }
     let test = sim.and_then(|s| {
         scheduled.0.iter().position(|(k, n)| {
-            ["pt", "pt-depth", "pt-material"]
-                .iter()
-                .any(|name| k.eq_ignore_ascii_case(name))
+            [
+                "pt",
+                "pt-depth",
+                "pt-material",
+                "pt-lights",
+                "pt-ambient",
+                "pt-fill",
+                "pt-reconstruct",
+            ]
+            .iter()
+            .any(|name| k.eq_ignore_ascii_case(name))
                 && s.updates >= *n
         })
     });
     let scripted = test.map(|index| scheduled.0.remove(index).0);
+    if scripted
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case("pt-reconstruct"))
+    {
+        if scene.surface_view == Some(4) {
+            set_surface_view(&mut scene, &mut materials, &mut walls, 5);
+            *sample = Some((24, "reconstruction"));
+        }
+        return;
+    }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let material_step = (shift && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-material"));
-    let step = material_step
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let light_step = (ctrl && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
+        || scripted
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pt-lights"));
+    let fill_key = keys.just_pressed(KeyCode::Backslash) && control.is_some();
+    let fill_step = (fill_key && shift)
+        || scripted
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pt-fill"));
+    let ambient_step = (fill_key && !shift)
+        || scripted
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pt-ambient"));
+    let step = ambient_step
+        || fill_step
+        || light_step
+        || material_step
         || keys.just_pressed(KeyCode::BracketLeft)
         || scripted
             .as_deref()
@@ -685,11 +992,20 @@ pub fn toggle(
         ) else {
             return;
         };
-        if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+        if ctrl && keys.just_pressed(KeyCode::BracketLeft) {
             control.hidden = !control.hidden;
             return;
         }
-        if material_step {
+        if ambient_step {
+            control.lights.fill_mode = control.lights.fill_mode.next();
+        } else if fill_step {
+            control.lights.fill = next_fill(control.lights.fill);
+            if control.lights.fill_mode == FillMode::Off {
+                control.lights.fill_mode = FillMode::Occluded;
+            }
+        } else if light_step {
+            control.lights_enabled = !control.lights_enabled;
+        } else if material_step {
             control.material = control.material.next();
         } else {
             control.depth = step_depth(control.depth, shift);
@@ -697,8 +1013,12 @@ pub fn toggle(
         frame.bounce = Some(true);
         frame.timing = default();
         shared.log.lock().unwrap().summary(format!(
-            "PT: selected {} bounces material={:?}",
-            control.depth, control.material
+            "PT: selected {} bounces material={:?} local={} fill={:?} {}",
+            control.depth,
+            control.material,
+            control.lights_enabled,
+            control.lights.fill_mode,
+            control.lights.fill
         ));
         if scene.surface_view == Some(4) {
             return;
@@ -730,13 +1050,7 @@ pub fn toggle(
                 ["original", "albedo", "normal", "position"][view as usize],
             )
         };
-        scene.surface_view = Some(view);
-        for (_, m) in materials.iter_mut() {
-            m.settings.surface_view = view;
-        }
-        for (_, m) in walls.iter_mut() {
-            m.settings.surface_view = view;
-        }
+        set_surface_view(&mut scene, &mut materials, &mut walls, view);
         if test.is_some() && scene.sun_image.is_some() {
             *sample = Some((5, name));
         }
@@ -767,8 +1081,25 @@ pub fn toggle(
 }
 
 #[cfg(test)]
+mod pub_probe;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shadow_fill_controls_keep_flat_and_occluded_levels_comparable() {
+        let opts = PtLights::default();
+        assert_eq!(opts.fill_mode, FillMode::Occluded);
+        assert_eq!(opts.fill_mode.next(), FillMode::Off);
+        assert_eq!(FillMode::Off.params(0.02), [0., 0.]);
+        assert_eq!(FillMode::Off.next().params(0.02), [0.02, 0.]);
+        assert_eq!(FillMode::Flat.next().params(0.02), [0.02, 0.7]);
+        assert_eq!(
+            [0.005, 0.01, 0.02, 0.04, 0.015].map(next_fill),
+            [0.01, 0.02, 0.04, 0.005, 0.02]
+        );
+    }
+
     #[test]
     fn material_cycle_returns_to_original() {
         use BounceMaterial::*;
@@ -791,7 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn cottage_light_tracks_animation_and_switches_off() {
+    fn surface_lights_track_animation_and_owner_filter() {
         let mut lights = vec![(
             "Lamp01.13".to_string(),
             [100., 200., 300.],
@@ -799,17 +1130,70 @@ mod tests {
             1000.,
             1500.,
         )];
-        let off = [[0.; 4]; 2];
-        assert_eq!(
-            cottage_lamp(true, &lights),
-            [[1., 3., -2., 10.], [1., 0.25, 0., 15.]]
-        );
+        let mut opts = PtLights::default();
+        let p = surface_points(&lights, &opts, 0.);
+        assert_eq!(p[0].position, [1., 3., -2., 10.]);
+        assert_eq!(p[0].colour, [1., 0.25, 0., 15.]);
         lights[0].2[0] = 0.125;
-        assert_eq!(cottage_lamp(true, &lights)[1][0], 0.5);
-        assert_eq!(cottage_lamp(false, &lights), off);
-        assert_eq!(cottage_lamp(true, &[]), off);
-        lights[0].0 = "lamp01.02".into();
-        assert_eq!(cottage_lamp(true, &lights), off);
+        assert_eq!(surface_points(&lights, &opts, 0.)[0].colour[0], 0.5);
+        assert!(surface_points(&[], &opts, 0.).is_empty());
+        let node = ("other".to_string(), [0.; 3], [0.25; 3], 300., 500.);
+        lights.extend(vec![node; 3]);
+        assert_eq!(surface_points(&lights, &opts, 0.).len(), 4);
+        opts.only = Some("OTHER".into());
+        opts.power = 2.;
+        let selected = surface_points(&lights, &opts, 0.);
+        assert_eq!(selected.len(), 3);
+        assert_eq!(selected[0].colour, [1., 1., 1., 5.]);
+        opts.power = 0.;
+        assert!(surface_points(&lights, &opts, 0.).is_empty());
+    }
+
+    #[test]
+    fn pub_flames_vary_independently_without_a_shared_brightness_pulse() {
+        let a = [196190., 266171., 12337.];
+        let b = [197029., 266171., 12337.];
+        let mut different = false;
+        let mut prev = pub_flame(a, 0.);
+        for i in 0..600 {
+            let t = i as f64 / 60.;
+            let level = pub_flame(a, t);
+            assert!((0.644..=0.756).contains(&level));
+            assert!((level - prev).abs() < 0.015);
+            different |= (level - pub_flame(b, t)).abs() > 0.04;
+            prev = level;
+        }
+        assert!(different);
+        let mut lights = vec![("chandlir".into(), a, [0.2, 0.1, 0.], 300., 500.)];
+        let mut opts = PtLights::default();
+        let point = surface_points(&lights, &opts, 1.).remove(0);
+        assert_eq!(point.falloff, [96., 15.25, 1., 0.]);
+        assert_eq!(point.colour[0], 2. * point.colour[1]);
+        lights[0].2 = [0.4, 0.2, 0.];
+        assert_eq!(point.colour, surface_points(&lights, &opts, 1.)[0].colour);
+        opts.range = 1.;
+        assert_eq!(surface_points(&lights, &opts, 1.)[0].falloff[0], 8.);
+        lights[0].0 = "chandlir.01".into();
+        let other = surface_points(&lights, &PtLights::default(), 1.).remove(0);
+        assert_eq!(other.falloff[0], 64.);
+        assert_eq!(other.colour[0], 0.8);
+    }
+
+    #[test]
+    fn surface_lights_bound_gpu_upload_and_skip_inactive_nodes() {
+        assert_eq!(MAX_LIGHTS, crate::scene_lights::MAX_SCENE_LIGHTS);
+        let node = ("point".to_string(), [0.; 3], [1.; 3], 0., 500.);
+        let mut lights = vec![node; MAX_LIGHTS + 1];
+        assert_eq!(
+            surface_points(&lights, &PtLights::default(), 0.).len(),
+            MAX_LIGHTS
+        );
+        lights[0].4 = 0.;
+        lights[1].2 = [0.; 3];
+        assert_eq!(
+            surface_points(&lights, &PtLights::default(), 0.).len(),
+            MAX_LIGHTS - 1
+        );
     }
 
     #[test]

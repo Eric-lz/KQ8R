@@ -4652,9 +4652,37 @@ separate for comparison. Original mode always bypasses both.
    Pass the choice to the GPU each frame. Restart timing and report the
    effective reflectance on switches. Compare the same pub view at two
    bounces and use zero as a control. No asset or save changes.
-8. Follow moving geometry and scripted lights. Preserve puzzle lighting
+8. **Dynamic point lights (implemented for static surfaces).** Replace the single cottage source with the
+   live surface light list (object-lighting.md rules 3, 16, 26, 26b, 37).
+   Share the model renderer's 128-light budget. Preserve animation, owner
+   removal and the dynamic lighting switch. Check distance and angle
+   before a finite shadow ray at the visible surface and each bounce.
+   Give short lights a longer, smoothly fading tail for room lighting.
+   Allow range and power comparisons, isolation by owner for diagnosis
+   and a live Ctrl+] switch for traced lights only. Measure the pub
+   chandelier and entrance lantern separately, then together. No new
+   assets or changes to saved state, classic rendering or model lighting.
+   **Pub chandelier adjustment (implemented).** Keep the three light nodes and
+   hue, give each flame independent smooth random brightness changes
+   and extend their outer fade separately from the bright core. Restrict
+   this to the Daventry owner named `chandlir`. Check source variation,
+   distant illumination and the cottage control in the logs.
+   **Offline feasibility study (test only).** Use the pub geometry and stock
+   surface maps to test whether bright regions predict plausible
+   point lights near the dartboards. Fit on a subset of surfaces and
+   score on separate surfaces. Check sensitivity to the subset and a
+   known-source control. Keep the study out of the renderer and saves.
+9. **Shadow detail (implemented).** In Daventry bounce mode compare no fill,
+   a uniform minimum and a minimum reduced near occluding geometry.
+   Reuse the first hit of each of the eight existing paths to estimate
+   how much open space surrounds the surface. Add only enough neutral
+   light to lift deep shadows smoothly, leaving bright areas, textures,
+   light sources and subsequent bounces alone. Keep original maps out
+   of the calculation. Control mode and level live and measure the same
+   pub samples before and after. Exposure and tone mapping can wait.
+10. Follow moving geometry and scripted lights. Preserve puzzle lighting
    until replacements work. Test reload and transitions.
-9. Extend material responses and reflections, then profile other worlds.
+11. Extend material responses and reflections, then profile other worlds.
    Defer art tuning and presets.
 
 
@@ -4701,6 +4729,27 @@ dependency on the lab. [Results and reproduction steps](PATH-TRACING.md#hardware
    simulation intact. Recompute on reload. Other worlds and unsupported
    devices keep the existing map. Log the geometry, timings and difference
    and verify the original, comparison and reload paths.
+
+
+#### Fullscreen lighting reconstruction (implemented 2026-12-28)
+
+1. Measure the current trace pass and the depth test against actual displayed
+   terrain and walls at the pub and outdoors. Use numerical results from the
+   GPU and record physical viewport sizes and aspect ratios.
+2. Keep tracing at 960 by 720. Store each sample's face direction and reciprocal
+   depth at full precision. Use the GPU's projected depth, which follows
+   reciprocal distance for the perspective camera. Predict it at each trace
+   sample from its screen-space depth slope. Accept only matching planes and
+   faces. Filter compatible samples from the same direct-shadow side and search
+   locally at edges before using the existing map fallback.
+3. Count old rejections, accepted samples, edge recovery and remaining map
+   fallback on demand. Compare Vulkan and DX12 at the default and larger
+   viewport sizes. Check that viewport changes use the current camera and
+   leave the lighting settings and Original mode intact.
+
+The [GPU captures and timings](PATH-TRACING.md#instrumented-checks-on-the-rtx-4060-ti)
+verify same-plane rejection and recovery. The player will check appearance.
+
 
 ### M7 Step 1 — Separate Original Menu (`--original`) & New Enhanced Options Menu
 

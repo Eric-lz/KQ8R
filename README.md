@@ -235,12 +235,15 @@ Other debugging tools:
 - [MODLOG.md](MODLOG.md): change log
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
+- The optional [pub lighting study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) tests source placement offline in `crates/kq8-viewer/src/path_tracing/pub_probe.rs`.
+- **Backslash** cycles [shadow fill](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) in Daventry bounce mode and **Shift+Backslash** steps its strength.
 - **Shift+]** cycles [bounce materials](docs/PATH-TRACING.md#compare-bounce-materials) in Daventry bounce mode.
 - **[** and **Shift+[** cycle [Daventry bounce counts](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) with `--pt-bounces 1`, and **Ctrl+[** toggles timing.
-- The [cottage lantern](docs/PATH-TRACING.md#cottage-lantern) casts flickering light on Daventry terrain and buildings with `--pt-bounce --dynamic on`.
+- **Ctrl+]** toggles [traced point lights](docs/PATH-TRACING.md#dynamic-point-lights) on Daventry terrain and buildings with `--pt-bounce --dynamic on`.
 - **]** cycles direct sun, original maps and traced skylight with reflected light in [Daventry bounce mode](docs/PATH-TRACING.md#try-one-real-time-bounce) with `--pt-bounce` (optional path-tracing build).
 - **]** compares real-time sunlight and original lighting with [`--pt-sun`](docs/PATH-TRACING.md#try-real-time-sunlight) in Daventry (optional path-tracing build, `kq8-pt-lab/src/sunlight.rs` and `sunlight.wesl`).
 - The optional `--pt-rays` diagnostic checks Daventry geometry on the display GPU using `kq8-pt-lab/src/probe.rs` and `probe.wesl`.
+- The optional [lighting reconstruction](docs/PATH-TRACING.md#fullscreen-lighting-reconstruction) adapts traced ground and building lighting to the window size (`crates/kq8-viewer/src/pt_reconstruction.wesl`).
 - [Path tracing experiment](docs/PATH-TRACING.md) covers launch instructions, results and limitations.
 - [docs/milestones/](docs/milestones/): step-by-step plans of finished milestones
 - [docs/FEATURES.md](docs/FEATURES.md): what works, in detail
