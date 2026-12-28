@@ -122,6 +122,8 @@ struct ObjectIn {
     @location(0) position: vec3<f32>,
     @if(!ANIMATED)
     @location(1) normal: vec3<f32>,
+    @if(PACKED_PROP)
+    @location(10) receiver: u32,
     @location(2) uv: vec2<f32>,
     // The model part's ball: centre (model space), w = radius (game units).
     @if(!ANIMATED)
@@ -272,6 +274,20 @@ fn traced_corner(v: ObjectIn) -> vec4f {
     return vec4f(0.0);
 }
 
+// Mesh tags on static parts address a packed run of lighting samples.
+// Zero is reserved for ordinary lighting. The offset belongs to the
+// instance, so copies can share both material and mesh.
+@if(PACKED_PROP)
+fn prop_corner(v: ObjectIn) -> vec4f {
+    let base = mesh_functions::get_tag(v.instance_index);
+    if base == 0u { return vec4f(0.0); }
+    let width = textureDimensions(model_light, 0).x;
+    let i = base + v.receiver;
+    let point = textureLoad(model_light, vec2i(i32(i % width), i32(i / width)), 0);
+    if abs(point.w) == f32(i) { return point; }
+    return vec4f(0.0);
+}
+
 @vertex
 fn vertex(v: ObjectIn) -> LitVertex {
     let corner = model_corner(v);
@@ -288,6 +304,10 @@ fn vertex(v: ObjectIn) -> LitVertex {
     @if(ANIMATED)
     if settings.lighting != 0u && settings.mode != 2u {
         traced = traced_corner(v);
+    }
+    @if(PACKED_PROP)
+    if settings.lighting != 0u && settings.mode != 2u {
+        traced = prop_corner(v);
     }
     if settings.lighting != 0u && settings.mode != 2u {
         if traced.w != 0.0 {
@@ -371,6 +391,10 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     }
     if in.haze < 0.0 {
         // Fully saturated markers survive display colour conversion.
+        @if(PACKED_PROP)
+        if in.haze < 0.0 { return vec4f(0.25,1.,0.,1.); }
+        // Scripted objects, doors and chests (sunlight::DOOR_START).
+        if settings.model_row >= 256u { return vec4f(0.,1.,0.25,1.); }
         if settings.model_row != 0u {
             return select(vec4f(1.,0.,0.25,1.), vec4f(0.,0.25,1.,1.), in.haze < -1.5);
         }

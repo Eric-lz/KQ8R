@@ -13,6 +13,14 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## World model lighting (2026-12-28, path-tracing branch)
+
+Viewer rendering experiment. Static samples use the existing model_mesh
+positions and normals, the current instance transform and the original
+material lighting flags described in object-lighting.md. Moving props
+use the same animation poses as characters. The sample packing and
+lighting are our own. See [checks](../PATH-TRACING.md#lighting-statues-and-props).
+
 ## Lighting nearby characters (2026-12-28, path-tracing branch)
 
 Viewer anim_view.rs uses its private material copies and displayed sets,

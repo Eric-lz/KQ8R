@@ -496,6 +496,7 @@ pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial, ligh
                 .run_if(crate::world_build::running),
         );
     }
+    app.add_systems(PostUpdate, pack_props.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
     app.sub_app_mut(RenderApp)
         .add_systems(ExtractSchedule, extract_sun)
         .add_systems(Render, draw_sun.in_set(RenderSystems::PrepareBindGroups));
@@ -595,6 +596,86 @@ fn surface_points(
         .collect()
 }
 
+use kq8_pt_lab::sunlight::{MODEL_ROWS, MODEL_WIDTH, STATIC_START};
+
+/// Rest-pose vertices shared across copies. Replaced on every world build.
+#[derive(Resource, Default)]
+pub struct PropMeshes {
+    parts: std::collections::HashMap<AssetId<Mesh>, Vec<(Vec3, Vec3)>>,
+    rows: Vec<ModelRow>,
+    visible: usize,
+    overflow: usize,
+    names: Vec<String>,
+}
+
+impl PropMeshes {
+    pub fn register(&mut self, handle: &Handle<Mesh>, mesh: &mut Mesh) {
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+        let mut indices = std::collections::HashMap::new();
+        let mut points = Vec::new();
+        let mut corners = Vec::with_capacity(positions.len());
+        for (&p, &n) in positions.iter().zip(normals) {
+            let key = (p.map(f32::to_bits), n.map(f32::to_bits));
+            corners.push(*indices.entry(key).or_insert_with(|| {
+                points.push((Vec3::from(p), Vec3::from(n)));
+                points.len() as u32 - 1
+            }));
+        }
+        mesh.insert_attribute(crate::object_light::ATTRIBUTE_RECEIVER, corners);
+        self.parts.insert(handle.id(), points);
+    }
+}
+
+fn pack_props(
+    mut commands: Commands,
+    props: Option<ResMut<PropMeshes>>,
+    light: Option<Res<crate::object_light::ObjectLight>>,
+    materials: Res<Assets<crate::object_light::ObjectMaterial>>,
+    parts: Query<(Entity, &Mesh3d, &MeshMaterial3d<crate::object_light::ObjectMaterial>,
+        &GlobalTransform, &ViewVisibility, Option<&bevy::mesh::MeshTag>, Option<&crate::terrain_view::ObjectName>)>,
+) {
+    let Some(mut props) = props else { return };
+    let PropMeshes { parts: meshes, rows, visible, overflow, names } = &mut *props;
+    rows.clear();
+    names.clear();
+    *visible = 0;
+    *overflow = 0;
+    let Some(light) = light.filter(|l| matches!(l.surface_view, Some(4 | 5))) else { return };
+    let mut next = STATIC_START * MODEL_WIDTH;
+    for (entity, mesh, material, transform, shown, tag, name) in &parts {
+        if !shown.get() { continue; }
+        let Some(points) = meshes.get(&mesh.id()) else { continue };
+        let mut base = 0;
+        if materials.get(&material.0).is_some_and(|m| m.settings.base_colour.w >= 1. && m.settings.lighting != 0 && m.settings.haze_from.w == 0.) {
+            if next as usize + points.len() <= (MODEL_ROWS * MODEL_WIDTH) as usize {
+                base = next;
+                *visible += 1;
+                if light.surface_view == Some(5) {
+                    names.push(format!("{}@{base}+{}", name.map_or("item", |n| n.0.as_str()), points.len()));
+                }
+                let normal_matrix = transform.affine().matrix3.inverse().transpose();
+                for (seed, &(p, n)) in points.iter().enumerate() {
+                    if next % MODEL_WIDTH == 0 {
+                        rows.push(ModelRow { index: next / MODEL_WIDTH, samples: Vec::new() });
+                    }
+                    let normal = (normal_matrix * n).try_normalize().unwrap_or(Vec3::Y);
+                    rows.last_mut().unwrap().samples.push([
+                        transform.transform_point(p).extend(next as f32).to_array(),
+                        normal.extend(seed as f32).to_array(),
+                    ]);
+                    next += 1;
+                }
+            } else {
+                *overflow += 1;
+            }
+        }
+        if tag.unwrap_or(&bevy::mesh::MeshTag::new(0)) != &bevy::mesh::MeshTag::new(base) {
+            commands.entity(entity).insert(bevy::mesh::MeshTag::new(base));
+        }
+    }
+}
+
 #[derive(Default)]
 struct PoseStats {
     characters: Vec<(Entity, usize)>,
@@ -612,7 +693,7 @@ fn extract_sun(
     animations: Extract<Option<Res<crate::anim_view::AnimSim>>>,
     gpu: Extract<Option<Res<crate::anim_gpu::AnimGpu>>>,
     buffers: Extract<Option<Res<crate::anim_gpu::AnimBuffers>>>,
-    bodies: Extract<Query<(&GlobalTransform, &InheritedVisibility)>>,
+    visibility: Extract<(Query<(&GlobalTransform, &InheritedVisibility)>, Query<&ViewVisibility>)>,
     mut last: Local<Vec<[f32; 3]>>,
     connor: Extract<Option<Res<crate::connor_view::ConnorSim>>>,
     shadows: Extract<Option<Res<crate::shadow_view::ShadowWorld>>>,
@@ -621,8 +702,10 @@ fn extract_sun(
     sources: Extract<Option<Res<crate::scene_lights::GroundLights>>>,
     time: Extract<Res<Time<Virtual>>>,
     ground: Extract<Option<Res<light_view::GroundLight>>>,
-    lights: Extract<Option<Res<crate::object_light::ObjectLight>>>,
+    input: Extract<(Option<Res<crate::object_light::ObjectLight>>, Option<Res<PropMeshes>>)>,
 ) {
+    let (lights, props) = &*input;
+    let (bodies, views) = &*visibility;
     if lights.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5))) {
         if let Some(frame) = scene.as_ref().and_then(|s| s.sunlight.as_ref()) {
             let mut current = frame.clone();
@@ -691,9 +774,12 @@ fn extract_sun(
             if let (Some(sim), Some(doors), Some(gpu), Some(buffers)) =
                 (animations.as_ref(), doors.as_ref(), gpu.as_ref(), buffers.as_ref())
             {
-                for (name, slots, cast, row) in sim.traced_characters(doors, mask) {
+                for (name, slots, cast, row) in sim.traced_models(doors, mask) {
                     let Ok((body, visible)) = bodies.get(slots.root()) else { continue };
                     if !visible.get() { continue; }
+                    // Off-camera casters can still shade visible surfaces.
+                    let row = row.filter(|_| slots.in_view(views));
+                    if row.is_none() && !cast { continue; }
                     let before = current.characters.len();
                     let mut model = row.map(|index| ModelRow { index, samples: Vec::new() });
                     slots.append_shadow_vertices(gpu, buffers, body, &mut current.characters,
@@ -705,6 +791,26 @@ fn extract_sun(
                     }
                     members.push((slots.root(), count));
                     names.push((name, count, row));
+                }
+            }
+            if let (Some(doors), Some(gpu), Some(buffers)) = (doors.as_ref(), gpu.as_ref(), buffers.as_ref()) {
+                let mut scratch = Vec::new();
+                for (index, slots) in doors.traced_props() {
+                    let Ok((body, visible)) = bodies.get(slots.root()) else { continue };
+                    if !visible.get() || !slots.in_view(views) { continue; }
+                    let mut model = ModelRow { index, samples: Vec::new() };
+                    scratch.clear();
+                    slots.append_shadow_vertices(gpu, buffers, body, &mut scratch, Some(&mut model.samples));
+                    if !model.samples.is_empty() { current.receivers.push(model); }
+                }
+            }
+            if let Some(props) = props {
+                current.receivers.extend_from_slice(&props.rows);
+                if current.diagnostic || matches!(stats.count, 1 | 62) || stats.count % 300 == 0 {
+                    frame.shared.log.lock().unwrap().summary(format!(
+                        "PT: static parts={} samples={} overflow={} instances={:?}", props.visible,
+                        props.rows.iter().map(|r| r.samples.len()).sum::<usize>(), props.overflow, props.names
+                    ));
                 }
             }
             stats.character_time += started.elapsed();
@@ -965,6 +1071,8 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
     let mut counts = [[[0u32; 16]; 2]; 4];
     let mut connor = 0;
     let mut missing = 0;
+    let mut door_hits = 0;
+    let mut prop_hits = 0;
     let mut character_hits = 0;
     let mut character_misses = 0;
     for p in data.chunks_exact(4) {
@@ -975,6 +1083,14 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
         }
         if blue > 248 && green > 248 && red < 7 {
             missing += 1;
+            continue;
+        }
+        if green > 248 && red < 7 && blue.abs_diff(137) <= 2 {
+            door_hits += 1;
+            continue;
+        }
+        if green > 248 && blue < 7 && red.abs_diff(137) <= 2 {
+            prop_hits += 1;
             continue;
         }
         // The two character markers have a quarter-intensity linear
@@ -1005,6 +1121,7 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
         return false;
     }
     let mut log = shared.log.lock().unwrap();
+    log.summary(format!("PT: reconstruction static props lit pixels={prop_hits} scripted props lit pixels={door_hits}"));
     log.summary(format!("PT: reconstruction characters lit pixels={character_hits} unmatched={character_misses}"));
     log.summary(format!("PT: reconstruction Connor lit pixels={connor} unmatched={missing}"));
     for (group, [others, brighter]) in ["wall", "terrain", "wall_grazing", "terrain_grazing"]
@@ -1242,6 +1359,20 @@ mod pub_probe;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prop_corners_merge_only_when_position_and_normal_agree() {
+        use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0f32; 3], [0.; 3], [0.; 3], [1.; 3]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[1f32,0.,0.], [1.,0.,0.], [0.,1.,0.], [0.,1.,0.]]);
+        let mut props = PropMeshes::default();
+        let handle = Handle::default();
+        props.register(&handle, &mut mesh);
+        assert_eq!(props.parts[&handle.id()].len(), 3);
+        let Some(VertexAttributeValues::Uint32(ids)) = mesh.attribute(crate::object_light::ATTRIBUTE_RECEIVER) else { panic!() };
+        assert_eq!(ids, &[0, 0, 1, 2]);
+    }
+
     #[test]
     fn connor_shadow_requires_third_person_solid_and_enabled() {
         use crate::shadow_view::connor_casts_shadow;

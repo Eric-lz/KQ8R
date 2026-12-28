@@ -426,6 +426,21 @@ impl Slots {
         self.shown = None;
     }
 
+    #[cfg(feature = "path-tracing")]
+    pub fn in_view(&self, views: &Query<&ViewVisibility>) -> bool {
+        self.slots.iter().any(|&slot| views.get(slot).is_ok_and(|v| v.get()))
+    }
+
+    #[cfg(feature = "path-tracing")]
+    pub fn bind_lighting(&self, materials: &mut Assets<crate::object_light::ObjectMaterial>, image: &Handle<Image>, row: u32) {
+        for handle in self.materials.values() {
+            if let Some(mut mat) = materials.get_mut(handle) {
+                mat.model_light = Some(image.clone());
+                mat.settings.model_row = row;
+            }
+        }
+    }
+
     // Mirror object_light.wesl model_corner. The part centre subtracted
     // in the shader is added back by the child transform, so use the body.
     #[cfg(feature = "path-tracing")]

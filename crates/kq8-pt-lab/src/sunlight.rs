@@ -7,10 +7,13 @@ use wgpu::*;
 // light header and three vectors for each surface point light.
 pub const MAX_LIGHTS: usize = 128;
 pub type SunParams = [[f32; 4]; 9 + 3 * MAX_LIGHTS];
-// One sorted row per character. Row zero belongs to Connor.
+// Sorted rows for Connor, animated scenery and characters, then doors
+// and chests. Static meshes use contiguous texels in the remaining rows.
 // These dimensions also determine the pixel centres in model_point.
 pub const MODEL_WIDTH: u32 = 2048;
-pub const MODEL_ROWS: u32 = 128;
+pub const DOOR_START: u32 = 256;
+pub const STATIC_START: u32 = 320;
+pub const MODEL_ROWS: u32 = 512;
 
 /// Switching back to the original maps must invalidate all previous poses.
 pub fn clear_model_light(queue: &Queue, texture: &Texture) {

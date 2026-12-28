@@ -4879,3 +4879,15 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
 3. Trace only active rows and clear unused ones. Measure per-row colour
    and final material lookups. Test a goblin, shared monster animations,
    a lamp change, visibility, original comparison and a save reload.
+
+### Traced lighting for Daventry world models (implemented, 2026-12-28)
+
+1. Give visible static model parts (including stone people and pickups)
+   their own packed ranges of lighting samples. Use the current world
+   transform and mesh normals so shared meshes can stand in different
+   light. Skip hidden parts, deliberate full brightness and effects.
+2. Extend the pose lookup to animated scenery, doors, chests and
+   scripted props. Keep shadow casting independent. Clear the lighting
+   when switching to Original and rebuild from the live world on load.
+3. Count visible lookups and missed samples, check a stone person and
+   the pub, and verify comparison mode and reload. No new saved state.

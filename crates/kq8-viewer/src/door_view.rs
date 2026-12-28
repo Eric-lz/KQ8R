@@ -146,6 +146,13 @@ impl DoorSim {
         Some((drawn.body, drawn.slots.as_ref()?))
     }
 
+    #[cfg(feature = "path-tracing")]
+    pub fn traced_props(&self) -> impl Iterator<Item = (u32, &crate::anim_gpu::Slots)> {
+        self.drawn.iter().chain(&self.object_drawn).chain(&self.chest_drawn)
+            .zip(kq8_pt_lab::sunlight::DOOR_START..kq8_pt_lab::sunlight::STATIC_START)
+            .filter_map(|(d, index)| Some((index, d.slots.as_ref()?)))
+    }
+
     /// Writes the item lines gathered since the last call; pickups and
     /// items made also to the main log. Returns the lines, so the door
     /// lines (which hold a copy of each) don't put them on the terminal
@@ -816,6 +823,12 @@ pub fn spawn_doors(
     }
     let test_item = item;
     let all = drawn.iter().chain(&object_drawn).chain(&chest_drawn);
+    #[cfg(feature = "path-tracing")]
+    if let Some(image) = light.model_light.as_ref() {
+        for (d, index) in all.clone().zip(kq8_pt_lab::sunlight::DOOR_START..kq8_pt_lab::sunlight::STATIC_START) {
+            if let Some(slots) = &d.slots { slots.bind_lighting(materials, image, index); }
+        }
+    }
     let (bodies, new_way, slots) = all.fold((0, 0, 0), |(b, n, s), d| (b + 1, n + usize::from(d.slots.is_some()), s + d.slots.as_ref().map_or(0, |x| x.len())));
     main_log.summary(format!("doors, chests and scripted objects drawn from the compact data (Animation memory step 4): {new_way} of {bodies}, {slots} part entities"));
     main_log.summary(format!(

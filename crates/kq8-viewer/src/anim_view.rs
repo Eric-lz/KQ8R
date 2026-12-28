@@ -183,7 +183,7 @@ pub struct AnimSim {
     fight: Option<Log>,
 }
 
-// Each character gets private animated material copies at Slots::spawn.
+// Each animated object gets private animated material copies at Slots::spawn.
 // Bind those copies only. The template and its peers remain untouched.
 #[cfg(feature = "path-tracing")]
 struct LightingRows {
@@ -195,7 +195,7 @@ struct LightingRows {
 impl LightingRows {
     fn allocate(&mut self) -> Option<(u32, Handle<Image>)> {
         let image = self.image.as_ref()?;
-        if self.next >= kq8_pt_lab::sunlight::MODEL_ROWS { return None; }
+        if self.next >= kq8_pt_lab::sunlight::DOOR_START { return None; }
         let index = self.next;
         self.next += 1;
         Some((index, image.clone()))
@@ -206,12 +206,7 @@ impl LightingRows {
 impl Playing {
     fn bind_lighting(&self, materials: &mut Assets<ObjectMaterial>) {
         let (Some((row, image)), Some(slots)) = (&self.lighting, &self.new_draw) else { return };
-        for handle in slots.materials.values() {
-            if let Some(mut mat) = materials.get_mut(handle) {
-                mat.model_light = Some(image.clone());
-                mat.settings.model_row = *row;
-            }
-        }
+        slots.bind_lighting(materials, image, *row);
     }
 }
 
@@ -219,20 +214,28 @@ impl AnimSim {
     /// A shadow category controls casting only. A solid character still
     /// receives light when its own shadow has been switched off.
     #[cfg(feature = "path-tracing")]
-    pub fn traced_characters<'a>(&'a self, doors: &'a DoorSim, mask: u32)
+    pub fn traced_models<'a>(&'a self, doors: &'a DoorSim, mask: u32)
         -> impl Iterator<Item = (&'a str, &'a crate::anim_gpu::Slots, bool, Option<u32>)> + 'a
     {
         let world = &doors.active.world;
         self.playing.iter().filter_map(move |p| {
-            let Source::Core(i) = p.source else { return None };
             if p.shown.is_none() || p.birth_shown == Some(false) {
                 return None;
             }
             let row = p.lighting.as_ref().map(|(index, _)| *index);
             if row.is_none() && p.shadow_mask == 0 { return None; }
-            let a = world.anims.get(i)?;
-            let opacity = a.translucency.unwrap_or(p.translucency);
-            if a.gone || opacity < 256.0 || !world.characters_in_range.contains(&p.name.to_ascii_lowercase()) {
+            let opacity = match p.source {
+                Source::Core(i) => {
+                    let a = world.anims.get(i)?;
+                    if a.gone || (a.character.is_some() && !world.characters_in_range.contains(&p.name.to_ascii_lowercase())) {
+                        return None;
+                    }
+                    a.translucency.unwrap_or(p.translucency)
+                }
+                Source::Own(_) if p.birth_shown.is_some() => return None,
+                Source::Own(_) => p.translucency,
+            };
+            if opacity < 256.0 {
                 return None;
             }
             let cast = kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, opacity);
@@ -1030,7 +1033,7 @@ pub fn spawn_animated(
             birth_shown: a.character.is_some().then_some(!unborn),
             new_draw,
             #[cfg(feature = "path-tracing")]
-            lighting: if a.character.is_some() { lighting_rows.allocate() } else { None },
+            lighting: lighting_rows.allocate(),
             texture_names,
             bmp_shown: None,
             bmp_saved: Vec::new(),
@@ -1764,7 +1767,7 @@ mod tests {
     #[test]
     fn lighting_rows_do_not_wrap_into_connor_or_another_character() {
         let mut rows = super::LightingRows { image: Some(Default::default()), next: 1 };
-        for index in 1..kq8_pt_lab::sunlight::MODEL_ROWS {
+        for index in 1..kq8_pt_lab::sunlight::DOOR_START {
             assert_eq!(rows.allocate().unwrap().0, index);
         }
         assert!(rows.allocate().is_none());

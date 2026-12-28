@@ -3,6 +3,14 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Daventry statues and world props (2026-12-28, path-tracing branch)
+
+- Added [traced light for static and moving props](docs/PATH-TRACING.md#lighting-statues-and-props) to cover the models missed by character lighting. Kept intentional full brightness, particles and original lighting separate. Skip lighting off-camera animated parts while retaining shadow casters.
+- The first build exposed a mesh tag accessor and mutable asset borrowing error. Comparing tag references and borrowing the mesh fixed compilation. Release build with path tracing and ordinary release check passed. The existing LightMode::next warning remains.
+- Passed `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (6) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- path_tracing:: anim_gpu:: anim_view:: door_view:: object_light:: terrain_view::` (27, one manual study ignored).
+- The first statue views faced away. The linked Vulkan checks found 83/83 samples and 3,010 lit pixels for the stone girl alone and 521/521 samples and 6,172 lit pixels across nine pub parts. The pub mean red channel rose from 0.01664 to 0.07537 with lamps. Scripted props measured 23,877 pixels with the pub door closed and 11,713 after opening. The stone man and pine view measured 5,932 after switching through Original. Connor and goblin samples remained 194/194 and 122/122.
+- The 650-frame save/load run ended during loading. Repeating the stone girl command with `--turbo --console "load ptprops,110" --frames 2400` after `--console "save ptprops,105"` restored 497/497 static samples in the changed view. Logs in kq8-artifacts/logs/props-*.log. No new saved state. The player confirmed the appearance and reported that performance stayed great. DX12 prop lighting **not tested**.
+
 ## Lighting monsters and other characters (2026-12-28, path-tracing branch)
 
 - Committed the player-confirmed shadows as `1816ab4`. Added [traced character lighting](docs/PATH-TRACING.md#lighting-monsters-and-other-characters) with separate light samples for each animated character, including those sharing a model.

@@ -19,11 +19,37 @@ Keep Original mode isolated. Art tuning and presets can wait.
 4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
 5. **Dynamic lights (surface point lights implemented).** Next, check
    emitting materials, spells and switches.
-6. **Movement.** Connor, the pub door and nearby animated characters cast shadows. Connor and nearby characters also receive traced lighting on Vulkan.
+6. **Movement.** Connor, the pub door and nearby animated characters cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
 7. **Noise.** Filter samples across pixels and frames. Check for trails.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Lighting statues and props
+
+From the path-tracing worktree, face the stone girl in first person.
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 279592,198486,0 --god --key f2,2
+```
+
+Press **]** to compare direct sun, Original and bounced light. Try
+`--at 196155,263105,3.14` for the pub. In bounce mode **Ctrl+]** should
+change the light on the stone people, tableware and chess set.
+Append `--turbo --key pt-reconstruct,75 --frames 155` to log visible
+pixels in `kq8-artifacts/logs/viewer.log`. Look for `PT: static parts`
+with the names and sample ranges, `overflow=0`, and the reconstruction
+counts. Scripted props include doors and chests. Animated scenery
+shares the character counter.
+
+Each visible static mesh part uses one lighting sample per distinct
+position and normal. Instances share geometry but have separate light
+samples, packed into rows 320 through 511 (393,216 samples). The shader
+reads these directly. Doors, chests and scripted props use animated
+rows 256 through 319. The renderer uses ordinary lighting for overflow,
+translucent static models and missing samples. Full-bright textures
+such as torch flames stay bright. Receiving light does not make an
+object a new shadow caster.
 
 ### Lighting monsters and other characters
 
@@ -35,7 +61,7 @@ lamps in bounce mode. Use Vulkan for model lighting.
 Each character has a separate row in the GPU lighting texture. This lets
 two copies of a creature share animation data while receiving different
 light. The renderer reserves row zero for Connor and assigns the next
-127 rows to characters in this world. It updates only active rows and
+255 rows to characters and animated scenery in this world. It updates only active rows and
 clears unused entries. Each row fits 2,048 distinct surface directions.
 Excess models or unmatched entries keep ordinary lighting. Animation
 set changes preserve the row. Reloading builds new rows from live poses.
@@ -199,8 +225,8 @@ cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- 
 
 The door should open after four seconds and close after nine. The lamp
 should reach farther into the room while the door is open. Remove
-`--pt-light-only lamp01.03` for normal lighting. The door still receives
-its regular model lighting. It blocks rays and does not yet reflect colour.
+`--pt-light-only lamp01.03` for normal lighting. The door also receives
+traced lighting on Vulkan. It blocks rays and does not yet reflect colour.
 
 For repeatable measurements replace both commands with `--turbo --frames 95`.
 Repeat with `--command "sendEvent 0 Pubdoor KQDoorEvent 1,4"` appended.
@@ -411,7 +437,7 @@ cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\
 Press **Ctrl+]** to switch the traced point lights off and on while
 watching the floor beneath the chandelier and the walls away from the
 door. The overlay reports the switch. The game setting `--dynamic off`
-takes priority. Nearby solid characters and third-person Connor follow the switch. Props keep their existing lighting.
+takes priority. Nearby solid characters and third-person Connor follow the switch. Solid props also follow the switch.
 
 The renderer follows the live list of surface lights. Each animation
 frame can change the colour, position or number of sources. Up to 128

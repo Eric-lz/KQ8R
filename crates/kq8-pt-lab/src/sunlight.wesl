@@ -232,7 +232,7 @@ fn model_point(@builtin(vertex_index) i: u32, @location(0) p: vec4f,
     // Each draw starts at its row's first vertex, even when two models
     // share every animation index. WebGPU's texture origin is top left.
     let x = (f32(i % 2048u) + 0.5) / 1024.0 - 1.0;
-    let y = 1.0 - (f32(i / 2048u) + 0.5) / 64.0;
+    let y = 1.0 - (f32(i / 2048u) + 0.5) / 256.0;
     return ModelPoint(vec4f(x, y, 0.0, 1.0), p, n);
 }
 

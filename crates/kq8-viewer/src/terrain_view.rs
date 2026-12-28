@@ -421,6 +421,8 @@ pub fn setup_objects(
         crate::connor_view::spawn_connor(&mut commands, connor, start, &mut object_materials, &light, &mut images, &mut log, &gpu);
     }
     commands.insert_resource(gpu);
+    #[cfg(feature = "path-tracing")]
+    let mut receivers = crate::path_tracing::PropMeshes::default();
     // One (mesh, material) list per model, shared by all its copies.
     let mut built: Vec<Vec<(Handle<Mesh>, Handle<ObjectMaterial>)>> = Vec::new();
     // Original texture name per built part (same shape/part indexing as `built`).
@@ -498,7 +500,13 @@ pub fn setup_objects(
                             "corpse {shape_name}: chains.bmp 0x1000 colour-key cutout applied (zeroed {zeroed} black pixel(s), lighting=none, cutout=1)"
                         ));
                     }
-                    parts.push((meshes.add(mesh), object_materials.add(material)));
+                    let mesh = meshes.add(mesh);
+                    #[cfg(feature = "path-tracing")]
+                    if let Some(image) = light.model_light.as_ref().filter(|_| material.settings.lighting != 0) {
+                        receivers.register(&mesh, &mut meshes.get_mut(&mesh).unwrap());
+                        material.model_light = Some(image.clone());
+                    }
+                    parts.push((mesh, object_materials.add(material)));
                     tex_names.push(tex_name);
                 }
                 shape_textures.push(tex_names);
@@ -527,6 +535,8 @@ pub fn setup_objects(
         built_walls.push(walls);
         wall_surfaces.push(model.surfaces);
     }
+    #[cfg(feature = "path-tracing")]
+    commands.insert_resource(receivers);
     crate::item_view::spawn_items(&mut commands, item_looks, &built, &mut object_materials, &balls);
     // fighting.md rule 32 (M5 5c-7): the corpses' models.
     crate::item_view::spawn_corpses(&mut commands, std::mem::take(&mut objects.corpse_shapes), &built, corpse_bounds);

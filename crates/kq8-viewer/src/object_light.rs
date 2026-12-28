@@ -108,6 +108,9 @@ pub struct Settings {
 /// units), w = radius in game units (`Triangle::part_ball`).
 pub const ATTRIBUTE_PART_BALL: MeshVertexAttribute = MeshVertexAttribute::new("Part_Ball", 0x4B51_3807, VertexFormat::Float32x4);
 
+/// Dense index of this position and normal within a static model part.
+pub const ATTRIBUTE_RECEIVER: MeshVertexAttribute = MeshVertexAttribute::new("Receiver", 0x4B51_3810, VertexFormat::Uint32);
+
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 #[bind_group_data(ObjectKey)]
 pub struct ObjectMaterial {
@@ -229,15 +232,22 @@ impl Material for ObjectMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let animated = key.bind_group_data.animated;
+        let packed = !animated && layout.0.contains(ATTRIBUTE_RECEIVER);
+        descriptor.vertex.shader_defs.push(ShaderDefVal::Bool("PACKED_PROP".into(), packed));
+        if let Some(f) = descriptor.fragment.as_mut() {
+            f.shader_defs.push(ShaderDefVal::Bool("PACKED_PROP".into(), packed));
+        }
         let vertex_layout = if animated {
             layout.0.get_layout(&[Mesh::ATTRIBUTE_UV_0.at_shader_location(2), crate::anim_gpu::ATTRIBUTE_ANIM_CORNER.at_shader_location(9)])?
         } else {
-            layout.0.get_layout(&[
+            let mut attributes = vec![
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                 Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
                 Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
                 ATTRIBUTE_PART_BALL.at_shader_location(8),
-            ])?
+            ];
+            if packed { attributes.push(ATTRIBUTE_RECEIVER.at_shader_location(10)); }
+            layout.0.get_layout(&attributes)?
         };
         descriptor.vertex.buffers = vec![vertex_layout];
         let def = ShaderDefVal::Bool("ANIMATED".into(), animated);
