@@ -7,6 +7,8 @@ use wgpu::*;
 // light header and three vectors for each surface point light.
 pub const MAX_LIGHTS: usize = 128;
 pub type SunParams = [[f32; 4]; 9 + 3 * MAX_LIGHTS];
+// One sorted row of lit model normals. See model_point in sunlight.wesl.
+pub const MODEL_WIDTH: u32 = 2048;
 pub const WIDTH: u32 = 960;
 pub const HEIGHT: u32 = 720;
 const SIZE: Extent3d = Extent3d {
@@ -15,7 +17,121 @@ const SIZE: Extent3d = Extent3d {
     depth_or_array_layers: 1,
 };
 
+// Slot zero stays bound to static geometry. Keep a separate allocation
+// for each moving group so walking doesn't rebuild the door.
+struct Casters {
+    tree: Tlas,
+    moving: [MovingGroup; 2],
+    updates: u64,
+    submit_time: std::time::Duration,
+}
+
+#[derive(Default)]
+struct MovingGroup {
+    last: Vec<[f32; 3]>,
+    allocation: Option<TriangleBuffers>,
+}
+
+struct TriangleBuffers {
+    vertices: Buffer,
+    blas: Blas,
+    size: BlasTriangleGeometrySizeDescriptor,
+}
+
+impl TriangleBuffers {
+    fn new(device: &Device, count: u32) -> Self {
+        let vertices = gpu::buffer(
+            device,
+            u64::from(count) * 12,
+            BufferUsages::BLAS_INPUT | BufferUsages::COPY_DST,
+        );
+        let size = BlasTriangleGeometrySizeDescriptor {
+            vertex_format: VertexFormat::Float32x3,
+            vertex_count: count,
+            index_format: None,
+            index_count: None,
+            flags: AccelerationStructureGeometryFlags::OPAQUE,
+        };
+        let blas = device.create_blas(
+            &CreateBlasDescriptor {
+                label: Some("moving shadow caster"),
+                flags: AccelerationStructureFlags::PREFER_FAST_BUILD,
+                update_mode: AccelerationStructureUpdateMode::Build,
+            },
+            BlasGeometrySizeDescriptors::Triangles {
+                descriptors: vec![size.clone()],
+            },
+        );
+        Self {
+            vertices,
+            blas,
+            size,
+        }
+    }
+}
+
+impl Casters {
+    fn update(&mut self, device: &Device, queue: &Queue, poses: [&[[f32; 3]]; 2]) {
+        let start = std::time::Instant::now();
+        let mut changed = false;
+        let mut builds = Vec::new();
+        for (i, (group, points)) in self.moving.iter_mut().zip(poses).enumerate() {
+            if group.last == points {
+                continue;
+            }
+            changed = true;
+            group.last.clear();
+            group.last.extend_from_slice(points);
+            let slot = i + 1;
+            if points.is_empty() {
+                self.tree[slot] = None;
+                continue;
+            }
+            let count = points.len() as u32;
+            if group
+                .allocation
+                .as_ref()
+                .is_none_or(|a| a.size.vertex_count != count)
+            {
+                group.allocation = Some(TriangleBuffers::new(device, count));
+            }
+            let a = group.allocation.as_ref().unwrap();
+            queue.write_buffer(&a.vertices, 0, bytemuck::cast_slice(points));
+            self.tree[slot] = Some(TlasInstance::new(
+                &a.blas,
+                [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.],
+                slot as u32,
+                1 << slot,
+            ));
+            builds.push(BlasBuildEntry {
+                blas: &a.blas,
+                geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
+                    size: &a.size,
+                    vertex_buffer: &a.vertices,
+                    first_vertex: 0,
+                    vertex_stride: 12,
+                    index_buffer: None,
+                    first_index: None,
+                    transform_buffer: None,
+                    transform_buffer_offset: None,
+                }]),
+            });
+        }
+        if changed {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.build_acceleration_structures(&builds, [&self.tree]);
+            queue.submit([encoder.finish()]);
+            self.updates += 1;
+            self.submit_time += start.elapsed();
+        }
+    }
+}
+
 pub struct Sunlight {
+    casters: std::sync::Mutex<Casters>,
+    model_pipeline: RenderPipeline,
+    model_bindings: BindGroup,
+    model_points: Buffer,
     pipeline: RenderPipeline,
     bindings: BindGroup,
     frame: Buffer,
@@ -25,7 +141,7 @@ pub struct Sunlight {
 }
 
 impl Sunlight {
-    pub fn new(device: &Device, scene: &Scene, count: u32) -> Result<Self> {
+    pub fn new(device: &Device, scene: Scene, count: u32) -> Result<Self> {
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Daventry sunlight"),
@@ -61,6 +177,39 @@ impl Sunlight {
             multiview_mask: None,
             cache: None,
         });
+        let model_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Connor vertex lighting"),
+            layout: None,
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("model_point"),
+                compilation_options: Default::default(),
+                buffers: &[Some(VertexBufferLayout {
+                    array_stride: 32,
+                    step_mode: VertexStepMode::Vertex,
+                    attributes: &vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+                })],
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("model_light"),
+                compilation_options: Default::default(),
+                targets: &[Some(TextureFormat::Rgba32Float.into())],
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::PointList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let model_points = gpu::buffer(
+            device,
+            u64::from(MODEL_WIDTH) * 32,
+            BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        );
         if let Some(e) = block_on(scope.pop()) {
             return Err(e.into());
         }
@@ -82,28 +231,41 @@ impl Sunlight {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let bindings = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("sun receivers"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: scene.tree.as_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: scene.vertices.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: frame.as_entire_binding(),
-                },
-            ],
-        });
+        let bind = |pipeline: &RenderPipeline| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some("sun receivers"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: scene.tree.as_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: scene.vertices.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: frame.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bindings = bind(&pipeline);
+        let model_bindings = bind(&model_pipeline);
         if let Some(e) = block_on(scope.pop()) {
             return Err(e.into());
         }
         Ok(Self {
+            model_pipeline,
+            model_bindings,
+            model_points,
+            casters: std::sync::Mutex::new(Casters {
+                tree: scene.tree,
+                moving: Default::default(),
+                updates: 0,
+                submit_time: Default::default(),
+            }),
             pipeline,
             bindings,
             frame,
@@ -131,29 +293,100 @@ impl Sunlight {
         params: &SunParams,
         frame_number: u64,
         near_pub: bool,
+        poses: [&[[f32; 3]]; 2],
+        model_target: &Texture,
+        model: &[crate::Sample],
     ) -> Result<Option<(String, Option<f64>)>> {
+        self.casters.lock().unwrap().update(device, queue, poses);
         // Warm up for 30 frames and sample 32 consecutive passes per mode.
         let measure = frame_number == 62;
         // On the measurement frame only, render the identical view without
         // local lights first. Submit the real view last for display.
+        let mut comparisons = [None, None];
+        for (i, points) in poses.iter().enumerate() {
+            if !measure || points.is_empty() {
+                continue;
+            }
+            let mut off = *params;
+            off[4][3] = if i == 0 { -5. } else { -3. };
+            comparisons[i] = self
+                .submit(device, queue, target, geometry, &off, 0, None)
+                .0;
+        }
         let reference = if measure && params[8][0] > 0. {
             let mut off = *params;
             off[8][0] = 0.;
-            self.submit(device, queue, target, geometry, &off, 0).0
+            self.submit(device, queue, target, geometry, &off, 0, None)
+                .0
         } else {
             None
         };
         let pub_sample = if measure && near_pub {
             let mut probe = *params;
             probe[4][3] = 0.;
-            self.submit(device, queue, target, geometry, &probe, 0).0
+            self.submit(device, queue, target, geometry, &probe, 0, None)
+                .0
         } else {
             None
         };
-        let (sample, timing) = self.submit(device, queue, target, geometry, params, frame_number);
+        let model = &model[..model.len().min(MODEL_WIDTH as usize)];
+        let (sample, timing, model_sample) = self.submit(
+            device,
+            queue,
+            target,
+            geometry,
+            params,
+            frame_number,
+            Some((model_target, model)),
+        );
         let Some(buf) = sample else { return Ok(None) };
         let pixels = gpu::read::<[u16; 4]>(device, buf)?;
         let mut report = count_samples(&pixels, params[6][0]);
+        if let Some(buf) = model_sample {
+            let row = gpu::read::<[f32; 4]>(device, buf)?;
+            let mut mean = [0.; 3];
+            let mut valid = 0;
+            for (p, sample) in row.iter().zip(model) {
+                if p[3].abs() == sample[0][3] && p.iter().all(|v| v.is_finite()) {
+                    valid += 1;
+                    for i in 0..3 {
+                        mean[i] += p[i];
+                    }
+                }
+            }
+            let rgb = mean.map(|v| v / valid.max(1) as f32);
+            report.push_str(&format!(
+                " model_valid={valid}/{} model_rgb={rgb:.5?}",
+                model.len()
+            ));
+        }
+        {
+            let c = self.casters.lock().unwrap();
+            let us = c.submit_time.as_secs_f64() * 1e6 / c.updates.max(1) as f64;
+            report.push_str(&format!(
+                " caster_updates={} submit_cpu_us_mean={us:.1}",
+                c.updates
+            ));
+        }
+        for (i, buffer) in comparisons.into_iter().enumerate() {
+            let Some(buffer) = buffer else { continue };
+            let baseline = gpu::read::<[u16; 4]>(device, buffer)?;
+            let mut darker = 0;
+            let mut loss = 0.0;
+            for (base, shadow) in baseline.iter().zip(&pixels) {
+                let delta = (0..3)
+                    .map(|i| positive_half(base[i]) - positive_half(shadow[i]))
+                    .fold(0.0_f32, f32::max);
+                if delta > 0.001 {
+                    darker += 1;
+                    loss += delta;
+                }
+            }
+            let name = if i == 0 { "caster" } else { "connor" };
+            report.push_str(&format!(
+                " {name}_pixels={darker} {name}_channel_loss={loss:.4}"
+            ));
+        }
         if let Some(off) = reference {
             let baseline = gpu::read::<[u16; 4]>(device, off)?;
             let mut changed = 0;
@@ -200,6 +433,59 @@ impl Sunlight {
         Ok(Some((report, median)))
     }
 
+    fn draw_model(
+        &self,
+        device: &Device,
+        queue: &Queue,
+        target: &Texture,
+        encoder: &mut CommandEncoder,
+        points: &[crate::Sample],
+        measure: bool,
+    ) -> Option<Buffer> {
+        if !points.is_empty() {
+            queue.write_buffer(&self.model_points, 0, bytemuck::cast_slice(points));
+        }
+        let view = target.create_view(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("trace Connor"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            if !points.is_empty() {
+                pass.set_pipeline(&self.model_pipeline);
+                pass.set_bind_group(0, &self.model_bindings, &[]);
+                pass.set_vertex_buffer(0, self.model_points.slice(..));
+                pass.draw(0..points.len() as u32, 0..1);
+            }
+        }
+        let sample = measure.then(|| {
+            let buf = gpu::buffer(
+                device,
+                u64::from(MODEL_WIDTH) * 16,
+                BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            );
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: TexelCopyBufferLayout::default(),
+                },
+                target.size(),
+            );
+            buf
+        });
+        sample
+    }
+
     fn submit(
         &self,
         device: &Device,
@@ -208,7 +494,8 @@ impl Sunlight {
         geometry: &TextureView,
         params: &SunParams,
         frame_number: u64,
-    ) -> (Option<Buffer>, Option<Buffer>) {
+        model: Option<(&Texture, &[crate::Sample])>,
+    ) -> (Option<Buffer>, Option<Buffer>, Option<Buffer>) {
         let timestamp_writes = self
             .timestamps
             .as_ref()
@@ -223,6 +510,16 @@ impl Sunlight {
             });
         queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(params));
         let mut encoder = device.create_command_encoder(&Default::default());
+        let model_sample = model.and_then(|(texture, points)| {
+            self.draw_model(
+                device,
+                queue,
+                texture,
+                &mut encoder,
+                points,
+                frame_number == 62,
+            )
+        });
         {
             let view = target.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -300,7 +597,7 @@ impl Sunlight {
             buf
         });
         queue.submit([encoder.finish()]);
-        (sample, timing)
+        (sample, timing, model_sample)
     }
 }
 

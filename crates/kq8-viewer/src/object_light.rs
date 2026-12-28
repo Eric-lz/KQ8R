@@ -132,6 +132,8 @@ pub struct ObjectMaterial {
     /// Shared haze parameters (`HazeBuffer`), bound by objects, ground, and buildings.
     #[storage(8, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
+    #[texture(9, filterable = false)]
+    pub model_light: Option<Handle<Image>>,
     /// Drawn from the animation buffers (a topology mesh and a `MeshTag`)
     /// instead of a finished mesh.
     pub animated: bool,
@@ -357,6 +359,7 @@ pub struct ObjectLight {
     pub surface_view: Option<u32>,
     pub sun_image: Option<Handle<Image>>,
     pub sun_geometry: Option<Handle<Image>>,
+    pub model_light: Option<Handle<Image>>,
     /// The scene's light list (M1 7c), set by `add`.
     pub scene_lights: Handle<ShaderBuffer>,
     /// Shared GPU haze parameters (`HazeBuffer`), set by `add`.
@@ -379,6 +382,7 @@ impl ObjectLight {
             surface_view: None,
             sun_image: None,
             sun_geometry: None,
+            model_light: None,
             scene_lights: Handle::default(),
             haze_buffer: Handle::default(),
             anim: None,
@@ -491,6 +495,7 @@ pub fn object_material(look: Look, shading: Shading, light: &ObjectLight, images
         anim_nodes: anim(|a| &a.nodes),
         anim_joins: anim(|a| &a.joins),
         haze_params: light.haze_buffer.clone(),
+        model_light: None,
         animated: false,
     }
 }

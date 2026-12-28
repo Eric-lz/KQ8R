@@ -235,6 +235,7 @@ Other debugging tools:
 - [MODLOG.md](MODLOG.md): change log
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
+- The [Daventry lighting experiment](docs/PATH-TRACING.md#connor-model-lighting) supports traced lighting on Connor in third person on Vulkan and moving shadows from Connor and the pub door.
 - The optional [pub lighting study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) tests source placement offline in `crates/kq8-viewer/src/path_tracing/pub_probe.rs`.
 - **Backslash** cycles [shadow fill](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) in Daventry bounce mode and **Shift+Backslash** steps its strength.
 - **Shift+]** cycles [bounce materials](docs/PATH-TRACING.md#compare-bounce-materials) in Daventry bounce mode.

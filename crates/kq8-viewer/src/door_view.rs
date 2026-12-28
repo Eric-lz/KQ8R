@@ -139,6 +139,13 @@ pub struct DoorSim {
 }
 
 impl DoorSim {
+    #[cfg(feature = "path-tracing")]
+    pub fn shadow_door(&self, name: &str) -> Option<(Entity, &crate::anim_gpu::Slots)> {
+        let (_, drawn) = self.active.world.doors.iter().zip(&self.drawn)
+            .find(|(d, _)| !d.gone && d.door.name.eq_ignore_ascii_case(name))?;
+        Some((drawn.body, drawn.slots.as_ref()?))
+    }
+
     /// Writes the item lines gathered since the last call; pickups and
     /// items made also to the main log. Returns the lines, so the door
     /// lines (which hold a copy of each) don't put them on the terminal

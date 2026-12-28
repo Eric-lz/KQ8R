@@ -13,6 +13,36 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Connor receiving traced lighting (2026-12-28, path-tracing branch)
+
+The [model lighting notes](../behaviour/object-lighting.md) rules 4?9,
+17, 19?24 and 32 describe shading modes, normals, textures, haze,
+brightness and local lights. Viewer anim_gpu.rs uses the same packed
+normal and pose information as object_light.wesl. connor_view.rs selects
+materials for the new lookup texture in object_light.rs. The sorted row,
+point rendering, ray queries and numerical checks in viewer path_tracing.rs
+and lab sunlight.rs and sunlight.wesl are new rendering choices.
+
+## Connor casting traced shadows (2026-12-28, path-tracing branch)
+
+[First person](../behaviour/first-person.md) section 3.4 and
+[characters](../behaviour/characters.md) rule 36 govern shadow eligibility
+in shadow_view.rs, anim_view.rs and path_tracing.rs. connor_view.rs supplies
+the displayed animation root and slots. The existing packed pose reader
+also handles this model. The independent GPU geometry group, buffer reuse,
+comparison masks and timers in lab scene.rs, sunlight.rs and sunlight.wesl
+are renderer experiments. No game state or save fields changed.
+
+## Moving door shadows (2026-12-28, path-tracing branch)
+
+[Doors](../behaviour/doors.md) rules 1?5 describe door states and events.
+[Save files](../behaviour/savefile.md) rule 25 covers kept doors.
+Viewer door_view.rs supplies the drawn body and parts. anim_gpu.rs and
+smooth_view.rs reuse the existing animation pack and object_light.wesl
+frame and join calculations. Viewer path_tracing.rs and lab scene.rs,
+sunlight.rs and sunlight.wesl add an experimental moving blocker and
+same-frame measurements. No new door behaviour or save fields.
+
 ## Fullscreen lighting reconstruction (2026-12-28, path-tracing branch)
 
 The filter in `pt_reconstruction.wesl` is new renderer code derived from

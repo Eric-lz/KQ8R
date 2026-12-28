@@ -19,11 +19,140 @@ Keep Original mode isolated. Art tuning and presets can wait.
 4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
 5. **Dynamic lights (surface point lights implemented).** Next, check
    emitting materials, spells and switches.
-6. **Movement.** Follow a door and Connor, then monsters.
+6. **Movement.** The pub door and Connor cast shadows. Next, evaluate monsters.
 7. **Noise.** Filter samples across pixels and frames. Check for trails.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Connor model lighting
+
+Use third person in the Daventry pub. From the path-tracing worktree:
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 197470,262650,3.14
+```
+
+Press **Ctrl+]** to switch the local lights off and back on. Look for
+the warm colour on Connor to fade and return. **]** cycles through direct
+sun, original lighting and bounce mode. For a walk in daylight, replace
+`--at 197470,262650,3.14` with `--at 277800,193000,4.92 --hold 1,0,0,75`.
+
+The renderer takes surface positions and directions from the same blended
+pose as the shadow. It traces illumination for each distinct normal and
+stores the results in a single row on the GPU. The model shader looks up
+each corner by its normal index. Smooth triangles blend the results.
+Flat materials keep the first corner's grey light. The original texture,
+opacity, fog and brightness still apply. This adds light received by
+Connor, without adding coloured reflections from his clothing to the scene.
+
+The row holds 2,048 samples. Unmatched corners, first-person arms and
+translucent Connor use the ordinary model lighting. Full-bright materials
+remain unlit. The other models retain their existing lighting. The pass
+timer covers terrain and buildings only.
+
+Append `--turbo --key pt-lights,85 --key pt-lights,165 --frames 245` to
+the pub command to log the lamp comparison. Check `model_valid` and
+`model_rgb` in `kq8-artifacts/logs/viewer.log` for the number of matching
+finite samples and their mean red, green and blue light before textures.
+For a separate check, append `--turbo --key pt-reconstruct,75 --frames 155`
+instead. The brief diagnostic counts visible pixels whose model shader
+found traced light. It does not write an image.
+
+In the Vulkan pub test all 194 lighting samples matched. With the lamps
+on, the mean linear RGB was (0.08033, 0.03431, 0.01460). Switching them
+off gave (0.01756, 0.01756, 0.01756). Switching them back on gave
+(0.08183, 0.03489, 0.01474). The flicker continues during the test.
+The walking check kept all 194 samples. Loading a save rebuilt the table
+for a different pose in the opening sequence with 216 of 216 valid samples.
+
+**DX12 issue.** At the outdoor start, both APIs computed 194 valid
+samples with the same average RGB. The Vulkan model shader matched
+2,132 visible pixels in the 320?240 diagnostic, with zero unmatched.
+DX12 reported 0 matched and 34,558 unmatched. Unmatched points keep
+the usual lighting. See the [Session B handoff](../STATUS.md) for the
+reproduction steps and failed checks. Use Vulkan for this experiment.
+
+### Connor shadows
+
+Run from the path-tracing worktree. Watch the ground near Connor's feet
+during the first five seconds of walking. After he stops, try turning,
+then press F2 twice. First person disables his shadow, including the
+arms. Press **]** to compare bounce, direct sun and original lighting.
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 277800,193000,4.92 --hold 1,0,0,75
+```
+
+Connor blocks light reaching ground and buildings and receives
+[traced lighting](#connor-model-lighting) in third person. Original lighting still uses his projected shadow. Tracing
+replaces that projection and follows the displayed parts, lean, movement
+blends, visibility, translucency and world shadow settings. Other characters
+keep their existing shadows. The GPU reuses each moving group's storage
+until its triangle count changes.
+
+Append `--frames 700` for a logged run. In `kq8-artifacts/logs/viewer.log`,
+`PT: Connor` gives the triangle count and bounds in metres. At trace frame
+62, `connor_pixels` counts samples darkened by more than 0.001 in any
+channel compared with the same instant with only Connor excluded.
+The comparison includes surfaces hidden behind his visible model.
+The two normal-speed runs reached slightly different points in the walk.
+
+| One bounce, 384 triangles | Vulkan | DX12 |
+| --- | ---: | ---: |
+| Darkened samples | 45,775 | 45,783 |
+| Mean CPU pose time over 600 frames | 0.034 ms | 0.032 ms |
+| Mean CPU time submitting moving geometry through frame 62 | 0.640 ms | 0.741 ms |
+| Median GPU lighting pass, frames 31?62 | 1.959 ms | 1.568 ms |
+
+Submission includes queue waits and initial setup. The lighting timer
+excludes building the GPU search structures. These figures do not measure
+total frame rate or the incremental GPU cost of Connor alone.
+
+For a direct sunlight comparison replace the options after `--renderer vulkan`
+with `--pt-sun --turbo --hold 1,0,0,75 --key f2,80 --key f2,160 --key pt,240 --key pt,320 --frames 410`.
+The starting route meets a wall at update 15. There were 17,666 darkened
+samples at frame 62, then the model count went from 384 to zero and back
+to 384 across F2. The lighting comparison returned to traced sunlight.
+
+### Moving door shadows
+
+The Daventry pub door is the first moving shadow caster. In the path-tracing
+worktree, isolate the entrance lamp and watch the surfaces near the doorway.
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --pt-light-only lamp01.03 --at 197470,262650,3.14 --key f2,2 --command "sendEvent 0 Pubdoor KQDoorEvent 1,60" --command "sendEvent 0 Pubdoor KQDoorEvent 2,135"
+```
+
+The door should open after four seconds and close after nine. The lamp
+should reach farther into the room while the door is open. Remove
+`--pt-light-only lamp01.03` for normal lighting. The door still receives
+its regular model lighting. It blocks rays and does not yet reflect colour.
+
+For repeatable measurements replace both commands with `--turbo --frames 95`.
+Repeat with `--command "sendEvent 0 Pubdoor KQDoorEvent 1,4"` appended.
+Check `kq8-artifacts/logs/viewer.log` after each run. At trace frame 62,
+`caster_pixels` counts lighting samples darkened by the door by more than
+0.001 in any channel compared with the same frame without the door.
+`lamp_pixels` measures the lamp's contribution with the door in place.
+These counts include surfaces behind the model and are not screen pixels.
+
+| Vulkan, entrance lamp only, one bounce | Closed | Open |
+| --- | ---: | ---: |
+| Samples darkened by the door | 46,709 | 569 |
+| Samples lit by the lamp | 937 | 21,303 |
+
+With all lights the fixed view measured 47,099 and 34,586 darkened samples.
+Direct sunlight alone measured zero in both poses. Set the door in motion
+with a scripted event to keep the camera fixed. Clicking can turn Connor.
+With `--click Pubdoor,4` instead of the event, Vulkan and DX12 measured
+34,013 and 34,014 darkened samples respectively with all lights on.
+
+The viewer reconstructs 12 triangles from the animation data in memory.
+It sends a changed pose to the GPU as a separate group, leaving terrain
+and buildings intact. The lighting pass timer excludes geometry updates.
+This small prototype still computes the corners each frame on the CPU.
+See [Connor shadows](#connor-shadows) for the first character timings.
 
 ### Fullscreen lighting reconstruction
 
@@ -209,13 +338,13 @@ cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\
 Press **Ctrl+]** to switch the traced point lights off and on while
 watching the floor beneath the chandelier and the walls away from the
 door. The overlay reports the switch. The game setting `--dynamic off`
-takes priority. Models keep their existing lighting in both cases.
+takes priority. Connor follows the switch in third person. Other models keep their existing lighting.
 
 The renderer follows the live list of surface lights. Each animation
 frame can change the colour, position or number of sources. Up to 128
 active points light the static terrain and buildings directly and at
 each bounce. The shader checks distance and angle before tracing a
-shadow ray to each source. Moving objects still cannot block these rays.
+shadow ray to each source. The pub door and Connor can block these rays.
 
 - `--pt-light-range 1` uses the original full-strength radius and linear
   fade length. Values above one extend the combined radius up to 65 m
@@ -344,8 +473,7 @@ cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\
   and back after moving. Reading the sample can briefly stall a frame.
   Without GPU timing support the display shows n/a.
 
-The moving door reveals the floor but does not block traced rays yet.
-Only static terrain and buildings cast these shadows. Keep the camera
+The moving door can now shadow the floor. Keep the camera
 still and compare the walls facing the sunlit floor.
 
 #### Pub measurements, 2026-12-28
@@ -391,8 +519,8 @@ frame, with experimental RGB multipliers of 4, 1.25 and 0.45 for a
 warm flame. Its light stays at full strength to 10 metres and fades
 over the next 15. The shader checks the angle and traces from the
 surface to the flame for direct light and each diffuse bounce.
-Only static terrain and buildings block the ray. The lantern mesh,
-characters and moving doors are outside the ray scene.
+Terrain, buildings, Connor and the pub door block the ray. The lantern mesh,
+other characters and other moving doors are outside the ray scene.
 
 Use `--dynamic off` for the same sky and sun without the lantern.
 This switch also affects the existing game lighting. **]** still
@@ -491,8 +619,7 @@ Daventry. The ambient conversion (power 2.2) and fourfold direct strength
 are experimental. This mode leaves the bounce disabled.
 
 Ground and building materials use [surface-aware reconstruction](#fullscreen-lighting-reconstruction)
-before fog and brightness. Characters, props, doors and cutouts are outside
-the static ray scene. Existing projected character shadows remain.
+before fog and brightness. Connor and the pub door can block rays. Other characters keep their projected shadows.
 Direct-only mode excludes local lights and authored map switches
 where the new sun replaces the map. Bounce mode includes active point lights. Switch back to check
 those effects. No new assets or lighting data are saved.

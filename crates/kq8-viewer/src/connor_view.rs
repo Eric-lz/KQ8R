@@ -600,7 +600,9 @@ fn animation_materials(
                 crate::load::Look::Texture { name, .. } => file(name).to_ascii_lowercase(),
                 _ => String::new(),
             };
-            let handle = materials.add(object_material(look, l, light, images));
+            let mut material = object_material(look, l, light, images);
+            material.model_light = light.model_light.clone();
+            let handle = materials.add(material);
             all_materials.push((handle.clone(), texture, materials.get(&handle).and_then(|m| m.texture.clone())));
             if is_face {
                 face.push(handle.clone());

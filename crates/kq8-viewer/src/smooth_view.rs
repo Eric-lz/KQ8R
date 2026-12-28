@@ -158,7 +158,7 @@ fn records_at(now: Instant) -> Vec<(u32, f32)> {
 /// in use, and once more after the last ends), as the scene's lights are.
 pub fn write_joins(
     mut buffers: bevy::prelude::ResMut<bevy::prelude::Assets<bevy::render::storage::ShaderBuffer>>,
-    anim: Option<bevy::prelude::Res<crate::anim_gpu::AnimBuffers>>,
+    anim: Option<bevy::prelude::ResMut<crate::anim_gpu::AnimBuffers>>,
     mut was_active: bevy::prelude::Local<bool>,
 ) {
     let active = records_in_use() > 0;
@@ -168,7 +168,10 @@ pub fn write_joins(
     *was_active = active;
     let Some(anim) = anim else { return };
     if let Some(mut b) = buffers.get_mut(&anim.joins) {
-        *b = bevy::render::storage::ShaderBuffer::new(crate::anim_gpu::join_data(&records_at(Instant::now())), bevy::asset::RenderAssetUsages::default());
+        let records = records_at(Instant::now());
+        *b = bevy::render::storage::ShaderBuffer::new(crate::anim_gpu::join_data(&records), bevy::asset::RenderAssetUsages::default());
+        #[cfg(feature = "path-tracing")]
+        { anim.into_inner().join_poses = records; }
     }
 }
 

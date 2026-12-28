@@ -36,6 +36,8 @@ pub struct AnimBuffers {
     pub normals: Handle<ShaderBuffer>,
     pub nodes: Handle<ShaderBuffer>,
     pub joins: Handle<ShaderBuffer>,
+    #[cfg(feature = "path-tracing")]
+    pub join_poses: Vec<(u32, f32)>,
 }
 
 /// Smooth joins (DESIGN J-2, ours): how many join records a tag can name
@@ -67,6 +69,8 @@ impl AnimBuffers {
             points: buffers.add(placeholder()),
             normals: buffers.add(placeholder()),
             nodes: buffers.add(placeholder()),
+            #[cfg(feature = "path-tracing")]
+            join_poses: Vec::new(),
             joins: buffers.add(ShaderBuffer::new(join_data(&[]), RenderAssetUsages::default())),
         }
     }
@@ -422,6 +426,62 @@ impl Slots {
         self.shown = None;
     }
 
+    // Mirror object_light.wesl model_corner. The part centre subtracted
+    // in the shader is added back by the child transform, so use the body.
+    #[cfg(feature = "path-tracing")]
+    pub fn shadow_vertices(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
+        mut receivers: Option<&mut Vec<kq8_pt_lab::Sample>>) -> Vec<[f32; 3]> {
+        let parts = self.shown_parts(gpu);
+        let amount = (tag(0, self.amount, 0) >> 18) as f32 / 63.;
+        let pack = &gpu.pack;
+        let mut vertices = Vec::new();
+        let rotation = body.rotation();
+        for (part, join) in parts.iter().zip(self.join_tags(gpu, parts)) {
+            let mesh = &pack.topologies[part.topology as usize];
+            let node = &pack.node_frames[part.node_frame as usize];
+            for &index in &mesh.indices {
+                let corner = &mesh.corners[index as usize];
+                let point = corner.point;
+                let at = |id: u32| {
+                    let n = &pack.node_frames[id as usize];
+                    Vec3::from(kq8_data::anim_pack::place(n, pack.points[(n.points + point) as usize]))
+                };
+                let blend = |get: &dyn Fn(u32) -> Vec3| {
+                    let mut p = get(part.node_frame);
+                    if amount > 0. { p = p.lerp(get(node.next), amount); }
+                    if join != 0 {
+                        if let Some(&(old, weight)) = buffers.join_poses.get(join as usize - 1) {
+                            if weight < 1. { p = get(old).lerp(p, weight); }
+                        }
+                    }
+                    p
+                };
+                let local = Vec3::from(crate::to_bevy(blend(&at).to_array(), [0.; 3]));
+                let world = body.transform_point(local);
+                vertices.push(world.to_array());
+                // Smooth corners use their own normal. A flat face shares
+                // the first corner's lighting, just as it shares its normal.
+                if point == corner.normal {
+                    if let Some(row) = receivers.as_deref_mut() {
+                        let n = blend(&|id| {
+                            let base = pack.node_frames[id as usize].normals;
+                            let [x,y,z] = kq8_data::anim_pack::unpack_normal(pack.normals[(base + point) as usize]);
+                            Vec3::new(x,z,-y)
+                        });
+                        let key = node.normals + point + 1;
+                        if let Some(unit) = n.try_normalize().filter(|_| key <= 1 << 24) {
+                            row.push([world.extend(key as f32).to_array(), (rotation * unit).extend(point as f32).to_array()]);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(row) = receivers {
+            order_receivers(row);
+        }
+        vertices
+    }
+
     /// The parts of the frame shown and their node-frames.
     fn shown_parts<'a>(&self, gpu: &'a AnimGpu) -> &'a [Part] {
         let Some((movement, frame)) = self.shown else { return &[] };
@@ -638,8 +698,24 @@ pub fn tag(node_frame: u32, amount: u8, join: u8) -> u32 {
     (node_frame & 0x3_FFFF) | amount << 18 | (join as u32) << 24
 }
 
+// The shader searches descending normal indices. The unused end of the
+// texture is cleared to zero and shared mesh points need only one sample.
+#[cfg(feature = "path-tracing")]
+fn order_receivers(row: &mut Vec<kq8_pt_lab::Sample>) {
+    row.sort_unstable_by_key(|p| std::cmp::Reverse(p[0][3] as u32));
+    row.dedup_by_key(|p| p[0][3] as u32);
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "path-tracing")]
+    #[test]
+    fn model_light_lookup_keeps_one_sample_per_normal_in_descending_order() {
+        let mut row = [10., 1., 65539., 10., 1.].map(|key| [[0., 0., 0., key], [0., 1., 0., 0.]]).to_vec();
+        super::order_receivers(&mut row);
+        assert_eq!(row.iter().map(|p| p[0][3]).collect::<Vec<_>>(), [65539., 10., 1.]);
+    }
+
     #[test]
     fn a_tag_holds_the_node_frame_the_amount_and_the_join() {
         assert_eq!(super::tag(72_255, 0, 0), 72_255);

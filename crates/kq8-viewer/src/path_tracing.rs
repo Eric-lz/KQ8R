@@ -79,7 +79,6 @@ fn triangles(ground: &load::Ground, objects: &load::Objects) -> (Vec<Vertex>, us
 /// Own the GPU buffers until this world is torn down.
 #[derive(Resource)]
 pub struct DisplayScene {
-    _scene: kq8_pt_lab::scene::Scene,
     sunlight: Option<SunFrame>,
 }
 
@@ -124,7 +123,7 @@ pub fn check_display(
     match kq8_pt_lab::probe::build(device, queue, &vertices, ground_count) {
         Ok((scene, [g, b])) => {
             let sunlight = if direct_sun {
-                match kq8_pt_lab::sunlight::Sunlight::new(device, &scene, vertices.len() as u32) {
+                match kq8_pt_lab::sunlight::Sunlight::new(device, scene, vertices.len() as u32) {
                     Ok(pass) => setup_sun(world, pass, bounce, objects),
                     Err(e) => {
                         report(format!("sunlight unavailable: {e}, keeping original maps"));
@@ -134,10 +133,7 @@ pub fn check_display(
             } else {
                 None
             };
-            world.insert_resource(DisplayScene {
-                _scene: scene,
-                sunlight,
-            });
+            world.insert_resource(DisplayScene { sunlight });
             report(format!("display rays bake=off terrain={ground_count} buildings={buildings} hits at 10cm +/-2mm ground={g}/64 buildings={b}/64 setup={}ms", started.elapsed().as_millis()));
         }
         Err(e) => report(format!(
@@ -244,6 +240,11 @@ struct SunFrame {
     target: Handle<Image>,
     geometry: Handle<Image>,
     light: [[f32; 4]; 3],
+    door: Vec<[f32; 3]>,
+    connor: Vec<[f32; 3]>,
+    receivers: Vec<kq8_pt_lab::Sample>,
+    model_light: Handle<Image>,
+    diagnostic: bool,
     points: Vec<SurfacePoint>,
     light_range: f32,
     fill: [f32; 2],
@@ -288,7 +289,12 @@ fn setup_sun(
     let mut images = world.resource_mut::<Assets<Image>>();
     let target = images.add(trace_image(TextureFormat::Rgba16Float, TextureUsages::COPY_SRC));
     let geometry = images.add(trace_image(TextureFormat::Rgba32Float, TextureUsages::empty()));
+    let mut row = trace_image(TextureFormat::Rgba32Float, TextureUsages::COPY_SRC | TextureUsages::COPY_DST);
+    row.texture_descriptor.size.width = kq8_pt_lab::sunlight::MODEL_WIDTH;
+    row.texture_descriptor.size.height = 1;
+    let model_light = images.add(row);
     let mut light = world.resource_mut::<crate::object_light::ObjectLight>();
+    light.model_light = Some(model_light.clone());
     light.sun_image = Some(target.clone());
     light.sun_geometry = Some(geometry.clone());
     light.surface_view = Some(4);
@@ -327,6 +333,11 @@ fn setup_sun(
         material: BounceMaterial::Original,
         pub_center,
         timing: default(),
+        door: Vec::new(),
+        connor: Vec::new(),
+        receivers: Vec::new(),
+        model_light,
+        diagnostic: false,
         points: Vec::new(),
         light_range: 1.,
         fill: [0.; 2],
@@ -582,9 +593,25 @@ fn surface_points(
         .collect()
 }
 
+#[derive(Default)]
+struct PoseStats {
+    count: u64,
+    elapsed: std::time::Duration,
+    triangles: usize,
+    target: Option<AssetId<Image>>,
+}
+
 fn extract_sun(
     mut commands: Commands,
     scene: Extract<Option<Res<DisplayScene>>>,
+    doors: Extract<Option<Res<crate::door_view::DoorSim>>>,
+    gpu: Extract<Option<Res<crate::anim_gpu::AnimGpu>>>,
+    buffers: Extract<Option<Res<crate::anim_gpu::AnimBuffers>>>,
+    bodies: Extract<Query<(&GlobalTransform, &InheritedVisibility)>>,
+    mut last: Local<Vec<[f32; 3]>>,
+    connor: Extract<Option<Res<crate::connor_view::ConnorSim>>>,
+    shadows: Extract<Option<Res<crate::shadow_view::ShadowWorld>>>,
+    mut stats: Local<PoseStats>,
     control: Extract<Option<Res<BounceControl>>>,
     sources: Extract<Option<Res<crate::scene_lights::GroundLights>>>,
     time: Extract<Res<Time<Virtual>>>,
@@ -594,6 +621,63 @@ fn extract_sun(
     if lights.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5))) {
         if let Some(frame) = scene.as_ref().and_then(|s| s.sunlight.as_ref()) {
             let mut current = frame.clone();
+            current.diagnostic = lights.as_ref().is_some_and(|l| l.surface_view == Some(5));
+            if let (Some((entity, slots)), Some(gpu), Some(buffers)) = (
+                doors.as_ref().and_then(|d| d.shadow_door("Pubdoor")),
+                gpu.as_ref(), buffers.as_ref(),
+            ) {
+                if let Ok((body, visible)) = bodies.get(entity) {
+                    if visible.get() {
+                        current.door = slots.shadow_vertices(gpu, buffers, body, None);
+                    }
+                }
+            }
+            if *last != current.door {
+                let bounds = current.door.iter().map(|&p| Vec3::from(p))
+                    .fold(None, |b: Option<(Vec3, Vec3)>, p| Some(b.map_or((p,p), |(lo, hi)| (lo.min(p), hi.max(p)))));
+                frame.shared.log.lock().unwrap().summary(format!(
+                    "PT: Pubdoor triangles={} bounds={bounds:?}", current.door.len() / 3
+                ));
+                last.clone_from(&current.door);
+            }
+            // The shown root already includes the interpolated body placement
+            // and lean. Inherited visibility also accounts for a hidden parent.
+            let started = Instant::now();
+            if let (Some(c), Some(gpu), Some(buffers)) =
+                (connor.as_ref(), gpu.as_ref(), buffers.as_ref())
+            {
+                let mask = shadows.as_ref().map_or(15, |w| if w.allow { w.mask } else { 0 });
+                let translucent = doors.as_ref().and_then(|d| d.active.world.connor_translucency)
+                    .is_some_and(|t| t < 256.);
+                if !c.first_person && !translucent {
+                    if let Some((root, slots)) = c.shown.zip(c.slots.as_ref()) {
+                        if let Ok((body, visible)) = bodies.get(root) {
+                            if visible.get() {
+                                // A world can turn off cast shadows without turning off lighting.
+                                let pose = slots.shadow_vertices(gpu, buffers, body, Some(&mut current.receivers));
+                                if crate::shadow_view::connor_casts_shadow(mask, c.first_person, translucent) {
+                                    current.connor = pose;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let triangles = current.connor.len() / 3;
+            if stats.target != Some(frame.target.id()) || (stats.triangles == 0) != (triangles == 0) {
+                *stats = PoseStats { target: Some(frame.target.id()), ..default() };
+            }
+            stats.count += 1;
+            stats.elapsed += started.elapsed();
+            if stats.count == 1 || stats.count == 62 || stats.count % 300 == 0 || stats.triangles != triangles {
+                let bounds = current.connor.iter().map(|&p| Vec3::from(p))
+                    .fold(None, |b: Option<(Vec3, Vec3)>, p| Some(b.map_or((p,p), |(lo, hi)| (lo.min(p), hi.max(p)))));
+                frame.shared.log.lock().unwrap().summary(format!(
+                    "PT: Connor triangles={triangles} bounds={bounds:?} frames={} pose_cpu_us_mean={:.1}",
+                    stats.count, stats.elapsed.as_secs_f64() * 1e6 / stats.count as f64
+                ));
+            }
+            stats.triangles = triangles;
             if let Some(control) = control.as_ref() {
                 current.depth = control.depth;
                 current.material = control.material;
@@ -615,6 +699,7 @@ fn extract_sun(
             return;
         }
     }
+    stats.target = None;
     commands.remove_resource::<SunFrame>();
 }
 
@@ -624,6 +709,7 @@ fn draw_sun(
     images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    mut previous_model: Local<Option<AssetId<Image>>>,
     mut progress: Local<(
         Option<AssetId<Image>>,
         Option<(u32, BounceMaterial, bool, [f32; 2])>,
@@ -633,8 +719,15 @@ fn draw_sun(
 ) {
     let Some(frame) = frame else {
         progress.0 = None;
+        if let Some(row) = previous_model.take().and_then(|id| images.get(id)) {
+            queue.write_texture(row.texture.as_image_copy(),
+                &[0; kq8_pt_lab::sunlight::MODEL_WIDTH as usize * 16],
+                Default::default(), row.texture.size());
+        }
         return;
     };
+    let Some(row) = images.get(&frame.model_light) else { return };
+    *previous_model = Some(frame.model_light.id());
     let Ok(view) = views.single() else { return };
     let (Some(target), Some(geometry)) = (images.get(&frame.target), images.get(&frame.geometry))
     else {
@@ -645,7 +738,7 @@ fn draw_sun(
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
     let mut params: SunParams = [[0.; 4]; 9 + 3 * MAX_LIGHTS];
     params[..4].copy_from_slice(&clip.to_cols_array_2d());
-    params[4] = view.world_from_view.translation().extend(1.).to_array();
+    params[4] = view.world_from_view.translation().extend(if frame.diagnostic { 2. } else { 1. }).to_array();
     params[5..8].copy_from_slice(&frame.light);
     params[8] = [
         frame.points.len() as f32,
@@ -702,6 +795,9 @@ fn draw_sun(
         &params,
         n,
         near_pub,
+        [&frame.door, &frame.connor],
+        &row.texture,
+        &frame.receivers,
     ) {
         Ok(Some((report, median))) => {
             *frame.timing.lock().unwrap() =
@@ -831,8 +927,18 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
         return false;
     }
     let mut counts = [[[0u32; 16]; 2]; 4];
+    let mut connor = 0;
+    let mut missing = 0;
     for p in data.chunks_exact(4) {
         let (red, green, blue) = if bgra { (p[2], p[1], p[0]) } else { (p[0], p[1], p[2]) };
+        if blue > 248 && red > 248 && green < 7 {
+            connor += 1;
+            continue;
+        }
+        if blue > 248 && green > 248 && red < 7 {
+            missing += 1;
+            continue;
+        }
         // Unorm conversion can round an encoded colour by one level.
         let brighter = green.abs_diff(241) <= 1;
         if !brighter && green.abs_diff(197) > 1 {
@@ -851,6 +957,7 @@ fn report_reconstruction(image: &Image, shared: &Shared) -> bool {
         return false;
     }
     let mut log = shared.log.lock().unwrap();
+    log.summary(format!("PT: reconstruction Connor lit pixels={connor} unmatched={missing}"));
     for (group, [others, brighter]) in ["wall", "terrain", "wall_grazing", "terrain_grazing"]
         .into_iter()
         .zip(counts)
@@ -1086,6 +1193,15 @@ mod pub_probe;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connor_shadow_requires_third_person_solid_and_enabled() {
+        use crate::shadow_view::connor_casts_shadow;
+        assert!(connor_casts_shadow(1, false, false));
+        assert!(!connor_casts_shadow(14, false, false));
+        assert!(!connor_casts_shadow(15, true, false));
+        assert!(!connor_casts_shadow(15, false, true));
+    }
+
     #[test]
     fn shadow_fill_controls_keep_flat_and_occluded_levels_comparable() {
         let opts = PtLights::default();

@@ -38,6 +38,12 @@ pub struct ShadowWorld {
     pub allow: bool,
 }
 
+/// Shared by the original projected shadow and the traced shadow.
+/// The first-person mesh contains the arms, not the standing body.
+pub fn connor_casts_shadow(mask: u32, first_person: bool, translucent: bool) -> bool {
+    mask & 1 != 0 && !first_person && !translucent
+}
+
 /// The ball stored in a model's `.kqs` file (`characters.md` rule 37 (2),
 /// Q135; M4 4d-7b-5b): radius and centre in the model's own space, game
 /// units. On each shown frame entity (and each still object's part),

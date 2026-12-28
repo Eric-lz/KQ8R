@@ -35,15 +35,18 @@ fn project(@builtin(vertex_index) index: u32) -> Surface {
     return Surface(frame.clip * vec4f(p,1.0), p, select(-n,n,dot(n,frame.eye.xyz-a)>=0.0),vertices[i].paint);
 }
 
-struct Hit { valid: bool, first: u32, distance: f32 }
+struct Hit { valid: bool, first: u32, distance: f32, caster: bool }
 
 fn trace_to(start: vec3f, dir: vec3f, limit: f32) -> Hit {
     var q: ray_query;
-    rayQueryInitialize(&q,world,RayDesc(0u,255u,0.001,limit,start,dir));
+    // Negative eye.w selects a diagnostic inclusion mask. Static geometry
+    // accepts every mask. The door and Connor use bits 2 and 4 respectively.
+    let mask = u32(select(255.0, -frame.eye.w, frame.eye.w < 0.0));
+    rayQueryInitialize(&q,world,RayDesc(0u,mask,0.001,limit,start,dir));
     _ = rayQueryProceed(&q);
     let hit = rayQueryGetCommittedIntersection(&q);
     if hit.kind == 0u { return Hit(); }
-    return Hit(true, 3u*hit.primitive_index, hit.t);
+    return Hit(true, 3u*hit.primitive_index, hit.t, hit.instance_custom_data != 0u);
 }
 
 fn trace(start: vec3f, dir: vec3f) -> Hit {
@@ -141,7 +144,8 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
             light += weight * sky(dir);
             break;
         }
-        if depth == limit { break; }
+        // A moving blocker has no entry in the static paint buffer.
+        if hit.caster || depth == limit { break; }
         let i = hit.first;
         let a = vertices[i].p.xyz;
         let n = normalize(cross(vertices[i+1u].p.xyz-a, vertices[i+2u].p.xyz-a));
@@ -182,18 +186,17 @@ struct TraceSample {
     @location(1) geometry: vec4f,
 }
 
-// Signed depth records direct occlusion even when the point receives bounce.
-@fragment
-fn illuminate(s: Surface) -> TraceSample {
-    let start = s.p + 0.005*s.normal;
-    let cosine = dot(s.normal, frame.sun.xyz);
-    var depth = 1.0 / s.clip.w;
+struct Lighting { rgb: vec3f, before: f32, sign_z: f32 }
+
+fn lighting(start: vec3f, n: vec3f, sample_id: vec2f) -> Lighting {
+    let cosine = dot(n, frame.sun.xyz);
+    var depth = 1.0;
     var light = vec3f(0);
     var floor_light = 0.0;
     if frame.sun.w > 0.5 {
-        let paths = bounce(start,s.normal,s.clip.xy);
+        let paths = bounce(start,n,sample_id);
         floor_light = frame.local.z * (1.0 - frame.local.w * paths.w);
-        light = paths.rgb + local_lighting(start,s.normal);
+        light = paths.rgb + local_lighting(start,n);
     } else {
         light = frame.ambient.rgb;
     }
@@ -212,6 +215,41 @@ fn illuminate(s: Surface) -> TraceSample {
         let gap = max(0.0, 1.0 - 0.5 * before / floor_light);
         light += vec3f(floor_light * gap * gap);
     }
+    return Lighting(light, before, depth);
+}
+
+// Each point covers one texel. The alpha channel stores the packed
+// normal index plus one. Empty entries clear to zero.
+struct ModelPoint {
+    @builtin(position) clip: vec4f,
+    @location(0) position_key: vec4f,
+    @location(1) normal_seed: vec4f,
+}
+
+@vertex
+fn model_point(@builtin(vertex_index) i: u32, @location(0) p: vec4f,
+               @location(1) n: vec4f) -> ModelPoint {
+    let x = (f32(i) + 0.5) / 1024.0 - 1.0;
+    return ModelPoint(vec4f(x, 0.0, 0.0, 1.0), p, n);
+}
+
+@fragment
+fn model_light(s: ModelPoint) -> @location(0) vec4f {
+    let n = normalize(s.normal_seed.xyz);
+    // Offset from the skin and use a stable pattern across animation frames.
+    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(s.normal_seed.w, 0.0));
+    // Mark the in-memory reconstruction diagnostic without changing the key.
+    return vec4f(result.rgb, select(s.position_key.w, -s.position_key.w, frame.eye.w == 2.0));
+}
+
+// Signed depth records direct occlusion even when the point receives bounce.
+@fragment
+fn illuminate(s: Surface) -> TraceSample {
+    let result = lighting(s.p + 0.005*s.normal, s.normal, s.clip.xy);
+    let light = result.rgb;
+    let before = result.before;
+    let depth = result.sign_z / s.clip.w;
+    let luma = vec3f(0.2126,0.7152,0.0722);
     // A separate measurement draw labels only the Pub's surfaces.
     // Keep the normal depth output intact in every displayed frame.
     if frame.eye.w == 0.0 {

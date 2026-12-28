@@ -1,5 +1,9 @@
 # What works, in detail
 
+In Daventry, [Connor](PATH-TRACING.md#connor-model-lighting) casts a traced shadow and receives traced light in third person on Vulkan.
+
+The [pub door](PATH-TRACING.md#moving-door-shadows) blocks traced light as it moves in Daventry.
+
 Daventry [shadow fill](PATH-TRACING.md#shadow-detail-under-the-balcony) lifts deep shadows and uses nearby geometry to retain contact shadows.
 
 Daventry [bounce materials](PATH-TRACING.md#compare-bounce-materials) can change reflected light while keeping the original visible textures.

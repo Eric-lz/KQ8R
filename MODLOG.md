@@ -3,6 +3,30 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Connor receiving traced lighting (2026-12-28, path-tracing branch)
+
+- Added [third-person model lighting](docs/PATH-TRACING.md#connor-model-lighting) for Connor. The renderer uses packed normals and positions, a sorted GPU lighting row and the model's existing texture, fog and brightness. Arms and unmatched points retain standard lighting. No new saved state.
+- The initial vertex layout needed an optional buffer entry. Release build, ordinary viewer check and `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (3) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- path_tracing:: anim_gpu:: smooth_view:: shadow_view:: anim_view:: object_light:: connor_view::` (25, one ignored) passed.
+- Vulkan measured 194/194 samples at spawn, walking and in the pub. Lamp off/on changed mean red from 0.08033 to 0.01756 and back to 0.08183. F2, direct light, original comparison, bounce and Original bypass ran. With `--turbo --console "save ptmodel,70" --console "load ptmodel,115" --frames 2400` at spawn, the new pose had 216/216 valid samples. Logs in kq8-artifacts/logs/model-*.log.
+- **DX12 unresolved.** Initial final-render check gave zero tagged Connor pixels. Separate matched/missing markers found 2,132/0 on Vulkan and 0/34,558 on DX12 despite both computing the same 194 samples. Integer field reads and direct camera drawing did not help. Removed those experiments and stopped per the two-attempt rule. See STATUS.md. Appearance and sustained FPS **not tested**.
+
+## Connor casting traced shadows (2026-12-28, path-tracing branch)
+
+- [Connor shadows](docs/PATH-TRACING.md#connor-shadows) follow the displayed model in third person. The original projection is suppressed while tracing. Moving groups reuse GPU buffers when counts match. Connor's own model lighting is unchanged.
+- Release build and ordinary release check passed. `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` passed 3. `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- path_tracing:: anim_gpu:: smooth_view:: shadow_view:: anim_view::` passed 19 with the manual study ignored.
+- The default walk hit a wall at update 15. The linked normal-speed hillside run with `--frames 700` followed 384 triangles while walking and measured 45,775 darker samples on Vulkan and 45,783 on DX12. Vulkan direct sun, F2 off/on, original map comparison and Original bypass passed. First-person pub test retained 47,099 samples darkened by the door.
+- Vulkan one bounce with `--turbo --hold 1,1,0,36 --console "save ptconnor,70" --console "load ptconnor,105" --frames 2200` restored the saved position before the opening script moved Connor. The shadow followed his cutscene poses (436, 410 and 384 triangles), with 61,404 affected samples at the new frame 62. No new saved state. Logs in kq8-artifacts/logs/connor-*.log.
+- Appearance, sustained FPS and isolated GPU update cost **not tested**. Profile larger moving groups before extending to monsters.
+
+## Moving pub door shadows (2026-12-28, path-tracing branch)
+
+- Added the [first moving shadow caster](docs/PATH-TRACING.md#moving-door-shadows) from the displayed pose. Kept existing door behaviour and save format. The door blocks light without reflecting colour. Other models are unchanged.
+- Passed release viewer build with path tracing, ordinary release check, `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (3) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- path_tracing:: anim_gpu:: smooth_view::` (17, manual study ignored). An initial Cargo invocation placed multiple filters before the separator and was rejected.
+- The linked Vulkan lamp check measured 937 lit samples closed and 21,303 open. Direct sun alone showed no difference. DX12 opened, closed and reopened with `--click Pubdoor,4 --command "sendEvent 0 Pubdoor KQDoorEvent 2,85" --command "sendEvent 0 Pubdoor KQDoorEvent 1,125" --turbo --frames 175` in the all-light view. A second ordinary click only sent another open request. Original bypass passed.
+- Vulkan all-light view with `--turbo --click Pubdoor,4 --console "save ptdoor,85" --click Pubdoor,98 --console "load ptdoor,145" --frames 1000` saved the open door but ended before rendering resumed. A fresh closed start with `--turbo --console "load ptdoor,85" --frames 2600` restored the open 12-triangle bounds exactly. The camera was away from the pub after load, so the post-load shadow appearance is **not tested**. Logs in kq8-artifacts/logs/door-*.log. Live appearance and sustained FPS **not tested**.
+- Normal-speed Vulkan lamp sequence ended too early at 800 frames. At 1,800 frames the door finished opening at update 75 and closed at 149 with the initial bounds restored.
+- Next candidate is Connor. Profile pose updates separately before expanding.
+
 ## Fullscreen lighting reconstruction (2026-12-28, path-tracing branch)
 
 - Added [surface-aware reconstruction](docs/PATH-TRACING.md#fullscreen-lighting-reconstruction) for traced ground and building lighting. The 960×720 trace stores face directions and projected depth. Compatible samples preserve the nearest direct sunlight shadow state. Surfaces with no compatible sample use their existing map.

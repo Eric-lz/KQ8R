@@ -113,6 +113,8 @@ struct NodeFrame {
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var<storage, read> anim_joins: array<vec4<f32>>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> haze_params: HazeParams;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var model_light: texture_2d<f32>;
+
 struct ObjectIn {
     @builtin(instance_index) instance_index: u32,
     @if(!ANIMATED)
@@ -247,6 +249,28 @@ fn corner_light(normal: vec3<f32>, at: vec3<f32>, centre: vec3<f32>, radius: f32
     return clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Only Connor binds a full row. Its keys descend to empty texels.
+// Missing points and the one-pixel fallback keep the usual model light.
+@if(ANIMATED)
+fn traced_corner(v: ObjectIn) -> vec4f {
+    var hi = textureDimensions(model_light, 0).x;
+    if hi <= 1u { return vec4f(0.0); }
+    let tag = mesh_functions::get_tag(v.instance_index);
+    let node = anim_nodes[tag & 0x3FFFFu];
+    let key = f32(bitcast<u32>(node.row1.w) + v.corner.y + 1u);
+    var lo = 0u;
+    while lo < hi {
+        let mid = (lo + hi) / 2u;
+        let entry = textureLoad(model_light, vec2i(i32(mid), 0), 0);
+        if abs(entry.w) == key { return entry; }
+        if abs(entry.w) > key { lo = mid + 1u; } else { hi = mid; }
+    }
+    // Distinguish an unmatched key from a successful lookup in the
+    // diagnostic. An empty row (first person) stays unmarked.
+    if textureLoad(model_light, vec2i(0), 0).w < 0.0 { return vec4f(-1.0); }
+    return vec4f(0.0);
+}
+
 @vertex
 fn vertex(v: ObjectIn) -> LitVertex {
     let corner = model_corner(v);
@@ -259,12 +283,21 @@ fn vertex(v: ObjectIn) -> LitVertex {
     let centre = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(corner.part_ball.xyz, 1.0)).xyz;
 
     var light = vec3<f32>(1.0);
-    if settings.lighting == 1u {
-        // Rule 7, flat: one grey from the first corner's light, capped at 1.
-        let c = corner_light(normal, world_position.xyz, centre, corner.part_ball.w);
-        light = vec3<f32>(min(dot(c, vec3<f32>(0.299, 0.587, 0.114)), 1.0));
-    } else if settings.lighting == 2u {
-        light = corner_light(normal, world_position.xyz, centre, corner.part_ball.w);
+    var traced = vec4f(0.0);
+    @if(ANIMATED)
+    if settings.lighting != 0u && settings.mode != 2u {
+        traced = traced_corner(v);
+    }
+    if settings.lighting != 0u && settings.mode != 2u {
+        if traced.w != 0.0 {
+            // Existing interpolation, haze and brightness use screen colour.
+            light = linear_to_screen(max(traced.rgb, vec3f(0.0)));
+        } else {
+            light = corner_light(normal, world_position.xyz, centre, corner.part_ball.w);
+        }
+        if settings.lighting == 1u {
+            light = vec3f(dot(light, vec3f(0.299, 0.587, 0.114)));
+        }
     }
     if settings.mode == 1u {
         light = min(light * 2.0, vec3<f32>(1.0));
@@ -288,7 +321,8 @@ fn vertex(v: ObjectIn) -> LitVertex {
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = v.uv;
     out.light = light;
-    out.haze = haze;
+    // Negative haze is reserved for the numerical reconstruction check.
+    out.haze = select(haze, select(-1.0, -2.0, traced.x < 0.0), traced.w < 0.0);
     return out;
 }
 
@@ -333,6 +367,10 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
         if settings.cutout == 1u && colour.a < 0.5 {
             discard; // potions.md rule 29: the mesh's holes
         }
+    }
+    if in.haze < 0.0 {
+        // Fully saturated markers survive display colour conversion.
+        return select(vec4f(1.,0.,1.,1.), vec4f(0.,1.,1.,1.), in.haze < -1.5);
     }
     // STAND-IN (as the ground, M1 4c): the multiply is meant on the colour
     // as shown on screen, so the light goes through the sRGB curve before

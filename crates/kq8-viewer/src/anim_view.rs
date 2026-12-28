@@ -1599,7 +1599,9 @@ pub fn shadow_draw(
         .and_then(|d| d.active.world.connor_translucency)
         .is_some_and(|t| t < 256.0);
     if let Some(c) = connor.as_ref() {
-        if world_mask & 0x01 == 0 || c.first_person || connor_translucent {
+        // The traced ground and building lighting already contains his shadow.
+        let traced = light.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5)));
+        if traced || !crate::shadow_view::connor_casts_shadow(world_mask, c.first_person, connor_translucent) {
             crate::shadow_view::show_shadow(&[], &mut connor_shadow, &mut commands, &mut meshes, &material);
         } else {
             let body = connor_body.iter().next();

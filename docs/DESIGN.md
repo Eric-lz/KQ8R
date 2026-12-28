@@ -4812,3 +4812,43 @@ Optional modern FPS first-person camera attached to **Options → Enhancements �
   - **F5 free-camera movement — Implemented:** Stop Connor's current player-controlled steps as the free camera takes over, and clear movement, turn, strafe, and jump input while it is active. Scripts and physics keep running. Movement controls return with the game camera.
 
 
+
+### Moving shadow experiment (Daventry pub door, 2026-12-28)
+
+1. Read the displayed Pubdoor animation and placement after drawing updates.
+   Use the same packed corners, frame blending and movement joins as the model.
+   Omit a missing or hidden door. Recreate the pose from the viewer on load.
+2. Keep the terrain and building search tree. Add the door as a second
+   triangle group only when tracing, rebuilding the small group when its
+   pose changes. It blocks rays but contributes no reflected colour yet.
+3. Compare lighting with and without that group at the same instant.
+   Log pose changes and affected samples for closed, opening and open
+   views, then check a reload. Keep other objects and Original unchanged.
+
+### Connor casting traced shadows (Daventry, 2026-12-28)
+
+1. Use the displayed third-person animation, including blended frames and
+   turns. Follow the existing first-person, visibility, translucency and
+   world shadow rules. Disable Connor's old projected shadow only while
+   traced lighting is active so the two shadows never overlap.
+2. Give Connor his own group beside the pub door. Reuse the GPU storage
+   when the triangle count stays the same and skip unchanged poses.
+   Keep model lighting and game state unchanged.
+3. Compare the same frame with Connor included and excluded, leaving the
+   door in both. Measure pose preparation, GPU submission and tracing
+   separately. Check motion, view switches, Original and a save reload.
+
+### Traced lighting on Connor (Daventry, 2026-12-28)
+
+1. Take world positions and surface directions from the same blended
+   animation that casts the shadow. Identify each vertex by its packed
+   normal index, including first-corner normals on flat materials.
+2. Trace sunlight, sky, nearby lamps and diffuse bounces at those points
+   using the existing ray scene. Write a small lookup texture on the GPU.
+   Keep shadows independent of whether the model receives light.
+3. Use the lookup only for lit Connor materials. Keep original lighting
+   for missing entries, first-person arms and the original comparison.
+   Preserve textures, opacity, fog, brightness and F7. Clear stale results
+   on camera switches and rebuild the lookup from the live pose on load.
+4. Measure coverage and colour outside and inside the pub. Compare lights
+   on and off, both graphics APIs, camera modes, Original and a reload.
