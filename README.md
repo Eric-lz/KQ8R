@@ -133,6 +133,7 @@ and use console commands. Type `help` to get a list of commands.
 
 ### Key bindings
 
+- **]** cycles unlit colour, face direction, position and normal lighting with the optional Daventry `--pt-surfaces` diagnostic (requires the `path-tracing` build).
 - **]** compares traced and original terrain lighting in Daventry when launched with the optional `path-tracing` feature and `--path-tracing`.
 
 Follows original game's default keybindings, plus extra debugging keys.
@@ -234,6 +235,11 @@ Other debugging tools:
 - [MODLOG.md](MODLOG.md): change log
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
+- **[** and **Shift+[** cycle [Daventry bounce counts](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) with `--pt-bounces 1`, and **Ctrl+[** toggles timing.
+- The [cottage lantern](docs/PATH-TRACING.md#cottage-lantern) casts flickering light on Daventry terrain and buildings with `--pt-bounce --dynamic on`.
+- **]** cycles direct sun, original maps and traced skylight with reflected light in [Daventry bounce mode](docs/PATH-TRACING.md#try-one-real-time-bounce) with `--pt-bounce` (optional path-tracing build).
+- **]** compares real-time sunlight and original lighting with [`--pt-sun`](docs/PATH-TRACING.md#try-real-time-sunlight) in Daventry (optional path-tracing build, `kq8-pt-lab/src/sunlight.rs` and `sunlight.wesl`).
+- The optional `--pt-rays` diagnostic checks Daventry geometry on the display GPU using `kq8-pt-lab/src/probe.rs` and `probe.wesl`.
 - [Path tracing experiment](docs/PATH-TRACING.md) covers launch instructions, results and limitations.
 - [docs/milestones/](docs/milestones/): step-by-step plans of finished milestones
 - [docs/FEATURES.md](docs/FEATURES.md): what works, in detail

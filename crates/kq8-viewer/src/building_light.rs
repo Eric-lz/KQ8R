@@ -228,6 +228,7 @@ pub struct Settings {
     pub haze_solid: u32,
     /// Game units per Bevy unit.
     pub game_units: f32,
+    pub surface_view: u32,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -249,6 +250,8 @@ pub struct BuildingMaterial {
     /// Shared haze parameters (`HazeBuffer`).
     #[storage(7, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
+    #[texture(8)]
+    pub sun_image: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -329,12 +332,14 @@ pub fn building_material(
             textured,
             haze_solid: 0,
             game_units: UNITS_PER_METRE,
+            surface_view: light.surface_view.unwrap_or(0),
         },
         texture,
         light: light_image,
         corners,
         factors,
         haze_params: light.haze_buffer.clone(),
+        sun_image: light.sun_image.clone(),
         alpha_mode: AlphaMode::Opaque,
     }
 }

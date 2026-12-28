@@ -3,6 +3,56 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Daventry bounce counts (2026-12-28, path-tracing branch)
+
+- Added `--pt-bounces`, live depth controls, FPS and lighting time to [compare pub lighting](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) without tuning brightness or shipping assets.
+- Passed `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (2) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (8), release build, ordinary viewer check, invalid depth 5, Original bypass and forced DX12 FXC fallback.
+- Vulkan and DX12 agreed at all six depths. Wall light rose about 0.24% from two to eight. Camera drift affected late timing samples, so four was measured again separately. A turbo reload run ended too early for measurements. A normal-speed run retained depth two after load.
+- Moving door shadows remain unsupported. Physical shortcuts, appearance and sustained FPS **not tested**. Await player comparison before tuning.
+
+## Daventry cottage lantern (2026-12-27, path-tracing branch)
+
+- Added the [cottage lamp](docs/PATH-TRACING.md#cottage-lantern) to bounce mode using the actual animated light, experimental flame tint, finite shadow rays and one diffuse reflection. No saved state added.
+- Passed `cargo test --offline --locked --release -p kq8-pt-lab --lib sunlight::` (1) and `cargo test --offline --locked --release -p kq8-viewer --features path-tracing path_tracing::` (7). Same-frame tests measured 183,528 Vulkan and 186,435 DX12 samples gaining light. Original and forced FXC bypass passed.
+- A 40-line output filter interrupted long console checks. Repeating without it passed on/off and Vulkan `--console "load test,20" --frames 1300` checks, including 250,187 affected samples after reload. Dynamic off restored the prior skylight counts.
+- Other sources, moving blockers and emissive materials remain future work. Appearance and sustained performance **not tested**.
+
+## Daventry traced skylight (2026-12-27, path-tracing branch)
+
+- The player found direct and bounced light hard to distinguish. [Bounce mode](docs/PATH-TRACING.md#try-one-real-time-bounce) now samples eight paths, checks sky visibility and includes sky reflected once. Direct mode retains flat ambient. Scripted switches count local screen differences.
+- The first comparison build failed because the measurement type was private. Made it visible to the viewer crate and rebuilt successfully. Passed `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (1) and `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (6).
+- Both APIs counted 177,781 darker and 10,710 brighter blocked samples at spawn. The final screen change remained small. Vulkan reload (`--console "load test,20" --frames 1300`), Original bypass and forced FXC fallback passed.
+- Fully enclosed surfaces may go black. Appearance, keyboard and sustained gameplay **not tested**. Next, noise filtering and motion checks.
+
+## Real-time reflected sunlight (2026-12-27, path-tracing branch)
+
+- Added [`--pt-bounce` and comparison steps](docs/PATH-TRACING.md#try-one-real-time-bounce). Four directions per surface sample one indirect bounce each frame. **]** cycles direct, original and bounced light.
+- Both APIs measured 166,378 of 188,494 blocked samples above ambient versus zero with direct light alone. The GPU lighting pass took about 1 ms extra in the stationary comparison. Vulkan `--console "load test,20" --frames 1300` rebuilt the pass. Original bypass and forced DX12 FXC fallback passed.
+- Passed `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (1), `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (5) and `cargo check --release --offline --locked -p kq8-viewer` (existing unused method warning).
+- Appearance, keyboard and sustained gameplay **not tested**. The reflection uses average triangle colour. Next, reduce grain and check for trails in motion.
+
+## Real-time Daventry sun (2026-12-27, path-tracing branch)
+
+- Added [`--pt-sun` and comparison instructions](docs/PATH-TRACING.md#try-real-time-sunlight). Static ground and buildings now receive direct light from a per-frame ray test with a camera depth check. No bake.
+- Vulkan and DX12 each logged 188,494 blocked and 500,112 above ambient at spawn. Scripted comparison changed mean window RGB from 18.002 to 16.882 and 19.243 to 18.391 respectively. These include UI and animation. Original bypass and forced FXC fallback passed.
+- Vulkan `--console "load test,15" --frames 1300` rebuilt the pass and measured 213,045 blocked samples after reload. No save format changes.
+- Passed `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::` (1), `cargo test --release --offline --locked -p kq8-viewer --features path-tracing path_tracing::` (4) and `cargo check --release --offline --locked -p kq8-viewer` (existing unused method warning).
+- Local lights and map switches do not yet contribute on replaced pixels. Moving geometry, bounce, appearance, physical key and sustained play performance **not tested**. Next, indirect light.
+
+## Display GPU ray queries (2026-12-27, path-tracing branch)
+
+- Added [`--pt-rays`](docs/PATH-TRACING.md#check-the-display-gpu) to test intersections on the same GPU device that draws Daventry. The static geometry index lasts until world teardown. Lighting stays unchanged.
+- DX12 initially lacked queries with FXC. DXC worked, so the opt-in path now uses automatic compiler selection. Explicit FXC confirmed graceful fallback. Original bypass passed.
+- Both APIs matched 128/128 distances. The short turbo load ended before the new world was ready. A 1150-frame Vulkan run with `--console "load test,15"` confirmed a fresh 128/128 after reload.
+- Passed `cargo test --offline --locked --release -p kq8-viewer --features path-tracing path_tracing::` (3), `cargo test --offline --locked --release -p kq8-pt-lab --lib scene::` (1) and `cargo check --offline --locked --release -p kq8-viewer` (existing unused method warning).
+- Next, direct sun and shadows. Per-frame ray cost and visual appearance **not tested**.
+
+## Daventry surface inputs (2026-12-27, path-tracing branch)
+
+- Added `--pt-surfaces` to inspect the ground and building inputs before implementing dynamic lighting. No bake. The old prototype remains separate.
+- `cargo test --offline --locked --release -p kq8-viewer --features path-tracing path_tracing::` passed both tests. [Scripted check](docs/PATH-TRACING.md#check-the-surface-inputs) logged all four switches on Vulkan and DX12, 133 ground and 176 building materials. Original bypass passed.
+- The initial 100 and 600 frame Vulkan runs ended before the final switch. 1200 allowed all four. Physical key, appearance and performance **not tested**. Next, index opaque geometry for rays on the display GPU.
+
 ## Lighting roadmap and handoff (2026-12-27, path-tracing branch)
 
 - Recorded the player's brightness feedback and the [six proposed stages](docs/PATH-TRACING.md#next-session-and-lighting-roadmap). Start with Daventry lighting and fog. No tuning changes in this handoff.

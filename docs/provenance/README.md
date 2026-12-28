@@ -4856,6 +4856,59 @@ requested on 2026-12-27, expanding [M7 ideas, section 2](../M7-IDEAS.md).
 The standalone binary in `crates/kq8-pt-lab` uses only synthetic inputs.
 The opt-in viewer also links its GPU helper library.
 
+The [Daventry bounce comparison](../PATH-TRACING.md#compare-bounce-counts-in-the-pub)
+in viewer main.rs, gui_view.rs and path_tracing.rs and lab sunlight.rs
+and sunlight.wesl is an original graphics enhancement. It reuses the
+existing static geometry, texture averages, sky and live lamp inputs
+(see [object lighting](../behaviour/object-lighting.md)). The Pub tag
+comes from the building placement. Path limits, sampling, diagnostic
+groups, controls and timings are experimental choices. No new game
+behaviour is inferred.
+
+The Daventry cottage lantern in viewer `path_tracing.rs` and lab
+`sunlight.rs` and `sunlight.wesl` uses the existing `scene_lights.rs`
+surface list. [Object lighting](../behaviour/object-lighting.md) rules
+3, 16, 26, 26b and 37 describe its eligibility, frame colour, placement
+and fade. The viewer log identifies `lamp01.13` from `lamp01.kqs` as
+lighting the Cottage. The red-orange multiplier, per-surface angle,
+bounded ray test, one bounce and same-frame comparison are original
+KQ8R enhancements.
+
+The skylight extension in `kq8-pt-lab/src/sunlight.wesl` and
+`sunlight.rs` uses Daventry's ambient colour from
+[object lighting](../behaviour/object-lighting.md) rule 3 as a reference.
+The upward visibility test, gradient, reflected sky sample, signed
+shadow measurements and scripted screen comparison in viewer
+`path_tracing.rs` are original KQ8R choices.
+
+The optional one-bounce mode in viewer `main.rs`, `world_build.rs`,
+`path_tracing.rs` and lab `sunlight.rs` and `sunlight.wesl` uses the
+same source inputs as direct sunlight below. Hemisphere sampling,
+triangle texture averages, visibility checks and GPU timing are original
+KQ8R enhancements based on the existing lab experiments.
+
+The opt-in real-time sun in lab `sunlight.rs` and `sunlight.wesl` and
+viewer `path_tracing.rs`, `main.rs`, `world_build.rs`, `object_light.rs`,
+`ground_haze` and `building_light` uses the surface and ray sources below.
+[Object lighting](../behaviour/object-lighting.md) rules 1-5 supply the
+ambient, sun direction, colour and angle convention. Rules 17, 23 and
+27-29 inform the existing brightness and fog paths. The direct strength,
+shadow test, depth tolerance and screen comparison are KQ8R experiments.
+
+The display ray diagnostic in viewer `main.rs`, `renderer.rs`,
+`world_build.rs`, `path_tracing.rs` and lab `lib.rs`, `probe.rs`,
+`probe.wesl` is original KQ8R graphics work. It shares the terrain and
+placed building inputs listed below and the viewer's coordinate conversion.
+The short test rays, tolerance and compiler selection are diagnostic choices.
+No original game behaviour was inferred.
+
+The dynamic surface views in `main.rs`, `world_build.rs`, `object_light.rs`,
+`path_tracing.rs` and the `ground_haze` and `building_light` Rust and WESL
+files are original KQ8R diagnostics for the hybrid plan. Material inputs
+and distance cuts follow [object lighting](../behaviour/object-lighting.md)
+rules 13, 23 and 27-29 and [terrain lighting](../behaviour/terrain-lighting.md)
+rules 7 and 10. Direction and position displays are our additions.
+
 | Daventry prototype | Basis |
 | --- | --- |
 | Viewer `main.rs`, `world_build.rs` and `gui_view.rs` | User request for an in-game comparison, existing M7 mode selection and scripted key handling. These switches are KQ8R additions. |

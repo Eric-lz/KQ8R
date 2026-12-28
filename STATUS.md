@@ -8,7 +8,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-27)
 
-- **Path-tracing branch only.** The [Daventry prototype](docs/PATH-TRACING.md#try-it-in-daventry) uses a temporary GPU device at world load to trace terrain lighting. The viewer links the GPU helper only with the optional feature. Press **]** to compare.
+- **Path-tracing branch only.** The [dynamic hybrid plan](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) replaces the atmosphere work. Daventry surface diagnostics passed scripted Vulkan and DX12 checks. The display GPU also passed 128/128 ray checks on both APIs and Vulkan reload. Static real-time sunlight (`--pt-sun`) passed both APIs, comparison, Vulkan reload and fallback. Traced skylight and one bounce (`--pt-bounce`) now replace uniform ambient. The cottage lantern now adds flickering light and a bounce with dynamic lights enabled. Both APIs and Vulkan reload passed. The [pub comparison](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) passed all six counts on Vulkan and DX12. Await player feedback on appearance and FPS before choosing a depth or tuning materials. Appearance and sustained performance are **not tested**.
 
 - **Milestones:**
   - **M0–M6:** done (details in `docs/FEATURES.md` and `MODLOG.md`).

@@ -1,5 +1,7 @@
-//! Optional GPU helper. The temporary device is dropped before play.
+//! Optional GPU helpers. Only the terrain bake needs a temporary device.
 pub mod gpu;
+pub mod probe;
+pub mod sunlight;
 pub mod scene;
 use futures_lite::future::block_on;
 use wgpu::{Backends, BufferUsages as Usage, Features};

@@ -120,6 +120,8 @@ fn to_bevy(p: [f32; 3], centre: [f32; 3]) -> [f32; 3] {
     [d[0] / UNITS_PER_METRE, d[2] / UNITS_PER_METRE, -d[1] / UNITS_PER_METRE]
 }
 
+const BOUNCE_COUNTS: [u32; 6] = [0, 1, 2, 3, 4, 8];
+
 struct Args {
     /// `--model NAME`: show this model alone instead of the ground.
     model: Option<String>,
@@ -133,6 +135,11 @@ struct Args {
     /// `kq8r.cfg` ignored, M7 settings off by default).
     original: bool,
     path_tracing: bool,
+    surface_views: bool,
+    ray_check: bool,
+    direct_sun: bool,
+    bounce: bool,
+    bounce_count: u32,
     /// `--menu`: start on the Main Menu even when other options are passed.
     menu: bool,
     palette: Option<String>,
@@ -231,6 +238,11 @@ fn parse_args() -> Result<Args, String> {
         skip_menu: false,
         original: false,
         path_tracing: false,
+        surface_views: false,
+        ray_check: false,
+        direct_sun: false,
+        bounce: false,
+        bounce_count: 1,
         menu: false,
         palette: None,
         game: std::env::var_os("KQ8_GAME_DIR").map(PathBuf::from),
@@ -280,6 +292,19 @@ fn parse_args() -> Result<Args, String> {
             "--skip-menu" | "--no-menu" => a.skip_menu = true,
             "--original" => a.original = true,
             "--path-tracing" => a.path_tracing = true,
+            "--pt-surfaces" => a.surface_views = true,
+            "--pt-rays" => a.ray_check = true,
+            "--pt-sun" => { a.direct_sun = true; a.ray_check = true; }
+            "--pt-bounce" | "--pt-bounces" => {
+                if arg == "--pt-bounces" {
+                    a.bounce_count = value()?.parse::<u32>().ok()
+                        .filter(|n| BOUNCE_COUNTS.contains(n))
+                        .ok_or("--pt-bounces needs 0, 1, 2, 3, 4 or 8")?;
+                }
+                a.bounce = true;
+                a.direct_sun = true;
+                a.ray_check = true;
+            }
             "--menu" => a.menu = true,
             "--palette" => a.palette = Some(value()?),
             "--game" => a.game = Some(value()?.into()),
@@ -533,6 +558,11 @@ Usage:
 Showing things:
   --original                 classic 1998 mode (original menus & options, M7 settings disabled)
   --path-tracing             enhanced Daventry ground lighting (requires path-tracing build, ] compares)
+  --pt-surfaces              Daventry surface diagnostics without baking (path-tracing build, ] cycles)
+  --pt-rays                  check Daventry ray hits on the display GPU without baking (path-tracing build)
+  --pt-sun                   Daventry real-time sunlight and shadows (path-tracing build, ] compares)
+  --pt-bounce                Daventry bounce mode ([ steps depth, Shift+[ reverses, ] compares)
+  --pt-bounces N             start bounce mode with 0, 1 (default), 2, 3, 4 or 8 reflections
   --skip-menu, --no-menu     skip the Main Menu and launch straight into the world
   --menu                     start on the Main Menu even when other options are passed
   --world <name>             world to load (default Daventry; implies --skip-menu; no name: list the worlds)
@@ -806,8 +836,9 @@ fn main() -> ExitCode {
     };
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
-    let trace = args.path_tracing && game_mode.is_enhanced() && cfg!(feature = "path-tracing") && args.model.is_none();
-    if args.path_tracing {
+    let requested = args.path_tracing || args.surface_views || args.ray_check;
+    let trace = requested && game_mode.is_enhanced() && cfg!(feature = "path-tracing") && args.model.is_none();
+    if requested {
         log.summary(if trace { "PT: requested for Daventry" } else if args.original { "PT: bypassed by --original" } else { "PT: unavailable in this build or view, using normal lighting" });
     }
     log.summary(format!(
@@ -845,7 +876,14 @@ fn main() -> ExitCode {
     // How any world is built (M6 6e-1).
     let opts = world_build::Options {
         #[cfg(feature = "path-tracing")]
-        trace_api: trace.then_some(args.renderer.name()),
+        trace_api: (trace && !args.surface_views && !args.ray_check).then_some(args.renderer.name()),
+        #[cfg(feature = "path-tracing")]
+        ray_check: trace && args.ray_check,
+        #[cfg(feature = "path-tracing")]
+        direct_sun: trace && args.direct_sun && !args.surface_views,
+        #[cfg(feature = "path-tracing")]
+        bounce: trace && args.bounce && !args.surface_views,
+        surface_views: trace && args.surface_views,
         game: app_paths.game_dir.clone(),
         light: args.light,
         haze: args.haze,
@@ -928,7 +966,7 @@ fn main() -> ExitCode {
                 primary_window: Some(window),
                 ..default()
             })
-            .set(args.renderer.plugin()),
+            .set(args.renderer.plugin(trace && args.ray_check)),
     )
     .insert_resource(renderer::RendererChoice(args.renderer))
     .add_systems(Update, renderer::report_renderer);
@@ -972,7 +1010,11 @@ fn main() -> ExitCode {
             // when a New game is started from the Main Menu, M4 4f-3).
             world_build::add(&mut app);
             #[cfg(feature = "path-tracing")]
-            if trace {
+            if opts.direct_sun {
+                path_tracing::add_sun(&mut app, opts.bounce.then_some(args.bounce_count));
+            }
+            #[cfg(feature = "path-tracing")]
+            if trace && (!args.ray_check || args.surface_views || args.direct_sun) {
                 app.add_systems(Update, path_tracing::toggle.before(light_view::paint_ground).run_if(world_build::running));
             }
             world_build::remember_options(app.world_mut(), &opts);

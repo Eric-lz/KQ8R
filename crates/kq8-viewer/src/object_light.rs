@@ -353,6 +353,9 @@ pub struct ObjectLight {
     pub haze_on: bool,
     /// Screen brightness factor (`0.3..=1.7`, default `1.0` for `setBrightness 50`).
     pub brightness: f32,
+    /// None outside diagnostics. Zero compares with normal lighting.
+    pub surface_view: Option<u32>,
+    pub sun_image: Option<Handle<Image>>,
     /// The scene's light list (M1 7c), set by `add`.
     pub scene_lights: Handle<ShaderBuffer>,
     /// Shared GPU haze parameters (`HazeBuffer`), set by `add`.
@@ -372,6 +375,8 @@ impl ObjectLight {
             haze,
             haze_on,
             brightness: 1.0,
+            surface_view: None,
+            sun_image: None,
             scene_lights: Handle::default(),
             haze_buffer: Handle::default(),
             anim: None,

@@ -1,5 +1,15 @@
 # What works, in detail
 
+The [cottage lantern](PATH-TRACING.md#cottage-lantern) adds animated, shadowed local lighting and reflected light in bounce mode.
+
+Daventry [adjustable bounce mode](PATH-TRACING.md#compare-bounce-counts-in-the-pub) traces sky visibility and reflected light for terrain and buildings, measured in shade on Vulkan and DX12.
+
+Daventry [real-time sunlight](PATH-TRACING.md#try-real-time-sunlight) traces shadows on static terrain and buildings with an original lighting comparison (Vulkan and DX12 log checks).
+
+The optional [display ray check](PATH-TRACING.md#check-the-display-gpu) verified ground and building hits on Vulkan and DX12 in Daventry.
+
+Daventry [surface diagnostics](PATH-TRACING.md#check-the-surface-inputs) cycle through the inputs for dynamic lighting on the path-tracing branch (log checked on Vulkan and DX12).
+
 The full list behind the short summary in [README.md](../README.md): what
 each feature does, how close it is to the original, and how it was
 checked ("by eye" = the user looked at it in the viewer; "in the logs" =
@@ -1192,7 +1202,7 @@ delta `save<N>.vol` archives by user decision 2026-11-26):**
 
 On the [experimental launch](PATH-TRACING.md#try-it-in-daventry),
 Daventry terrain receives a GPU-generated map of sunlight, skylight and
-one diffuse bounce. Press **]** to compare with the usual map. The
+up to eight diffuse bounces. Press **]** to compare with the usual map. The
 original menus, saved state, models and building materials are unchanged.
 The launch request is ignored with `--original`.
 

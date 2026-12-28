@@ -43,14 +43,21 @@ impl Renderer {
 
     /// Bevy's render plugin for this choice. `Auto` is Bevy's default
     /// (which reads `WGPU_BACKEND`); the others override it.
-    pub fn plugin(self) -> RenderPlugin {
-        let backends = match self {
-            Self::Auto => return RenderPlugin::default(),
-            Self::Vulkan => Backends::VULKAN,
-            Self::Dx12 => Backends::DX12,
-        };
+    pub fn plugin(self, ray_check: bool) -> RenderPlugin {
+        let mut settings = WgpuSettings::default();
+        match self {
+            Self::Auto => {}
+            Self::Vulkan => settings.backends = Some(Backends::VULKAN),
+            Self::Dx12 => settings.backends = Some(Backends::DX12),
+        }
+        // The old FXC compiler cannot expose DX12 ray queries. Use wgpu's
+        // automatic compiler selection from the lab only for this opt-in.
+        // Preserve explicit compiler choices and allow FXC fallback.
+        if ray_check && self != Self::Vulkan && std::env::var_os("WGPU_DX12_COMPILER").is_none() {
+            settings.dx12_shader_compiler = Default::default();
+        }
         RenderPlugin {
-            render_creation: RenderCreation::from(WgpuSettings { backends: Some(backends), ..default() }),
+            render_creation: RenderCreation::from(settings),
             ..default()
         }
     }

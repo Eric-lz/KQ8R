@@ -4,37 +4,275 @@
 
 ## Next session and lighting roadmap
 
-**Start with Daventry's atmosphere.** The player tried the prototype,
-liked the direction and found it much brighter than the original. Keep
-the gloomy mood while retaining the detail that bounced light brings to
-shadows. The existing prototype traces terrain lighting once at load time.
-The following stages are proposals. Each should be useful on its own.
+**The goal is dynamic hybrid lighting.** Keep Bevy drawing visible
+surfaces and calculate lighting every frame on the display GPU. Only
+geometry needs a search structure at load time. Ship no lighting files.
+Keep Original mode isolated. Art tuning and presets can wait.
 
-1. **Brightness and fog.** First tune the sun, sky and minimum light in
-   `crates/kq8-pt-lab/src/sun.wesl`. Compare the same camera positions
-   at spawn, in open sunlight and beside a shaded wall with **]**.
-   Log ground colours at each spot. The original 47% grey at spawn is
-   a reference, not a target for every surface. Then try a separate
-   fog adjustment for distance and colour, preserving scripted haze
-   changes and keeping distant silhouettes readable. Keep the comparison
-   mode faithful to the existing lighting and fog.
-2. **Buildings.** Extend the bake to walls, roofs and interiors. Preserve
-   authored light switches and check for seams where walls meet terrain.
-3. **Real-time shadows.** Start with a moving door and Connor, then
-   monsters. Check moving silhouettes against the displayed pose.
-4. **Moving and changing lights.** Try a torch, then spells and fire.
-   Check that light follows its source and disappears when it goes out.
-5. **Reflections.** Start with water, then try armour and weapons where
-   the material warrants it.
-6. **Full real-time path tracing.** Compare tracing multiple bounces each
-   frame with the hybrid approach in motion. Measure noise, trails and
-   frame times before deciding whether to replace any more baked lighting.
+1. **Surface inputs (implemented).** Check unlit colour, face direction
+   and world position on Daventry ground and buildings.
+2. **Ray queries (implemented).** Check support on the display device. Index
+   terrain and opaque buildings in the same coordinates for ray hits.
+   Fall back to normal lighting on unsupported devices.
+3. **Sun and shadow (implemented).** Check for blockers towards the sun per visible
+   surface. Log occlusion and frame times.
+4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
+5. **Dynamic lights (cottage lantern implemented).** Next, check other
+   local lights and emitting materials, then spells and switches.
+6. **Movement.** Follow a door and Connor, then monsters.
+7. **Noise.** Filter samples across pixels and frames. Check for trails.
+8. **Materials.** Try water reflections, then armour and weapons.
+9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
-Continue in the `path-tracing` worktree. Keep all enhancements opt-in,
-preserve the `--original` bypass and use the launch instructions below.
-If already in the worktree, skip the `Set-Location` line.
+### Compare bounce counts in the pub
 
-## Try it in Daventry
+From the path-tracing worktree, start inside the pub in first person
+and open the door automatically.
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4
+```
+
+- **[** cycles 0, 1, 2, 3, 4, 8 and wraps. **Shift+[** goes backwards.
+  The count limits reflections along each of eight paths per sample.
+  A path can reach the sky sooner. Each hit tints and weakens the light
+  using average texture colour. Zero retains direct sun, visible sky
+  and direct lantern light where enabled. `--pt-bounce` defaults to one.
+- **]** compares direct sun with flat ambient, original maps and the
+  selected bounce setting. **[** resumes tracing at the next count.
+- **Ctrl+[** toggles the display. FPS updates about twice a second.
+  Lighting GPU shows the median lighting time for frames 31 through 62
+  after a switch. It stays fixed until the next measurement. Switch away
+  and back after moving. Reading the sample can briefly stall a frame.
+  Without GPU timing support the display shows n/a.
+
+The moving door reveals the floor but does not block traced rays yet.
+Only static terrain and buildings cast these shadows. Keep the camera
+still and compare the walls facing the sunlit floor.
+
+#### Pub measurements, 2026-12-28
+
+The same view on Vulkan and DX12 gave matching average incoming light
+before surface colour and fog. The groups use visible Pub mesh normals
+(up above 0.8, down below -0.8, remaining faces grouped as walls).
+They approximate floors, walls and ceilings. Sample counts were
+341,668 up, 336,099 walls and 13,433 down. The last column combines
+separate normal-speed runs on an RTX 4060 Ti at 960 x 720 lighting
+resolution. It measures only the lighting pass.
+
+| Bounces | Up | Walls | Down | Lighting GPU (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.0002182 | 0.0000018 | 0.0000000 | 3.009 |
+| 1 | 0.0002255 | 0.0001176 | 0.0000509 | 5.416 |
+| 2 | 0.0002360 | 0.0001229 | 0.0000526 | 12.087 |
+| 3 | 0.0002363 | 0.0001232 | 0.0000529 | 15.693 |
+| 4 | 0.0002363 | 0.0001232 | 0.0000529 | 20.906 |
+| 8 | 0.0002363 | 0.0001232 | 0.0000529 | 39.369 |
+
+Estimated average reflectance was 7.26% up, 4.03% walls and 4.07% down.
+Very little light survives repeated reflections with these textures.
+Three through eight match at the precision shown. Exposure and material
+settings stayed unchanged.
+
+To repeat the light measurements replace `--pt-bounces 1` above with
+`--pt-bounces 0 --turbo --key pt-depth,85 --key pt-depth,165 --key pt-depth,245 --key pt-depth,325 --key pt-depth,405 --frames 485`.
+Run `Select-String -Path kq8-artifacts\logs\viewer.log -Pattern 'PT: sun frame=62'`.
+Leave off turbo for performance comparisons.
+
+### Cottage lantern
+
+From the path-tracing worktree, run
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounce --dynamic on
+```
+
+The cottage lantern is `lamp01.13`. Its animated model carries a light
+in all 16 frames of its one-second loop. Bounce mode uses the current
+frame, with experimental RGB multipliers of 4, 1.25 and 0.45 for a
+warm flame. Its light stays at full strength to 10 metres and fades
+over the next 15. The shader checks the angle and traces from the
+surface to the flame for direct light and each diffuse bounce.
+Only static terrain and buildings block the ray. The lantern mesh,
+characters and moving doors are outside the ray scene.
+
+Use `--dynamic off` for the same sky and sun without the lantern.
+This switch also affects the existing game lighting. **]** still
+cycles direct sunlight, original maps and bounce. The original maps
+retain the existing dynamic lighting behaviour.
+
+Frame 62 renders an additional lighting image without the lamp at
+the same camera and animation time when the source is present.
+`lamp_pixels` counts static samples gaining more than 0.001 linear
+red. This precedes texture, haze, characters and UI. No image is saved.
+The same-frame comparison can briefly stall rendering.
+
+The RTX 4060 Ti registered 183,528 affected samples on Vulkan and
+186,435 on DX12 at different flame intensities. The Vulkan scripted
+comparison below measured 45,354 screen pixels brighter by at least
+eight levels in bounce versus direct mode with dynamic lights on,
+and 990 with them off. Animation and UI can affect this comparison.
+
+### Try one real-time bounce
+
+From the path-tracing worktree in PowerShell, run
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounce
+```
+
+Start with traced skylight and reflected light. Press **]** once for
+direct sunlight with constant ambient, again for the original maps and
+once more to restore skylight. Compare ground under a roof with nearby
+ground exposed to the sky. The sun, fog and exposure stay the same.
+The original maps still cover pixels without a matching receiver.
+
+Every frame, each surface samples eight directions. Unblocked upward
+rays receive sky light. The horizon uses Daventry's ambient colour in
+linear units, rising to twice that strength overhead. This gradient is
+an experimental choice. A downward ray missing the map receives nothing.
+When a ray hits a triangle, test the sun and sample sky visibility there.
+The returning light picks up the average triangle texture colour.
+This replaces the constant ambient in bounce mode. Enclosed spaces
+can go black outside the lantern's reach. Sampling stays fixed at
+rest but can produce grain or shimmer in motion. This mode shares
+the direct pass's geometry and limits.
+
+For a scripted comparison append
+`--skip-menu --key pt,24 --key pt,45 --key pt,60 --frames 1200`.
+Look for `PT: sun frame=62` in `kq8-artifacts/logs/viewer.log`.
+After 30 warmup frames the GPU times 32 lighting passes if supported.
+The last sample counts pixels in direct shadow above and below the
+constant ambient reference. The signed mean change uses linear red over
+all blocked samples. Differences within 0.1% count as zero for rounding.
+The timer excludes diagnostic readback and the rest of the frame.
+Scripted direct-to-bounce comparisons also count screen pixels where
+the RGB average changes by at least eight levels out of 255. Keep the
+camera still. Animation, moving objects and UI can affect these counts.
+Only brightness sums are kept in memory between samples.
+
+Before adding the lantern, both APIs measured 188,494 samples blocked
+from direct sun at spawn. Use `--dynamic off` to isolate skylight.
+With sky visibility, 177,781 fell below the direct mode's ambient level
+and 10,710 rose above it. Average linear red changed by -0.0233713.
+The final screen comparison remained subtle. In the scripted runs,
+5,217 Vulkan pixels and 3,365 DX12 pixels out of 691,200 changed by
+at least eight levels. Try adding `--at 286169,190211,0.291` for a
+second comparison. Vulkan measured 7,899 such pixels there and the
+average change in blocked red switched to +0.0169224.
+
+| Lighting pass at 960 by 720 | Vulkan median | DX12 median |
+| --- | ---: | ---: |
+| Direct and constant ambient | 0.233 ms | 0.195 ms |
+| Traced sky and one bounce | 2.326 ms | 2.364 ms |
+| Traced sky after cycling | 2.347 ms | 2.230 ms |
+
+These are stationary RTX 4060 Ti measurements. Sustained performance
+and appearance in motion are **not tested**.
+
+### Try real-time sunlight
+
+From the main folder in PowerShell, enter the branch worktree once.
+
+```powershell
+Set-Location .worktrees\path-tracing
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-sun
+```
+
+Try **]** outside next to a building to switch between the original maps
+and direct sunlight. Use normal light strength. Try `dx12` for the other
+API. Original mode bypasses the enhancement. If combined with the other
+experiments, surface diagnostics take priority and the old bake stays off.
+
+Each frame the GPU draws the static terrain and building triangles from
+the active camera into a 960 by 720 lighting image. A surface facing the
+sun sends a ray from 5 mm above the triangle towards the sun. A blocker
+leaves ambient illumination. Other front-lit surfaces get the sun colour
+scaled by the angle. The direction, ambient and sun colours come from
+Daventry. The ambient conversion (power 2.2) and fourfold direct strength
+are experimental. This mode leaves the bounce disabled.
+
+Ground and building materials sample the corresponding pixel before fog
+and brightness. Camera depth must agree within 5 cm or 0.5%, whichever
+is greater, or the material uses its original lighting. This helps at
+silhouettes. Other resolutions can show jagged edges. Characters, props,
+doors and cutouts are outside the static ray scene. Existing projected
+character shadows remain. Direct-only mode excludes local lights and authored map switches
+where the new sun replaces the map. Bounce mode includes the cottage lantern. Switch back to check
+those effects. No new assets or lighting data are saved.
+
+For a log check append `--skip-menu --key pt,15 --key pt,30 --frames 900`.
+Search `kq8-artifacts/logs/viewer.log` for `PT:`. Frame 62 counts static
+receivers, rays hitting blockers and samples above ambient. A surface
+facing away from the sun receives ambient without sending a ray. The
+counts precede characters, fog and UI. Scripted comparisons also log
+whole-window average RGB after switching. No screenshot files are saved.
+Reading the diagnostic values can stall a frame.
+
+At spawn on the RTX 4060 Ti, Vulkan and DX12 both logged 691,200
+receivers, 188,494 blocked rays and 500,112 pixels above ambient.
+The 900-frame scripted runs averaged 5.95 ms and 6.11 ms per frame
+respectively. They include both modes, startup stalls and diagnostic
+transfers. These are not isolated GPU timings or sustained play results.
+Vulkan restored the existing Daventry test save and rebuilt the pass.
+Visual quality and physical keyboard input are **not tested**.
+
+### Check the display GPU
+
+From the path-tracing worktree, run in PowerShell.
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --pt-rays --renderer vulkan --frames 120
+Select-String -Path kq8-artifacts\logs\viewer.log -Pattern '^PT:'
+```
+
+Use `dx12` for the other API. The game keeps its normal lighting.
+The viewer builds a triangle search structure in display metres on
+Bevy's device. It sends 64 rays towards ground triangles and 64 towards
+buildings from ten centimetres away. The log counts distances within two
+millimetres of that value. Require at least 60 matches in each group,
+allowing for overlapping geometry. This checks intersections within the
+ray scene. Matching the screen pixel to its shadow is the next step.
+
+The tree stays in memory until world teardown. The check runs once per
+Daventry load. It skips the old bake even if both flags are passed.
+The opt-in DX12 path uses automatic shader compiler selection unless the
+player explicitly sets a compiler. If the device lacks queries, the
+viewer logs this and keeps normal rendering. No compiler is distributed.
+
+On the RTX 4060 Ti both APIs returned 64/64 matches per group for
+32,768 terrain and 39,284 building triangles. The final runs took
+12 ms for Vulkan setup, 8 ms on Vulkan reload and 90 ms for DX12 setup.
+These include preparation, shader compilation and reading the test
+results. They do not measure frame cost. With an existing Daventry
+`test` save, replace `--frames 120` with `--console "load test,15" --frames 1150`
+to check for two successful probes.
+
+### Check the surface inputs
+
+Run inside `.worktrees/path-tracing` in PowerShell.
+
+```powershell
+cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --pt-surfaces
+```
+
+Start with unlit texture colours. Press **]** for face directions,
+then world position, then ordinary lighting, then unlit colours again.
+Red, green and blue encode X, Y and Z, with Y pointing up. Position
+colours repeat every ten metres. The shaders retain full coordinates
+in metres. The three diagnostics keep opacity and distance cuts but
+skip fog colour and brightness. Characters and props keep their lighting.
+The inputs are available inside the ground and building shaders.
+No rays are traced and no separate screen buffers are needed yet.
+`--pt-surfaces` wins over the old `--path-tracing` bake.
+
+Append `--skip-menu --key pt,15 --key pt,30 --key pt,45 --key pt,60 --frames 1200`
+for a scripted check. Look for `PT:` in `kq8-artifacts/logs/viewer.log`.
+Both Vulkan and DX12 logged all four switches on the RTX 4060 Ti with
+133 ground and 176 building materials. Physical key and appearance
+**not tested**. Add `--original` to check the bypass.
+
+## Earlier terrain bake in Daventry
 
 From the main project folder, run these commands in PowerShell.
 

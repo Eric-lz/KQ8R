@@ -31,6 +31,7 @@ struct Settings {
     haze_solid: u32,
     // Game units per Bevy unit.
     game_units: f32,
+    surface_view: u32,
 };
 
 // Shared world haze buffer (`object_light.rs::HazeBuffer`).
@@ -44,6 +45,7 @@ struct HazeParams {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_image: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var colour_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var colour_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var light_texture: texture_2d<f32>;
@@ -66,6 +68,7 @@ struct WallIn {
 };
 
 struct WallVertex {
+    @location(3) world: vec3<f32>,
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) light_uv: vec2<f32>,
@@ -104,6 +107,7 @@ fn vertex(vertex_in: WallIn) -> WallVertex {
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = vertex_in.uv;
     out.light_uv = vertex_in.uv_b;
+    out.world = world_position.xyz;
     out.haze = haze;
     return out;
 }
@@ -147,6 +151,25 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     if settings.textured == 1u {
         colour = colour * textureSample(colour_texture, colour_sampler, in.uv);
     }
+    // Read the surface before any map, haze or brightness adjustment.
+    if settings.surface_view != 0u && settings.surface_view < 4u {
+        // Screen Y increases downwards. Face the geometric normal towards
+        // the eye for two-sided walls. Derivatives must precede discard.
+        let face = cross(dpdy(in.world), dpdx(in.world));
+        let unit = face * inverseSqrt(max(dot(face, face), 1e-30));
+        let normal = select(-unit, unit, dot(unit, view.world_position - in.world) >= 0.0);
+        if haze_params.colour_on.w > 0.5 && in.haze > 1.0 {
+            discard;
+        }
+        if settings.surface_view == 2u {
+            return vec4<f32>(normal * 0.5 + 0.5, colour.a);
+        }
+        if settings.surface_view == 3u {
+            // Repeat every 10 metres to keep large coordinates readable.
+            return vec4<f32>(fract(in.world * 0.1), colour.a);
+        }
+        return colour;
+    }
     // The light image holds channel x 17 as plain values: channel / 15.
     var light = textureSample(light_texture, light_sampler, in.light_uv).rgb;
     if settings.mode == 1u {
@@ -157,6 +180,21 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     // STAND-IN (as the ground and the objects): the multiply is meant on
     // the colour as shown on screen.
     var lit = colour.rgb * screen_to_linear(light);
+    if settings.surface_view == 4u && settings.mode != 2u {
+        let uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+        let size = textureDimensions(sun_image);
+        let pixel = min(vec2u(uv * vec2f(size)), size - vec2u(1u));
+        let sun = textureLoad(sun_image, vec2i(pixel), 0);
+        // Reject holes, silhouettes and receivers at another depth.
+        let depth = 1.0 / in.position.w;
+        if sun.a != 0.0 && abs(abs(sun.a) - depth) < max(0.05, depth * 0.005) {
+            var factor = sun.rgb;
+            if settings.mode == 1u {
+                factor = screen_to_linear(min(linear_to_screen(factor) * 2.0, vec3f(1.0)));
+            }
+            lit = colour.rgb * factor;
+        }
+    }
     if haze_params.colour_on.w > 0.5 {
         if in.haze > 1.0 {
             discard; // rule 29: left out

@@ -31,6 +31,7 @@ struct Settings {
     textured: u32,
     // Game units per Bevy unit.
     game_units: f32,
+    surface_view: u32,
     // F7: 0 = x1, 1 = x2 (doubled, capped), 2 = off (full brightness).
     light_mode: u32,
     // 1 / the map's point spacing (world units), its side in points.
@@ -49,6 +50,7 @@ struct HazeParams {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var sun_image: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var colour_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var colour_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var light_texture: texture_2d<f32>;
@@ -58,8 +60,7 @@ struct HazeParams {
 struct GroundVertex {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    // The world position in game units, x and y (for the light map).
-    @location(1) ground_xy: vec2<f32>,
+    @location(1) world: vec3<f32>,
     // This corner's haze (rule 27) and distance in game units (rule 28).
     @location(2) haze: f32,
     @location(3) distance: f32,
@@ -83,7 +84,7 @@ fn vertex(vertex_in: Vertex) -> GroundVertex {
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = v.uv;
     // Bevy (x, y, z) = game (x, z, -y) / 100.
-    out.ground_xy = vec2<f32>(world_position.x, -world_position.z) * settings.game_units;
+    out.world = world_position.xyz;
     out.haze = haze;
     out.distance = distance;
     return out;
@@ -139,10 +140,47 @@ fn ground_light(xy: vec2<f32>) -> vec3<f32> {
 fn fragment(in: GroundVertex) -> @location(0) vec4<f32> {
     // STAND-IN (M1 4c): the multiply is meant on the colour as shown on
     // screen, so the light goes through the sRGB curve first.
-    var colour = settings.base_colour * vec4<f32>(screen_to_linear(ground_light(in.ground_xy)), 1.0);
+    var colour = settings.base_colour;
     if settings.textured == 1u {
         colour = colour * textureSample(colour_texture, colour_sampler, in.uv);
     }
+    // Read the surface before any map, haze or brightness adjustment.
+    if settings.surface_view != 0u && settings.surface_view < 4u {
+        // Screen Y increases downwards. Face the geometric normal towards
+        // the eye for two-sided walls. Derivatives must precede discard.
+        let face = cross(dpdy(in.world), dpdx(in.world));
+        let unit = face * inverseSqrt(max(dot(face, face), 1e-30));
+        let normal = select(-unit, unit, dot(unit, view.world_position - in.world) >= 0.0);
+        if haze_params.colour_on.w > 0.5 && in.distance > haze_params.distances.w {
+            discard;
+        }
+        if settings.surface_view == 2u {
+            return vec4<f32>(normal * 0.5 + 0.5, colour.a);
+        }
+        if settings.surface_view == 3u {
+            // Repeat every 10 metres to keep large coordinates readable.
+            return vec4<f32>(fract(in.world * 0.1), colour.a);
+        }
+        return colour;
+    }
+    let xy = vec2<f32>(in.world.x, -in.world.z) * settings.game_units;
+    var lit = colour.rgb * screen_to_linear(ground_light(xy));
+    if settings.surface_view == 4u && settings.light_mode != 2u {
+        let uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+        let size = textureDimensions(sun_image);
+        let pixel = min(vec2u(uv * vec2f(size)), size - vec2u(1u));
+        let sun = textureLoad(sun_image, vec2i(pixel), 0);
+        // Reject holes, silhouettes and receivers at another depth.
+        let depth = 1.0 / in.position.w;
+        if sun.a != 0.0 && abs(abs(sun.a) - depth) < max(0.05, depth * 0.005) {
+            var factor = sun.rgb;
+            if settings.light_mode == 1u {
+                factor = screen_to_linear(min(linear_to_screen(factor) * 2.0, vec3f(1.0)));
+            }
+            lit = colour.rgb * factor;
+        }
+    }
+    colour = vec4<f32>(lit, colour.a);
     if haze_params.colour_on.w > 0.5 {
         if in.distance > haze_params.distances.w {
             discard; // rule 28

@@ -4586,6 +4586,70 @@ classic 1998 behaviour 100% preserved behind `--original`.
 
 ### Optional path tracing experiment (branch only, 2026-12-27)
 
+**Dynamic hybrid plan (2026-12-27).** Keep Bevy drawing visible triangles.
+Compute lighting each frame on the display GPU. Ship only the executable
+and read the player's original assets. Keep the old terrain experiment
+separate for comparison. Original mode always bypasses both.
+
+1. **Done for terrain and buildings.** Expose linear unlit colour, world position in metres and geometric face
+   direction at each Daventry ground and building pixel. Verify with
+   opt-in diagnostic views, scripted cycling, material counts and bypass logs.
+   Keep distance cuts and alpha. No bake or extra files.
+2. **Ray query milestone (implemented).** Add a separate opt-in Daventry check. Use
+   the display adapter and its queue, with a normal renderer fallback
+   when hardware queries are unavailable. Reuse the static terrain and
+   opaque building triangles in Bevy metres. Keep the search structure
+   for this world only. Check hit distances against known triangles and
+   log both ground and building results before changing visible lighting.
+   No terrain bake, save data or distributed assets.
+3. **Direct sun (implemented for static surfaces).** Opt in with `--pt-sun`. Each frame draw the static
+   triangle list from the active camera into a temporary 960 by 720
+   lighting image. Trace toward Daventry's sun from front-lit surfaces.
+   Keep ambient light in shadow. Check depth before applying this image
+   to ground and buildings, preserving fog, opacity and brightness.
+   Compare with the original maps using **]**. Log lit and blocked
+   samples, frame times and reload. Keep other worlds, unsupported
+   devices and Original mode on their existing lighting.
+4. **One bounce (implemented for static surfaces).** Add `--pt-bounce` for real-time reflected sunlight.
+   Sample directions per surface with more weight near its normal.
+   At each hit check the path to the sun and tint reflected light with
+   the triangle texture average. Keep direct sunlight identical
+   for comparison. Cycle bounce, direct and original maps with **]**.
+   Measure light above ambient on blocked pixels and time the lighting
+   pass on both APIs. Rebuild after reload and keep the off modes intact.
+   Spatial and temporal noise filtering follow separately.
+   **Traced skylight (implemented).** The player could barely distinguish the two traced
+   views at spawn. Replace uniform ambient in bounce mode with light
+   from unobstructed upward paths. Use Daventry's ambient as the horizon
+   colour and twice that strength overhead. Sample eight directions and
+   include skylight reflected once off sunless surfaces. Keep the direct
+   comparison and existing **]** sequence. Count darker as well as
+   brighter blocked samples, check final screen values and GPU times
+   on both backends, and verify reload and bypass. Scripted mode switches
+   also compare per-pixel brightness sums in memory to measure local
+   contrast without saving images.
+5. **Cottage lantern (implemented).** Start with Daventry's `lamp01.13` in
+   `--pt-bounce`. Read the live surface light list after animation and
+   visibility updates. Use the model's own flicker, position and fade
+   length with an experimental red-orange tint. Check for obstructions
+   only between a receiver and the lamp, including at one diffuse bounce.
+   Disable the contribution when dynamic lights are off or the source
+   disappears. Keep the existing comparison modes. Measure the same
+   camera with and without this source, test reload and both APIs.
+6. **Bounce comparison (implemented).** In Daventry bounce mode, use **[** to
+   step through 0, 1, 2, 3, 4 and 8 reflections and Shift+[ to reverse.
+   Keep eight initial paths, the sky, direct sun and lantern fixed.
+   Extend each path one surface at a time, multiplying by that surface's
+   reflectance. Stop at sky or the selected limit. Default to one.
+   Show the active count, frame rate and a new GPU timing sample after
+   changes. Compare pub floor, wall and ceiling orientations in the log.
+   Keep the setting local to the launch. Retain **]** and Original bypass.
+7. Follow moving geometry and scripted lights. Preserve puzzle lighting
+   until replacements work. Test reload and transitions.
+8. Introduce material responses and reflections, then profile other worlds.
+   Defer art tuning and presets.
+
+
 The [path tracing plan](PATH-TRACING.md) tests whether light bouncing
 between surfaces improves play enough to justify the work. No renderer
 change has shipped. Keep future game integration inside `kq8-viewer`,

@@ -52,6 +52,13 @@ pub struct Persistent;
 pub struct Options {
     #[cfg(feature = "path-tracing")]
     pub trace_api: Option<&'static str>,
+    #[cfg(feature = "path-tracing")]
+    pub ray_check: bool,
+    #[cfg(feature = "path-tracing")]
+    pub direct_sun: bool,
+    #[cfg(feature = "path-tracing")]
+    pub bounce: bool,
+    pub surface_views: bool,
     pub game: PathBuf,
     pub light: light_view::LightMode,
     pub haze: bool,
@@ -674,7 +681,11 @@ pub fn parent_world(game: &GameDir, world: &str) -> String {
 /// The model lights and haze for `ObjectLight`, which the app needs
 /// before its plugins are added (`object_light::add`).
 pub fn object_light(read: &WorldRead, opts: &Options) -> object_light::ObjectLight {
-    object_light::ObjectLight::new(read.lights.clone(), opts.light, read.haze, opts.haze)
+    let mut light = object_light::ObjectLight::new(read.lights.clone(), opts.light, read.haze, opts.haze);
+    if opts.surface_views && read.name.eq_ignore_ascii_case("Daventry") {
+        light.surface_view = Some(1);
+    }
+    light
 }
 
 /// Remembers the launch options for later worlds (main, at launch).
@@ -687,6 +698,16 @@ pub fn remember_options(world: &mut World, opts: &Options) {
 pub fn insert_world(world: &mut World, read: WorldRead, opts: &Options) {
     #[cfg(feature = "path-tracing")]
     let traced = read.traced;
+    #[cfg(feature = "path-tracing")]
+    if opts.ray_check {
+        crate::path_tracing::check_display(world, &read.name, &read.ground, &read.objects, opts.direct_sun, opts.bounce);
+    }
+    if opts.surface_views {
+        let mode = if read.name.eq_ignore_ascii_case("Daventry") { "albedo" } else { "original" };
+        world.resource::<crate::Shared>().log.lock().unwrap().summary(format!(
+            "PT: {} surface={mode} bake=off", read.name
+        ));
+    }
     let WorldRead { ground, mut objects, animation, caption, gui, map, sound: (audibles, music, parent), .. } = read;
     if let Some(style) = caption {
         world.insert_resource(style);
@@ -1548,6 +1569,8 @@ fn take_down(world: &mut World) -> (usize, usize) {
         // Children go with their parent; they may be gone already.
         despawned += usize::from(world.try_despawn(e).is_ok());
     }
+    #[cfg(feature = "path-tracing")]
+    world.remove_resource::<crate::path_tracing::DisplayScene>();
     (despawned, remove_world_resources(world))
 }
 

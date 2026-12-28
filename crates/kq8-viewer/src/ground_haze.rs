@@ -31,6 +31,7 @@ pub struct Settings {
     pub textured: u32,
     /// Game units per Bevy unit.
     pub game_units: f32,
+    pub surface_view: u32,
     /// The light map's mode (F7): 0 x1, 1 x2, 2 off (terrain-lighting.md
     /// rule 10).
     pub light_mode: u32,
@@ -54,6 +55,8 @@ pub struct GroundMaterial {
     /// Shared haze parameters (`HazeBuffer`).
     #[storage(5, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
+    #[texture(6)]
+    pub sun_image: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -106,6 +109,7 @@ pub fn ground_material(
             base_colour: base,
             textured: u32::from(texture.is_some()),
             game_units: UNITS_PER_METRE,
+            surface_view: light.surface_view.unwrap_or(0),
             light_mode: ground.mode.code(),
             light_inv_spacing,
             light_side,
@@ -113,6 +117,7 @@ pub fn ground_material(
         texture,
         light_map,
         haze_params: light.haze_buffer.clone(),
+        sun_image: light.sun_image.clone(),
         alpha_mode: AlphaMode::Opaque,
     }
 }
