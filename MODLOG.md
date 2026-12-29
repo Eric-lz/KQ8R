@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Swamp puzzle crosshair (2026-12-29)
+
+- **Changed** Adapted ksavila's ed2ce19b so every registered Swamp tile suppresses the targeting preview.
+- **Why** Only safe tiles have a script, which previously revealed the solution.
+- **Tested how** Ran targeted core tests including safe and unsafe tile previews at two distances, a normal door, Swamp damage, camera timing, save/load and the Original override.
+- **Result** 87 passed. The preview returned no hint for either tile and still identified the nearby door.
+- **Still broken** Full playthrough of the puzzle **not tested**.
+- **Next** Verify the release viewer in both modes.
+
 ## Modern camera, buttons and Controls tabs (2026-12-29)
 
 - **Changed** Adapted ksavila's per-frame camera and return blend, controller icons, inventory and healing highlights, and Enhanced Controls tabs. The selected slot follows the moving bars. The Gamepad tab lists fixed bindings.

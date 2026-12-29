@@ -86,6 +86,11 @@ impl Active {
     /// `None`: a click there does nothing (no script). Changes nothing.
     pub fn click_reach(&self, name: &str, feet: [f32; 3], attack_dist: f32) -> Option<bool> {
         let w = &self.world;
+        // Only safe Swamp tiles have a script. A preview would give away
+        // the path. Keep actual clicks (including thrown rocks) unchanged.
+        if w.swamp_tiles.contains_key(&name.to_ascii_lowercase()) {
+            return None;
+        }
         let known = w.river_control_index(name).is_some() || w.items.index(name).is_some() || w.chest_index(name).is_some() || w.object_index(name).is_some() || w.door_index(name).is_some();
         if !known {
             let clickable = w.clickables.iter().find(|c| c.name.eq_ignore_ascii_case(name))

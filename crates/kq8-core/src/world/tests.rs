@@ -115,6 +115,24 @@ fn crosshair_reach_preview_does_not_activate_the_door() {
 }
 
 #[test]
+fn crosshair_reach_hides_safe_and_unsafe_swamp_tiles_only() {
+    use crate::swamp_tile::{SwampTile, DEFAULT_DAM_FACTOR, CLASS};
+    let mut a = active(FRONT, &[("Front::Entered", "0")]);
+    for (name, safe) in [("tile02", true), ("tile00", false)] {
+        let mut tile = Clickable::plain(name, CLASS, [-500.0; 3], [500.0; 3], Placement::at(NEAR), 0x4021);
+        tile.script = safe.then(|| "fiensafe.cs".into());
+        a.world.clickables.push(tile);
+        if safe {
+            assert!(a.click_reach(name, NEAR, 2350.0).is_some());
+        }
+        a.world.swamp_tiles.insert(name.into(), SwampTile::new(name, 1, DEFAULT_DAM_FACTOR));
+        assert_eq!(a.click_reach(&name.to_ascii_uppercase(), NEAR, 2350.0), None);
+        assert_eq!(a.click_reach(name, [100000.0; 3], 2350.0), None);
+    }
+    assert_eq!(a.click_reach("condoor", NEAR, 2350.0), Some(true));
+}
+
+#[test]
 fn click_in_reach_opens_for_15_updates_then_open_and_a_second_click_keeps_it_open() {
     let mut a = active(FRONT, &[("Front::Entered", "0")]);
     let r = a.click("condoor", NEAR, 2350.0, None);
