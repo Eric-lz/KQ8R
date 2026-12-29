@@ -3162,7 +3162,7 @@ pub fn menu_step(
                         menu.kq8r_settings.widescreen_hud = g.corners;
                     }
                     if let Some(cam) = game_cam.as_ref() {
-                        menu.kq8r_settings.enhanced_3p_camera = cam.is_enhanced_3p();
+                        menu.kq8r_settings.enhanced_3p_camera = cam.third_person();
                         menu.kq8r_settings.enhanced_1p_camera = cam.is_enhanced_1p();
                     }
                     menu.enh_options_state.reset_on_open(&opts_snapshot);
@@ -3568,7 +3568,7 @@ pub fn menu_step(
                     g.corners = widescreen_hud;
                 }
                 if let Some(cam) = game_cam.as_deref_mut() {
-                    cam.set_enhanced_3p(enhanced_3p_camera);
+                    cam.set_third_person(enhanced_3p_camera);
                     cam.set_enhanced_1p(enhanced_1p_camera);
                 }
                 if let Some(o) = change.options.as_mut() {
@@ -3618,7 +3618,7 @@ pub fn menu_step(
                     menu.kq8r_settings.widescreen_hud = g.corners;
                 }
                 if let Some(cam) = game_cam.as_ref() {
-                    menu.kq8r_settings.enhanced_3p_camera = cam.is_enhanced_3p();
+                    menu.kq8r_settings.enhanced_3p_camera = cam.third_person();
                     menu.kq8r_settings.enhanced_1p_camera = cam.is_enhanced_1p();
                 }
                 menu.enhancements_state.reset_on_open();

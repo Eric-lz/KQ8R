@@ -14,6 +14,7 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use kq8_core::camera::{connor_moved, follow_switch, ground_line_hit, view_angles, view_direction, wrap, Camera, Followed, Input, Mode, ViewBlockers, DEFAULT_TILT, FOLLOW_TURN_FROM};
 use kq8_core::camera_flight::{Flight, Spots, View};
+use kq8_core::kq8r_settings::ThirdPersonCamera;
 use kq8_core::connor_mover::GroundLookup as _;
 use kq8_core::collide::{BoxCollider, BuildingCollider};
 
@@ -92,6 +93,13 @@ pub fn view_blockers<'a>(
     }
 }
 
+impl Blockers<'_> {
+    /// The building whose solid `p` is in (for logs).
+    pub fn inside_building(&self, p: [f32; 3]) -> Option<String> {
+        self.buildings.iter().find(|b| b.solid_at(p)).map(|b| b.name.clone())
+    }
+}
+
 /// Which camera draws the view: the game camera or the free one.
 #[derive(Resource)]
 pub struct CameraChoice {
@@ -146,9 +154,80 @@ impl GameCam {
         self.cam.is_first_person()
     }
 
-    /// Whether the M7 enhanced 3rd-person orbit camera is enabled.
-    pub fn is_enhanced_3p(&self) -> bool {
-        self.cam.is_enhanced_3p()
+    /// The 3rd-person camera in use.
+    pub fn third_person(&self) -> ThirdPersonCamera {
+        if self.modern.chosen {
+            ThirdPersonCamera::Modern
+        } else if self.cam.is_enhanced_3p() {
+            ThirdPersonCamera::Orbit
+        } else {
+            ThirdPersonCamera::Classic
+        }
+    }
+
+    /// Chooses the 3rd-person camera. Under Modern the classic one keeps
+    /// running (`modern_camera`).
+    pub fn set_third_person(&mut self, camera: ThirdPersonCamera) {
+        let was = self.third_person();
+        if was == camera {
+            return;
+        }
+        self.modern = crate::modern_camera::Link { chosen: camera == ThirdPersonCamera::Modern, ..Default::default() };
+        self.set_enhanced_3p(camera == ThirdPersonCamera::Orbit);
+        self.log.detail(format!("camera update {}: 3rd-person camera {was} -> {camera}", self.updates));
+    }
+
+    /// Nothing scripted and no other view needs this camera, and Modern is
+    /// the player's choice (M7 Step 4).
+    pub fn free_for_modern(&self) -> bool {
+        self.modern.chosen
+            && self.following
+            && self.places
+            && self.aims
+            && !self.cam.hold
+            && self.flight.is_none()
+            && self.around.is_none()
+            && !self.cam.is_first_person()
+            && !self.pending.contains(&"start (stand-in)")
+    }
+
+    /// The view after the last update: position, tilt, heading.
+    pub fn drawn(&self) -> ([f32; 3], f32, f32) {
+        self.current
+    }
+
+    /// The farthest a script lets the camera go here.
+    pub fn farthest(&self) -> f32 {
+        self.cam.range.1
+    }
+
+    pub fn centre_pressed(&self, keys: &ButtonInput<KeyCode>) -> bool {
+        self.keys.reset.is_some_and(|k| keys.just_pressed(k))
+    }
+
+    /// Camera Sensitivity, percent.
+    pub fn look_sensitivity(&self) -> i32 {
+        self.first_person_sensitivity
+    }
+
+    /// Takes the Modern camera's place and view, so whatever comes next (a
+    /// cutscene, a save, Classic) starts from it. Returns the script
+    /// shake's angles; `None` (nothing changed) if a script just took over.
+    pub fn adopt(&mut self, eye: [f32; 3], tilt: f32, heading: f32) -> Option<[f32; 2]> {
+        if !self.free_for_modern() {
+            return None;
+        }
+        let shake = if self.cam.shaking { [self.cam.tilt - DEFAULT_TILT, self.cam.shake_yaw] } else { [0.0; 2] };
+        self.cam.position = eye;
+        self.cam.placed();
+        self.cam.swing = None;
+        self.cam.heading = wrap(heading);
+        self.cam.view_tilt = tilt;
+        self.cam.heading_state = kq8_core::camera::HeadingState::Idle;
+        self.cam.turn_back = false;
+        self.view = View { tilt, heading: self.cam.heading, roll: 0.0, locked: false };
+        self.current = (eye, tilt, self.cam.heading);
+        Some(shake)
     }
 
     /// Whether the M7 enhanced 1st-person FPS camera is enabled.
@@ -193,7 +272,7 @@ impl GameCam {
 
     /// Enables or disables the M7 enhanced 3rd-person orbit camera without
     /// snapping from the current pose.
-    pub fn set_enhanced_3p(&mut self, on: bool) {
+    fn set_enhanced_3p(&mut self, on: bool) {
         if self.cam.is_enhanced_3p() == on {
             return;
         }
@@ -316,6 +395,7 @@ impl GameCam {
         };
         self.cam.set_first_person_flag(s.first_person);
         self.cam.reset_enhanced_sync();
+        self.modern.restored = true;
         self.last_fp_log = None;
         self.cam.placed();
         self.current = (s.position, s.view_tilt, self.cam.heading);
@@ -348,6 +428,8 @@ impl GameCam {
 #[derive(Resource)]
 pub struct GameCam {
     cam: Camera,
+    /// The Modern camera drawn over this one (M7 Step 4).
+    pub modern: crate::modern_camera::Link,
     /// (position, view tilt, view heading) after the last two updates.
     previous: ([f32; 3], f32, f32),
     current: ([f32; 3], f32, f32),
@@ -893,6 +975,7 @@ pub fn make(
         glide_from: None,
         roll_before: 0.0,
         cam,
+        modern: Default::default(),
         keys,
         mouse: Vec2::ZERO,
         scroll_zoom: 0.0,
@@ -1030,7 +1113,8 @@ pub fn camera_input(
     // The mouse's own movement (not the cursor's place, so a drag doesn't
     // stop at the window's edge: our method) as a share of the window.
     // M6 6d-4: not while a drag that started on the magic map runs.
-    if !debug_menu.open && map_drag.0.is_none() && !enhanced_1p_live {
+    // The Modern camera has the mouse while it draws.
+    if !debug_menu.open && map_drag.0.is_none() && !enhanced_1p_live && !game.modern.driving {
         if let (true, Ok(w)) = (game.keys.mouse.is_some_and(|b| buttons.pressed(b)), windows.single()) {
             if w.width() > 0.0 && w.height() > 0.0 {
                 game.mouse += motion.delta / Vec2::new(w.width(), w.height());

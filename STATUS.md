@@ -10,9 +10,10 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 - **Milestones:**
   - **M0–M6:** done (details in `docs/FEATURES.md` and `MODLOG.md`).
-  - **M7 (in progress):** Step 1 (`--original` mode & Enhanced Options/Graphics/Enhancements menus) implemented 2026-12-26; Step 2 (Enhanced 3rd-Person orbit camera) implemented and confirmed live 2026-12-27; Step 3 (Enhanced 1st-Person FPS camera with zero-latency mouse look, responsive WASD strafing, center crosshair, and right-click cursor toggle) implemented and confirmed live 2026-12-27. Ongoing bug fixing from live playthroughs and improvements over the original (ideas in `docs/M7-IDEAS.md`).
+  - **M7 (in progress):** Step 1 (`--original` mode & Enhanced Options/Graphics/Enhancements menus) implemented 2026-12-26; Step 2 (Enhanced 3rd-Person orbit camera) implemented and confirmed live 2026-12-27; Step 3 (Enhanced 1st-Person FPS camera with zero-latency mouse look, responsive WASD strafing, center crosshair, and right-click cursor toggle) implemented and confirmed live 2026-12-27; Step 4 (Modern over-the-shoulder 3rd-person camera) implemented and confirmed live 2026-12-29. Ongoing bug fixing from live playthroughs and improvements over the original (ideas in `docs/M7-IDEAS.md`).
 
 - **Recent completed work (Nov–Dec 2026):**
+  - **2026-12-29 (M7 Step 4 — Modern 3rd-person camera):** **3rd-Person Camera** now chooses Classic, Orbit or Modern (`kq8r.cfg`: `enhanced_3p_camera`, always Classic in `--original`; `--camera` for one run). Headless checks passed. Confirmed in live play by the user.
   - **2026-12-27 (F5 free camera):** Connor's movement controls pause while the free camera is active. Live play **not tested**.
   - **2026-12-27 (F2 during jumps):** The camera keeps its current view until landing and plays `no.aud` when blocked. The Weirdling's script identified the sound (Q228).
   - **2026-12-27 (Third-person return after loading):** Returning from a loaded first-person save starts the follow camera behind Connor. Live play **not tested**.

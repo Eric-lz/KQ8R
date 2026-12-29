@@ -447,6 +447,15 @@ impl Gui {
     pub(crate) fn allows_fps_lock(&self) -> bool {
         self.popup.is_none() && !self.panels.shown(Panel::Map)
     }
+
+    /// The key that shows and hides the bars was pressed this frame.
+    pub fn bar_key_pressed(&self, keys: &ButtonInput<KeyCode>) -> bool {
+        self.space_key.is_some_and(|k| keys.just_pressed(k))
+    }
+
+    pub fn holds_item(&self) -> bool {
+        self.hand.is_some()
+    }
 }
 
 /// M6 6d-4 (`magic-map.md` rules 23, 24): a drag that started on the map
@@ -2246,13 +2255,17 @@ pub fn pointer_draw(
         return;
     }
     let Some(mut gui) = gui else { return };
-    let can_lock = game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active())
+    // The Modern third-person camera shares the lock; it draws its own
+    // crosshair and leaves the mouse to other windows.
+    let modern = game_cam.as_deref().map(|c| c.modern).filter(|m| m.driving);
+    let can_lock = (modern.is_some_and(|_| window.focused) || game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active()))
         && choice.as_deref().is_some_and(|c| c.game)
         && connor.as_deref().is_some_and(|c| !c.hands_off)
         && gui.allows_fps_lock();
-    let want_fps_lock = can_lock && game_cam.as_deref().is_some_and(|c| !c.fps_free_cursor);
+    let free_cursor = modern.map_or_else(|| game_cam.as_deref().is_none_or(|c| c.fps_free_cursor), |m| m.pointer_free);
+    let want_fps_lock = can_lock && !free_cursor;
     if let Some(cam) = game_cam.as_deref_mut() {
-        if can_lock && cam.fps_locked && cam.fps_free_cursor && window.focused {
+        if can_lock && cam.fps_locked && free_cursor && window.focused {
             // Release before moving the native pointer. Bevy applies its grab
             // change after its cursor-position change when both are queued.
             let center = window.physical_size() / 2;
@@ -2299,7 +2312,7 @@ pub fn pointer_draw(
         }
     }
 
-    let marker = shown.handle.as_ref().filter(|_| want_fps_lock);
+    let marker = shown.handle.as_ref().filter(|_| want_fps_lock && modern.is_none());
     let marker_image = marker.and_then(|handle| images.get(handle).map(|image| (handle, image)));
     if let Some((handle, image)) = marker_image {
         // The existing native cursor hotspot is at (0, 0). Put that corner

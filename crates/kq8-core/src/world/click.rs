@@ -51,29 +51,60 @@ impl Active {
     /// The middle of a clickable object's box in the world (for the
     /// viewer's `--aim` test option).
     pub fn target_point(&self, name: &str) -> Option<[f32; 3]> {
-        let mid = |p: &Placement, (min, max): ([f32; 3], [f32; 3])| p.to_world(std::array::from_fn(|k| 0.5 * (min[k] + max[k])));
+        self.target_box(name).map(|(p, (min, max))| p.to_world(std::array::from_fn(|k| 0.5 * (min[k] + max[k]))))
+    }
+
+    /// A clickable object's placement and box.
+    fn target_box(&self, name: &str) -> Option<(Placement, ([f32; 3], [f32; 3]))> {
         let w = &self.world;
         if let Some(i) = w.door_index(name) {
-            return w.doors[i].bounds.map(|b| mid(&w.doors[i].door.placement(), b));
+            return w.doors[i].bounds.map(|b| (w.doors[i].door.placement(), b));
         }
         // A character's box (M5 5c fix 4: `--aim` at a creature).
         if let Some(j) = w.character_index(name) {
-            return w.anims[j].character.as_ref()?.bounds.map(|b| mid(&w.anims[j].player.placement(), b));
+            return w.anims[j].character.as_ref()?.bounds.map(|b| (w.anims[j].player.placement(), b));
         }
         if let Some(i) = w.chest_index(name) {
-            return w.chests[i].bounds.map(|b| mid(&w.chests[i].chest.placement(), b));
+            return w.chests[i].bounds.map(|b| (w.chests[i].chest.placement(), b));
         }
         if let Some(i) = w.object_index(name) {
-            return w.objects[i].bounds.map(|b| mid(&w.objects[i].player.placement(), b));
+            return w.objects[i].bounds.map(|b| (w.objects[i].player.placement(), b));
         }
         if let Some(o) = w.items.get(name) {
-            return Some(mid(&o.placement()?, w.items.click_box(o)?));
+            return Some((o.placement()?, w.items.click_box(o)?));
         }
         if let Some(i) = w.river_control_index(name).filter(|&i| !w.river_controls[i].gone) {
             let r = &w.river_controls[i];
-            return Some(mid(&r.placement, (r.min, r.max)));
+            return Some((r.placement, (r.min, r.max)));
         }
-        w.live_clickable(name).map(|i| &w.clickables[i]).map(|c| mid(&c.placement, (c.min, c.max)))
+        w.live_clickable(name).map(|i| &w.clickables[i]).map(|c| (c.placement, (c.min, c.max)))
+    }
+
+    /// For the Modern camera's crosshair (M7 Step 4, ours): whether a click
+    /// on `name` from `feet` would be in reach, by the click's own rules (a
+    /// conversation partner's areas, the river's reach, else the box).
+    /// `None`: a click there does nothing. Changes nothing.
+    pub fn click_reach(&self, name: &str, feet: [f32; 3], attack_dist: f32) -> Option<bool> {
+        let w = &self.world;
+        if w.is_switched_off(name) || w.conversation.as_ref().is_some_and(|c| c.entered()) {
+            return None;
+        }
+        let river = w.river_control_index(name).is_some();
+        let known = river || w.items.index(name).is_some() || w.chest_index(name).is_some() || w.object_index(name).is_some() || w.door_index(name).is_some();
+        if !known {
+            let clickable = w.live_clickable(name).is_some_and(|i| w.clickables[i].script.is_some() || w.swamp_tiles.contains_key(&name.to_ascii_lowercase()));
+            let building = self.building_index(name).is_some_and(|i| w.buildings[i].script.is_some());
+            if !clickable && !building {
+                return None;
+            }
+        }
+        if let Some(info) = w.conv_infos.iter().find(|f| f.partner().eq_ignore_ascii_case(name)) {
+            let p = [feet[0], feet[1]];
+            return Some(info.special_area(p).is_some() || info.in_area(0, p));
+        }
+        let reach = if river { crate::world::RIVER_REACH } else { 2.0 * attack_dist };
+        let target = self.target_box(name).or_else(|| self.building_index(name).map(|i| &w.buildings[i]).map(|b| (b.placement, b.bounds)));
+        Some(target.is_some_and(|(p, (min, max))| distance_to_box(feet, &p, min, max) < reach))
     }
 
     /// The click line from `origin` (the camera's eye) along `dir` (length

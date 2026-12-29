@@ -2342,6 +2342,60 @@ pub struct CharacterColliders {
     pub hits: Vec<String>,
 }
 
+/// What the Modern camera's crosshair points at (M7 Step 4).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CrosshairTarget {
+    Nothing,
+    TooFar(String),
+    InReach(String),
+    /// A character the ready weapon would aim at.
+    Enemy(String),
+}
+
+impl DoorSim {
+    /// What a click along this line would act on, by the click's own rules
+    /// ([`door_click_input`]). Changes nothing.
+    pub fn crosshair_target(
+        &self,
+        origin: [f32; 3],
+        dir: [f32; 3],
+        connor: &ConnorSim,
+        ctrl: bool,
+        objects: &[BoxCollider],
+        buildings: &[kq8_core::collide::BuildingCollider],
+    ) -> CrosshairTarget {
+        use kq8_core::weapons::{WeaponMode, AIM_PICK, ICEWATER, PLAIN_CLICK_BIT, SWING_PICK, TALK_PICK};
+        if connor.hands_off {
+            return CrosshairTarget::Nothing;
+        }
+        let w = &self.active.world;
+        let fights = match w.weapon_mode {
+            _ if ctrl || w.hand.is_some() => None,
+            WeaponMode::Hand => Some((SWING_PICK, SWING_PICK)),
+            WeaponMode::Ranged => Some((TALK_PICK, AIM_PICK)),
+            _ => None,
+        };
+        if let Some((talk, aim)) = fights {
+            let plain = w
+                .mask_pick(origin, dir, talk, objects, buildings)
+                .is_some_and(|h| (h.character.is_some() && h.collision_type & PLAIN_CLICK_BIT != 0) || h.name.eq_ignore_ascii_case(ICEWATER));
+            if !plain {
+                return w.mask_pick(origin, dir, aim, objects, buildings).filter(|h| h.character.is_some()).map_or(CrosshairTarget::Nothing, |h| CrosshairTarget::Enemy(h.name));
+            }
+        }
+        let walls = ClickBuildings { buildings, active: &self.active };
+        let name = match self.active.pick_line(origin, dir, &walls) {
+            Pick::Seen { name, .. } | Pick::Building { name, .. } => name,
+            Pick::Nothing => return CrosshairTarget::Nothing,
+        };
+        match self.active.click_reach(&name, connor.mover.position, self.attack_dist) {
+            Some(true) => CrosshairTarget::InReach(name),
+            Some(false) => CrosshairTarget::TooFar(name),
+            None => CrosshairTarget::Nothing,
+        }
+    }
+}
+
 /// Left click: the click line from the camera through the mouse picks the
 /// nearest clickable box or clickable building (clicking.md rules 1-8;
 /// the ground is not tested), handled at the next update. `--aim NAME,N`
@@ -2425,6 +2479,9 @@ pub fn door_click_input(
             (to_game(ray.origin * UNITS_PER_METRE), to_game(*ray.direction), format!("mouse click at ({:.0}, {:.0}) px", cursor.x, cursor.y))
         }
     };
+    // The Modern camera: nothing between it and Connor is meant.
+    let skip = game_cam.as_deref().map(|c| c.modern).filter(|m| m.driving).map_or(0.0, |m| m.pick_start);
+    let origin: [f32; 3] = std::array::from_fn(|k| origin[k] + dir[k] * skip);
     let walls = ClickBuildings { buildings: buildings.as_deref().map_or(&[][..], |b| &b.0[..]), active: &sim.active };
     let pick = sim.active.pick_line(origin, dir, &walls);
     let from = format!("update {updates}: {how}: line from ({:.0}, {:.0}, {:.0})", origin[0], origin[1], origin[2]);

@@ -4645,3 +4645,45 @@ Optional modern FPS first-person camera attached to **Options → Enhancements �
   - **F5 free-camera movement — Implemented:** Stop Connor's current player-controlled steps as the free camera takes over, and clear movement, turn, strafe, and jump input while it is active. Scripts and physics keep running. Movement controls return with the game camera.
 
 
+
+### M7 Step 4 — Modern 3rd-Person Camera (over the shoulder, crosshair)
+
+Ported from the `ksavila/KQ8-REA` fork, where it was built and played. It is a
+third choice beside the original camera and the Step 2 orbit camera; neither
+changes. **Options → Enhancements → 3rd-Person Camera** steps through
+`Classic` / `Orbit` / `Modern` (`kq8r.cfg`: `enhanced_3p_camera = classic |
+orbit | modern`; the older `false` / `true` still read as classic / orbit).
+`--camera classic|orbit|modern` overrides the setting for one run. `--original`
+always uses Classic, whatever the setting or the option says.
+
+- **How it works:** the original camera keeps running 15 times a second
+  underneath. Modern replaces only what is drawn, on every drawn frame, and
+  after each update the original camera is put where Modern is. So cutscenes,
+  scripts and saves start from the view the player sees, and the save format
+  does not change.
+- **View:** behind Connor's right shoulder. The mouse turns it with no button
+  held, the wheel zooms, Center Camera swings it behind him. Lines tested from
+  Connor to the camera find walls, ground and doors: the camera moves in at once
+  and eases back out.
+- **Movement:** forward, left and right (also `W`/`A`/`D`) go where the view
+  points; back (`S`) steps backward, so he can retreat while facing an enemy.
+- **Crosshair:** a click acts at the middle of the view, by the same click rules
+  as before. A dot, with a ring round it when something is there: gold in reach,
+  grey too far, red an enemy while a weapon is ready. An item in hand is drawn
+  beside it. Whatever stands between the camera and Connor is skipped.
+- **Pointer:** shares the first-person camera's pointer lock. It comes back for
+  menus, popups, the map and cutscenes, when the bars are shown with their key,
+  with the middle mouse button, and when another window is in front.
+- **Stepping aside:** scripted camera scenes, conversations with their own
+  camera, rope climbs, held cameras, first person (F2) and the F5 free camera use
+  their own views. Modern takes over again when they end.
+- **Camera Sensitivity** applies to it as well as to first person.
+- **Steps:**
+  - **M7-4a:** the camera's maths and its unit tests, `kq8-core/src/modern_camera.rs`.
+  - **M7-4b:** the three-way setting, menu row, `--camera` and the `--original` lock.
+  - **M7-4c:** the drawn view, pointer lock and movement, `kq8-viewer/src/modern_camera.rs`.
+  - **M7-4d:** the crosshair and what it points at.
+  - **M7-4e:** headless checks (Enhanced, Original, save and reload), then a play test.
+  - Status (2026-12-29): all written, headless checks passed,
+    confirmed in live play by the user.
+- **Not in this step:** gamepad support and button hints follow separately.

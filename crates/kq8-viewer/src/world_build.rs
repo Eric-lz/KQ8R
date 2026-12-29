@@ -54,7 +54,7 @@ pub struct Options {
     pub light: light_view::LightMode,
     pub haze: bool,
     pub corners: bool,
-    pub enhanced_3p_camera: bool,
+    pub enhanced_3p_camera: kq8_core::kq8r_settings::ThirdPersonCamera,
     pub enhanced_1p_camera: bool,
     pub first_person_sensitivity: i32,
     pub sound: bool,
@@ -738,7 +738,7 @@ pub fn build_pending(world: &mut World) {
     insert_world(world, read, &opts);
     world.run_schedule(BuildWorld);
     if let Some(mut cam) = world.get_resource_mut::<crate::game_camera::GameCam>() {
-        cam.set_enhanced_3p(opts.enhanced_3p_camera);
+        cam.set_third_person(opts.enhanced_3p_camera);
         cam.set_enhanced_1p(opts.enhanced_1p_camera);
         cam.set_first_person_sensitivity(opts.first_person_sensitivity);
     }

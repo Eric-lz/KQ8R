@@ -10,6 +10,7 @@
 use crate::kq8r_settings::{
     first_person_sensitivity_from_slider, first_person_sensitivity_to_slider,
     slider_to_smooth_join_ms, smooth_join_to_slider, DisplayMode, FpsLimit, Kq8rSettings,
+    ThirdPersonCamera,
 };
 use crate::submenus::{
     brightness_factor, point_in_rect, slider_from_x, slider_to_volume, step_slider_5,
@@ -73,7 +74,7 @@ pub enum EnhancedAction {
     PlaySound(&'static str),
     UpdateVolumes { music: f32, sfx: f32, speech: f32 },
     ApplyGraphics { dynamic_lighting: bool, shadow_mask: u32, brightness: i32 },
-    ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool, enhanced_3p_camera: bool, enhanced_1p_camera: bool },
+    ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool, enhanced_3p_camera: ThirdPersonCamera, enhanced_1p_camera: bool },
     SetFirstPersonSensitivity(i32),
     SwitchScreen(MenuScreen),
     SaveAndReturnToMain,
@@ -705,11 +706,16 @@ impl EnhancementsState {
         self.selected = 0;
     }
 
+    /// A camera the mouse turns without a button is chosen.
+    fn mouse_looks(kq8r: &Kq8rSettings) -> bool {
+        kq8r.enhanced_1p_camera || kq8r.enhanced_3p_camera == ThirdPersonCamera::Modern
+    }
+
     pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
         match row {
             0 | 2 | 3 | 4 | ENH_BACK_ROW => true,
             1 => kq8r.smooth_animations,
-            ENH_SENSITIVITY_ROW => kq8r.enhanced_1p_camera,
+            ENH_SENSITIVITY_ROW => Self::mouse_looks(kq8r),
             _ => false,
         }
     }
@@ -804,15 +810,12 @@ impl EnhancementsState {
         ]
     }
 
-    fn toggle_enhanced_3p_camera(&self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        kq8r.enhanced_3p_camera = !kq8r.enhanced_3p_camera;
+    fn step_enhanced_3p_camera(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        kq8r.enhanced_3p_camera = kq8r.enhanced_3p_camera.step(delta);
         vec![
             EnhancedAction::PlaySound("intrface.aud"),
             apply_kq8r_action(kq8r),
-            EnhancedAction::Note(format!(
-                "enhancements 3rd-Person Camera -> {}",
-                if kq8r.enhanced_3p_camera { "On" } else { "Off" }
-            )),
+            EnhancedAction::Note(format!("enhancements 3rd-Person Camera -> {}", kq8r.enhanced_3p_camera.label())),
         ]
     }
 
@@ -836,9 +839,9 @@ impl EnhancementsState {
             0 => self.toggle_smooth(kq8r),
             1 => self.step_join(delta, kq8r),
             2 => self.toggle_widescreen_hud(kq8r),
-            3 => self.toggle_enhanced_3p_camera(kq8r),
+            3 => self.step_enhanced_3p_camera(delta, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
-            ENH_SENSITIVITY_ROW if kq8r.enhanced_1p_camera => {
+            ENH_SENSITIVITY_ROW if Self::mouse_looks(kq8r) => {
                 let slider = first_person_sensitivity_to_slider(kq8r.first_person_sensitivity);
                 Self::set_sensitivity(step_slider_5(slider, delta), kq8r)
             }
@@ -850,7 +853,7 @@ impl EnhancementsState {
         match self.selected {
             0 => self.toggle_smooth(kq8r),
             2 => self.toggle_widescreen_hud(kq8r),
-            3 => self.toggle_enhanced_3p_camera(kq8r),
+            3 => self.step_enhanced_3p_camera(1, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
             ENH_BACK_ROW => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
@@ -913,7 +916,7 @@ impl EnhancementsState {
             value(0, "Smooth Animations", on_off(kq8r.smooth_animations, texts).to_string(), true),
             slider(1, "Smooth Join", smooth_join_to_slider(kq8r.smooth_join_ms), ENH_JOIN_SLIDER_RECT),
             value(2, "Widescreen HUD", on_off(kq8r.widescreen_hud, texts).to_string(), true),
-            value(3, "3rd-Person Camera", on_off(kq8r.enhanced_3p_camera, texts).to_string(), true),
+            value(3, "3rd-Person Camera", kq8r.enhanced_3p_camera.label().to_string(), true),
             value(4, "1st-Person Camera", on_off(kq8r.enhanced_1p_camera, texts).to_string(), true),
             slider(ENH_SENSITIVITY_ROW, "Camera Sensitivity", first_person_sensitivity_to_slider(kq8r.first_person_sensitivity), ENH_SENSITIVITY_SLIDER_RECT),
             EnhancedRow {
@@ -984,7 +987,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            enhanced_3p_camera: ThirdPersonCamera::Classic,
             enhanced_1p_camera: false,
         }));
         st.adjust_left_right(1, &mut opts, &mut kq8r);
@@ -1004,7 +1007,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            enhanced_3p_camera: ThirdPersonCamera::Classic,
             enhanced_1p_camera: false,
         }));
         st.adjust_left_right(1, &mut opts, &mut kq8r);
@@ -1075,21 +1078,21 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: false,
+            enhanced_3p_camera: ThirdPersonCamera::Classic,
             enhanced_1p_camera: false,
         }));
 
         // Toggle 3rd-Person Camera and 1st-Person Camera on.
         st.selected = 3;
         let a_3p = st.activate(&mut kq8r);
-        assert!(kq8r.enhanced_3p_camera);
+        assert_eq!(kq8r.enhanced_3p_camera, ThirdPersonCamera::Orbit);
         assert!(a_3p.contains(&EnhancedAction::ApplyKq8rSettings {
             display_mode: DisplayMode::Windowed,
             fps_limit: FpsLimit::Unlimited,
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            enhanced_3p_camera: ThirdPersonCamera::Orbit,
             enhanced_1p_camera: false,
         }));
         st.selected = 4;
@@ -1101,7 +1104,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            enhanced_3p_camera: ThirdPersonCamera::Orbit,
             enhanced_1p_camera: true,
         }));
 
@@ -1114,7 +1117,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            enhanced_3p_camera: ThirdPersonCamera::Orbit,
             enhanced_1p_camera: true,
         }));
 
@@ -1129,7 +1132,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 175,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            enhanced_3p_camera: ThirdPersonCamera::Orbit,
             enhanced_1p_camera: true,
         }));
         let (a_drag, dragging) = st.click_at([430.0, 153.0], &mut kq8r);
@@ -1141,7 +1144,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            enhanced_3p_camera: ThirdPersonCamera::Orbit,
             enhanced_1p_camera: true,
         }));
 
@@ -1156,7 +1159,7 @@ mod tests {
             }
         );
         assert!(view.rows[3].enabled);
-        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "On".into() });
+        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "Orbit".into() });
         assert!(view.rows[4].enabled);
         assert_eq!(view.rows[4].kind, EnhancedRowKind::Value { value: "On".into() });
     }
@@ -1188,5 +1191,21 @@ mod tests {
         );
         assert_eq!(kq8r.first_person_sensitivity, 30);
         assert_eq!(kq8r.smooth_join_ms, 150);
+    }
+
+    #[test]
+    fn third_person_camera_row_steps_both_ways_and_modern_enables_sensitivity() {
+        let mut kq8r = Kq8rSettings::default();
+        let mut st = EnhancementsState { selected: 3 };
+        assert!(!EnhancementsState::is_row_enabled(ENH_SENSITIVITY_ROW, &kq8r));
+        st.adjust_left_right(-1, &mut kq8r);
+        assert_eq!(kq8r.enhanced_3p_camera, ThirdPersonCamera::Modern);
+        assert!(EnhancementsState::is_row_enabled(ENH_SENSITIVITY_ROW, &kq8r));
+        assert_eq!(st.view(&SubmenuTexts::default(), &kq8r).rows[3].kind, EnhancedRowKind::Value { value: "Modern".into() });
+        st.selected = ENH_SENSITIVITY_ROW;
+        assert_eq!(st.adjust_left_right(1, &mut kq8r).len(), 1, "the slider moves with first person off");
+        st.selected = 3;
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.enhanced_3p_camera, ThirdPersonCamera::Classic);
     }
 }

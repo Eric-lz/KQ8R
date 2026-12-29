@@ -96,6 +96,18 @@ impl Controls {
         self.held.clear();
     }
 
+    /// The movement keys: each with its kind and direction (+1 forward or
+    /// left). `wasd`: W, A, S and D as well, unless bound to something else.
+    fn move_keys(&self, wasd: bool) -> Vec<(KeyCode, MoveKey, i8)> {
+        let own = [(self.forward, MoveKey::Forward, 1), (self.back, MoveKey::Back, -1), (self.left, MoveKey::Turn, 1), (self.right, MoveKey::Turn, -1)];
+        let bound = [self.forward, self.back, self.left, self.right, self.run, self.jump, self.draw, self.away, self.shift];
+        let more = [(KeyCode::KeyW, MoveKey::Forward, 1), (KeyCode::KeyS, MoveKey::Back, -1), (KeyCode::KeyA, MoveKey::Turn, 1), (KeyCode::KeyD, MoveKey::Turn, -1)];
+        own.into_iter()
+            .filter_map(|(k, what, dir)| Some((k?, what, dir)))
+            .chain(more.into_iter().filter(|(k, _, _)| wasd && !bound.contains(&Some(*k))))
+            .collect()
+    }
+
     /// The value of the pair (`plus` gives +1, `minus` −1) from the keys
     /// held: the one pressed last wins.
     fn axis(&self, plus: Option<KeyCode>, minus: Option<KeyCode>) -> i8 {
@@ -1460,10 +1472,19 @@ pub fn connor_keys(
     }
 
     // Movement keys, in the order they were pressed.
+    // The Modern camera also takes W, A, S and D: one counts as pressed when
+    // the camera takes over with it down, and as let go when it steps aside.
+    let wasd = game_cam.as_deref().is_some_and(|c| c.modern.driving);
+    let move_keys = sim.controls.move_keys(wasd);
     let c = &sim.controls;
-    let movement_keys: Vec<KeyCode> = [c.forward, c.back, c.left, c.right].into_iter().flatten().collect();
-    for k in &movement_keys {
-        if keys.just_pressed(*k) {
+    let own = [c.forward, c.back, c.left, c.right];
+    let fresh: Vec<KeyCode> = move_keys
+        .iter()
+        .map(|(k, _, _)| *k)
+        .filter(|k| keys.just_pressed(*k) || (!own.contains(&Some(*k)) && keys.pressed(*k) && !c.held.contains(k)))
+        .collect();
+    for (k, _, _) in &move_keys {
+        if fresh.contains(k) {
             sim.controls.held.retain(|h| h != k);
             sim.controls.held.push(*k);
         }
@@ -1474,29 +1495,26 @@ pub fn connor_keys(
     // A key let go while this didn't run (the game paused by the Portal
     // state's question, or a world being loaded; M6 6e fix, the user's
     // check: Connor walked on after No) is no longer held.
-    let missed: Vec<KeyCode> = sim.controls.held.iter().copied().filter(|k| !keys.pressed(*k)).collect();
+    let missed: Vec<KeyCode> = sim.controls.held.iter().copied().filter(|k| !keys.pressed(*k) || !move_keys.iter().any(|(m, _, _)| m == k)).collect();
     if !missed.is_empty() {
-        sim.controls.held.retain(|k| keys.pressed(*k));
+        sim.controls.held.retain(|k| !missed.contains(k));
         if sim.repeat.is_some_and(|(k, _)| k.is_some_and(|k| missed.contains(&k))) {
             sim.repeat = None;
         }
-        let line = format!("connor update {}: keys {missed:?} were let go while the game was paused: no longer held", sim.updates);
+        let line = format!("connor update {}: keys {missed:?} were let go while the game was paused, or belong to a camera no longer in use: no longer held", sim.updates);
         sim.log.detail(&line);
         // The turn keys keep their own record: they get the release too
         // (the user's check: he kept turning after No).
-        let c = &sim.controls;
-        let turns: Vec<i8> = [(c.left, 1i8), (c.right, -1i8)].into_iter().filter(|(k, _)| k.is_some_and(|k| missed.contains(&k))).map(|(_, d)| d).collect();
+        let turns: Vec<i8> = sim.controls.move_keys(true).into_iter().filter(|(k, what, _)| *what == MoveKey::Turn && missed.contains(k)).map(|(_, _, d)| d).collect();
         for dir in turns {
             turn_key_event(&mut sim, dir, false, "key let go while paused", &shared);
         }
     }
     // Movement key events clear wall blocks (connor-physics.md "Walk held
     // against a wall").
-    let c = &sim.controls;
     let mut key_events = Vec::new();
-    for (key, what) in [(c.forward, MoveKey::Forward), (c.back, MoveKey::Back), (c.left, MoveKey::Turn), (c.right, MoveKey::Turn)] {
-        let Some(key) = key else { continue };
-        if keys.just_pressed(key) {
+    for &(key, what, _) in &move_keys {
+        if fresh.contains(&key) {
             key_events.push((what, true));
         }
         if keys.just_released(key) {
@@ -1505,12 +1523,11 @@ pub fn connor_keys(
     }
     // Only the key pressed last repeats, as in Windows; letting it go
     // ends the repeat.
-    for (key, what) in [(c.forward, MoveKey::Forward), (c.back, MoveKey::Back), (c.left, MoveKey::Turn), (c.right, MoveKey::Turn)] {
-        let Some(key) = key else { continue };
+    for &(key, what, _) in &move_keys {
         if keys.just_released(key) && sim.repeat.is_some_and(|(k, _)| k == Some(key)) {
             sim.repeat = None;
         }
-        if keys.just_pressed(key) {
+        if fresh.contains(&key) {
             sim.repeat = Some((Some(key), what));
         }
     }
@@ -1537,15 +1554,15 @@ pub fn connor_keys(
     }
     // The turn keys as events (connor-movement.md "Turning" rule 2, Q104
     // a): releases first, then presses.
-    let c = &sim.controls;
+    let turn_keys = || move_keys.iter().filter(|(_, what, _)| *what == MoveKey::Turn);
     let mut turn_events = Vec::new();
-    for (key, dir) in [(c.left, 1i8), (c.right, -1i8)] {
-        if key.is_some_and(|k| keys.just_released(k)) {
+    for &(key, _, dir) in turn_keys() {
+        if keys.just_released(key) {
             turn_events.push((dir, false));
         }
     }
-    for (key, dir) in [(c.left, 1i8), (c.right, -1i8)] {
-        if key.is_some_and(|k| keys.just_pressed(k)) {
+    for &(key, _, dir) in turn_keys() {
+        if fresh.contains(&key) {
             turn_events.push((dir, true));
         }
     }
@@ -1554,7 +1571,10 @@ pub fn connor_keys(
         turn_key_event(&mut sim, dir, down, what, &shared);
     }
     let c = &sim.controls;
-    let forward = c.axis(c.forward, c.back);
+    let mut forward = c.axis(c.forward, c.back);
+    if forward == 0 && wasd {
+        forward = c.axis(Some(KeyCode::KeyW), Some(KeyCode::KeyS));
+    }
     let run_pressed = c.run.is_some_and(|k| keys.just_pressed(k));
     if c.jump.is_some_and(|k| keys.just_pressed(k)) {
         sim.jump_pressed = true;
@@ -1681,7 +1701,35 @@ fn turn_key_event(sim: &mut ConnorSim, dir: i8, down: bool, what: &str, shared: 
     sim.log.detail(line);
 }
 
+/// Modern camera (M7 Step 4, ours): the most Connor turns toward the way he
+/// is steered, radians per update (9 per second).
+const STEER_STEP: f32 = 9.0 / 15.0;
+
 impl ConnorSim {
+    /// Where he is drawn, `share` of the way through this update.
+    pub fn drawn_position(&self, share: f32) -> [f32; 3] {
+        let (a, b) = (self.previous.0, self.current.0);
+        std::array::from_fn(|k| a[k] + (b[k] - a[k]) * share)
+    }
+
+    /// Modern camera: the movement keys go by the view (`heading`), so the
+    /// turn keys become side steps. Only while he stands or moves freely;
+    /// a click's own turn is left to finish.
+    fn steer_by_view(&mut self, intent: &mut Intent, heading: f32) {
+        let puzzle = self.tile.is_some() || self.tile2.is_some() || self.tile3.is_some() || self.scales.is_some() || self.rock.is_some();
+        if self.hands_off || puzzle || self.walker.mode != Mode::Free || self.choosing() {
+            return;
+        }
+        let left = self.turn_keys.held_last().unwrap_or(0);
+        intent.turn = 0;
+        let Some((wanted, walk)) = kq8_core::modern_camera::steer(heading, intent.forward, left) else { return };
+        intent.forward = walk;
+        if self.walker.auto.is_none() {
+            // Kept unwrapped: the drawing blends from the last heading.
+            self.walker.heading += kq8_core::connor_auto::wrap(wanted - self.walker.heading).clamp(-STEER_STEP, STEER_STEP);
+        }
+    }
+
     /// He can turn to face a listener (`talking.md` rule 7): in Wait,
     /// Move or the talk state.
     pub fn can_turn_to_listener(&self) -> bool {
@@ -3060,6 +3108,9 @@ pub fn connor_step(
         let l = format!("connor update {}: {l}", sim.updates);
         shared.log.lock().unwrap().detail(&l);
         sim.log.detail(l);
+    }
+    if let Some(link) = game_cam.as_deref().map(|c| c.modern).filter(|m| m.driving) {
+        sim.steer_by_view(&mut intent, link.yaw);
     }
     let z_before = sim.mover.position[2];
     let fps_mode = !sim.hands_off && game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active());

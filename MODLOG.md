@@ -3,6 +3,19 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## M7 Step 4: Modern third-person camera (2026-12-29)
+
+- **Changed** **3rd-Person Camera** in **Options → Enhancements** from a toggle into a choice of **Classic**, **Orbit** and **Modern**. Modern is new: it sits over Connor's shoulder, turns with the mouse, moves him relative to the view and clicks through a crosshair. Older `kq8r.cfg` files keep their meaning (`false` is Classic, `true` is Orbit). `--camera classic|orbit|modern` picks one for a single run.
+- **Source** Ported from the `ksavila/KQ8-REA` fork by its author's request, onto this repository's pointer lock, settings and menus. No original behaviour is changed. Design in [DESIGN.md](docs/DESIGN.md) "M7 Step 4".
+- **Tested** with `cargo test --release --offline -p kq8-core -- modern_camera:: kq8r_ camera:: click save_game::` (94 passed), `cargo test --release --offline -p kq8-viewer` (59 passed) and a release build (only the existing `LightMode::next` warning).
+- **Headless checks in Daventry:**
+  - Modern followed Connor walking, turning and stepping back, moved in to 1,682–2,404 units in front of the cottage wall and eased back to 3,000. The crosshair found `saradoor` in reach.
+  - After saving and loading, it stayed out of the arrival cutscene and took over when the script gave the camera back. It also stepped aside for **F5** and returned.
+  - `--original` stayed Classic with `--camera modern`, with Modern in `kq8r.cfg` and with a save made in Modern.
+  - Compared with a build of `cb1363ae`, the Connor, camera, trap and interface logs of `--original` and Classic were identical. Orbit's differed by one new line naming the chosen camera.
+- **Not covered** by headless runs: mouse turning and zoom, real mouse clicks, combat, and how it looks.
+- **Live play** confirmed by the user in general use (2026-12-29). To check, run `cargo play --camera modern`. Move the mouse without holding a button: the view should turn. Walk with **W/A/S/D**, point the crosshair at a door and click to open it. Press the middle mouse button to free the pointer and again to return.
+
 ## Original mode rule for future enhancements (2026-12-29)
 
 - **Changed** AGENTS.md to require every session to keep enhancements off under `--original` and verify both launch modes.

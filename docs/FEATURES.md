@@ -163,6 +163,14 @@ ground clearance to avoid snagging on walls and corners. Verified by unit
 tests, headless menu/save-reload/`--original` runs, and live playtest
 (confirmed by user, 2026-12-27).
 
+**Modern 3rd-Person Camera (M7 Step 4, 2026-12-29):** the third choice in
+**Options → Enhancements → 3rd-Person Camera** (`kq8r.cfg`:
+`enhanced_3p_camera = classic | orbit | modern`, always Classic in
+`--original`). It sits over Connor's shoulder and the mouse turns it with no
+button held. Movement follows the view, and clicks act at a crosshair that
+shows what is in reach. The middle mouse button frees the pointer. Checked by
+unit tests, headless runs and live play (user, 2026-12-29).
+
 **Enhanced third-person trailing** gently brings the camera behind Connor while he moves and the camera controls are idle.
 
 **First-person mode (F2 / `setFirstPerson`, 2026-12-23):** toggles between
@@ -1271,7 +1279,7 @@ repeated and checked in the logs. They do not change the game's rules.
   lighting, shadows, and brightness; **Enhancements** with Smooth
   Animations, a `Smooth Join` blend slider (`0–500 ms`, default
   `150 ms`, active when Smooth Animations is on), Widescreen HUD,
-  Enhanced `3rd-Person Camera` orbit toggle, and Enhanced `1st-Person
+  `3rd-Person Camera` choice (Classic, Orbit, Modern), and Enhanced `1st-Person
   Camera` FPS toggle) using the original KQ8 fonts, background, and
   sounds. Default Enhanced first launch is
   Windowed `960×720` (4:3) with Unlimited FPS, Smooth Animations off, and
@@ -1294,6 +1302,8 @@ repeated and checked in the logs. They do not change the game's rules.
   changes it while the window is open.
 - `--haze on|off`: haze at the start (default `on`). F8 changes it while
   the window is open.
+- `--camera classic|orbit|modern`: the third-person camera for this run,
+  over the saved setting; `--original` always uses Classic.
 - `--smooth`: smooth animation (ours; off without it): models drawn
   part-way between their frames, creatures, doors, chests, thrown items
   and bolts between the game's updates, and a change of movement mixed

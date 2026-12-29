@@ -209,6 +209,60 @@ impl FpsLimit {
     }
 }
 
+/// Which third-person camera follows Connor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThirdPersonCamera {
+    /// The original 1998 camera.
+    #[default]
+    Classic,
+    /// The enhanced orbit camera (M7 Step 2).
+    Orbit,
+    /// Over the shoulder with a crosshair (M7 Step 4).
+    Modern,
+}
+
+impl ThirdPersonCamera {
+    pub const ALL: [ThirdPersonCamera; 3] =
+        [ThirdPersonCamera::Classic, ThirdPersonCamera::Orbit, ThirdPersonCamera::Modern];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThirdPersonCamera::Classic => "Classic",
+            ThirdPersonCamera::Orbit => "Orbit",
+            ThirdPersonCamera::Modern => "Modern",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            ThirdPersonCamera::Classic => "classic",
+            ThirdPersonCamera::Orbit => "orbit",
+            ThirdPersonCamera::Modern => "modern",
+        }
+    }
+
+    /// The names, or the `true` / `false` this setting held before Modern.
+    pub fn parse_value(s: &str) -> Option<Self> {
+        let s = s.trim();
+        Self::ALL
+            .into_iter()
+            .find(|c| c.config_value().eq_ignore_ascii_case(s))
+            .or_else(|| parse_bool(s).map(|on| if on { ThirdPersonCamera::Orbit } else { ThirdPersonCamera::Classic }))
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let count = Self::ALL.len() as i32;
+        let at = Self::ALL.iter().position(|&c| c == self).unwrap_or(0) as i32;
+        Self::ALL[(at + delta.signum()).rem_euclid(count) as usize]
+    }
+}
+
+impl std::fmt::Display for ThirdPersonCamera {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.config_value())
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
@@ -217,8 +271,8 @@ pub struct Kq8rSettings {
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
-    /// Whether the M7 enhanced 3rd-person camera is enabled.
-    pub enhanced_3p_camera: bool,
+    /// The 3rd-person camera: the original's or one of the M7 ones.
+    pub enhanced_3p_camera: ThirdPersonCamera,
     /// Whether the M7 enhanced 1st-person camera is enabled.
     pub enhanced_1p_camera: bool,
     /// Mouse look speed as a percentage of the default.
@@ -233,7 +287,7 @@ impl Default for Kq8rSettings {
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            enhanced_3p_camera: ThirdPersonCamera::Classic,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
         }
@@ -298,8 +352,8 @@ impl Kq8rSettings {
                     }
                 }
                 "enhanced_3p_camera" => {
-                    if let Some(b) = parse_bool(val) {
-                        s.enhanced_3p_camera = b;
+                    if let Some(c) = ThirdPersonCamera::parse_value(val) {
+                        s.enhanced_3p_camera = c;
                     }
                 }
                 "enhanced_1p_camera" => {
@@ -355,7 +409,7 @@ mod tests {
         assert!(!s.smooth_animations);
         assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
-        assert!(!s.enhanced_3p_camera);
+        assert_eq!(s.enhanced_3p_camera, ThirdPersonCamera::Classic);
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
         assert_eq!(DEFAULT_WINDOW_WIDTH * 3, DEFAULT_WINDOW_HEIGHT * 4);
@@ -405,7 +459,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
-            enhanced_3p_camera: false,
+            enhanced_3p_camera: ThirdPersonCamera::Modern,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,
         };
@@ -430,9 +484,20 @@ no_equals_line
         assert_eq!(parsed.display_mode, DisplayMode::Fullscreen);
         assert!(parsed.smooth_animations);
         assert!(!parsed.widescreen_hud);
-        assert!(parsed.enhanced_3p_camera);
+        assert_eq!(parsed.enhanced_3p_camera, ThirdPersonCamera::Orbit);
         assert!(!parsed.enhanced_1p_camera);
         assert_eq!(parsed.first_person_sensitivity, 100);
+    }
+
+    #[test]
+    fn third_person_camera_steps_both_ways_and_reads_the_older_on_off() {
+        use ThirdPersonCamera::*;
+        assert_eq!([Classic.step(1), Orbit.step(1), Modern.step(1)], [Orbit, Modern, Classic]);
+        assert_eq!(Classic.step(-1), Modern);
+        assert_eq!(Orbit.step(0), Orbit);
+        for (text, want) in [("Modern", Some(Modern)), ("false", Some(Classic)), ("true", Some(Orbit)), ("sideways", None)] {
+            assert_eq!(ThirdPersonCamera::parse_value(text), want, "{text}");
+        }
     }
 
     #[test]

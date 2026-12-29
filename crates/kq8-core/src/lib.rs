@@ -41,6 +41,7 @@ pub mod magic_map;
 pub mod main_menu;
 pub mod mandragore;
 pub mod meters;
+pub mod modern_camera;
 pub mod music;
 pub mod named_anim;
 pub mod panels;

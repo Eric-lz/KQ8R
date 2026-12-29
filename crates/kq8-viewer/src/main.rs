@@ -71,6 +71,7 @@ mod load;
 mod loading_screen;
 mod log;
 mod memory;
+mod modern_camera;
 mod menu_enhanced;
 mod menu_view;
 mod movie_view;
@@ -208,6 +209,8 @@ struct Args {
     /// `--smooth` (ours; DESIGN S-1): smooth animation on; without it, off.
     smooth: bool,
     smooth_explicit: bool,
+    /// `--camera classic|orbit|modern`: instead of the saved 3rd-person camera.
+    camera: Option<kq8_core::kq8r_settings::ThirdPersonCamera>,
     /// `--sound on|off`: open the sound card (default on); off still runs
     /// the sound rules and `sound.log` (M3 3h-2).
     sound: bool,
@@ -259,6 +262,7 @@ fn parse_args() -> Result<Args, String> {
         dynamic: None,
         smooth: false,
         smooth_explicit: false,
+        camera: None,
         sound: true,
         turbo: false,
         audit_watchdog: false,
@@ -407,6 +411,13 @@ fn parse_args() -> Result<Args, String> {
                 a.smooth = true;
                 a.smooth_explicit = true;
             }
+            "--camera" => {
+                let v = value()?;
+                a.camera = Some(
+                    kq8_core::kq8r_settings::ThirdPersonCamera::parse_value(&v)
+                        .ok_or_else(|| format!("--camera needs classic, orbit or modern, not '{v}'"))?,
+                );
+            }
             "--turbo" => {
                 a.turbo = true;
                 a.sound = false;
@@ -537,6 +548,7 @@ Showing things:
   --light x1|x2|off          light of the ground and objects at the start (default x1)
   --dynamic on|off           dynamic lights, instead of what Options.cs says
   --smooth                   smooth animation, drawn between frames (default off; console: smooth)
+  --camera classic|orbit|modern  3rd-person camera, instead of the saved one
   --haze on|off              distance fog at the start (default on; F10 menu toggles)
   --corners on|off           bottom bar's corner panels at the window's edges (default off)
 
@@ -771,9 +783,9 @@ fn main() -> ExitCode {
         kq8r_settings.fps_limit
     };
     let effective_enhanced_3p = if game_mode.is_original() {
-        false
+        kq8_core::kq8r_settings::ThirdPersonCamera::Classic
     } else {
-        kq8r_settings.enhanced_3p_camera
+        args.camera.unwrap_or(kq8r_settings.enhanced_3p_camera)
     };
     let effective_enhanced_1p = if game_mode.is_original() {
         false
@@ -1000,6 +1012,13 @@ fn main() -> ExitCode {
                 app.world_mut().resource_mut::<world_build::PendingWorld>().0 = Some((read, opts));
             }
             app.insert_resource(Settings { frame_limit: args.frames, started, last_report: Instant::now(), radius: 0.0 })
+                .init_resource::<modern_camera::ModernCamera>()
+                .add_systems(world_build::BuildWorld, modern_camera::setup)
+                .add_systems(FixedUpdate, modern_camera::hand_over.after(game_camera::camera_step).before(effects_view::effects_step).run_if(world_build::running))
+                .add_systems(Update, modern_camera::input.after(gui_view::gui_draw).before(game_camera::camera_input).run_if(world_build::running))
+                .add_systems(Update, modern_camera::draw.after(game_camera::camera_draw).before(terrain_view::toggle_markers).before(object_light::apply_set_haze).before(sound_view::sound_step).run_if(world_build::running))
+                .add_systems(Update, modern_camera::draw_crosshair.after(modern_camera::draw).after(gui_view::pointer_draw).run_if(world_build::running))
+                .add_systems(Update, modern_camera::hide_crosshair.run_if(not(world_build::running)))
                 .insert_resource(connor_view::StartLift(args.lift))
                 .insert_resource(connor_view::HoldIntent(args.hold))
                 .insert_resource(connor_view::JumpAt(args.jump.clone()))
