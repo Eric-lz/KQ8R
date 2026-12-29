@@ -125,7 +125,10 @@ fn prop_shadows_without_window() -> Result<()> {
         backends: api,
         ..InstanceDescriptor::new_without_display_handle()
     });
-    let rays = Features::EXPERIMENTAL_RAY_QUERY;
+    let mut rays = Features::EXPERIMENTAL_RAY_QUERY;
+    if std::env::var_os("KQ8_PT_PROFILE").is_some_and(|p| p == "indirect") {
+        rays |= Features::TIMESTAMP_QUERY;
+    }
     let adapter = block_on(instance.enumerate_adapters(api)).into_iter()
         .find(|a| a.features().contains(rays))
         .ok_or("no Vulkan ray queries")?;
@@ -137,11 +140,12 @@ fn prop_shadows_without_window() -> Result<()> {
         ..Default::default()
     }))?;
     let floor = [[-1.,-1.], [1.,-1.], [0.,1.]].map(|[x,y]| [[x,y,0.5,1.], [0.5;4]]);
-    let pass = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &floor), 3)?;
+    let pass = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &floor), 3, true)?;
     let texture = |format| device.create_texture(&TextureDescriptor {
         label: None, size: SIZE, mip_level_count: 1, sample_count: 1,
         dimension: TextureDimension::D2, format, view_formats: &[],
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING
+            | if format == TextureFormat::Rgba16Float { TextureUsages::STORAGE_BINDING } else { TextureUsages::empty() },
     });
     let target = texture(TextureFormat::Rgba16Float);
     let geometry = texture(TextureFormat::Rgba32Float).create_view(&Default::default());
@@ -187,6 +191,28 @@ fn prop_shadows_without_window() -> Result<()> {
     let far = edge_width(1.5)?;
     println!("partial shadow pixels [sun, lamp] near={near:?} far={far:?}");
     for i in 0..2 { assert!(far[i] > near[i] + 5); }
+    if pass.supports_filter() {
+        let read = |p: &SunParams| -> Result<Vec<[u16;4]>> {
+            let buffer = pass.submit(&device,&queue,&target,&geometry,p,0,None).0.unwrap();
+            gpu::read(&device,buffer)
+        };
+        let direct = read(&params)?;
+        params[5][3] = 2.;
+        assert_eq!(read(&params)?,direct, "direct lights and signed depth must be unchanged");
+        params[6] = [0.15,0.2,0.3,1.];
+        let filtered = read(&params)?;
+        params[5][3] = 1.;
+        let raw = read(&params)?;
+        assert!(filtered.iter().zip(&raw).all(|(a,b)| a[3] == b[3]));
+        assert!(filtered.iter().zip(&raw).any(|(a,b)| a[..3] != b[..3]));
+        assert_eq!(read(&params)?,raw, "switching back restores the reference");
+    } else if let Some(indirect) = &pass.indirect {
+        // This scene has no indirect light. Filtering must leave the two
+        // sources and their soft shadow edges untouched.
+        let report = pass.profile_indirect(&device, &queue, &target, &geometry, indirect, &params)?;
+        println!("{report}");
+        assert_eq!(report.matches("rmse=0.000000").count(), 12);
+    }
     Ok(())
 }
 
@@ -291,7 +317,12 @@ impl Casters {
     }
 }
 
+#[path = "indirect_study.rs"]
+mod indirect_study;
+
 pub struct Sunlight {
+    indirect: Option<TextureView>,
+    filter: Option<LiveFilter>,
     casters: std::sync::Mutex<Casters>,
     model_pipeline: RenderPipeline,
     model_bindings: BindGroup,
@@ -302,15 +333,47 @@ pub struct Sunlight {
     depth: TextureView,
     count: u32,
     timestamps: Option<QuerySet>,
+    profile_pending: std::sync::atomic::AtomicBool,
+}
+
+struct LiveFilter {
+    raw: TextureView,
+    pipeline: ComputePipeline,
 }
 
 impl Sunlight {
-    pub fn new(device: &Device, scene: Scene, count: u32) -> Result<Self> {
+    pub fn supports_filter(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    pub fn new(device: &Device, scene: Scene, count: u32, bounce: bool) -> Result<Self> {
+        let mode = std::env::var_os("KQ8_PT_PROFILE");
+        let profile = mode.as_deref() == Some("1".as_ref());
+        let study = mode.as_deref() == Some("indirect".as_ref());
+        let live = bounce && !study && !profile && mode.as_deref() != Some("chandelier".as_ref());
+        let intermediate = |label| {
+            device.create_texture(&TextureDescriptor {
+                label: Some(label), size: SIZE, mip_level_count: 1,
+                sample_count: 1, dimension: TextureDimension::D2, format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            }).create_view(&Default::default())
+        };
+        let filter = if live {
+            let source = concat!("const RADIUS: i32 = 2;\n", include_str!("indirect_study.wesl"));
+            Some(LiveFilter {
+                raw: intermediate("unfiltered lighting"),
+                pipeline: gpu::compile_entry(device, source, "live")?,
+            })
+        } else { None };
+        let indirect = (study || live).then(|| intermediate("indirect light and fill"));
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Daventry sunlight"),
             source: ShaderSource::Wgsl(include_str!("sunlight.wesl").into()),
         });
+        let mut targets = vec![Some(TextureFormat::Rgba16Float.into()), Some(TextureFormat::Rgba32Float.into())];
+        if indirect.is_some() { targets.push(Some(TextureFormat::Rgba16Float.into())); }
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Daventry sunlight"),
             layout: None,
@@ -322,12 +385,13 @@ impl Sunlight {
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some("illuminate"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(TextureFormat::Rgba16Float.into()),
-                    Some(TextureFormat::Rgba32Float.into()),
-                ],
+                entry_point: Some(if indirect.is_some() { "split_surface" } else { "illuminate" }),
+                compilation_options: PipelineCompilationOptions {
+                    constants: if study { &[("INDIRECT_STUDY", 1.)] }
+                        else if profile { &[("PROFILE", 1.)] } else { &[] },
+                    ..Default::default()
+                },
+                targets: &targets,
             }),
             primitive: Default::default(),
             depth_stencil: Some(DepthStencilState {
@@ -435,6 +499,9 @@ impl Sunlight {
             frame,
             depth,
             count,
+            profile_pending: std::sync::atomic::AtomicBool::new(profile || study),
+            indirect,
+            filter,
             timestamps: device
                 .features()
                 .contains(Features::TIMESTAMP_QUERY)
@@ -460,6 +527,7 @@ impl Sunlight {
         poses: [&[[f32; 3]]; 5],
         model_target: &Texture,
         model: &[ModelRow],
+        fixture: Option<&[(i32, std::ops::Range<usize>)]>,
     ) -> Result<Option<(String, Option<f64>)>> {
         self.casters.lock().unwrap().update(device, queue, poses);
         // Warm up for 30 frames and sample 32 consecutive passes per mode.
@@ -605,7 +673,216 @@ impl Sunlight {
         } else {
             report.push_str(" GPU timestamps unavailable");
         }
+        if let Some(parts) = fixture.filter(|_| measure && near_pub && self.timestamps.is_some()) {
+            let result = self.profile_fixture(device, queue, target, geometry, params, poses, parts);
+            // Restore all shadow geometry and the displayed lighting even on readback failure.
+            self.casters.lock().unwrap().update(device, queue, poses);
+            self.submit(device, queue, target, geometry, params, 1, None);
+            report.push_str(&result?);
+        }
+        if self.profile_pending.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            if self.timestamps.is_some() {
+                let result = if let Some(indirect) = &self.indirect {
+                    self.profile_indirect(device, queue, target, geometry, indirect, params)
+                } else {
+                    self.profile(device, queue, target, geometry, params, model_target, model)
+                };
+                // Never present a comparison, including after readback errors.
+                self.submit(device, queue, target, geometry, params, 1, None);
+                report.push_str(&result?);
+            } else {
+                report.push_str(" profile skipped: GPU timestamps unavailable");
+            }
+        }
         Ok(Some((report, median)))
+    }
+
+    // Change only the shadow triangles of the named pub fixture. For
+    // each version subtract the matching lamps-off view to isolate the
+    // fixture's contribution, including any reflected light.
+    fn profile_fixture(
+        &self, device: &Device, queue: &Queue, target: &Texture, geometry: &TextureView,
+        params: &SunParams, poses: [&[[f32; 3]]; 5], parts: &[(i32, std::ops::Range<usize>)],
+    ) -> Result<String> {
+        let mut off = *params;
+        let mut lights = 0;
+        for node in off[9..].chunks_exact_mut(3).take(params[8][0] as usize) {
+            if node[2][2] > 0. {
+                node[1][..3].fill(0.);
+                lights += 1;
+            }
+        }
+        if lights != 3 || parts.is_empty() {
+            return Ok(format!("\nPT fixture skipped lights={lights} parts={}", parts.len()));
+        }
+        let names = ["intact", "no_wood", "no_housings", "no_chains", "no_fixture"];
+        let variants = names.map(|name| {
+            let mut scripted = poses[4].to_vec();
+            // append_pose records disjoint spans in draw order.
+            for (material, span) in parts.iter().rev() {
+                if name == "no_fixture" || matches!((name, *material),
+                    ("no_wood", 0) | ("no_housings", 1) | ("no_chains", 2)) {
+                    scripted.drain(span.clone());
+                }
+            }
+            scripted
+        });
+        let mut report = format!("\nPT fixture lights={lights} eye={:?}", params[4]);
+        let mut times: [Vec<f64>; 5] = Default::default();
+        let mut gains = [0.; 5];
+        let mut means = [0.; 5];
+        let mut reached = [0usize; 5];
+        for reverse in [false,true] {
+            let order = |i: usize| if reverse { 4-i } else { i };
+            let mut timing = None;
+            for group in 0..5 {
+                let id = order(group);
+                let [door, connor, characters, props, _] = poses;
+                self.casters.lock().unwrap().update(device, queue,
+                    [door, connor, characters, props, &variants[id]]);
+                let draw = |p: &SunParams, n| self.submit(device, queue, target, geometry, p, n, None);
+                if !reverse {
+                    let on = gpu::read::<[u16;4]>(device, draw(params,0).0.unwrap())?;
+                    let dark = gpu::read::<[u16;4]>(device, draw(&off,0).0.unwrap())?;
+                    let mut count = 0;
+                    for (a,b) in on.iter().zip(dark) {
+                        if a[3] == 0 { continue; }
+                        let luma = |p: &[u16;4]| [0.2126,0.7152,0.0722].into_iter().enumerate()
+                            .map(|(c,w)| w*f64::from(positive_half(p[c]))).sum::<f64>();
+                        let value = luma(a);
+                        let gain = value - luma(&b);
+                        means[id] += value;
+                        gains[id] += gain;
+                        reached[id] += usize::from(gain > 0.001);
+                        count += 1;
+                    }
+                    if count == 0 { return Err("empty chandelier view".into()); }
+                    means[id] /= count as f64;
+                    gains[id] /= count as f64;
+                }
+                // Warm up after each geometry change. Six timed draws per
+                // group, then two padding draws to resolve the 32 pairs.
+                draw(params,1);
+                for j in 0..if group == 4 { 8 } else { 6 } {
+                    timing = draw(params,31+(group*6+j) as u64).1;
+                }
+            }
+            let ticks = gpu::read::<[u64;2]>(device, timing.ok_or("missing fixture timestamps")?)?;
+            for (i,[a,b]) in ticks.into_iter().take(30).enumerate() {
+                if b <= a { return Err("invalid fixture timestamps".into()); }
+                times[order(i/6)].push((b-a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
+            }
+        }
+        for (i, mut values) in times.into_iter().enumerate() {
+            values.sort_by(f64::total_cmp);
+            report.push_str(&format!("\nPT fixture {} removed={} mean={:.6} lamp_gain={:.6} reached={} median_ms={:.3} n=12",
+                names[i], (poses[4].len()-variants[i].len())/3, means[i], gains[i], reached[i], (values[5]+values[6])*0.5));
+        }
+        Ok(report)
+    }
+
+    // Reuse the live scene and the existing 32 timestamp pairs. Each
+    // block contains four rounds of eight modes with rotated starting
+    // points. No animation, camera or light updates between measurements.
+    fn profile(
+        &self, device: &Device, queue: &Queue, target: &Texture, geometry: &TextureView,
+        params: &SunParams, model_target: &Texture, model: &[ModelRow],
+    ) -> Result<String> {
+        let mut report = format!("\nPT profile eye={:?} lights={} depth={} model_samples={}",
+            params[4], params[8][0], params[6][3], model.iter().map(|r| r.range().len()).sum::<usize>());
+        let queries = self.timestamps.as_ref().unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for i in 0..32 {
+            self.draw_model(device, queue, model_target, &mut encoder, model, false,
+                Some(RenderPassTimestampWrites {
+                    query_set: queries,
+                    beginning_of_pass_write_index: Some(2*i),
+                    end_of_pass_write_index: Some(2*i+1),
+                }));
+        }
+        let resolve = gpu::buffer(device, 512, BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC);
+        let staging = gpu::buffer(device, 512, BufferUsages::MAP_READ | BufferUsages::COPY_DST);
+        encoder.resolve_query_set(queries, 0..64, &resolve, 0);
+        encoder.copy_buffer_to_buffer(&resolve, 0, &staging, 0, 512);
+        queue.submit([encoder.finish()]);
+        let read = |buf| -> Result<Vec<f64>> {
+            gpu::read::<[u64; 2]>(device, buf)?.into_iter().map(|[a,b]| {
+                if b <= a { return Err("invalid profile timestamps".into()); }
+                Ok((b-a) as f64 * queue.get_timestamp_period() as f64 / 1e6)
+            }).collect()
+        };
+        let mut models = read(staging)?;
+        models.sort_by(f64::total_cmp);
+        report.push_str(&format!("\nPT profile models n=32 median_ms={:.3}", (models[15]+models[16])*0.5));
+
+        // Indices match the profile switches in sunlight.wesl.
+        let names = ["full", "hard_lamps", "no_lamps", "no_indirect_lamps",
+                     "no_primary_lamps", "no_bounce", "four_paths", "hard_sun"];
+        let mut samples: [Vec<f64>; 8] = Default::default();
+        for block in 0..4 {
+            let mut timing = None;
+            let mode = |i: usize| (i + i/8 + 4*block) % 8;
+            for i in 0..32 {
+                let mut frame = *params;
+                let id = mode(i);
+                if id == 2 { frame[8][0] = 0.; }
+                if id != 0 { frame[8][1] = -(id as f32); }
+                timing = self.submit(device, queue, target, geometry, &frame, 31+i as u64, None).1;
+            }
+            for (i, ms) in read(timing.ok_or("missing profile timestamps")?)?.into_iter().enumerate() {
+                samples[mode(i)].push(ms);
+            }
+        }
+        // Alternate the old and new lamp pattern in pairs on the same
+        // frame. Read back the two complete surface images outside timing.
+        let mut old = *params;
+        old[8][1] = -8.;
+        let original = |i: usize| matches!(i % 4, 0 | 3);
+        let mut timing = None;
+        for i in 0..32 {
+            let frame = if original(i) { &old } else { params };
+            timing = self.submit(device, queue, target, geometry, frame, 31+i as u64, None).1;
+        }
+        let mut pair: [Vec<f64>; 2] = Default::default();
+        for (i, ms) in read(timing.ok_or("missing lamp timestamps")?)?.into_iter().enumerate() {
+            pair[usize::from(original(i))].push(ms);
+        }
+        let [compact, reference] = pair.map(|mut v| {
+            v.sort_by(f64::total_cmp);
+            (v[7]+v[8])*0.5
+        });
+        let image = |frame| {
+            let buffer = self.submit(device, queue, target, geometry, frame, 0, None).0.unwrap();
+            gpu::read::<[u16;4]>(device, buffer)
+        };
+        let before = image(&old)?;
+        let after = image(params)?;
+        let mut errors = Vec::new();
+        let mut total = [0_f64; 2];
+        for (a,b) in before.iter().zip(&after) {
+            if a[3] == 0 { continue; }
+            let mut peak = 0_f32;
+            for c in 0..3 {
+                let (x,y) = (positive_half(a[c]), positive_half(b[c]));
+                total[0] += f64::from(x);
+                total[1] += f64::from(y);
+                peak = peak.max((x-y).abs());
+            }
+            errors.push(peak);
+        }
+        errors.sort_by(f32::total_cmp);
+        let n = errors.len();
+        if n > 0 {
+            report.push_str(&format!("\nPT lamp comparison n=16 old_ms={reference:.3} compact_ms={compact:.3} pixels={n} mean_max_rgb_delta={:.6} p95={:.6} p99={:.6} max={:.6} rgb_sum_ratio={:.5}",
+                errors.iter().map(|&v| f64::from(v)).sum::<f64>()/n as f64,
+                errors[n*95/100], errors[n*99/100], errors[n-1], total[1]/total[0].max(1e-12)));
+        }
+        for (name, mut values) in names.into_iter().zip(samples) {
+            values.sort_by(f64::total_cmp);
+            report.push_str(&format!("\nPT profile {name} n=16 median_ms={:.3} middle_half_ms={:.3}..{:.3}",
+                (values[7]+values[8])*0.5, values[4], values[11]));
+        }
+        Ok(report)
     }
 
     fn draw_model(
@@ -616,6 +893,7 @@ impl Sunlight {
         encoder: &mut CommandEncoder,
         rows: &[ModelRow],
         measure: bool,
+        timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
     ) -> Option<Buffer> {
         for row in rows {
             let range = row.range();
@@ -631,6 +909,7 @@ impl Sunlight {
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("trace animated models"),
+                timestamp_writes,
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
@@ -698,6 +977,8 @@ impl Sunlight {
         frame_number: u64,
         model: Option<(&Texture, &[ModelRow])>,
     ) -> (Option<Buffer>, Option<Buffer>, Option<Buffer>) {
+        // The pub diagnostic uses the colour channels for statistics.
+        let filter = self.filter.as_ref().filter(|_| params[5][3] == 2. && params[4][3] != 0.);
         let timestamp_writes = self
             .timestamps
             .as_ref()
@@ -707,9 +988,14 @@ impl Sunlight {
                 RenderPassTimestampWrites {
                     query_set,
                     beginning_of_pass_write_index: Some(first),
-                    end_of_pass_write_index: Some(first + 1),
+                    end_of_pass_write_index: filter.is_none().then_some(first + 1),
                 }
             });
+        let filter_timestamps = timestamp_writes.as_ref().map(|t| ComputePassTimestampWrites {
+            query_set: t.query_set,
+            beginning_of_pass_write_index: None,
+            end_of_pass_write_index: t.beginning_of_pass_write_index.map(|index| index + 1),
+        });
         queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(params));
         let mut encoder = device.create_command_encoder(&Default::default());
         let model_sample = model.and_then(|(texture, points)| {
@@ -720,16 +1006,14 @@ impl Sunlight {
                 &mut encoder,
                 points,
                 matches!(frame_number, 0 | 62),
+                None,
             )
         });
         {
             let view = target.create_view(&Default::default());
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("trace sunlight"),
-                timestamp_writes,
-                color_attachments: &[
+            let attachments = [
                     Some(RenderPassColorAttachment {
-                        view: &view,
+                        view: filter.map_or(&view, |f| &f.raw),
                         depth_slice: None,
                         resolve_target: None,
                         ops: Operations {
@@ -746,7 +1030,15 @@ impl Sunlight {
                             store: StoreOp::Store,
                         },
                     }),
-                ],
+                    self.indirect.as_ref().map(|view| RenderPassColorAttachment {
+                        view, depth_slice: None, resolve_target: None,
+                        ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Store },
+                    }),
+                ];
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("trace sunlight"),
+                timestamp_writes,
+                color_attachments: &attachments[..if self.indirect.is_some() { 3 } else { 2 }],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.depth,
                     depth_ops: Some(Operations {
@@ -760,6 +1052,25 @@ impl Sunlight {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bindings, &[]);
             pass.draw(0..self.count, 0..1);
+        }
+        if let Some(filter) = filter {
+            let output = target.create_view(&Default::default());
+            let bindings = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("live indirect lighting"),
+                layout: &filter.pipeline.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&filter.raw) },
+                    BindGroupEntry { binding: 1, resource: BindingResource::TextureView(geometry) },
+                    BindGroupEntry { binding: 2, resource: BindingResource::TextureView(self.indirect.as_ref().unwrap()) },
+                    BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&output) },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("filter indirect light"), timestamp_writes: filter_timestamps,
+            });
+            pass.set_pipeline(&filter.pipeline);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.dispatch_workgroups(WIDTH.div_ceil(8), HEIGHT.div_ceil(8), 1);
         }
         // Read results once after warmup for each comparison.
         let timing = self

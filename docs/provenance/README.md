@@ -13,6 +13,38 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Live indirect filter (2026-12-29, path-tracing branch)
+
+The [live filter](../PATH-TRACING.md#live-indirect-filter) uses our
+5 by 5 shader from the study. The shortcut and sample count are viewer
+options. Game data and saves are unchanged.
+
+## Indirect lighting study (2026-12-29, path-tracing branch)
+
+The [study](../PATH-TRACING.md#indirect-lighting-study) compares our
+sampling and spatial filtering experiments against a higher-sample
+draw from the same scene. GPU results stay in memory. Only aggregate
+timings and quality measurements are logged.
+
+## Chandelier study (2026-12-29, path-tracing branch)
+
+The [fixture check](../PATH-TRACING.md#pub-chandelier-investigation)
+reads the stock Daventry resource archive at runtime. Material indices
+0, 1, 2 and 3 correspond to WOOD2, LIGHTS, chains and TORCHY in the
+viewer log. Geometry counts and GPU timings are our experiments.
+
+## Direct lamp shadow sampling (2026-12-29, path-tracing branch)
+
+Our reduced disk pattern uses the same source radius as the original
+experiment. The comparison uses linear lighting values before surface
+textures, haze and brightness. It does not store rendered images.
+
+## Pub GPU timings (2026-12-28, path-tracing branch)
+
+[Lighting comparisons](../PATH-TRACING.md#pub-gpu-profile) use GPU timestamps
+on the live Daventry viewer scene and our own shader variants. No scene
+data is exported. The recorded timings are specific to this machine.
+
 ## Object shadows (2026-12-28, path-tracing branch)
 
 Our rendering experiment uses viewer model_mesh triangles, live Bevy

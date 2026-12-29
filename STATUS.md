@@ -8,7 +8,17 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-28)
 
-- **Soft shadows.** Fixed overlapping original plain-object projections and added distance-dependent direct sun and lamp shadows. [Windowless checks](docs/PATH-TRACING.md#object-shadows) passed. The player confirmed the appearance and reported good performance across Daventry except for about 30 FPS in the pub in windowed mode. Next, measure the cost of soft shadows from overlapping lamps before changing quality.
+- **Live indirect filter (2026-12-29).** [Daventry bounce mode](docs/PATH-TRACING.md#live-indirect-filter) now defaults to four rays and a 5 by 5 filter. Ctrl+Backslash selects the eight-ray comparison. The scripted pub check measured about 53 to 54 FPS filtered vs 40 unfiltered on Vulkan. Player confirmed similar appearance and a small FPS gain. Grain remains subtle.
+
+- **Indirect lighting study (2026-12-29).** [Pub comparison](docs/PATH-TRACING.md#indirect-lighting-study) favours a live trial of four paths and a 5 by 5 filter. Estimated surface time 15.677 ms vs 22.751 ms, with lower overall and boundary error. Two paths increased boundary error. See the live trial above.
+
+- **Pub chandelier (2026-12-29).** [Fixture measurements](docs/PATH-TRACING.md#pub-chandelier-investigation) confirm self-shadowing. Excluding the housings gave 2.76 times the chandelier contribution without improving GPU time. Normal lighting unchanged. See the indirect study above.
+
+- **Direct lamp optimization (2026-12-29).** [Paired Vulkan measurements](docs/PATH-TRACING.md#pub-gpu-profile) reduced surface GPU time by 28.6% while a separate CPU-heavy task ran. After that task stopped, the paired saving was 26.9% and the fixed pub view ran at about 36 FPS in a 960 by 720 window.
+
+- **Pub profile (before optimization).** [Same-frame Vulkan measurements](docs/PATH-TRACING.md#pub-gpu-profile) put surface lighting at 31.250 ms and model lighting at 0.196 ms. Hard lamp shadows saved 13.895 ms. Indirect sampling remains a candidate for further savings.
+
+- **Soft shadows.** Fixed overlapping original plain-object projections and added distance-dependent direct sun and lamp shadows. [Windowless checks](docs/PATH-TRACING.md#object-shadows) passed. The player confirmed the appearance and reported good performance across Daventry except for about 30 FPS in the pub in windowed mode. See the pub profile above.
 
 - **Object shadows.** [Windowless Vulkan check](docs/PATH-TRACING.md#object-shadows) passed for blocking, moving and removing synthetic props. Static models, scripted objects and moving scenery are connected to the viewer. Reload and DX12 **not tested** for this step. Keep automated checks windowless at the player's request. Cutout shadows remain open.
 

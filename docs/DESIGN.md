@@ -4914,3 +4914,66 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
    stable and the secondary bounce budget unchanged.
 3. Use the windowless display shader test to compare contact and distant
    shadow widths and verify complete blockage, movement and removal.
+
+### Pub lighting profile (implemented, 2026-12-28)
+
+1. Opt in to a single GPU timing study at trace frame 62. Capture the
+   live camera, geometry, poses, lamp strengths and bounce settings in
+   memory only. Keep normal rendering and saved game data unchanged.
+2. Time the model pass separately from terrain and buildings. Replay
+   the same surfaces with one lighting cost changed at a time. Rotate
+   the order to reduce warm-up and clock bias. Restore the complete
+   lighting before presenting the frame.
+3. Log median timings and variation. Compare overlapping costs as
+   separate experiments, never as additive parts of a frame. Choose
+   the next optimization from measurements before changing quality.
+
+### Direct lamp shadow cost (implemented, 2026-12-29)
+
+1. Keep sunlight, secondary rays, lamp reach and flame size unchanged.
+   Direct lamp visibility can stop at the first opaque hit. For ground
+   and buildings keep the centre and four rim probes and refine mixed
+   areas with a smaller symmetric inner ring. Models keep full sampling.
+2. Compare old and new lighting on exactly the same scene in the
+   opt-in GPU profiler. Record timings, linear colour differences and
+   shadow widths. Keep the old pattern available as a measurement control.
+3. Check the synthetic scene without a window and profile one live pub
+   frame. No changes to game state or save files.
+
+### Pub chandelier investigation (completed, 2026-12-29)
+
+1. Read the stock chandelier in memory. Check each light against each
+   shadow-casting material across all animation frames, including rays
+   toward the floor and the sides. Treat the flame cards as unlit.
+2. In an opt-in pub measurement replay the same view with only the
+   named chandelier's shadow triangles varied. Measure its three lights
+   by subtracting a matching draw without them for each geometry choice.
+   Keep other scene geometry and lighting identical and restore the
+   complete shadow scene before presenting. No change to normal play.
+
+### Indirect lighting study (completed, 2026-12-29)
+
+1. Add an opt-in GPU study for one frozen view. Compare eight, four,
+   two and one diffuse paths per surface sample, keeping the bounce
+   depth, direct light, geometry and lamp strengths fixed. Rotate the
+   timing order. Compare errors with an independently seeded 128-path
+   reference to avoid mistaking noise in the baseline for detail.
+2. Save only the bounced light and shadow fill in an extra GPU target
+   during the study. Try small and wider spatial filters with normal,
+   depth and shadow checks. Keep direct sunlight and lamps local to
+   each pixel. Time the extra GPU pass and measure error at boundaries.
+3. Run a windowless check and a single muted pub profile. Restore normal
+   lighting before presentation. No change to default rendering or saves.
+
+### Live indirect filter (implemented, 2026-12-29)
+
+1. In traced bounce mode use four directions for ground and buildings.
+   Keep eight on models. Retain the eight-ray unfiltered comparison with
+   Ctrl+Backslash, and show the active choice in the lighting label.
+2. Run the measured 5 by 5 filter after the surface pass. Preserve
+   per-pixel direct lighting and signed depth. Reject neighbours across
+   face, depth and sun-shadow changes. Use only the current frame.
+   Keep direct sun, Original mode and profiling controls independent.
+3. Include filtering in the lighting timer. Check direct shadow edges
+   and indirect smoothing without a window, then compare the two live
+   modes in one short pub run. No changes to gameplay or save data.

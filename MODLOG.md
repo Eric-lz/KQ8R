@@ -3,6 +3,42 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Live four-ray indirect lighting and 5 by 5 filter (2026-12-29, path-tracing branch)
+
+- Enabled spatial filtering for Daventry bounce lighting on ground and buildings. Ctrl+Backslash switches to eight unfiltered rays and back. Keep models at eight rays. Preserve signed depth and direct light. The lighting timer now includes the filter. No gameplay or saved data changes.
+- Release build passed. The [windowless test](docs/PATH-TRACING.md#indirect-lighting-study) passed in live and study modes. Direct-only images matched exactly, filtered bounce retained depth and switching back restored the reference.
+- One [scripted pub run](docs/PATH-TRACING.md#live-indirect-filter) passed both switches. Surface GPU medians were 16.195, 23.461 and 16.784 ms. Stable intervals yielded about 53 to 54 FPS filtered versus 40 unfiltered. A brief measurement pause occurs after a mode change. See kq8-artifacts/logs/pub-live-filter.log.
+- Player reports similar appearance, slightly higher FPS, unchanged dark corners and barely noticeable grain. Physical shortcut and DX12 **not tested**.
+
+## Compare indirect lighting cost and accuracy (2026-12-29, path-tracing branch)
+
+- Added an [opt-in GPU experiment](docs/PATH-TRACING.md#indirect-lighting-study) for four path counts and two spatial filters against an independent 128-path reference. Only the study allocates an extra lighting target. Default rendering remains eight unfiltered paths. No saved state changes.
+- Release build passed. The linked Vulkan windowless check passed with and without the study. All twelve direct-only controls showed zero error. One muted 88-frame pub run exited successfully. Results in kq8-artifacts/logs/pub-indirect.log and the linked table.
+- Four paths with 5 by 5 filtering reduced estimated surface cost by 31% and RMSE by 46%. Two paths with that filter raised boundary error by 33% vs the baseline. One path remained noisier even after filtering. Live filtered appearance, motion, gameplay FPS, other views and DX12 **not tested**.
+
+## Investigate pub chandelier shadows (2026-12-29, path-tracing branch)
+
+- Added [stock geometry and same-frame GPU comparisons](docs/PATH-TRACING.md#pub-chandelier-investigation) for the pub chandelier only. Default gameplay and lighting unchanged.
+- The linked windowless geometry test passed. Lamp housings blocked 93/93 vertical rays across 31 frames. Release build and one muted 88-frame Vulkan run passed. See kq8-artifacts/logs/pub-fixture.log.
+- In this view the fixture blocked 80.3% of its lamps' contribution. Omitting housing shadows alone raised the contribution from 0.012929 to 0.035668 but took 23.690 vs 23.370 ms. Removing all fixture shadows saved about 1.60 ms. Other views, visual quality and DX12 **not tested**.
+
+## Normal-speed pub measurement (2026-12-29, path-tracing branch)
+
+- After the player stopped the CPU-heavy job, ran the [pub profile](docs/PATH-TRACING.md#pub-gpu-profile) once with `--sound off --frames 400` replacing the turbo and frame flags. Exit 0. Log in kq8-artifacts/logs/pub-lamp-idle.log.
+- Paired surface GPU medians were 35.119 ms old and 25.655 ms reduced. Four reporting intervals after the pause averaged about 36 FPS at 960 by 720. Still below 60 FPS. Visual appearance, other angles and DX12 **not tested**. No renderer changes in this follow-up.
+
+## Reduce direct lamp shadow cost (2026-12-29, path-tracing branch)
+
+- Stop direct lamp visibility rays at the first opaque hit. Keep the centre and rim samples and use four extra samples on mixed terrain and building edges. Models retain full sampling. Sun and bounce sampling are unchanged.
+- Release build and [windowless test](docs/PATH-TRACING.md#object-shadows) passed. Near and far lamp widths remained 14 and 190 pixels. One [live Vulkan comparison](docs/PATH-TRACING.md#pub-gpu-profile) passed. Log in kq8-artifacts/logs/pub-lamp-cost.log.
+- During a concurrent CPU-heavy task the medians were 30.622 ms old and 21.877 ms reduced for the same surface pass. Total linear RGB rose 0.699%. Still above a 60 FPS frame budget. Appearance, gameplay FPS, idle-system performance and DX12 **not tested**.
+
+## Profile pub lighting (2026-12-28, path-tracing branch)
+
+- Added the opt-in [same-frame GPU profiler](docs/PATH-TRACING.md#pub-gpu-profile) to isolate the reported pub slowdown. Normal play skips the replays. No change to the lighting settings or game state.
+- Release build and the windowless `prop_shadows_without_window` test passed with profiling enabled. One authorized Vulkan viewer run completed with all eight comparisons. See the linked command and results, also saved locally in kq8-artifacts/logs/pub-profile.log.
+- Surface timing was 31.250 ms. Hard lamp shadows saved 13.895 ms, insufficient alone for 60 FPS. The scripted prop shadow group affects almost the entire view. Chandelier self-occlusion remains a hypothesis. Other angles, full-frame FPS and DX12 **not tested**.
+
 ## Remove overlapping projections and soften direct shadows (2026-12-28, path-tracing branch)
 
 - The player liked the first object shadows but noticed possible overlap and sharp edges. Plain objects still ran their original projection pass. Hide cached projections while tracing and invalidate the stored pose so Original rebuilds them. Sample the sun and local lamps as disks for direct lighting. No game state changes.

@@ -31,6 +31,54 @@ fn pub_probe() {
 
 type Face = [Vec3; 3];
 
+#[test]
+#[ignore = "manual stock Daventry chandelier geometry study"]
+fn chandelier_visibility() {
+    let path = std::path::PathBuf::from(std::env::var_os("KQ8_GAME_DIR").unwrap())
+        .join("data/Daventry/resource.vol");
+    let vol = VolArchive::open(&path).unwrap();
+    let data = vol.unpack(vol.find("chandlir.kqs").unwrap()).unwrap().data;
+    let shape = kq8_data::shape::Shape::parse(&data).unwrap();
+    // Equal solid angles in the downward hemisphere, in model space (Z up).
+    const N: usize = 1024;
+    let mut blocked = [[[0usize; 4]; 3]; 2];
+    let mut down = [[0; 4]; 3];
+    for frame in 0..shape.sequences.len() {
+        let geometry = shape.geometry(frame);
+        let mut parts: [Vec<Face>; 4] = Default::default();
+        for t in geometry.triangles {
+            if (0..3).contains(&t.material) {
+                let face = t.positions.map(Vec3::from);
+                parts[t.material as usize].push(face);
+                parts[3].push(face);
+            }
+        }
+        let lights = shape.sequence_lights(frame);
+        assert_eq!(lights.len(), 3);
+        if frame == 0 {
+            println!("triangles wood/housings/chains/all {:?}", parts.each_ref().map(Vec::len));
+        }
+        for (i, light) in lights.iter().enumerate() {
+            let p = Vec3::from(light.position);
+            for (j, faces) in parts.iter().enumerate() {
+                if !clear(faces, p, p - Vec3::Z * 5000.) { down[i][j] += 1; }
+            }
+            for k in 0..N {
+                let z = (k as f32 + 0.5) / N as f32;
+                let (s, c) = (k as f32 * 2.3999632).sin_cos();
+                let r = (1. - z*z).sqrt();
+                let end = p + Vec3::new(r*c, r*s, -z) * 5000.;
+                for (j, faces) in parts.iter().enumerate() {
+                    if !clear(faces, p, end) { blocked[usize::from(z >= 0.5)][i][j] += 1; }
+                }
+            }
+        }
+    }
+    println!("frames={} rays per light per band={} straight down blocked={down:?}",
+        shape.sequences.len(), shape.sequences.len()*N/2);
+    println!("blocked shallow={:?} steep={:?}", blocked[0], blocked[1]);
+}
+
 fn load_pub() -> (Vec<Patch>, Vec<Face>) {
     let path = std::path::PathBuf::from(
         std::env::var_os("KQ8_GAME_DIR").expect("set KQ8_GAME_DIR to the stock install"),

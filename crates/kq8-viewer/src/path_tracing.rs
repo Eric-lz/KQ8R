@@ -123,7 +123,7 @@ pub fn check_display(
     match kq8_pt_lab::probe::build(device, queue, &vertices, ground_count) {
         Ok((scene, [g, b])) => {
             let sunlight = if direct_sun {
-                match kq8_pt_lab::sunlight::Sunlight::new(device, scene, vertices.len() as u32) {
+                match kq8_pt_lab::sunlight::Sunlight::new(device, scene, vertices.len() as u32, bounce) {
                     Ok(pass) => setup_sun(world, pass, bounce, objects),
                     Err(e) => {
                         report(format!("sunlight unavailable: {e}, keeping original maps"));
@@ -233,6 +233,7 @@ struct SunFrame {
     pass: Arc<Sunlight>,
     // None keeps the two-way --pt-sun comparison.
     bounce: Option<bool>,
+    filtered: bool,
     depth: u32,
     material: BounceMaterial,
     pub_center: Option<Vec3>,
@@ -245,6 +246,7 @@ struct SunFrame {
     characters: Vec<[f32; 3]>,
     props: Arc<Vec<[f32; 3]>>,
     scripted: Vec<[f32; 3]>,
+    fixture: Option<Vec<(i32, std::ops::Range<usize>)>>,
     receivers: Vec<ModelRow>,
     model_light: Handle<Image>,
     diagnostic: bool,
@@ -290,7 +292,9 @@ fn setup_sun(
         image
     };
     let mut images = world.resource_mut::<Assets<Image>>();
-    let target = images.add(trace_image(TextureFormat::Rgba16Float, TextureUsages::COPY_SRC));
+    let mut usage = TextureUsages::COPY_SRC;
+    if pass.supports_filter() { usage |= TextureUsages::STORAGE_BINDING; }
+    let target = images.add(trace_image(TextureFormat::Rgba16Float, usage));
     let geometry = images.add(trace_image(TextureFormat::Rgba32Float, TextureUsages::empty()));
     let mut row = trace_image(TextureFormat::Rgba32Float, TextureUsages::COPY_SRC | TextureUsages::COPY_DST);
     row.texture_descriptor.size.width = kq8_pt_lab::sunlight::MODEL_WIDTH;
@@ -330,6 +334,7 @@ fn setup_sun(
         .find(|(p, _, _)| p.name.eq_ignore_ascii_case("Pub"))
         .map(|(p, _, _)| Vec3::from(crate::to_bevy(p.position, [0.; 3])));
     Some(SunFrame {
+        filtered: pass.supports_filter(),
         pass: Arc::new(pass),
         bounce: bounce.then_some(true),
         depth: 1,
@@ -341,6 +346,7 @@ fn setup_sun(
         characters: Vec::new(),
         props: default(),
         scripted: Vec::new(),
+        fixture: std::env::var_os("KQ8_PT_PROFILE").is_some_and(|p| p == "chandelier").then(Vec::new),
         receivers: Vec::new(),
         model_light,
         diagnostic: false,
@@ -372,6 +378,7 @@ pub(crate) struct BounceControl {
     depth: u32,
     material: BounceMaterial,
     hidden: bool,
+    filtered: bool,
     lights: PtLights,
     lights_enabled: bool,
 }
@@ -471,8 +478,9 @@ fn bounce_label(
             FillMode::Flat => format!("Flat {}", control.lights.fill),
             FillMode::Occluded => format!("AO {}", control.lights.fill),
         };
+        let rays = if control.filtered && frame.pass.supports_filter() { "4 rays + 5x5" } else { "8 rays" };
         format!(
-            "{} {unit}   {:?}   Lights {lights}   Fill {fill}   Lighting GPU {cost}",
+            "{} {unit}   {rays}   {:?}   Lights {lights}   Fill {fill}   GPU {cost}",
             control.depth, control.material
         )
     } else {
@@ -490,6 +498,7 @@ pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial, ligh
             depth,
             material,
             hidden: false,
+            filtered: true,
             lights,
             lights_enabled: true,
         })
@@ -815,7 +824,8 @@ fn extract_sun(
                     let samples = model.as_mut().map(|r| &mut r.samples);
                     match cast {
                         ModelCaster::Prop => {
-                            slots.append_pose(gpu, buffers, body, &mut current.scripted, samples, Some(materials));
+                            let capture = current.fixture.as_mut().filter(|_| name.eq_ignore_ascii_case("chandlir"));
+                            slots.append_pose(gpu, buffers, body, &mut current.scripted, samples, Some(materials), capture);
                         }
                         ModelCaster::None if row.is_none() => continue,
                         ModelCaster::Character | ModelCaster::None => {
@@ -845,7 +855,7 @@ fn extract_sun(
                         &mut current.scripted
                     };
                     let mut model = ModelRow { index, samples: Vec::new() };
-                    slots.append_pose(gpu, buffers, body, target, in_view.then_some(&mut model.samples), Some(materials));
+                    slots.append_pose(gpu, buffers, body, target, in_view.then_some(&mut model.samples), Some(materials), None);
                     if !model.samples.is_empty() { current.receivers.push(model); }
                 }
             }
@@ -875,6 +885,7 @@ fn extract_sun(
                 stats.characters = members;
             }
             if let Some(control) = control.as_ref() {
+                current.filtered = control.filtered && current.pass.supports_filter();
                 current.depth = control.depth;
                 current.material = control.material;
                 current.light_range = control.lights.range;
@@ -908,7 +919,7 @@ fn draw_sun(
     mut previous_model: Local<Option<AssetId<Image>>>,
     mut progress: Local<(
         Option<AssetId<Image>>,
-        Option<(u32, BounceMaterial, bool, [f32; 2])>,
+        Option<(u32, BounceMaterial, bool, [f32; 2], bool)>,
         u64,
         UVec4,
     )>,
@@ -946,12 +957,13 @@ fn draw_sun(
         slot[2] = point.falloff;
     }
     let bounce = frame.bounce == Some(true);
-    params[5][3] = if bounce { 1. } else { 0. };
+    params[5][3] = if !bounce { 0. } else if frame.filtered { 2. } else { 1. };
     let settings = bounce.then_some((
         frame.depth,
         frame.material,
         frame.lights_enabled,
         frame.fill,
+        frame.filtered,
     ));
     params[6][3] = if bounce { frame.depth as f32 } else { 0. };
     params[7][3] = frame.material as u8 as f32;
@@ -962,8 +974,8 @@ fn draw_sun(
     if progress.0 != Some(frame.target.id()) || progress.1 != settings || progress.3 != view.viewport {
         *progress = (Some(frame.target.id()), settings, 0, view.viewport);
         frame.shared.log.lock().unwrap().summary(format!(
-            "PT: viewport origin={:?} display={}x{} trace={WIDTH}x{HEIGHT}",
-            view.viewport.xy(), view.viewport.z, view.viewport.w
+            "PT: viewport origin={:?} display={}x{} trace={WIDTH}x{HEIGHT} indirect_filter={}",
+            view.viewport.xy(), view.viewport.z, view.viewport.w, bounce && frame.filtered
         ));
     }
     progress.2 += 1;
@@ -992,6 +1004,7 @@ fn draw_sun(
         [&frame.door, &frame.connor, &frame.characters, &frame.props, &frame.scripted],
         &row.texture,
         &frame.receivers,
+        frame.fixture.as_deref(),
     ) {
         Ok(Some((report, median))) => {
             *frame.timing.lock().unwrap() =
@@ -1265,6 +1278,7 @@ pub fn toggle(
                 "pt-lights",
                 "pt-ambient",
                 "pt-fill",
+                "pt-filter",
                 "pt-reconstruct",
             ]
             .iter()
@@ -1294,15 +1308,18 @@ pub fn toggle(
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-lights"));
     let fill_key = keys.just_pressed(KeyCode::Backslash) && control.is_some();
-    let fill_step = (fill_key && shift)
+    let filter_step = (fill_key && ctrl)
+        || scripted.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("pt-filter"));
+    let fill_step = (fill_key && shift && !ctrl)
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-fill"));
-    let ambient_step = (fill_key && !shift)
+    let ambient_step = (fill_key && !shift && !ctrl)
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-ambient"));
-    let step = ambient_step
+    let step = filter_step
+        || ambient_step
         || fill_step
         || light_step
         || material_step
@@ -1321,7 +1338,10 @@ pub fn toggle(
             control.hidden = !control.hidden;
             return;
         }
-        if ambient_step {
+        if filter_step {
+            if !frame.pass.supports_filter() { return; }
+            control.filtered = !control.filtered;
+        } else if ambient_step {
             control.lights.fill_mode = control.lights.fill_mode.next();
         } else if fill_step {
             control.lights.fill = next_fill(control.lights.fill);
@@ -1338,12 +1358,12 @@ pub fn toggle(
         frame.bounce = Some(true);
         frame.timing = default();
         shared.log.lock().unwrap().summary(format!(
-            "PT: selected {} bounces material={:?} local={} fill={:?} {}",
+            "PT: selected {} bounces material={:?} local={} fill={:?} {} indirect_filter={}",
             control.depth,
             control.material,
             control.lights_enabled,
             control.lights.fill_mode,
-            control.lights.fill
+            control.lights.fill, control.filtered && frame.pass.supports_filter()
         ));
         if scene.surface_view == Some(4) {
             return;

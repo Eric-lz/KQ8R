@@ -1,5 +1,9 @@
 enable wgpu_ray_query;
 
+// Only the opt-in profiler uses negative local.y for replay switches.
+// Normal pipelines specialize these branches away.
+override PROFILE: bool = false;
+override INDIRECT_STUDY: bool = false;
 struct Vertex { p: vec4f, paint: vec4f }
 struct LocalLight {
     position: vec4f, // metres, w is the full-strength radius
@@ -9,7 +13,7 @@ struct LocalLight {
 struct Frame {
     clip: mat4x4f,
     eye: vec4f,
-    sun: vec4f,
+    sun: vec4f, // w: 0 direct, 1 eight paths, 2 four filtered surface paths
     ambient: vec4f,
     direct: vec4f, // RGB sun intensity, w selects bounce material
     local: vec4f, // count, reach multiplier, shadow floor, occlusion strength
@@ -37,16 +41,20 @@ fn project(@builtin(vertex_index) index: u32) -> Surface {
 
 struct Hit { valid: bool, first: u32, distance: f32, caster: bool }
 
-fn trace_to(start: vec3f, dir: vec3f, limit: f32) -> Hit {
+fn trace_segment(start: vec3f, dir: vec3f, limit: f32, flags: u32) -> Hit {
     var q: ray_query;
     // Negative eye.w selects a diagnostic inclusion mask. Static geometry
     // accepts every mask. Moving groups use 2, 4 and 8. Static and scripted props use 16 and 32.
     let mask = u32(select(255.0, -frame.eye.w, frame.eye.w < 0.0));
-    rayQueryInitialize(&q,world,RayDesc(0u,mask,0.001,limit,start,dir));
+    rayQueryInitialize(&q,world,RayDesc(flags,mask,0.001,limit,start,dir));
     _ = rayQueryProceed(&q);
     let hit = rayQueryGetCommittedIntersection(&q);
     if hit.kind == 0u { return Hit(); }
     return Hit(true, 3u*hit.primitive_index, hit.t, hit.instance_custom_data != 0u);
+}
+
+fn trace_to(start: vec3f, dir: vec3f, limit: f32) -> Hit {
+    return trace_segment(start,dir,limit,0u);
 }
 
 fn trace(start: vec3f, dir: vec3f) -> Hit {
@@ -57,8 +65,14 @@ fn trace(start: vec3f, dir: vec3f) -> Hit {
 // A fixed pattern avoids crawling grain. The first four offsets probe
 // opposite sides of the rim. Refine only where they disagree with each
 // other or the centre. Slope is radius / distance for a local emitter.
-fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32) -> f32 {
-    let centre = select(1.0, 0.0, trace_to(start,dir,limit).valid);
+fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32,
+                   lamp: bool, surface: bool) -> f32 {
+    // Lamp visibility is binary per ray. TerminateOnFirstHit (0x4)
+    // is safe for the opaque scene. Bounce rays still need the closest hit.
+    let fast = lamp && !(PROFILE && frame.local.y == -8.);
+    let flags = select(0u,4u,fast);
+    let compact = fast && surface;
+    let centre = select(1.0, 0.0, trace_segment(start,dir,limit,flags).valid);
     let axis = select(vec3f(0,1,0),vec3f(1,0,0),abs(dir.y)>0.9);
     let x = normalize(cross(axis,dir));
     let y = cross(dir,x);
@@ -68,23 +82,34 @@ fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32) -
         vec2f(0.53,0.71), vec2f(-0.53,-0.71), vec2f(-0.71,0.53), vec2f(0.71,-0.53),
         vec2f(0.65,-0.17), vec2f(-0.65,0.17), vec2f(0.17,0.65), vec2f(-0.17,-0.65),
         vec2f(0.36,0.23), vec2f(-0.36,-0.23), vec2f(-0.23,0.36), vec2f(0.23,-0.36));
-    for (var i = 0u; i < 16u; i++) {
-        let p = offsets[i] * slope;
+    // Shared rim keeps the previous early-out and penumbra width.
+    // Four diagonal probes cover the interior on dense surface samples.
+    // Sparse model vertices retain all sixteen offsets before interpolation.
+    let inner = array<vec2f,4>(vec2f(0.41,0.35),vec2f(-0.41,-0.35),
+                               vec2f(-0.35,0.41),vec2f(0.35,-0.41));
+    let taps = select(16u,8u,compact);
+    for (var i = 0u; i < taps; i++) {
+        var offset = offsets[i];
+        if compact && i >= 4u { offset = inner[i-4u]; }
+        let p = offset * slope;
         let ray = dir + p.x*x + p.y*y;
         let len = length(ray);
-        if dot(n,ray) > 0.0 && !trace_to(start,ray/len,limit*len).valid {
+        if dot(n,ray) > 0.0 && !trace_segment(start,ray/len,limit*len,flags).valid {
             count += 1.0;
         }
         if i == 3u && (count == 0.0 || count == 5.0) { return centre; }
     }
-    return count / 17.0;
+    return count / f32(taps + 1u);
 }
 
 // Test the cheap bounds before tracing. Only geometry between the
 // receiver and this light can block it. A scale of one keeps the
 // cottage prototype's linear fade. Longer tails fade smoothly to zero.
-fn local_lighting(start: vec3f, normal: vec3f, primary: bool) -> vec3f {
+fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool) -> vec3f {
     var sum = vec3f(0);
+    if PROFILE && ((primary && frame.local.y == -4.) || (!primary && frame.local.y == -3.)) {
+        return sum;
+    }
     for (var i = 0u; i < u32(frame.local.x); i++) {
         let source = frame.lights[i];
         let delta = source.position.xyz - start;
@@ -105,9 +130,9 @@ fn local_lighting(start: vec3f, normal: vec3f, primary: bool) -> vec3f {
             scale = edge*edge / (1.0 + r*r);
         }
         var visibility = 0.0;
-        if primary {
+        if primary && !(PROFILE && frame.local.y == -1.) {
             // The attenuation radius is much larger than the flame.
-            visibility = disk_visibility(start,normal,delta/distance,distance-0.005,min(0.25,0.65/distance));
+            visibility = disk_visibility(start,normal,delta/distance,distance-0.005,min(0.25,0.65/distance),true,surface);
         } else {
             visibility = select(1.0,0.0,trace_to(start,delta/distance,distance-0.005).valid);
         }
@@ -184,7 +209,7 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
         let face = select(-n,n,dot(n,dir)<0.0);
         start = start + hit.distance*dir + 0.005*face;
         weight *= reflectance(vertices[i].paint.rgb);
-        var direct = local_lighting(start,face,false);
+        var direct = local_lighting(start,face,false,false);
         let c = dot(face,frame.sun.xyz);
         if c > 0.0 && !trace(start,frame.sun.xyz).valid {
             direct += frame.direct.rgb*c;
@@ -199,18 +224,23 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
 
 // Stratify the radius and rotate the spiral per pixel. Keep the pattern
 // fixed at rest until temporal filtering is available.
-fn bounce(start: vec3f, n: vec3f, pixel: vec2f) -> vec4f {
+fn bounce(start: vec3f, n: vec3f, pixel: vec2f, surface: bool) -> vec4f {
     let xy = vec2u(pixel);
-    let seed = hash_bits(xy.x + xy.y*960u);
+    // Negative local.y encodes path count only in the indirect study.
+    let reference = INDIRECT_STUDY && frame.local.y == -128.;
+    let seed = hash_bits((xy.x + xy.y*960u) ^ select(0u,0xa78d659bu,reference));
     let rotation = f32(seed & 65535u) * (6.2831853/65536.0);
     let jitter = (f32(seed >> 16u)+0.5)/65536.0;
     var sum = vec4f(0);
-    for (var k = 0u; k < 8u; k++) {
+    let four = (surface && frame.sun.w == 2.) || (PROFILE && frame.local.y == -6.);
+    var paths = select(8u,4u,four);
+    if INDIRECT_STUDY && frame.local.y < 0. { paths = u32(-frame.local.y); }
+    for (var k = 0u; k < paths; k++) {
         let angle = rotation + f32(k)*2.3999632;
-        let dir = direction(n,angle,(f32(k)+jitter)*0.125);
+        let dir = direction(n,angle,(f32(k)+jitter)/f32(paths));
         sum += incoming(start,dir,seed+k);
     }
-    return sum * 0.125;
+    return sum / f32(paths);
 }
 
 struct TraceSample {
@@ -218,22 +248,30 @@ struct TraceSample {
     @location(1) geometry: vec4f,
 }
 
-struct Lighting { rgb: vec3f, before: f32, sign_z: f32 }
+struct Lighting { rgb: vec3f, before: f32, sign_z: f32, indirect: vec3f }
 
-fn lighting(start: vec3f, n: vec3f, sample_id: vec2f) -> Lighting {
+fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool) -> Lighting {
     let cosine = dot(n, frame.sun.xyz);
     var depth = 1.0;
     var light = vec3f(0);
+    var indirect = vec3f(0.);
     var floor_light = 0.0;
     if frame.sun.w > 0.5 {
-        let paths = bounce(start,n,sample_id);
+        var paths = vec4f(0.);
+        if !(PROFILE && frame.local.y == -5.) { paths = bounce(start,n,sample_id,surface); }
         floor_light = frame.local.z * (1.0 - frame.local.w * paths.w);
-        light = paths.rgb + local_lighting(start,n,true);
+        indirect = paths.rgb;
+        light = paths.rgb + local_lighting(start,n,true,surface);
     } else {
         light = frame.ambient.rgb;
     }
     if cosine > 0.0 {
-        let visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025);
+        var visibility = 0.0;
+        if PROFILE && frame.local.y == -7. {
+            visibility = select(1.,0.,trace(start,frame.sun.xyz).valid);
+        } else {
+            visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025,false,false);
+        }
         if visibility == 0.0 { depth = -depth; }
         light += frame.direct.rgb * (cosine * visibility);
     }
@@ -243,9 +281,11 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f) -> Lighting {
         // Smooth minimum in linear light. At zero the lift equals the
         // floor. At twice the floor both the lift and its slope vanish.
         let gap = max(0.0, 1.0 - 0.5 * before / floor_light);
-        light += vec3f(floor_light * gap * gap);
+        let fill = vec3f(floor_light * gap * gap);
+        light += fill;
+        indirect += fill;
     }
-    return Lighting(light, before, depth);
+    return Lighting(light, before, depth, indirect);
 }
 
 // Each point covers one texel. The alpha channel stores the packed
@@ -270,7 +310,7 @@ fn model_point(@builtin(vertex_index) i: u32, @location(0) p: vec4f,
 fn model_light(s: ModelPoint) -> @location(0) vec4f {
     let n = normalize(s.normal_seed.xyz);
     // Offset from the skin and use a stable pattern across animation frames.
-    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(s.normal_seed.w, 0.0));
+    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(s.normal_seed.w, 0.0),false);
     // Mark the in-memory reconstruction diagnostic without changing the key.
     return vec4f(result.rgb, select(s.position_key.w, -s.position_key.w, frame.eye.w == 2.0));
 }
@@ -278,7 +318,24 @@ fn model_light(s: ModelPoint) -> @location(0) vec4f {
 // Signed depth records direct occlusion even when the point receives bounce.
 @fragment
 fn illuminate(s: Surface) -> TraceSample {
-    let result = lighting(s.p + 0.005*s.normal, s.normal, s.clip.xy);
+    let result = lighting(s.p + 0.005*s.normal, s.normal, s.clip.xy,true);
+    return surface_output(s,result);
+}
+
+struct StudySample {
+    @location(0) light: vec4f,
+    @location(1) geometry: vec4f,
+    @location(2) indirect: vec4f,
+}
+
+@fragment
+fn split_surface(s: Surface) -> StudySample {
+    let result = lighting(s.p + 0.005*s.normal, s.normal, s.clip.xy,true);
+    let surface = surface_output(s,result);
+    return StudySample(surface.light, surface.geometry, vec4f(result.indirect,1.));
+}
+
+fn surface_output(s: Surface, result: Lighting) -> TraceSample {
     let light = result.rgb;
     let before = result.before;
     let depth = result.sign_z / s.clip.w;

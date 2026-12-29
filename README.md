@@ -236,7 +236,11 @@ Other debugging tools:
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
 - The [Daventry lighting experiment](docs/PATH-TRACING.md#lighting-statues-and-props) supports traced lighting on Connor, characters and world props on Vulkan and [soft shadows](docs/PATH-TRACING.md#object-shadows) from characters and opaque props.
+- The optional [indirect light study](docs/PATH-TRACING.md#indirect-lighting-study) compares ray counts and filters in `crates/kq8-pt-lab/src/indirect_study.rs` and `indirect_study.wesl`.
+- The [chandelier check](docs/PATH-TRACING.md#pub-chandelier-investigation) measures how much light the fixture blocks.
+- The [pub GPU profiler](docs/PATH-TRACING.md#pub-gpu-profile) compares lighting costs and lamp shadow differences on a single frame with `KQ8_PT_PROFILE=1`.
 - The optional [pub lighting study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) tests source placement offline in `crates/kq8-viewer/src/path_tracing/pub_probe.rs`.
+- **Ctrl+Backslash** switches [indirect lighting](docs/PATH-TRACING.md#live-indirect-filter) between four filtered rays and eight unfiltered rays in Daventry bounce mode.
 - **Backslash** cycles [shadow fill](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) in Daventry bounce mode and **Shift+Backslash** steps its strength.
 - **Shift+]** cycles [bounce materials](docs/PATH-TRACING.md#compare-bounce-materials) in Daventry bounce mode.
 - **[** and **Shift+[** cycle [Daventry bounce counts](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) with `--pt-bounces 1`, and **Ctrl+[** toggles timing.

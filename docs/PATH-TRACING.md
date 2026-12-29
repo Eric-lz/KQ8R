@@ -20,10 +20,224 @@ Keep Original mode isolated. Art tuning and presets can wait.
 5. **Dynamic lights (surface point lights implemented).** Next, check
    emitting materials, spells and switches.
 6. **Movement.** Connor, nearby characters and solid world props cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
-7. **Noise.** Filter samples across pixels and frames. Check for trails.
+7. **Noise.** Spatial filtering is live for bounced surface lighting. Temporal filtering remains open.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Live indirect filter
+
+From the path-tracing worktree with the optional profiler off, run:
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 196155,263105,3.14 --god --key f2,2
+```
+
+**Ctrl+Backslash** switches between **4 rays + 5x5** and **8 rays**.
+Compare the stone floor, plaster, dark corners and contact shadows
+under the tables. Turn slowly to check for shimmer. Watch the GPU
+time and FPS label after the measurement settles. **Ctrl+[** hides
+or restores the label. The filter switch also works as
+`--key pt-filter,N` at update N. It stays selected across world loads
+during the session. Restarting restores the filtered default.
+
+The filter averages indirect light and shadow fill on nearby matching
+surfaces within the current frame. Direct lamp and sun shadows retain
+their per-pixel values. Models still use eight paths per lighting point.
+Original and direct sunlight bypass filtering. Profiling modes retain
+the unfiltered baseline for repeatable comparisons.
+
+For a timed comparison append
+`--sound off --key pt-filter,85 --key pt-filter,160 --frames 690`.
+The RTX 4060 Ti Vulkan run at 960 by 720 measured median GPU times
+of 16.195 ms filtered, 23.461 ms unfiltered and 16.784 ms filtered
+again, including the filter. Stable two-second intervals counted
+107, 80 and 109 frames respectively. These are fixed-camera results.
+Exclude the short measurement pause after each switch. This run
+tested the scripted switch. The physical shortcut and visual appearance
+are **not tested**.
+
+### Indirect lighting study
+
+From the path-tracing worktree, run one short muted viewer session.
+
+```powershell
+$env:KQ8_PT_PROFILE = "indirect"
+try {
+    cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 196155,263105,3.14 --god --key f2,2 --sound off --frames 88
+} finally {
+    Remove-Item Env:KQ8_PT_PROFILE
+}
+Select-String -Path kq8-artifacts/logs/viewer.log -Pattern "PT indirect"
+```
+
+The study pauses at trace frame 62, replays the same geometry, camera and
+lights in memory, and restores eight paths before presenting. Each
+path samples a direction for indirect light. The bounce depth stays
+at one. Width 1 means unfiltered. Widths 3 and 5 average the indirect
+light and shadow fill over a square centred on each pixel. Both keep
+direct light at its original pixel. The filters reject neighbours across
+a sunlight shadow boundary, a depth change over 2% or a face direction
+change of more than about six degrees.
+
+Compare linear RGB with an independently seeded 128-path image. That
+reference still has noise. Lower root mean square error (RMSE) means
+closer agreement. Boundary error covers pixels with at least one rejected
+immediate neighbour. GPU estimates add the median surface time (16 draws)
+and filter time (32 dispatches, timed separately on a fixed input).
+The study includes an extra buffer for indirect light. It excludes
+models, screen reconstruction, presentation and the rest of the game.
+This study is independent of the [live comparison](#live-indirect-filter).
+
+For a windowless check, set the same variable and run
+`cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture`.
+The direct-only control should report zero error in all twelve rows.
+
+#### Pub results, 2026-12-29
+
+Vulkan on RTX 4060 Ti, 960 by 720, five local sources, 691,200 lit
+surface samples and 12,918 boundary samples. The normal eight-path
+draw during the profiling run had a 24.122 ms median before the
+frozen replay. Use the 22.751 ms replay for like-for-like comparisons.
+
+| Paths | Filter | Surface ms including estimated filter time | RMSE | Boundary RMSE | RGB sum vs reference |
+|---:|---|---:|---:|---:|---:|
+| 8 | None | 22.751 | 0.008732 | 0.007177 | 1.01123 |
+| 8 | 3 by 3 | 22.813 | 0.003363 | 0.003630 | 1.01124 |
+| 8 | 5 by 5 | 22.906 | 0.002847 | 0.003240 | 1.01124 |
+| 4 | None | 15.522 | 0.015235 | 0.012640 | 1.02782 |
+| 4 | 3 by 3 | 15.584 | 0.005668 | 0.006542 | 1.02783 |
+| 4 | 5 by 5 | 15.677 | 0.004719 | 0.005820 | 1.02784 |
+| 2 | None | 12.501 | 0.025386 | 0.020997 | 1.05352 |
+| 2 | 3 by 3 | 12.563 | 0.009396 | 0.010743 | 1.05352 |
+| 2 | 5 by 5 | 12.656 | 0.007792 | 0.009541 | 1.05353 |
+| 1 | None | 11.016 | 0.039711 | 0.033035 | 1.08243 |
+| 1 | 3 by 3 | 11.077 | 0.014593 | 0.016706 | 1.08243 |
+| 1 | 5 by 5 | 11.171 | 0.012072 | 0.014800 | 1.08243 |
+
+The live trial uses four paths and the 5 by 5 filter. Relative
+to eight unfiltered paths it saved an estimated 7.074 ms, reduced
+overall error by 46% and boundary error by 19%, and raised the RGB sum
+by 1.64%. Two paths with the same filter saved another 3.021 ms but
+raised boundary error 33% relative to eight unfiltered paths. Reducing
+path count alone increased both noise and mean light. Filtering
+barely changed the mean. A live trial should check the shadow fill,
+fine details, camera movement and actual frame times. A surface cost
+of 15.677 ms leaves less than 1 ms for the rest of a 60 FPS frame.
+
+### Pub chandelier investigation
+
+The three lamps lose about 80% of their combined contribution to the
+fixture in the tested view. This is a lighting finding. Disabling just
+the housing shadows produced no measurable speedup.
+
+Run the geometry check from the path-tracing worktree without a window.
+
+```powershell
+$env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- chandelier_visibility --ignored --nocapture
+```
+
+The test reads all 31 sequences of the stock chandelier and samples
+1,024 evenly distributed downward directions per light per frame from
+the light centres. The housings blocked all 93 straight-down rays and
+88.15% of rays steeper than 30 degrees below horizontal. The whole
+fixture blocked 93.23% of steep rays and 28.45% of shallower rays.
+These geometry counts overlap and exclude the unlit flame cards.
+
+For the GPU comparison, run the [profile command](#pub-gpu-profile)
+with `$env:KQ8_PT_PROFILE = "chandelier"`, replace `--turbo` with
+`--sound off` and search viewer.log for `PT fixture`. This opens one
+window. The diagnostic temporarily excludes specific triangles of
+`chandlir` from all rays while keeping the other fixtures and props.
+It restores the full scene before presenting. Subtracting a matching
+draw with the three lights off isolates their direct and reflected
+contribution. The two other light sources remain active.
+
+| Shadow triangles excluded | Mean linear light | From chandelier | Surface GPU median (ms) |
+|---|---:|---:|---:|
+| None | 0.031779 | 0.012929 | 23.370 |
+| Wood (48) | 0.038481 | 0.019631 | 24.639 |
+| Lamp housings (36) | 0.054518 | 0.035668 | 23.690 |
+| Chains (12) | 0.032656 | 0.013806 | 23.598 |
+| Entire fixture (96) | 0.084488 | 0.065638 | 21.771 |
+
+Vulkan, RTX 4060 Ti, 960 by 720, one bounce, 12 timed surface draws
+per variant in forward and reverse order. Means are linear luminance
+before textures and display conversion. Excluding the housings alone
+increased the chandelier contribution by 2.76 times and total mean
+lighting by 72%. Removing the whole fixture saved only 1.60 ms in this
+view. Self-shadowing can be physically appropriate. Leave it intact for
+now and investigate indirect sampling for speed. If adjusting brightness,
+compare a more distributed flame source while preserving fixture shadows.
+
+### Pub GPU profile
+
+Run from the path-tracing worktree. This opens one small viewer window,
+pauses briefly at trace frame 62 and closes automatically.
+
+```powershell
+$env:KQ8_PT_PROFILE = "1"
+try {
+    cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 196155,263105,3.14 --god --key f2,2 --turbo --frames 88
+} finally {
+    Remove-Item Env:KQ8_PT_PROFILE
+}
+Select-String -Path kq8-artifacts/logs/viewer.log -Pattern "PT profile|PT lamp comparison"
+```
+
+**Lamp optimization, 2026-12-29.** The profiler also alternates the old
+and reduced patterns in pairs on the same frame. On the RTX 4060 Ti,
+16 draws each measured median surface GPU times of 30.622 and 21.877 ms,
+a reduction of 8.745 ms (28.6%). A separate CPU-heavy workload was active.
+These are provisional GPU timings for this view. Gameplay FPS was not measured.
+The updated eight-way replay measured 22.938 ms full, 17.392 ms with
+hard lamp shadows and 16.231 ms with four indirect paths.
+
+The new direct lamp rays stop at the first opaque intersection.
+Mixed lamp edges on terrain and buildings use four inner probes after
+the same five initial rays. Models retain the full disk. Across 691,200
+surface samples, the largest absolute RGB channel change per sample
+averaged 0.001872 in linear light, with 95% at or below 0.005737 and
+a peak of 0.022583. Total RGB increased 0.699%. These values precede
+textures and display conversion. Check for visible steps along soft
+edges in the pub. The synthetic shadow widths below stayed unchanged.
+
+**Normal-speed follow-up, 2026-12-29.** With the other CPU-heavy job
+stopped, replace `--turbo --frames 88` above with `--sound off --frames 400`.
+The 960 by 720 unlimited windowed run measured 35.119 ms vs 25.655 ms
+in the paired surface test (26.9% less GPU time). Total linear RGB rose
+0.707%. After the replay pause, the next four roughly two-second windows
+reported 76, 73, 73 and 70 frames, about 36 FPS with the camera still.
+The old pattern ran only in the GPU comparison. No before-and-after
+gameplay FPS comparison was made. The earlier turbo run used a smaller
+window, so differences between runs cannot be attributed to CPU load alone.
+
+**Baseline before lamp optimization, 2026-12-28.**
+The profiler replays the same camera, five light sources, poses and
+shadow geometry in memory. It times 16 draws per variant, rotating
+their order, then restores full lighting. The GPU times below cover
+terrain and buildings at 960 by 720 on an RTX 4060 Ti with Vulkan.
+The 320 by 240 turbo window affects presentation. These timings exclude
+the rest of the frame. Turbo's simulated frame time is unsuitable for FPS.
+
+| Same pub view | Median ms | Middle half, ms | Saved vs full, ms |
+|---|---:|---:|---:|
+| Full lighting | 31.250 | 30.448 to 32.097 | 0 |
+| Hard lamp shadows | 17.355 | 17.129 to 17.749 | 13.895 |
+| Hard sunlight shadows | 28.275 | 27.861 to 29.161 | 2.975 |
+| Four indirect rays instead of eight | 24.139 | 23.890 to 25.075 | 7.111 |
+| No indirect sampling or contact occlusion | 17.947 | 17.837 to 18.176 | 13.303 |
+| No lamp contribution at secondary hits | 25.246 | 24.713 to 25.607 | 6.004 |
+| No lamp contribution at visible surfaces | 15.170 | 15.160 to 15.569 | 16.080 |
+| All lamps off | 9.549 | 9.544 to 9.771 | 21.701 |
+
+The usual 32-frame surface median was 31.225 ms. The separate model
+lighting draw took 0.196 ms for 521 samples. Savings overlap. Even hard
+lamp shadows alone exceed the entire 16.67 ms target for 60 FPS.
+Investigate direct lamp visibility first. Scripted geometry darkened
+679,316 of 691,200 surface samples in the existing comparison. The
+[fixture comparison](#pub-chandelier-investigation) isolates the chandelier.
 
 ### Object shadows
 
@@ -52,7 +266,8 @@ The edge should widen with separation from the blocker, even when
 the camera stays still. Direct light uses a fixed disk with a sun
 radius of 0.025 times distance and a lamp radius of 0.65 world units
 capped at a quarter of the source distance. Five visibility rays
-expand to seventeen at mixed edges. Secondary hits keep one ray
+expand to nine at mixed lamp edges on terrain and buildings. Models
+and sunlight keep seventeen at mixed edges. Secondary hits keep one ray
 per source. Thin features can fall between samples.
 
 For a manual check, use the stone girl command below or try
@@ -605,7 +820,7 @@ cargo run --release --locked -p kq8-viewer --features path-tracing -- --game ..\
 ```
 
 - **[** cycles 0, 1, 2, 3, 4, 8 and wraps. **Shift+[** goes backwards.
-  The count limits reflections along each of eight paths per sample.
+  The count limits reflections along each path, independently of the filter.
   A path can reach the sky sooner. Each hit tints and weakens the light
   using average texture colour. Zero retains direct sun, visible sky
   and direct point lights where enabled. `--pt-bounce` defaults to one.

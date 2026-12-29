@@ -446,13 +446,14 @@ impl Slots {
     #[cfg(feature = "path-tracing")]
     pub fn append_shadow_vertices(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
         vertices: &mut Vec<[f32; 3]>, receivers: Option<&mut Vec<kq8_pt_lab::Sample>>) {
-        self.append_pose(gpu, buffers, body, vertices, receivers, None);
+        self.append_pose(gpu, buffers, body, vertices, receivers, None, None);
     }
 
     #[cfg(feature = "path-tracing")]
     pub fn append_pose(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
         vertices: &mut Vec<[f32; 3]>, mut receivers: Option<&mut Vec<kq8_pt_lab::Sample>>,
-        prop_materials: Option<&Assets<crate::object_light::ObjectMaterial>>) {
+        prop_materials: Option<&Assets<crate::object_light::ObjectMaterial>>,
+        mut capture: Option<&mut Vec<(i32, std::ops::Range<usize>)>>) {
         let parts = self.shown_parts(gpu);
         let amount = (tag(0, self.amount, 0) >> 18) as f32 / 63.;
         let pack = &gpu.pack;
@@ -466,6 +467,11 @@ impl Slots {
             });
             if !casts && receivers.is_none() { continue; }
             let mesh = &pack.topologies[part.topology as usize];
+            if casts {
+                if let Some(ranges) = capture.as_deref_mut() {
+                    ranges.push((part.material, vertices.len()..vertices.len()+mesh.indices.len()));
+                }
+            }
             let node = &pack.node_frames[part.node_frame as usize];
             for &index in &mesh.indices {
                 let corner = &mesh.corners[index as usize];

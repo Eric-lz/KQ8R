@@ -1467,6 +1467,7 @@ pub fn gui_step(
                 && lower != "pt-lights"
                 && lower != "pt-ambient"
                 && lower != "pt-fill"
+                && lower != "pt-filter"
                 && lower != "pt-reconstruct"
                 && lower != "escape"
         });

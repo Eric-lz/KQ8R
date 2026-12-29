@@ -13,6 +13,10 @@ pub fn pipeline(device: &Device) -> Result<wgpu::ComputePipeline> {
 }
 
 pub(crate) fn compile(device: &Device, source: &str) -> Result<wgpu::ComputePipeline> {
+    compile_entry(device, source, "main")
+}
+
+pub(crate) fn compile_entry(device: &Device, source: &str, entry: &str) -> Result<wgpu::ComputePipeline> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("one diffuse bounce"),
@@ -22,7 +26,7 @@ pub(crate) fn compile(device: &Device, source: &str) -> Result<wgpu::ComputePipe
         label: Some("light the room"),
         layout: None,
         module: &shader,
-        entry_point: Some("main"),
+        entry_point: Some(entry),
         compilation_options: Default::default(),
         cache: None,
     });

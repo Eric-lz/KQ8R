@@ -1,5 +1,13 @@
 # What works, in detail
 
+Daventry bounce mode uses [filtered indirect light](PATH-TRACING.md#live-indirect-filter) on terrain and buildings, with **Ctrl+Backslash** for comparison.
+
+The [indirect lighting study](PATH-TRACING.md#indirect-lighting-study) compares GPU time and lighting error on a fixed scene.
+
+The [chandelier study](PATH-TRACING.md#pub-chandelier-investigation) isolates shadows from the wood, lamp housings and chains.
+
+The [pub GPU profiler](PATH-TRACING.md#pub-gpu-profile) compares lamp shadow quality and GPU time on the same scene.
+
 The Daventry prototype includes [soft object shadows](PATH-TRACING.md#object-shadows) and a windowless Vulkan check.
 Daventry [statues and props](PATH-TRACING.md#lighting-statues-and-props) receive traced sunlight, bounced light and lamp light on Vulkan.
 Nearby [monsters and characters](PATH-TRACING.md#lighting-monsters-and-other-characters) cast animated shadows in Daventry and receive traced lighting on Vulkan.
