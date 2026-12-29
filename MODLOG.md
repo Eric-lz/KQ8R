@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Modern camera verification retry (2026-12-29)
+
+- **Changed** Fixed the camera log that still expected an on/off switch and the outdated menu assertion. Added a test covering all three styles in both directions, including settings reload and independent first-person selection.
+- **Results** The retry passed the earlier Windows memory failure, then exposed a compiler type error and one failed assertion among 76 tests. After the fixes, the single-job viewer check passed with an unrelated unused method warning and all 79 selected tests passed. See STATUS.md for commands.
+- **Still pending** Live play, gamepad input and in-game reload are **not tested**.
+
 ## Modern camera and controller groundwork (2026-12-29)
 
 - **Changed** Imported ksavila's orbit_camera.rs and gamepad.rs in 6462282f and adapted the action list in controls.rs. Added a three-way third-person preference, legacy setting support and initial camera placement in a separate change.

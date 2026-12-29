@@ -2,23 +2,19 @@
 
 ## Modern controls worktree (2026-12-29)
 
-Stopped after two viewer checks exhausted Windows virtual memory. No settings
-were changed on the machine. The existing M7 checkout is separate.
+The viewer check and 79 targeted core tests passed on retry. The earlier
+Windows allocation failures are recorded in MODLOG.md. No system settings changed.
 
 - Local commit 6462282f preserves ksavila's author identity and links to the
   source commits. The imported files match the fork at a6bc30c0. Our follow-up
   adapts the action list from controls.rs (introduced in 89799533) and starts
   wiring the rig into our fixed camera updates and Enhanced menu.
-- Before wiring the menu, 16 tests passed with
-  `cargo test --release --offline -p kq8-core --lib -- orbit_camera:: gamepad::`.
-  The final changes are **not tested**. Both viewer checks used the shared
-  project target directory. See target/check.log (Windows error 1455) and
-  target/check-one.log (single job failed allocating memory in windows).
-- After enough memory is available, run from this worktree
-  `cargo check --release --offline -j 1 -p kq8-viewer` and
-  `cargo test --release --offline -j 1 -p kq8-core --lib -- orbit_camera:: gamepad:: kq8r_settings:: kq8r_menu:: camera::`.
-  Expect no compiler errors and all selected tests to pass. Verify legacy
-  settings, Original/Enhanced/Modern cycling and forced Original mode.
+- Run `cargo check --release --offline -j 1 -p kq8-viewer` from this worktree.
+  The successful run used `$env:CARGO_TARGET_DIR='C:\Games\KQ8R\target'`.
+  The unused LightMode::next warning is unrelated to the camera.
+- Run `cargo test --release --offline -j 1 -p kq8-core --lib -- orbit_camera:: gamepad:: kq8r_settings:: kq8r_menu:: camera:: kq8r_snapshot_round_trips_connor_journey_and_kept_worlds old_kq8r_camera_line_defaults_heights_cleanly`.
+  All 79 passed, including cycling both directions, settings persistence,
+  the original-mode override and two save-format tests.
 - The current Modern prototype uses the existing mouse drag and wheel.
   Still missing free mouse look, crosshair targeting and camera-relative
   movement. The controller rules have no viewer input yet. Connect gameplay,

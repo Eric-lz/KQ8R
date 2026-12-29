@@ -1038,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn enhancements_skips_coming_soon_cameras_and_toggles_smooth_and_hud() {
+    fn enhancements_apply_camera_smoothing_and_hud_settings() {
         let mut kq8r = Kq8rSettings::default();
         let mut st = EnhancementsState::default();
 
@@ -1157,9 +1157,26 @@ mod tests {
             }
         );
         assert!(view.rows[3].enabled);
-        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "On".into() });
+        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "Enhanced".into() });
         assert!(view.rows[4].enabled);
         assert_eq!(view.rows[4].kind, EnhancedRowKind::Value { value: "On".into() });
+    }
+
+    #[test]
+    fn third_person_selector_cycles_both_ways_without_changing_first_person() {
+        use CameraStyle::{Enhanced, Modern, Original};
+        let mut settings = Kq8rSettings { enhanced_1p_camera: true, ..Default::default() };
+        let mut menu = EnhancementsState { selected: 3 };
+        for (delta, expected) in [(1, Enhanced), (1, Modern), (1, Original),
+                                  (-1, Modern), (-1, Enhanced), (-1, Original)] {
+            let actions = menu.adjust_left_right(delta, &mut settings);
+            assert!(actions.iter().any(|a| matches!(a, EnhancedAction::ApplyKq8rSettings {
+                camera_style, enhanced_1p_camera: true, ..
+            } if *camera_style == expected)));
+            let view = menu.view(&SubmenuTexts::default(), &settings);
+            assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: expected.to_string() });
+            assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()), settings);
+        }
     }
 
     #[test]

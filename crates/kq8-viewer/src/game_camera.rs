@@ -192,18 +192,16 @@ impl GameCam {
         self.cam.is_enhanced_1p() && self.cam.is_first_person() && self.following
     }
 
-    /// Enables or disables the M7 enhanced 3rd-person orbit camera without
-    /// snapping from the current pose.
-    pub fn set_camera_style(&mut self, on: CameraStyle) {
-        if self.cam.camera_style() == on {
+    /// Switches the third-person camera style from the current pose.
+    pub fn set_camera_style(&mut self, style: CameraStyle) {
+        if self.cam.camera_style() == style {
             return;
         }
-        self.cam.set_camera_style(on);
-        self.pending.push("enhanced_3p");
+        self.cam.set_camera_style(style);
+        self.pending.push("camera_style");
         self.log.detail(format!(
-            "camera update {}: enhanced 3rd-person camera -> {} (M7 Step 2)",
-            self.updates,
-            onoff(on)
+            "camera update {}: third-person camera -> {style}",
+            self.updates
         ));
     }
 
