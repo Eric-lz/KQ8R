@@ -13,6 +13,15 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Object shadows (2026-12-28, path-tracing branch)
+
+Our rendering experiment uses viewer model_mesh triangles, live Bevy
+transforms, material flags and the poses already used for animated
+lighting. The disk sizes and sampling pattern for direct light are our
+own choices. The existing object and character projection systems
+yield to traced lighting. No new game behaviour or saved fields. The [windowless
+Vulkan check](../PATH-TRACING.md#object-shadows) uses synthetic triangles.
+
 ## World model lighting (2026-12-28, path-tracing branch)
 
 Viewer rendering experiment. Static samples use the existing model_mesh

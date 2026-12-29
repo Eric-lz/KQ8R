@@ -8,7 +8,11 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-28)
 
-- **World model lighting.** [Statues and props](docs/PATH-TRACING.md#lighting-statues-and-props) now receive light on Vulkan. The stone girl, pub props, moving door, Original comparison and reload passed numerical checks. The player confirmed the appearance and reported that performance stayed great. DX12 prop lighting **not tested**. This step adds receivers only. The existing DX12 model issue is still open.
+- **Soft shadows.** Fixed overlapping original plain-object projections and added distance-dependent direct sun and lamp shadows. [Windowless checks](docs/PATH-TRACING.md#object-shadows) passed. The player confirmed the appearance and reported good performance across Daventry except for about 30 FPS in the pub in windowed mode. Next, measure the cost of soft shadows from overlapping lamps before changing quality.
+
+- **Object shadows.** [Windowless Vulkan check](docs/PATH-TRACING.md#object-shadows) passed for blocking, moving and removing synthetic props. Static models, scripted objects and moving scenery are connected to the viewer. Reload and DX12 **not tested** for this step. Keep automated checks windowless at the player's request. Cutout shadows remain open.
+
+- **World model lighting.** [Statues and props](docs/PATH-TRACING.md#lighting-statues-and-props) now receive light on Vulkan. The stone girl, pub props, moving door, Original comparison and reload passed numerical checks. The player confirmed the appearance and reported that performance stayed great. DX12 prop lighting **not tested**. The existing DX12 model issue is still open.
 
 - **Animated character lighting.** [Vulkan checks](docs/PATH-TRACING.md#lighting-monsters-and-other-characters) passed for a goblin, shared models, pub lamps and reload. The player confirmed the appearance. Sustained FPS **not tested**. DX12 generated the goblin samples but the capture showed no tagged monster pixels. Connor's known DX12 mismatch remains.
 

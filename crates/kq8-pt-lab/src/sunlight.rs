@@ -101,19 +101,93 @@ const SIZE: Extent3d = Extent3d {
 // for each moving group so walking doesn't rebuild the door.
 struct Casters {
     tree: Tlas,
-    moving: [MovingGroup; 3],
+    moving: [MovingGroup; 5],
     updates: u64,
     submit_time: std::time::Duration,
 }
 
 // Keep all other groups, including the static world, in a measurement.
 fn comparison_mask(group: usize) -> u8 {
-    0b1111 & !(1 << (group + 1))
+    0b111111 & !(1 << (group + 1))
 }
 
 #[test]
 fn comparison_removes_only_the_selected_moving_group() {
-    assert_eq!([0, 1, 2].map(comparison_mask), [13, 11, 7]);
+    assert_eq!([0, 1, 2, 3, 4].map(comparison_mask), [61, 59, 55, 47, 31]);
+}
+
+// Exercise the actual display shader without a window or game assets.
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn prop_shadows_without_window() -> Result<()> {
+    let api = Backends::VULKAN;
+    let instance = Instance::new(InstanceDescriptor {
+        backends: api,
+        ..InstanceDescriptor::new_without_display_handle()
+    });
+    let rays = Features::EXPERIMENTAL_RAY_QUERY;
+    let adapter = block_on(instance.enumerate_adapters(api)).into_iter()
+        .find(|a| a.features().contains(rays))
+        .ok_or("no Vulkan ray queries")?;
+    let (device, queue) = block_on(adapter.request_device(&DeviceDescriptor {
+        required_features: rays,
+        required_limits: Limits::default().using_minimum_supported_acceleration_structure_values(),
+        // SAFETY: explicitly requested experimental ray queries on fixed triangles.
+        experimental_features: unsafe { ExperimentalFeatures::enabled() },
+        ..Default::default()
+    }))?;
+    let floor = [[-1.,-1.], [1.,-1.], [0.,1.]].map(|[x,y]| [[x,y,0.5,1.], [0.5;4]]);
+    let pass = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &floor), 3)?;
+    let texture = |format| device.create_texture(&TextureDescriptor {
+        label: None, size: SIZE, mip_level_count: 1, sample_count: 1,
+        dimension: TextureDimension::D2, format, view_formats: &[],
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+    });
+    let target = texture(TextureFormat::Rgba16Float);
+    let geometry = texture(TextureFormat::Rgba32Float).create_view(&Default::default());
+    let mut params = [[0.;4]; 9 + 3 * MAX_LIGHTS];
+    for i in 0..4 { params[i][i] = 1.; }
+    params[4] = [0.,0.,2.,1.];
+    params[5] = [0.,0.,1.,0.];
+    params[7] = [1.,1.,1.,0.];
+    let sample = |props: &[[f32;3]], scripted: &[[f32;3]], mask: f32| -> Result<f32> {
+        pass.casters.lock().unwrap().update(&device, &queue, [&[], &[], &[], props, scripted]);
+        let mut frame = params;
+        frame[4][3] = mask;
+        let (buffer, _, _) = pass.submit(&device, &queue, &target, &geometry, &frame, 0, None);
+        let pixels = gpu::read::<[u16;4]>(&device, buffer.unwrap())?;
+        Ok(positive_half(pixels[((HEIGHT/2)*WIDTH + WIDTH/2) as usize][0]))
+    };
+    // This blocker sits beyond the clip volume and only participates in rays.
+    let blocker = [[-0.5,-0.5,1.5], [0.5,-0.5,1.5], [0.,0.5,1.5]];
+    let moved = blocker.map(|[x,y,z]| [x+2.,y,z]);
+    let red = [sample(&blocker,&[],1.)?, sample(&blocker,&[],-f32::from(comparison_mask(3)))?,
+        sample(&moved,&[],1.)?, sample(&moved,&blocker,1.)?, sample(&[],&[],1.)?];
+    println!("centre red (static, excluded, moved, scripted, removed) = {red:?}");
+    assert_eq!(red, [0.,1.,1.,0.,1.]);
+
+    // A straight edge parallel to Y. Read a strip across it on the
+    // receiver. Red is sunlight, green is one lamp directly overhead.
+    params[5][3] = 1.;
+    params[7] = [1.,0.,0.,0.];
+    params[8][0] = 1.;
+    params[9] = [0.,0.,4.5,5.];
+    params[10] = [0.,1.,0.,5.];
+    params[11] = [10.,1.,0.,0.];
+    let edge_width = |z| -> Result<[usize;2]> {
+        let edge = [[0.,-2.,z],[0.,2.,z],[-2.,0.,z]];
+        pass.casters.lock().unwrap().update(&device, &queue, [&[], &[], &[], &edge, &[]]);
+        let (buffer, _, _) = pass.submit(&device, &queue, &target, &geometry, &params, 0, None);
+        let pixels = gpu::read::<[u16;4]>(&device, buffer.unwrap())?;
+        let mid = ((HEIGHT/2)*WIDTH + WIDTH/2) as usize;
+        Ok([0,1].map(|channel| pixels[mid-190..mid+190].iter()
+            .filter(|p| (0.02..0.98).contains(&positive_half(p[channel]))).count()))
+    };
+    let near = edge_width(0.6)?;
+    let far = edge_width(1.5)?;
+    println!("partial shadow pixels [sun, lamp] near={near:?} far={far:?}");
+    for i in 0..2 { assert!(far[i] > near[i] + 5); }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -161,7 +235,7 @@ impl TriangleBuffers {
 }
 
 impl Casters {
-    fn update(&mut self, device: &Device, queue: &Queue, poses: [&[[f32; 3]]; 3]) {
+    fn update(&mut self, device: &Device, queue: &Queue, poses: [&[[f32; 3]]; 5]) {
         let start = std::time::Instant::now();
         let mut changed = false;
         let mut builds = Vec::new();
@@ -383,7 +457,7 @@ impl Sunlight {
         params: &SunParams,
         frame_number: u64,
         near_pub: bool,
-        poses: [&[[f32; 3]]; 3],
+        poses: [&[[f32; 3]]; 5],
         model_target: &Texture,
         model: &[ModelRow],
     ) -> Result<Option<(String, Option<f64>)>> {
@@ -392,7 +466,7 @@ impl Sunlight {
         let measure = frame_number == 62;
         // On the measurement frame only, render the identical view without
         // local lights first. Submit the real view last for display.
-        let mut comparisons = [None, None, None];
+        let mut comparisons = poses.map(|_| None);
         for (i, points) in poses.iter().enumerate() {
             if !measure || points.is_empty() {
                 continue;
@@ -483,7 +557,7 @@ impl Sunlight {
                     loss += delta;
                 }
             }
-            let name = ["caster", "connor", "characters"][i];
+            let name = ["caster", "connor", "characters", "props", "scripted"][i];
             report.push_str(&format!(
                 " {name}_pixels={darker} {name}_channel_loss={loss:.4}"
             ));

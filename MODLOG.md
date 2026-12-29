@@ -3,6 +3,19 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Remove overlapping projections and soften direct shadows (2026-12-28, path-tracing branch)
+
+- The player liked the first object shadows but noticed possible overlap and sharp edges. Plain objects still ran their original projection pass. Hide cached projections while tracing and invalidate the stored pose so Original rebuilds them. Sample the sun and local lamps as disks for direct lighting. No game state changes.
+- Passed the [windowless Vulkan test](docs/PATH-TRACING.md#object-shadows). The partial band widened from 2 to 22 pixels for sunlight and 14 to 190 for the lamp in the synthetic scene. The full blockage and removal checks still passed.
+- Passed `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- original_shadows_resume_after_traced_views` for mode selection. No game window opened. The player confirmed the appearance and good performance across Daventry except for about 30 FPS in the pub in windowed mode. Cause unverified. In-game projection transitions and DX12 **not tested**.
+
+## Daventry object shadows (2026-12-28, path-tracing branch)
+
+- Added [shadow casting](docs/PATH-TRACING.md#object-shadows) for solid static models, animated scenery and scripted objects. The pub door stays separate. Visibility follows the live world even outside the camera. Static data is reused while unchanged. No new gameplay or save state.
+- No viewer windows opened. The viewer's turbo mode still creates a window, so the new test runs the actual sunlight shader against synthetic triangles directly on Vulkan.
+- Passed `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- prop_shadow_tracks_instances_and_clears_after_removal` and `cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight:: -- --include-ignored --nocapture` (7). Centre red was 0, 1, 1, 0, 1 as expected. The final animated scenery hookup was build checked only.
+- Daventry appearance, performance, reload and DX12 **not tested**. Textured holes need a separate shadow pass before cutout objects can participate.
+
 ## Daventry statues and world props (2026-12-28, path-tracing branch)
 
 - Added [traced light for static and moving props](docs/PATH-TRACING.md#lighting-statues-and-props) to cover the models missed by character lighting. Kept intentional full brightness, particles and original lighting separate. Skip lighting off-camera animated parts while retaining shadow casters.

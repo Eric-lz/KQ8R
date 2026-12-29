@@ -445,12 +445,26 @@ impl Slots {
     // in the shader is added back by the child transform, so use the body.
     #[cfg(feature = "path-tracing")]
     pub fn append_shadow_vertices(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
-        vertices: &mut Vec<[f32; 3]>, mut receivers: Option<&mut Vec<kq8_pt_lab::Sample>>) {
+        vertices: &mut Vec<[f32; 3]>, receivers: Option<&mut Vec<kq8_pt_lab::Sample>>) {
+        self.append_pose(gpu, buffers, body, vertices, receivers, None);
+    }
+
+    #[cfg(feature = "path-tracing")]
+    pub fn append_pose(&self, gpu: &AnimGpu, buffers: &AnimBuffers, body: &GlobalTransform,
+        vertices: &mut Vec<[f32; 3]>, mut receivers: Option<&mut Vec<kq8_pt_lab::Sample>>,
+        prop_materials: Option<&Assets<crate::object_light::ObjectMaterial>>) {
         let parts = self.shown_parts(gpu);
         let amount = (tag(0, self.amount, 0) >> 18) as f32 / 63.;
         let pack = &gpu.pack;
         let rotation = body.rotation();
         for (part, join) in parts.iter().zip(self.join_tags(gpu, parts)) {
+            let casts = prop_materials.is_none_or(|materials| {
+                self.shown.and_then(|(movement, _)| self.movements.get(movement))
+                    .and_then(|(anim, _, _)| self.materials.get(&(*anim, part.material)))
+                    .and_then(|handle| materials.get(handle))
+                    .is_some_and(|mat| mat.casts_prop_shadow())
+            });
+            if !casts && receivers.is_none() { continue; }
             let mesh = &pack.topologies[part.topology as usize];
             let node = &pack.node_frames[part.node_frame as usize];
             for &index in &mesh.indices {
@@ -472,7 +486,7 @@ impl Slots {
                 };
                 let local = Vec3::from(crate::to_bevy(blend(&at).to_array(), [0.; 3]));
                 let world = body.transform_point(local);
-                vertices.push(world.to_array());
+                if casts { vertices.push(world.to_array()); }
                 // Smooth corners use their own normal. A flat face shares
                 // the first corner's lighting, just as it shares its normal.
                 if point == corner.normal {

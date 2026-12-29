@@ -235,7 +235,7 @@ Other debugging tools:
 - [MODLOG.md](MODLOG.md): change log
 - [CREDITS.md](CREDITS.md): sources and licences
 - [docs/DESIGN.md](docs/DESIGN.md): how the project works and the plan
-- The [Daventry lighting experiment](docs/PATH-TRACING.md#lighting-statues-and-props) supports traced lighting on Connor, characters and world props on Vulkan and [moving shadows](docs/PATH-TRACING.md#monster-and-character-shadows) from characters and the pub door.
+- The [Daventry lighting experiment](docs/PATH-TRACING.md#lighting-statues-and-props) supports traced lighting on Connor, characters and world props on Vulkan and [soft shadows](docs/PATH-TRACING.md#object-shadows) from characters and opaque props.
 - The optional [pub lighting study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) tests source placement offline in `crates/kq8-viewer/src/path_tracing/pub_probe.rs`.
 - **Backslash** cycles [shadow fill](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) in Daventry bounce mode and **Shift+Backslash** steps its strength.
 - **Shift+]** cycles [bounce materials](docs/PATH-TRACING.md#compare-bounce-materials) in Daventry bounce mode.

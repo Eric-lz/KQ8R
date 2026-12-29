@@ -11,7 +11,7 @@ pub fn supported(device: &Device) -> bool {
     device
         .features()
         .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
-        && device.limits().max_tlas_instance_count > 0
+        && device.limits().max_tlas_instance_count >= 6
 }
 
 pub fn build(

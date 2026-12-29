@@ -210,12 +210,19 @@ impl Playing {
     }
 }
 
+#[cfg(feature = "path-tracing")]
+pub enum ModelCaster {
+    Character,
+    Prop,
+    None,
+}
+
 impl AnimSim {
     /// A shadow category controls casting only. A solid character still
     /// receives light when its own shadow has been switched off.
     #[cfg(feature = "path-tracing")]
     pub fn traced_models<'a>(&'a self, doors: &'a DoorSim, mask: u32)
-        -> impl Iterator<Item = (&'a str, &'a crate::anim_gpu::Slots, bool, Option<u32>)> + 'a
+        -> impl Iterator<Item = (&'a str, &'a crate::anim_gpu::Slots, ModelCaster, Option<u32>)> + 'a
     {
         let world = &doors.active.world;
         self.playing.iter().filter_map(move |p| {
@@ -223,22 +230,27 @@ impl AnimSim {
                 return None;
             }
             let row = p.lighting.as_ref().map(|(index, _)| *index);
-            if row.is_none() && p.shadow_mask == 0 { return None; }
-            let opacity = match p.source {
+            let (opacity, character) = match p.source {
                 Source::Core(i) => {
                     let a = world.anims.get(i)?;
                     if a.gone || (a.character.is_some() && !world.characters_in_range.contains(&p.name.to_ascii_lowercase())) {
                         return None;
                     }
-                    a.translucency.unwrap_or(p.translucency)
+                    (a.translucency.unwrap_or(p.translucency), a.character.is_some())
                 }
                 Source::Own(_) if p.birth_shown.is_some() => return None,
-                Source::Own(_) => p.translucency,
+                Source::Own(_) => (p.translucency, false),
             };
             if opacity < 256.0 {
                 return None;
             }
-            let cast = kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, opacity);
+            let cast = if !character {
+                ModelCaster::Prop
+            } else if kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, opacity) {
+                ModelCaster::Character
+            } else {
+                ModelCaster::None
+            };
             Some((p.name.as_str(), p.new_draw.as_ref()?, cast, row))
         })
     }
@@ -1637,7 +1649,7 @@ pub fn shadow_draw(
     }
     *prev_allow = Some(allow_shadows);
     // Traced ground and buildings already include these shadows.
-    let traced = light.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5)));
+    let traced = crate::shadow_view::traced_shadows(light.as_ref().and_then(|l| l.surface_view));
     if !allow_shadows || traced {
         crate::shadow_view::show_shadow(&[], &mut connor_shadow, &mut commands, &mut meshes, &material);
         for p in sim.playing.iter_mut().filter(|p| p.casts) {

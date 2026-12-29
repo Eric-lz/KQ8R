@@ -19,11 +19,57 @@ Keep Original mode isolated. Art tuning and presets can wait.
 4. **Bounce and skylight (implemented).** Trace sky visibility and up to eight diffuse bounces in shade.
 5. **Dynamic lights (surface point lights implemented).** Next, check
    emitting materials, spells and switches.
-6. **Movement.** Connor, the pub door and nearby animated characters cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
+6. **Movement.** Connor, nearby characters and solid world props cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
 7. **Noise.** Filter samples across pixels and frames. Check for trails.
 8. **Materials.** Try water reflections, then armour and weapons.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Object shadows
+
+Use this check from the path-tracing worktree without opening a window.
+
+```powershell
+cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture
+```
+
+It runs the display shader on a synthetic surface with a blocker beyond
+the camera's clipping plane. The centre red channel should read
+`[0.0, 1.0, 1.0, 0.0, 1.0]` for a static blocker, the same blocker
+excluded from rays, moved away, a scripted blocker and all removed.
+The same check measures the width of a shadow edge on a fixed plane.
+Moving the blocker from 0.1 to 1.0 units above the plane widened the
+partial sunlight band from 2 to 22 pixels and the lamp band from 14 to
+190 pixels on Vulkan. These numbers apply to the synthetic setup only.
+The viewer's `--turbo` still creates a window.
+
+The original plain-object and character projections are disabled in
+both traced views. Press **]** to return to Original and restore them.
+Check `kq8-artifacts/logs/shadows.log` for changes to
+`plain object projections suppressed by traced lighting`.
+Check the ground at a statue's feet and farther along its shadow.
+The edge should widen with separation from the blocker, even when
+the camera stays still. Direct light uses a fixed disk with a sun
+radius of 0.025 times distance and a lamp radius of 0.65 world units
+capped at a quarter of the source distance. Five visibility rays
+expand to seventeen at mixed edges. Secondary hits keep one ray
+per source. Thin features can fall between samples.
+
+For a manual check, use the stone girl command below or try
+`--at 183161,267568,0` for the stone man. Look at the ground around
+the statue, then turn until the statue is just outside the view.
+Its shadow should persist wherever the ground remains visible.
+In the pub, check the tableware and shadows near the moving door.
+At trace frame 62, look for `props_pixels` and `scripted_pixels` in
+`kq8-artifacts/logs/viewer.log`. Each counts ground and building samples
+darkened by the corresponding group compared with the same frame
+without it. A view with no visible shadows can report zero.
+
+Solid placed models and pickups use the live world transforms.
+Animated scenery, doors and chests use their current poses. The pub
+door keeps its own measurement. Translucent, cutout and full-bright
+materials are excluded from the new groups. Like character shadows,
+props block rays without returning reflected colour.
 
 ### Lighting statues and props
 
@@ -48,8 +94,7 @@ samples, packed into rows 320 through 511 (393,216 samples). The shader
 reads these directly. Doors, chests and scripted props use animated
 rows 256 through 319. The renderer uses ordinary lighting for overflow,
 translucent static models and missing samples. Full-bright textures
-such as torch flames stay bright. Receiving light does not make an
-object a new shadow caster.
+such as torch flames stay bright. See [object shadows](#object-shadows) for casting rules.
 
 ### Lighting monsters and other characters
 

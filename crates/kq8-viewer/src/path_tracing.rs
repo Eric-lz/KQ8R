@@ -243,6 +243,8 @@ struct SunFrame {
     door: Vec<[f32; 3]>,
     connor: Vec<[f32; 3]>,
     characters: Vec<[f32; 3]>,
+    props: Arc<Vec<[f32; 3]>>,
+    scripted: Vec<[f32; 3]>,
     receivers: Vec<ModelRow>,
     model_light: Handle<Image>,
     diagnostic: bool,
@@ -337,6 +339,8 @@ fn setup_sun(
         door: Vec::new(),
         connor: Vec::new(),
         characters: Vec::new(),
+        props: default(),
+        scripted: Vec::new(),
         receivers: Vec::new(),
         model_light,
         diagnostic: false,
@@ -602,6 +606,9 @@ use kq8_pt_lab::sunlight::{MODEL_ROWS, MODEL_WIDTH, STATIC_START};
 #[derive(Resource, Default)]
 pub struct PropMeshes {
     parts: std::collections::HashMap<AssetId<Mesh>, Vec<(Vec3, Vec3)>>,
+    triangles: std::collections::HashMap<AssetId<Mesh>, Vec<[f32; 3]>>,
+    placements: Vec<(AssetId<Mesh>, GlobalTransform)>,
+    shadows: Arc<Vec<[f32; 3]>>,
     rows: Vec<ModelRow>,
     visible: usize,
     overflow: usize,
@@ -609,9 +616,27 @@ pub struct PropMeshes {
 }
 
 impl PropMeshes {
+    fn update_shadows(&mut self, placements: Vec<(AssetId<Mesh>, GlobalTransform)>) {
+        if self.placements == placements { return; }
+        let mut vertices = Vec::new();
+        for (mesh, transform) in &placements {
+            for tri in self.triangles[mesh].chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| transform.transform_point(Vec3::from(tri[i])));
+                if (b - a).cross(c - a).length_squared() > 0. {
+                    vertices.extend([a, b, c].map(|p| p.to_array()));
+                }
+            }
+        }
+        self.placements = placements;
+        self.shadows = Arc::new(vertices);
+    }
+
     pub fn register(&mut self, handle: &Handle<Mesh>, mesh: &mut Mesh) {
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+        // model_mesh is a non-indexed triangle list. Preserve its topology
+        // before merging lighting samples across coincident corners.
+        self.triangles.insert(handle.id(), positions.to_vec());
         let mut indices = std::collections::HashMap::new();
         let mut points = Vec::new();
         let mut corners = Vec::with_capacity(positions.len());
@@ -633,19 +658,24 @@ fn pack_props(
     light: Option<Res<crate::object_light::ObjectLight>>,
     materials: Res<Assets<crate::object_light::ObjectMaterial>>,
     parts: Query<(Entity, &Mesh3d, &MeshMaterial3d<crate::object_light::ObjectMaterial>,
-        &GlobalTransform, &ViewVisibility, Option<&bevy::mesh::MeshTag>, Option<&crate::terrain_view::ObjectName>)>,
+        &GlobalTransform, &InheritedVisibility, &ViewVisibility, Option<&bevy::mesh::MeshTag>, Option<&crate::terrain_view::ObjectName>)>,
 ) {
     let Some(mut props) = props else { return };
-    let PropMeshes { parts: meshes, rows, visible, overflow, names } = &mut *props;
+    let PropMeshes { parts: meshes, rows, visible, overflow, names, .. } = &mut *props;
     rows.clear();
     names.clear();
     *visible = 0;
     *overflow = 0;
     let Some(light) = light.filter(|l| matches!(l.surface_view, Some(4 | 5))) else { return };
     let mut next = STATIC_START * MODEL_WIDTH;
-    for (entity, mesh, material, transform, shown, tag, name) in &parts {
-        if !shown.get() { continue; }
+    let mut placements = Vec::new();
+    for (entity, mesh, material, transform, inherited, shown, tag, name) in &parts {
         let Some(points) = meshes.get(&mesh.id()) else { continue };
+        // A prop behind the camera can shade a surface in front of it.
+        if inherited.get() && materials.get(&material.0).is_some_and(|m| m.casts_prop_shadow()) {
+            placements.push((mesh.id(), *transform));
+        }
+        if !shown.get() { continue; }
         let mut base = 0;
         if materials.get(&material.0).is_some_and(|m| m.settings.base_colour.w >= 1. && m.settings.lighting != 0 && m.settings.haze_from.w == 0.) {
             if next as usize + points.len() <= (MODEL_ROWS * MODEL_WIDTH) as usize {
@@ -674,6 +704,7 @@ fn pack_props(
             commands.entity(entity).insert(bevy::mesh::MeshTag::new(base));
         }
     }
+    props.update_shadows(placements);
 }
 
 #[derive(Default)]
@@ -702,9 +733,9 @@ fn extract_sun(
     sources: Extract<Option<Res<crate::scene_lights::GroundLights>>>,
     time: Extract<Res<Time<Virtual>>>,
     ground: Extract<Option<Res<light_view::GroundLight>>>,
-    input: Extract<(Option<Res<crate::object_light::ObjectLight>>, Option<Res<PropMeshes>>)>,
+    input: Extract<(Option<Res<crate::object_light::ObjectLight>>, Option<Res<PropMeshes>>, Res<Assets<crate::object_light::ObjectMaterial>>)>,
 ) {
-    let (lights, props) = &*input;
+    let (lights, props, materials) = &*input;
     let (bodies, views) = &*visibility;
     if lights.as_ref().is_some_and(|l| matches!(l.surface_view, Some(4 | 5))) {
         if let Some(frame) = scene.as_ref().and_then(|s| s.sunlight.as_ref()) {
@@ -779,32 +810,53 @@ fn extract_sun(
                     if !visible.get() { continue; }
                     // Off-camera casters can still shade visible surfaces.
                     let row = row.filter(|_| slots.in_view(views));
-                    if row.is_none() && !cast { continue; }
-                    let before = current.characters.len();
+                    use crate::anim_view::ModelCaster;
                     let mut model = row.map(|index| ModelRow { index, samples: Vec::new() });
-                    slots.append_shadow_vertices(gpu, buffers, body, &mut current.characters,
-                        model.as_mut().map(|r| &mut r.samples));
-                    if !cast { current.characters.truncate(before); }
-                    let count = (current.characters.len() - before) / 3;
-                    if let Some(model) = model {
-                        current.receivers.push(model);
+                    let samples = model.as_mut().map(|r| &mut r.samples);
+                    match cast {
+                        ModelCaster::Prop => {
+                            slots.append_pose(gpu, buffers, body, &mut current.scripted, samples, Some(materials));
+                        }
+                        ModelCaster::None if row.is_none() => continue,
+                        ModelCaster::Character | ModelCaster::None => {
+                            let before = current.characters.len();
+                            slots.append_shadow_vertices(gpu, buffers, body, &mut current.characters, samples);
+                            if matches!(cast, ModelCaster::None) { current.characters.truncate(before); }
+                            let count = (current.characters.len() - before) / 3;
+                            members.push((slots.root(), count));
+                            names.push((name, count, row));
+                        }
                     }
-                    members.push((slots.root(), count));
-                    names.push((name, count, row));
+                    if let Some(model) = model { current.receivers.push(model); }
                 }
             }
             if let (Some(doors), Some(gpu), Some(buffers)) = (doors.as_ref(), gpu.as_ref(), buffers.as_ref()) {
+                let pub_root = doors.shadow_door("Pubdoor").map(|(_, slots)| slots.root());
                 let mut scratch = Vec::new();
                 for (index, slots) in doors.traced_props() {
                     let Ok((body, visible)) = bodies.get(slots.root()) else { continue };
-                    if !visible.get() || !slots.in_view(views) { continue; }
+                    if !visible.get() { continue; }
+                    let in_view = slots.in_view(views);
+                    let target = if Some(slots.root()) == pub_root {
+                        // Already handled by the independent pub door group.
+                        if !in_view { continue; }
+                        &mut scratch
+                    } else {
+                        &mut current.scripted
+                    };
                     let mut model = ModelRow { index, samples: Vec::new() };
-                    scratch.clear();
-                    slots.append_shadow_vertices(gpu, buffers, body, &mut scratch, Some(&mut model.samples));
+                    slots.append_pose(gpu, buffers, body, target, in_view.then_some(&mut model.samples), Some(materials));
                     if !model.samples.is_empty() { current.receivers.push(model); }
                 }
             }
             if let Some(props) = props {
+                current.props = props.shadows.clone();
+                if matches!(stats.count, 1 | 62) || stats.count % 300 == 0 {
+                    frame.shared.log.lock().unwrap().summary(format!(
+                        "PT: prop shadows parts={} triangles={} scripted_triangles={}",
+                        props.placements.len(), current.props.len() / 3, current.scripted.len() / 3
+                    ));
+                }
                 current.receivers.extend_from_slice(&props.rows);
                 if current.diagnostic || matches!(stats.count, 1 | 62) || stats.count % 300 == 0 {
                     frame.shared.log.lock().unwrap().summary(format!(
@@ -937,7 +989,7 @@ fn draw_sun(
         &params,
         n,
         near_pub,
-        [&frame.door, &frame.connor, &frame.characters],
+        [&frame.door, &frame.connor, &frame.characters, &frame.props, &frame.scripted],
         &row.texture,
         &frame.receivers,
     ) {
@@ -1359,6 +1411,25 @@ mod pub_probe;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prop_shadow_tracks_instances_and_clears_after_removal() {
+        let mut props = PropMeshes::default();
+        let id = Handle::<Mesh>::default().id();
+        props.triangles.insert(id, vec![[0.; 3], [1.,0.,0.], [0.,1.,0.], [0.; 3], [0.; 3], [0.; 3]]);
+        let first = (id, GlobalTransform::IDENTITY);
+        let second = (id, GlobalTransform::from_translation(Vec3::X));
+        props.update_shadows(vec![first, second]);
+        assert_eq!(props.shadows.len(), 6);
+        assert_eq!(props.shadows[3], [1.,0.,0.]);
+        let last = props.shadows.clone();
+        props.update_shadows(vec![first, second]);
+        assert!(Arc::ptr_eq(&last, &props.shadows));
+        props.update_shadows(vec![second]);
+        assert_eq!(props.shadows.as_slice(), &last[3..]);
+        props.update_shadows(vec![]);
+        assert!(props.shadows.is_empty());
+    }
+
     #[test]
     fn prop_corners_merge_only_when_position_and_normal_agree() {
         use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};

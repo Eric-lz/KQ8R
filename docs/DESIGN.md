@@ -4891,3 +4891,26 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
    when switching to Original and rebuild from the live world on load.
 3. Count visible lookups and missed samples, check a stone person and
    the pub, and verify comparison mode and reload. No new saved state.
+
+### Object shadows in Daventry (implemented, 2026-12-28)
+
+1. Keep opaque static props and moving scenery, doors and chests in
+   separate shadow groups. Reuse the pub door's existing group. Keep
+   the ground and building pass unchanged so props never replace its
+   visible surfaces. Skip cutouts until rays can check their textures.
+2. Use live placement and inherited visibility, even outside the camera.
+   Cache static triangles until membership or placement changes. Use
+   the drawn pose for scripted objects. Rebuild from live data on reload.
+3. Measure each group's effect independently. Exercise ray blocking
+   and removal on Vulkan without creating a game window.
+
+### Shadow overlap and soft edges (implemented, Daventry, 2026-12-28)
+
+1. Disable cached plain-object projections in traced views, including
+   the reconstruction check. Invalidate hidden meshes so returning
+   to Original rebuilds them. Leave the original settings untouched.
+2. Sample a small disk for direct sun and lamps. Check the centre and
+   rim before spending extra rays at partial shadows. Keep the pattern
+   stable and the secondary bounce budget unchanged.
+3. Use the windowless display shader test to compare contact and distant
+   shadow widths and verify complete blockage, movement and removal.

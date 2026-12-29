@@ -320,10 +320,21 @@ pub struct ObjectShadow {
     fallback: bool,
 }
 
+/// Both original projection systems must yield to the traced pass together.
+pub fn traced_shadows(view: Option<u32>) -> bool {
+    matches!(view, Some(4 | 5))
+}
+
+#[test]
+fn original_shadows_resume_after_traced_views() {
+    assert_eq!([None, Some(4), Some(5), Some(0)].map(traced_shadows), [false, true, true, false]);
+}
+
 /// `shadows.log` and the counts for it.
 #[derive(Default)]
 pub struct ShadowLog {
     log: Option<Log>,
+    traced: bool,
     frames: u64,
     worked_out: usize,
     /// Time spent in this system, for the log.
@@ -373,6 +384,8 @@ pub fn object_shadow_draw(
     let started = std::time::Instant::now();
     let dir = shadow::direction(light.as_ref().and_then(|l| l.lights.suns.first()).map(|s| s.aim));
     let material = material.get_or_insert_with(|| shadow_material(&mut materials)).clone();
+    let traced = traced_shadows(light.as_ref().and_then(|l| l.surface_view));
+    if traced && log.traced { return; }
     if log.log.is_none() && log.frames == 0 {
         log.log = Log::create("shadows").ok();
         let casting = roots.iter().filter(|(_, t, _, _)| !t.character && kq8_data::characters::casts_shadow(world.mask, t.shadow_mask, world.allow, 256.0)).count();
@@ -393,6 +406,21 @@ pub fn object_shadow_draw(
             l.detail(format!("casting: {}", names.join(", ")));
         }
     }
+    if traced != log.traced {
+        log.traced = traced;
+        if traced {
+            // Also hide cached projections whose source was since removed.
+            // Dropping the key forces stationary props to redraw on return.
+            for entry in shadows.values_mut() {
+                show_shadow(&[], &mut entry.slot, &mut commands, &mut meshes, &material);
+                *entry = ObjectShadow { slot: entry.slot.take(), ..Default::default() };
+            }
+        }
+        if let Some(l) = log.log.as_mut() {
+            l.summary(format!("plain object projections suppressed by traced lighting={traced}"));
+        }
+    }
+    if traced { return; }
     if prev_allow.is_some_and(|was| was != world.allow) {
         let next_frame = log.frames + 1;
         if let Some(l) = log.log.as_mut() {

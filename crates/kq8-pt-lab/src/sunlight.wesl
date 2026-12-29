@@ -40,7 +40,7 @@ struct Hit { valid: bool, first: u32, distance: f32, caster: bool }
 fn trace_to(start: vec3f, dir: vec3f, limit: f32) -> Hit {
     var q: ray_query;
     // Negative eye.w selects a diagnostic inclusion mask. Static geometry
-    // accepts every mask. The door, Connor and other characters use bits 2, 4 and 8.
+    // accepts every mask. Moving groups use 2, 4 and 8. Static and scripted props use 16 and 32.
     let mask = u32(select(255.0, -frame.eye.w, frame.eye.w < 0.0));
     rayQueryInitialize(&q,world,RayDesc(0u,mask,0.001,limit,start,dir));
     _ = rayQueryProceed(&q);
@@ -53,10 +53,37 @@ fn trace(start: vec3f, dir: vec3f) -> Hit {
     return trace_to(start,dir,10000.0);
 }
 
+// Integrate visibility over a disk perpendicular to the source direction.
+// A fixed pattern avoids crawling grain. The first four offsets probe
+// opposite sides of the rim. Refine only where they disagree with each
+// other or the centre. Slope is radius / distance for a local emitter.
+fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32) -> f32 {
+    let centre = select(1.0, 0.0, trace_to(start,dir,limit).valid);
+    let axis = select(vec3f(0,1,0),vec3f(1,0,0),abs(dir.y)>0.9);
+    let x = normalize(cross(axis,dir));
+    let y = cross(dir,x);
+    var count = centre;
+    let offsets = array<vec2f,16>(
+        vec2f(0.91,0.13), vec2f(-0.91,-0.13), vec2f(-0.13,0.91), vec2f(0.13,-0.91),
+        vec2f(0.53,0.71), vec2f(-0.53,-0.71), vec2f(-0.71,0.53), vec2f(0.71,-0.53),
+        vec2f(0.65,-0.17), vec2f(-0.65,0.17), vec2f(0.17,0.65), vec2f(-0.17,-0.65),
+        vec2f(0.36,0.23), vec2f(-0.36,-0.23), vec2f(-0.23,0.36), vec2f(0.23,-0.36));
+    for (var i = 0u; i < 16u; i++) {
+        let p = offsets[i] * slope;
+        let ray = dir + p.x*x + p.y*y;
+        let len = length(ray);
+        if dot(n,ray) > 0.0 && !trace_to(start,ray/len,limit*len).valid {
+            count += 1.0;
+        }
+        if i == 3u && (count == 0.0 || count == 5.0) { return centre; }
+    }
+    return count / 17.0;
+}
+
 // Test the cheap bounds before tracing. Only geometry between the
 // receiver and this light can block it. A scale of one keeps the
 // cottage prototype's linear fade. Longer tails fade smoothly to zero.
-fn local_lighting(start: vec3f, normal: vec3f) -> vec3f {
+fn local_lighting(start: vec3f, normal: vec3f, primary: bool) -> vec3f {
     var sum = vec3f(0);
     for (var i = 0u; i < u32(frame.local.x); i++) {
         let source = frame.lights[i];
@@ -77,9 +104,14 @@ fn local_lighting(start: vec3f, normal: vec3f) -> vec3f {
             let r = d / source.falloff.y;
             scale = edge*edge / (1.0 + r*r);
         }
-        if !trace_to(start,delta/distance,distance-0.005).valid {
-            sum += source.colour.rgb * (facing / distance * scale);
+        var visibility = 0.0;
+        if primary {
+            // The attenuation radius is much larger than the flame.
+            visibility = disk_visibility(start,normal,delta/distance,distance-0.005,min(0.25,0.65/distance));
+        } else {
+            visibility = select(1.0,0.0,trace_to(start,delta/distance,distance-0.005).valid);
         }
+        sum += source.colour.rgb * (facing / distance * scale * visibility);
     }
     return sum;
 }
@@ -152,7 +184,7 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
         let face = select(-n,n,dot(n,dir)<0.0);
         start = start + hit.distance*dir + 0.005*face;
         weight *= reflectance(vertices[i].paint.rgb);
-        var direct = local_lighting(start,face);
+        var direct = local_lighting(start,face,false);
         let c = dot(face,frame.sun.xyz);
         if c > 0.0 && !trace(start,frame.sun.xyz).valid {
             direct += frame.direct.rgb*c;
@@ -196,16 +228,14 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f) -> Lighting {
     if frame.sun.w > 0.5 {
         let paths = bounce(start,n,sample_id);
         floor_light = frame.local.z * (1.0 - frame.local.w * paths.w);
-        light = paths.rgb + local_lighting(start,n);
+        light = paths.rgb + local_lighting(start,n,true);
     } else {
         light = frame.ambient.rgb;
     }
     if cosine > 0.0 {
-        if trace(start,frame.sun.xyz).valid {
-            depth = -depth;
-        } else {
-            light += frame.direct.rgb*cosine;
-        }
+        let visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025);
+        if visibility == 0.0 { depth = -depth; }
+        light += frame.direct.rgb * (cosine * visibility);
     }
     let luma = vec3f(0.2126,0.7152,0.0722);
     let before = dot(light,luma);

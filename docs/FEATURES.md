@@ -1,5 +1,6 @@
 # What works, in detail
 
+The Daventry prototype includes [soft object shadows](PATH-TRACING.md#object-shadows) and a windowless Vulkan check.
 Daventry [statues and props](PATH-TRACING.md#lighting-statues-and-props) receive traced sunlight, bounced light and lamp light on Vulkan.
 Nearby [monsters and characters](PATH-TRACING.md#lighting-monsters-and-other-characters) cast animated shadows in Daventry and receive traced lighting on Vulkan.
 

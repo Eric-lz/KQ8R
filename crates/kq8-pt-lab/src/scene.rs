@@ -82,7 +82,7 @@ impl Scene {
             label: Some("world"),
             flags,
             update_mode,
-            max_instances: 4, // Static world, pub door, Connor and other characters.
+            max_instances: 6, // World, pub door, Connor, characters, static and scripted props.
         });
         tree[0] = Some(wgpu::TlasInstance::new(
             &blas,

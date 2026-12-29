@@ -114,6 +114,8 @@ pub const ATTRIBUTE_RECEIVER: MeshVertexAttribute = MeshVertexAttribute::new("Re
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 #[bind_group_data(ObjectKey)]
 pub struct ObjectMaterial {
+    #[cfg(feature = "path-tracing")]
+    pub solid_texture: bool,
     #[uniform(0)]
     pub settings: Settings,
     #[texture(1)]
@@ -199,6 +201,15 @@ pub fn apply_black_cutout(
 /// An animated copy of `material` (step 4).
 pub fn animated(material: &ObjectMaterial) -> ObjectMaterial {
     ObjectMaterial { animated: true, ..material.clone() }
+}
+
+#[cfg(feature = "path-tracing")]
+impl ObjectMaterial {
+    pub fn casts_prop_shadow(&self) -> bool {
+        self.solid_texture && self.settings.cutout == 0 && self.settings.lighting != 0
+            && self.settings.haze_from.w == 0. && self.settings.base_colour.w >= 1.
+            && self.alpha_mode == AlphaMode::Opaque
+    }
 }
 
 impl Material for ObjectMaterial {
@@ -482,6 +493,12 @@ pub fn texture_image(width: u32, height: u32, rgba: Vec<u8>, address: ImageAddre
 /// A model material for a texture, colour or missing material (magenta,
 /// never lit, so it stays visible).
 pub fn object_material(look: Look, shading: Shading, light: &ObjectLight, images: &mut Assets<Image>) -> ObjectMaterial {
+    #[cfg(feature = "path-tracing")]
+    let solid_texture = match &look {
+        Look::Texture { rgba, .. } => rgba.chunks_exact(4).all(|p| p[3] == 255),
+        Look::Color(_) => true,
+        Look::Missing(_) => false,
+    };
     let (base, texture, shading) = match look {
         Look::Texture { name, width, height, rgba } => {
             let image = light
@@ -499,6 +516,8 @@ pub fn object_material(look: Look, shading: Shading, light: &ObjectLight, images
     let textured = texture.is_some();
     let anim = |f: fn(&crate::anim_gpu::AnimBuffers) -> &Handle<ShaderBuffer>| light.anim.as_ref().map_or(light.scene_lights.clone(), |a| f(a).clone());
     ObjectMaterial {
+        #[cfg(feature = "path-tracing")]
+        solid_texture,
         settings: light.settings(base, shading, textured),
         texture,
         scene_lights: light.scene_lights.clone(),
