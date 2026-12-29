@@ -16,6 +16,8 @@ see [CREDITS.md](CREDITS.md).
 
 ## Current state
 
+This branch has an untested Modern camera prototype and controller rules, with gamepad input still pending.
+
 A rough picture of how far the project has come.
 The detailed plans are in [docs/DESIGN.md](docs/DESIGN.md), and
 the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).

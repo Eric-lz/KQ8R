@@ -770,11 +770,7 @@ fn main() -> ExitCode {
     } else {
         kq8r_settings.fps_limit
     };
-    let effective_enhanced_3p = if game_mode.is_original() {
-        false
-    } else {
-        kq8r_settings.enhanced_3p_camera
-    };
+    let effective_camera_style = kq8r_settings.camera_style.for_mode(game_mode);
     let effective_enhanced_1p = if game_mode.is_original() {
         false
     } else {
@@ -783,7 +779,7 @@ fn main() -> ExitCode {
     kq8r_settings.fps_limit = effective_fps_limit;
     kq8r_settings.smooth_animations = effective_smooth;
     kq8r_settings.widescreen_hud = effective_corners;
-    kq8r_settings.enhanced_3p_camera = effective_enhanced_3p;
+    kq8r_settings.camera_style = effective_camera_style;
     kq8r_settings.enhanced_1p_camera = effective_enhanced_1p;
     let smooth_line = smooth_view::set(effective_smooth);
     let join_line = if game_mode.is_enhanced() {
@@ -816,7 +812,7 @@ fn main() -> ExitCode {
         effective_smooth,
         kq8r_settings.smooth_join_ms,
         effective_corners,
-        effective_enhanced_3p,
+        effective_camera_style,
         effective_enhanced_1p,
         kq8r_settings.first_person_sensitivity,
     ));
@@ -838,7 +834,7 @@ fn main() -> ExitCode {
         light: args.light,
         haze: args.haze,
         corners: effective_corners,
-        enhanced_3p_camera: effective_enhanced_3p,
+        camera_style: effective_camera_style,
         enhanced_1p_camera: effective_enhanced_1p,
         first_person_sensitivity: kq8r_settings.first_person_sensitivity,
         sound: args.sound,

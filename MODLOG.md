@@ -3,6 +3,13 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Modern camera and controller groundwork (2026-12-29)
+
+- **Changed** Imported ksavila's orbit_camera.rs and gamepad.rs in 6462282f and adapted the action list in controls.rs. Added a three-way third-person preference, legacy setting support and initial camera placement in a separate change.
+- **Why** Keep the M7 camera and original launch available alongside the new option.
+- **Tested** Before viewer integration, `cargo test --release --offline -p kq8-core --lib -- orbit_camera:: gamepad::` passed all 16 selected tests.
+- **Blocked** Both viewer checks exhausted Windows virtual memory, including a single-job retry. Final camera settings, gameplay and reload **not tested**. Controller input is pending. See STATUS.md for resumption steps.
+
 ## Original mode rule for future enhancements (2026-12-29)
 
 - **Changed** AGENTS.md to require every session to keep enhancements off under `--original` and verify both launch modes.

@@ -1,7 +1,4 @@
-//! What an Xbox-style controller does (M8, ours; docs/DESIGN.md "M8
-//! gamepad"). Only the rules; the viewer reads the controller and carries
-//! them out.
-
+//! Adapted from ksavila/KQ8-REA at a6bc30c0. See docs/DESIGN.md.
 use crate::controls::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -209,6 +209,31 @@ impl FpsLimit {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CameraStyle {
+    #[default]
+    Original,
+    Enhanced,
+    Modern,
+}
+
+impl CameraStyle {
+    pub fn for_mode(self, mode: GameMode) -> Self {
+        if mode.is_original() { Self::Original } else { self }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let styles = [Self::Original, Self::Enhanced, Self::Modern];
+        styles[(self as i32 + delta.signum()).rem_euclid(3) as usize]
+    }
+}
+
+impl std::fmt::Display for CameraStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
@@ -217,8 +242,8 @@ pub struct Kq8rSettings {
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
-    /// Whether the M7 enhanced 3rd-person camera is enabled.
-    pub enhanced_3p_camera: bool,
+    /// Third-person camera preference in Enhanced mode.
+    pub camera_style: CameraStyle,
     /// Whether the M7 enhanced 1st-person camera is enabled.
     pub enhanced_1p_camera: bool,
     /// Mouse look speed as a percentage of the default.
@@ -233,7 +258,7 @@ impl Default for Kq8rSettings {
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
         }
@@ -297,9 +322,17 @@ impl Kq8rSettings {
                         s.widescreen_hud = b;
                     }
                 }
+                "camera_style" => {
+                    s.camera_style = match val.to_ascii_lowercase().as_str() {
+                        "original" => CameraStyle::Original,
+                        "enhanced" => CameraStyle::Enhanced,
+                        "modern" => CameraStyle::Modern,
+                        _ => s.camera_style,
+                    };
+                }
                 "enhanced_3p_camera" => {
                     if let Some(b) = parse_bool(val) {
-                        s.enhanced_3p_camera = b;
+                        s.camera_style = if b { CameraStyle::Enhanced } else { CameraStyle::Original };
                     }
                 }
                 "enhanced_1p_camera" => {
@@ -328,7 +361,7 @@ impl Kq8rSettings {
              smooth_animations = {}\r\n\
              smooth_join_ms = {}\r\n\
              widescreen_hud = {}\r\n\
-             enhanced_3p_camera = {}\r\n\
+             camera_style = {}\r\n\
              enhanced_1p_camera = {}\r\n\
              first_person_sensitivity = {}\r\n",
             self.display_mode.config_value(),
@@ -336,7 +369,7 @@ impl Kq8rSettings {
             self.smooth_animations,
             self.smooth_join_ms.min(2000),
             self.widescreen_hud,
-            self.enhanced_3p_camera,
+            self.camera_style,
             self.enhanced_1p_camera,
             self.first_person_sensitivity.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY),
         )
@@ -355,7 +388,7 @@ mod tests {
         assert!(!s.smooth_animations);
         assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
-        assert!(!s.enhanced_3p_camera);
+        assert_eq!(s.camera_style, CameraStyle::Original);
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
         assert_eq!(DEFAULT_WINDOW_WIDTH * 3, DEFAULT_WINDOW_HEIGHT * 4);
@@ -398,6 +431,17 @@ mod tests {
     }
 
     #[test]
+    fn camera_styles_round_trip_and_original_launch_overrides_every_style() {
+        for style in [CameraStyle::Original, CameraStyle::Enhanced, CameraStyle::Modern] {
+            let settings = Kq8rSettings { camera_style: style, ..Default::default() };
+            let loaded = Kq8rSettings::parse(settings.format().as_bytes());
+            assert_eq!(loaded.camera_style.for_mode(GameMode::Enhanced), style);
+            assert_eq!(loaded.camera_style.for_mode(GameMode::Original), CameraStyle::Original);
+            assert_eq!(style.step(1).step(-1), style);
+        }
+    }
+
+    #[test]
     fn parse_and_format_round_trip() {
         let original = Kq8rSettings {
             display_mode: DisplayMode::Borderless,
@@ -405,7 +449,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,
         };
@@ -430,7 +474,7 @@ no_equals_line
         assert_eq!(parsed.display_mode, DisplayMode::Fullscreen);
         assert!(parsed.smooth_animations);
         assert!(!parsed.widescreen_hud);
-        assert!(parsed.enhanced_3p_camera);
+        assert_eq!(parsed.camera_style, CameraStyle::Enhanced);
         assert!(!parsed.enhanced_1p_camera);
         assert_eq!(parsed.first_person_sensitivity, 100);
     }

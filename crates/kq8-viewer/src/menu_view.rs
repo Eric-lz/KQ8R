@@ -3162,7 +3162,7 @@ pub fn menu_step(
                         menu.kq8r_settings.widescreen_hud = g.corners;
                     }
                     if let Some(cam) = game_cam.as_ref() {
-                        menu.kq8r_settings.enhanced_3p_camera = cam.is_enhanced_3p();
+                        menu.kq8r_settings.camera_style = cam.camera_style();
                         menu.kq8r_settings.enhanced_1p_camera = cam.is_enhanced_1p();
                     }
                     menu.enh_options_state.reset_on_open(&opts_snapshot);
@@ -3176,7 +3176,7 @@ pub fn menu_step(
                         menu.kq8r_settings.display_mode.config_value(),
                         menu.kq8r_settings.smooth_animations,
                         menu.kq8r_settings.widescreen_hud,
-                        menu.kq8r_settings.enhanced_3p_camera,
+                        menu.kq8r_settings.camera_style,
                         menu.kq8r_settings.enhanced_1p_camera,
                     );
                     menu.summary(&shared, msg);
@@ -3552,7 +3552,7 @@ pub fn menu_step(
                     "applied Enhanced Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2})"
                 ));
             }
-            EnhancedAction::ApplyKq8rSettings { display_mode, fps_limit, smooth_animations, smooth_join_ms, widescreen_hud, enhanced_3p_camera, enhanced_1p_camera } => {
+            EnhancedAction::ApplyKq8rSettings { display_mode, fps_limit, smooth_animations, smooth_join_ms, widescreen_hud, camera_style, enhanced_1p_camera } => {
                 if display_mode != menu.applied_display_mode {
                     if let Ok(mut win) = window.single_mut() {
                         crate::menu_enhanced::apply_window_mode(&mut win, display_mode, is_turbo);
@@ -3568,16 +3568,16 @@ pub fn menu_step(
                     g.corners = widescreen_hud;
                 }
                 if let Some(cam) = game_cam.as_deref_mut() {
-                    cam.set_enhanced_3p(enhanced_3p_camera);
+                    cam.set_camera_style(camera_style);
                     cam.set_enhanced_1p(enhanced_1p_camera);
                 }
                 if let Some(o) = change.options.as_mut() {
                     o.corners = widescreen_hud;
-                    o.enhanced_3p_camera = enhanced_3p_camera;
+                    o.camera_style = camera_style;
                     o.enhanced_1p_camera = enhanced_1p_camera;
                 }
                 menu.note(format!(
-                    "applied KQ8R settings: display={}, fps={}, smooth={smooth_animations}, join_ms={smooth_join_ms}, widescreen_hud={widescreen_hud}, enhanced_3p={enhanced_3p_camera}, enhanced_1p={enhanced_1p_camera} ({smooth_msg}; {join_msg})",
+                    "applied KQ8R settings: display={}, fps={}, smooth={smooth_animations}, join_ms={smooth_join_ms}, widescreen_hud={widescreen_hud}, enhanced_3p={camera_style}, enhanced_1p={enhanced_1p_camera} ({smooth_msg}; {join_msg})",
                     display_mode.config_value(),
                     fps_limit.config_value(),
                 ));
@@ -3618,7 +3618,7 @@ pub fn menu_step(
                     menu.kq8r_settings.widescreen_hud = g.corners;
                 }
                 if let Some(cam) = game_cam.as_ref() {
-                    menu.kq8r_settings.enhanced_3p_camera = cam.is_enhanced_3p();
+                    menu.kq8r_settings.camera_style = cam.camera_style();
                     menu.kq8r_settings.enhanced_1p_camera = cam.is_enhanced_1p();
                 }
                 menu.enhancements_state.reset_on_open();
@@ -3630,7 +3630,7 @@ pub fn menu_step(
                     menu.kq8r_settings.smooth_animations,
                     menu.kq8r_settings.smooth_join_ms,
                     menu.kq8r_settings.widescreen_hud,
-                    menu.kq8r_settings.enhanced_3p_camera,
+                    menu.kq8r_settings.camera_style,
                     menu.kq8r_settings.enhanced_1p_camera,
                     menu.kq8r_settings.first_person_sensitivity,
                 );
@@ -3696,7 +3696,7 @@ pub fn menu_step(
                             menu.kq8r_settings.smooth_animations,
                             menu.kq8r_settings.smooth_join_ms,
                             menu.kq8r_settings.widescreen_hud,
-                            menu.kq8r_settings.enhanced_3p_camera,
+                            menu.kq8r_settings.camera_style,
                             menu.kq8r_settings.enhanced_1p_camera,
                             menu.kq8r_settings.first_person_sensitivity,
                         );

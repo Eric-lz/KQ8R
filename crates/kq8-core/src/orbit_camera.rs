@@ -1,3 +1,4 @@
+//! Adapted from ksavila/KQ8-REA at a6bc30c0. See docs/DESIGN.md.
 //! The Modern third-person camera (M8, ours; not in the original): an
 //! over-the-shoulder view the mouse turns freely. Only the maths; the
 //! viewer decides when it draws. Angles are those of

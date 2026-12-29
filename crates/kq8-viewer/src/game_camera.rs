@@ -10,6 +10,7 @@
 //! width sideways, one window height forward/back; camera.md "Swinging and
 //! zooming" rule 1, M3 3o-3).
 
+use kq8_core::kq8r_settings::CameraStyle;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use kq8_core::camera::{connor_moved, follow_switch, ground_line_hit, view_angles, view_direction, wrap, Camera, Followed, Input, Mode, ViewBlockers, DEFAULT_TILT, FOLLOW_TURN_FROM};
@@ -147,8 +148,8 @@ impl GameCam {
     }
 
     /// Whether the M7 enhanced 3rd-person orbit camera is enabled.
-    pub fn is_enhanced_3p(&self) -> bool {
-        self.cam.is_enhanced_3p()
+    pub fn camera_style(&self) -> CameraStyle {
+        self.cam.camera_style()
     }
 
     /// Whether the M7 enhanced 1st-person FPS camera is enabled.
@@ -193,11 +194,11 @@ impl GameCam {
 
     /// Enables or disables the M7 enhanced 3rd-person orbit camera without
     /// snapping from the current pose.
-    pub fn set_enhanced_3p(&mut self, on: bool) {
-        if self.cam.is_enhanced_3p() == on {
+    pub fn set_camera_style(&mut self, on: CameraStyle) {
+        if self.cam.camera_style() == on {
             return;
         }
-        self.cam.set_enhanced_3p(on);
+        self.cam.set_camera_style(on);
         self.pending.push("enhanced_3p");
         self.log.detail(format!(
             "camera update {}: enhanced 3rd-person camera -> {} (M7 Step 2)",

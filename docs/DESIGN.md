@@ -4645,3 +4645,13 @@ Optional modern FPS first-person camera attached to **Options → Enhancements �
   - **F5 free-camera movement — Implemented:** Stop Connor's current player-controlled steps as the free camera takes over, and clear movement, turn, strafe, and jump input while it is active. Scripts and physics keep running. Movement controls return with the game camera.
 
 
+
+### Modern controls integration plan (2026-12-29)
+
+1. Bring over ksavila's camera and controller work from KQ8-REA in small,
+   credited steps. Keep our existing menus, save format and M7 camera.
+2. Offer Original, Enhanced and Modern in the Enhanced camera selector.
+   Read old camera preferences and keep first-person settings independent.
+3. Connect controller movement, looking, actions, menus and inventory to
+   the compatible cameras. Keep the original launch isolated from all new input.
+4. Check both launch modes with targeted tests and logs, including reload.

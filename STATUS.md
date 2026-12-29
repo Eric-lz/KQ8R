@@ -1,5 +1,36 @@
 # STATUS
 
+## Modern controls worktree (2026-12-29)
+
+Stopped after two viewer checks exhausted Windows virtual memory. No settings
+were changed on the machine. The existing M7 checkout is separate.
+
+- Local commit 6462282f preserves ksavila's author identity and links to the
+  source commits. The imported files match the fork at a6bc30c0. Our follow-up
+  adapts the action list from controls.rs (introduced in 89799533) and starts
+  wiring the rig into our fixed camera updates and Enhanced menu.
+- Before wiring the menu, 16 tests passed with
+  `cargo test --release --offline -p kq8-core --lib -- orbit_camera:: gamepad::`.
+  The final changes are **not tested**. Both viewer checks used the shared
+  project target directory. See target/check.log (Windows error 1455) and
+  target/check-one.log (single job failed allocating memory in windows).
+- After enough memory is available, run from this worktree
+  `cargo check --release --offline -j 1 -p kq8-viewer` and
+  `cargo test --release --offline -j 1 -p kq8-core --lib -- orbit_camera:: gamepad:: kq8r_settings:: kq8r_menu:: camera::`.
+  Expect no compiler errors and all selected tests to pass. Verify legacy
+  settings, Original/Enhanced/Modern cycling and forced Original mode.
+- The current Modern prototype uses the existing mouse drag and wheel.
+  Still missing free mouse look, crosshair targeting and camera-relative
+  movement. The controller rules have no viewer input yet. Connect gameplay,
+  menu, map and inventory actions, button prompts and help. Check both
+  Enhanced and Modern cameras and keep controller input off in --original.
+- Check saved camera restoration in game_camera.rs and load.rs and exercise
+  save/load, first person, cutscenes and F5 in logs. Neither launch mode,
+  controller hardware nor save/reload has been tested on this branch.
+  No push or merge was requested.
+
+## Earlier project handoff
+
 Hand-over in case the chat is lost. Updated 2026-12-26 (M6 marked **done**).
 
 M0–M6 are **done**. All 7 script-coverage batches are complete (`136/138` distinct commands, `98.6%`, `16,006/16,008` uses = `100.0%` in `docs/SCRIPT-COVERAGE.md` — only the unused `Swamp/BOILOIL.CS` `beep` typo and Daventry's `offej.cs` easter-egg `KQObject::setGroupsAlways` remain; `10/10` Connor states; `7/7` event kinds), all 46 mandatory checkpoints in `docs/MAIN-QUEST-CHECKLIST.md` are verified (`[x]`/`[~]`), all `Q208`–`Q227` are answered and implemented (`Q227` confirmed exact original behaviour; zero open recent questions in `docs/behaviour/QUESTIONS.md`), first-person mode (`F2` / `setFirstPerson`), Save-State Audit Batches A–C + compile-time exhaustive-field save/load guards, Graphics Brightness slider (`setBrightness`), fresh-install + official 1.03 `<world>/patch/` support, standalone `no-console` packaging, and the final M6 small polish/parity items are all complete. Targeted tests pass for each modified crate/module (full workspace not re-run).
