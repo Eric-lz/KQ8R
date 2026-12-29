@@ -21,9 +21,48 @@ Keep Original mode isolated. Art tuning and presets can wait.
    emitting materials, spells and switches.
 6. **Movement.** Connor, nearby characters and solid world props cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
 7. **Noise.** Spatial filtering is live for bounced surface lighting. Temporal filtering remains open.
-8. **Materials.** Try water reflections, then armour and weapons.
+8. **Materials.** Daventry water reflections are experimental and off by default. Review armour and weapons next.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Water reflections
+
+In Daventry bounce mode, look north from the bank and compare with
+**Ctrl+Shift+Backslash**. The label says **Water reflections** when on.
+Reflections start disabled. The player confirmed that the effect works
+but found the appearance unsatisfactory. Keep the matte default until
+the reflected colours, silhouettes and lack of distortion are reviewed.
+The scripted equivalent is `--key pt-water,75`.
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 186368,192102,3.14159 --god --key f2,2
+```
+
+Look across the water, then down. More sky and shoreline should show
+at shallow angles. The original animation tints the reflection.
+The renderer tags 394 of 32,768 ground triangles at load. It excludes
+four mixed swamp squares. Changes to flags during play do not rebuild
+that classification. Direct sun and Original keep their old appearance.
+
+Each water sample traces one reflection ray, plus a sun visibility ray
+for a sun-facing static hit. The sky uses the existing sky lighting.
+Terrain and buildings reflect their average colour under sky and sun.
+Other casters give dark silhouettes. There is no refraction, wave
+distortion, local lamp reflection or recursive reflection. The filter
+keeps reflected light separate and rejects bounce across the water edge.
+
+Windowless checks from the worktree root use the following commands.
+
+```powershell
+$env:KQ8_GAME_DIR=(Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --features path-tracing daventry_water_material -- --ignored --nocapture
+cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture
+```
+
+The terrain check found 14 consecutive water squares ahead of this
+bank. On synthetic geometry, Vulkan measured blue light of 0.182
+looking steeply down, 0.668 at a shallow angle and 0.070 with the
+reflection blocked. Signed depth stayed unchanged.
 
 ### Live indirect filter
 

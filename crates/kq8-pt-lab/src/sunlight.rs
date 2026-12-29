@@ -206,6 +206,33 @@ fn prop_shadows_without_window() -> Result<()> {
         assert!(filtered.iter().zip(&raw).all(|(a,b)| a[3] == b[3]));
         assert!(filtered.iter().zip(&raw).any(|(a,b)| a[..3] != b[..3]));
         assert_eq!(read(&params)?,raw, "switching back restores the reference");
+        // Same triangle with a water tag. Aim the reflection up into a
+        // blue sky, then put a moving blocker directly in the reflected ray.
+        let water = floor.map(|[p, _]| [p, [0.5, 0.5, 0.5, -1.]]);
+        let wet = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &water), 3, true)?;
+        params[8][0] = 0.;
+        params[7] = [0.; 4];
+        params[6] = [0., 0., 0.25, 0.];
+        let blue = |y: f32, mode: f32, eye_mode: f32, props: &[[f32; 3]]| -> Result<f32> {
+            let mut frame = params;
+            frame[4][1] = y;
+            frame[4][3] = eye_mode;
+            frame[5][3] = mode;
+            wet.casters.lock().unwrap().update(&device, &queue, [&[], &[], &[], props, &[]]);
+            let buffer = wet.submit(&device, &queue, &target, &geometry, &frame, 0, None).0.unwrap();
+            let pixel = gpu::read::<[u16;4]>(&device, buffer)?[((HEIGHT/2)*WIDTH + WIDTH/2) as usize];
+            assert_eq!(pixel[3], raw[((HEIGHT/2)*WIDTH + WIDTH/2) as usize][3]);
+            Ok(positive_half(pixel[2]))
+        };
+        let across = blocker.map(|[x,y,z]| [x,y+10.,z]);
+        let steep = blue(-0.1, 2., 1., &[])?;
+        let shallow = blue(-15., 2., 1., &[])?;
+        let blocked = blue(-15., 2., 1., &across)?;
+        println!("water blue steep={steep} shallow={shallow} blocked={blocked}");
+        assert!(shallow > steep + 0.3 && shallow > blocked + 0.3);
+        assert!(blue(-15., 2., 3., &[])? < shallow - 0.3);
+        assert!(blue(-15., 1., 1., &[])? > 0.5);
+        assert_eq!(blue(-15., 0., 1., &[])?, 0.25);
     } else if let Some(indirect) = &pass.indirect {
         // This scene has no indirect light. Filtering must leave the two
         // sources and their soft shadow edges untouched.

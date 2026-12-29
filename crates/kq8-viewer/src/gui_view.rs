@@ -1468,6 +1468,7 @@ pub fn gui_step(
                 && lower != "pt-ambient"
                 && lower != "pt-fill"
                 && lower != "pt-filter"
+                && lower != "pt-water"
                 && lower != "pt-reconstruct"
                 && lower != "escape"
         });

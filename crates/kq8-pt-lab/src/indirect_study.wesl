@@ -11,7 +11,8 @@ fn filter_pixel(p: vec2i) -> vec4f {
     let size = vec2i(textureDimensions(light));
     let centre = textureLoad(geometry,p,0);
     let value = textureLoad(light,p,0).rgb;
-    let base = textureLoad(indirect,p,0).rgb;
+    let centre_bounce = textureLoad(indirect,p,0);
+    let base = centre_bounce.rgb;
     var sum = base;
     var weight = 1.0;
     var edge = 0.;
@@ -26,8 +27,11 @@ fn filter_pixel(p: vec2i) -> vec4f {
                 if abs(x) <= 1 && abs(y) <= 1 { edge = 1.; }
                 continue;
             }
+            // A flat bank can share the water plane.
+            let neighbour = textureLoad(indirect,q,0);
+            if neighbour.w != centre_bounce.w { continue; }
             let w = exp(-0.5*f32(x*x+y*y));
-            sum += w*textureLoad(indirect,q,0).rgb;
+            sum += w*neighbour.rgb;
             weight += w;
         }
     }

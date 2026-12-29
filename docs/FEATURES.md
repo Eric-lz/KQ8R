@@ -1,5 +1,7 @@
 # What works, in detail
 
+Daventry bounce mode defaults to matte water with optional [water reflections](PATH-TRACING.md#water-reflections), toggled with **Ctrl+Shift+Backslash**.
+
 Daventry bounce mode uses [filtered indirect light](PATH-TRACING.md#live-indirect-filter) on terrain and buildings, with **Ctrl+Backslash** for comparison.
 
 The [indirect lighting study](PATH-TRACING.md#indirect-lighting-study) compares GPU time and lighting error on a fixed scene.

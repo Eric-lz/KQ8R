@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Daventry water reflections (2026-12-29, path-tracing branch)
+
+- Use stock flags to add an angle-dependent reflection to plain water in bounce mode. The player confirmed the effect works but looks poor. Default to matte water and keep Ctrl+Shift+Backslash for experiments. Keep the animated tint. No new assets, gameplay or saved state.
+- Release build and both [windowless checks](docs/PATH-TRACING.md#water-reflections) passed. 197 squares qualified. Reflected blue increased at shallow angles and fell with a blocker. Depth stayed unchanged.
+- Static reflections use average colours and other casters appear as silhouettes. Performance, DX12 and live retest of the changed default **not tested**.
+
 ## Live four-ray indirect lighting and 5 by 5 filter (2026-12-29, path-tracing branch)
 
 - Enabled spatial filtering for Daventry bounce lighting on ground and buildings. Ctrl+Backslash switches to eight unfiltered rays and back. Keep models at eight rays. Preserve signed depth and direct light. The lighting timer now includes the filter. No gameplay or saved data changes.

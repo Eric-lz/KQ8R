@@ -8,6 +8,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-28)
 
+- **Water reflections (2026-12-29).** [Try the Daventry bank](docs/PATH-TRACING.md#water-reflections). Windowless stock coverage and Vulkan angle, blocker and matte comparisons passed. The player confirmed the effect works but looks poor. Disabled by default. FPS and DX12 **not tested**.
+
 - **Live indirect filter (2026-12-29).** [Daventry bounce mode](docs/PATH-TRACING.md#live-indirect-filter) now defaults to four rays and a 5 by 5 filter. Ctrl+Backslash selects the eight-ray comparison. The scripted pub check measured about 53 to 54 FPS filtered vs 40 unfiltered on Vulkan. Player confirmed similar appearance and a small FPS gain. Grain remains subtle.
 
 - **Indirect lighting study (2026-12-29).** [Pub comparison](docs/PATH-TRACING.md#indirect-lighting-study) favours a live trial of four paths and a 5 by 5 filter. Estimated surface time 15.677 ms vs 22.751 ms, with lower overall and boundary error. Two paths increased boundary error. See the live trial above.

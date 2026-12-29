@@ -315,10 +315,52 @@ fn model_light(s: ModelPoint) -> @location(0) vec4f {
     return vec4f(result.rgb, select(s.position_key.w, -s.position_key.w, frame.eye.w == 2.0));
 }
 
+// Plain Daventry water. Trace a single smooth reflection. Static surfaces
+// have average paint, while moving blockers have geometry only.
+fn reflected_light(start: vec3f, dir: vec3f) -> vec3f {
+    let hit = trace(start, dir);
+    if !hit.valid { return sky(dir); }
+    if hit.caster { return vec3f(0.0); }
+    let i = hit.first;
+    let a = vertices[i].p.xyz;
+    let n = normalize(cross(vertices[i+1u].p.xyz-a, vertices[i+2u].p.xyz-a));
+    let face = select(-n, n, dot(n,dir) < 0.0);
+    let point = start + hit.distance * dir + 0.005 * face;
+    var light = frame.ambient.rgb * (0.5 + 0.5 * face.y);
+    let c = dot(face, frame.sun.xyz);
+    if c > 0.0 && !trace(point, frame.sun.xyz).valid {
+        light += frame.direct.rgb * c;
+    }
+    return reflectance(vertices[i].paint.rgb) * light;
+}
+
+fn water_enabled(s: Surface) -> bool {
+    // eye.w = 0 for pub measurements, 3 for the matte comparison.
+    return s.paint.w < 0.0 && frame.sun.w > 0.5 && frame.eye.w != 0.0 && frame.eye.w != 3.0;
+}
+
+fn surface_lighting(s: Surface) -> Lighting {
+    let start = s.p + 0.005*s.normal;
+    var result = lighting(start, s.normal, s.clip.xy, true);
+    if water_enabled(s) {
+        let incident = normalize(s.p - frame.eye.xyz);
+        // Schlick approximation with water's normal-incidence reflectance.
+        let grazing = 1.0 - clamp(-dot(incident, s.normal), 0.0, 1.0);
+        let amount = 0.02 + 0.98 * grazing*grazing*grazing*grazing*grazing;
+        let reflected = reflected_light(start, reflect(incident, s.normal));
+        // The display multiplies by the animated texture. Compensate its
+        // mean brightness, with a limit on gain for very dark textures.
+        let mean = dot(s.paint.rgb, vec3f(0.2126,0.7152,0.0722));
+        result.rgb = mix(result.rgb, reflected / max(0.125, mean), amount);
+        result.indirect *= 1.0 - amount;
+    }
+    return result;
+}
+
 // Signed depth records direct occlusion even when the point receives bounce.
 @fragment
 fn illuminate(s: Surface) -> TraceSample {
-    let result = lighting(s.p + 0.005*s.normal, s.normal, s.clip.xy,true);
+    let result = surface_lighting(s);
     return surface_output(s,result);
 }
 
@@ -330,9 +372,9 @@ struct StudySample {
 
 @fragment
 fn split_surface(s: Surface) -> StudySample {
-    let result = lighting(s.p + 0.005*s.normal, s.normal, s.clip.xy,true);
+    let result = surface_lighting(s);
     let surface = surface_output(s,result);
-    return StudySample(surface.light, surface.geometry, vec4f(result.indirect,1.));
+    return StudySample(surface.light, surface.geometry, vec4f(result.indirect,select(1.,2.,water_enabled(s))));
 }
 
 fn surface_output(s: Surface, result: Lighting) -> TraceSample {
@@ -358,7 +400,7 @@ fn surface_output(s: Surface, result: Lighting) -> TraceSample {
         let high = vec3f(2050.0,110.25,-2626.75);
         let ramp = select(0.0, 8.0, all(s.p >= low) && all(s.p <= high));
         return TraceSample(vec4f(dot(light,luma),dot(reflectance(s.paint.rgb),luma),before,
-                                 (group+distant+ramp)*s.paint.w), vec4f(0.0));
+                                 (group+distant+ramp)*max(s.paint.w,0.)), vec4f(0.0));
     }
     return TraceSample(vec4f(light,depth), vec4f(s.normal, sign(depth) * s.clip.z));
 }

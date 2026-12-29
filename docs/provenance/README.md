@@ -13,6 +13,13 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Daventry water (2026-12-29, path-tracing branch)
+
+The [water pass](../PATH-TRACING.md#water-reflections) uses the stock
+[terrain flags](../behaviour/water.md) and our existing ray queries.
+The Schlick angle curve, 2% base reflectance and texture compensation
+are renderer choices. No additional game textures or external code.
+
 ## Live indirect filter (2026-12-29, path-tracing branch)
 
 The [live filter](../PATH-TRACING.md#live-indirect-filter) uses our

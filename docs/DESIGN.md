@@ -4977,3 +4977,13 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
 3. Include filtering in the lighting timer. Check direct shadow edges
    and indirect smoothing without a window, then compare the two live
    modes in one short pub run. No changes to gameplay or save data.
+
+### Daventry water material (experimental, off by default) (2026-12-29)
+
+1. Use the stock terrain flags per square to identify plain water at
+   world load. Exclude swamp and hazardous liquids. Leave unknowns matte.
+2. In bounce mode trace a reflection from visible water toward the sky
+   or scene. Blend by viewing angle, retaining the original animated
+   texture as a tint. Keep reflections separate from filtered bounce.
+3. Log coverage and provide a diffuse comparison. Check with windowless
+   GPU tests. No new assets, gameplay changes or saved state.

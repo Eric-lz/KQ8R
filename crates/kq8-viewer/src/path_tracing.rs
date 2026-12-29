@@ -43,14 +43,31 @@ fn packed(light: [f32; 4]) -> u16 {
     (g << 12) | (r << 8) | (g << 4) | b
 }
 
-fn triangles(ground: &load::Ground, objects: &load::Objects) -> (Vec<Vertex>, usize) {
+fn plain_water(flags: u32) -> bool {
+    use kq8_data::envinfo::{FIRE, ICE, LIQUID, WATER};
+    flags & (LIQUID | ICE | FIRE) == WATER
+}
+
+fn terrain_vertices(ground: &load::Ground, water: bool) -> Vec<Vertex> {
+    let (width, _) = ground.terrain.squares();
     let mut vertices = Vec::new();
     for group in &ground.groups {
         let rgb = paint(&group.look).unwrap_or([0.17, 0.18, 0.12, 0.]);
         for t in &group.triangles {
-            add(&mut vertices, t.positions, rgb);
+            // A texture group can span both banks and water. Classify each square.
+            let (x, y) = t.square;
+            let mut paint = rgb;
+            if water && ground.terrain.square_flags.get(y * width + x).is_some_and(|&f| plain_water(f)) {
+                paint[3] = -1.;
+            }
+            add(&mut vertices, t.positions, paint);
         }
     }
+    vertices
+}
+
+fn triangles(ground: &load::Ground, objects: &load::Objects, water: bool) -> (Vec<Vertex>, usize) {
+    let mut vertices = terrain_vertices(ground, water);
     let terrain = vertices.len() / 3;
     for (placement, index, unused) in &objects.placed {
         let (_, shape) = &objects.shapes[*index];
@@ -62,7 +79,7 @@ fn triangles(ground: &load::Ground, objects: &load::Objects) -> (Vec<Vertex>, us
             let Some(mut rgb) = paint(&group.look) else {
                 continue;
             };
-            // Only the measurement draw reads this spare channel.
+            // Positive tags are reserved for the pub measurement draw.
             rgb[3] = if placement.name.eq_ignore_ascii_case("Pub") {
                 1.
             } else {
@@ -117,7 +134,10 @@ pub fn check_display(
         return;
     }
     let started = Instant::now();
-    let (mut vertices, ground_count) = triangles(ground, objects);
+    let water = bounce;
+    let (mut vertices, ground_count) = triangles(ground, objects, water);
+    let wet = vertices[..3 * ground_count].chunks_exact(3).filter(|t| t[0][1][3] < 0.).count();
+    report(format!("water geometry tagged={water} tagged_triangles={wet}/{ground_count}"));
     display_coordinates(&mut vertices);
     let buildings = vertices.len() / 3 - ground_count;
     match kq8_pt_lab::probe::build(device, queue, &vertices, ground_count) {
@@ -161,7 +181,7 @@ pub fn bake(
         .suns
         .first()
         .and_then(|s| (-Vec3::from(s.aim)).try_normalize())?;
-    let (mut vertices, terrain) = triangles(ground, objects);
+    let (mut vertices, terrain) = triangles(ground, objects, false);
     // The older terrain bake has no live material selector.
     for [_, paint] in &mut vertices {
         for channel in &mut paint[..3] {
@@ -234,6 +254,7 @@ struct SunFrame {
     // None keeps the two-way --pt-sun comparison.
     bounce: Option<bool>,
     filtered: bool,
+    water: bool,
     depth: u32,
     material: BounceMaterial,
     pub_center: Option<Vec3>,
@@ -335,6 +356,7 @@ fn setup_sun(
         .map(|(p, _, _)| Vec3::from(crate::to_bevy(p.position, [0.; 3])));
     Some(SunFrame {
         filtered: pass.supports_filter(),
+        water: false,
         pass: Arc::new(pass),
         bounce: bounce.then_some(true),
         depth: 1,
@@ -379,6 +401,7 @@ pub(crate) struct BounceControl {
     material: BounceMaterial,
     hidden: bool,
     filtered: bool,
+    water: bool,
     lights: PtLights,
     lights_enabled: bool,
 }
@@ -479,8 +502,9 @@ fn bounce_label(
             FillMode::Occluded => format!("AO {}", control.lights.fill),
         };
         let rays = if control.filtered && frame.pass.supports_filter() { "4 rays + 5x5" } else { "8 rays" };
+        let comparison = if control.water { "   Water reflections" } else { "" };
         format!(
-            "{} {unit}   {rays}   {:?}   Lights {lights}   Fill {fill}   GPU {cost}",
+            "{} {unit}   {rays}{comparison}   {:?}   Lights {lights}   Fill {fill}   GPU {cost}",
             control.depth, control.material
         )
     } else {
@@ -499,6 +523,7 @@ pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial, ligh
             material,
             hidden: false,
             filtered: true,
+            water: false,
             lights,
             lights_enabled: true,
         })
@@ -885,6 +910,7 @@ fn extract_sun(
                 stats.characters = members;
             }
             if let Some(control) = control.as_ref() {
+                current.water = control.water;
                 current.filtered = control.filtered && current.pass.supports_filter();
                 current.depth = control.depth;
                 current.material = control.material;
@@ -943,7 +969,9 @@ fn draw_sun(
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
     let mut params: SunParams = [[0.; 4]; 9 + 3 * MAX_LIGHTS];
     params[..4].copy_from_slice(&clip.to_cols_array_2d());
-    params[4] = view.world_from_view.translation().extend(if frame.diagnostic { 2. } else { 1. }).to_array();
+    // eye.w selects the measurement, reconstruction or material comparison draw.
+    let mode = if frame.diagnostic { 2. } else if !frame.water { 3. } else { 1. };
+    params[4] = view.world_from_view.translation().extend(mode).to_array();
     params[5..8].copy_from_slice(&frame.light);
     params[8] = [
         frame.points.len() as f32,
@@ -1279,6 +1307,7 @@ pub fn toggle(
                 "pt-ambient",
                 "pt-fill",
                 "pt-filter",
+                "pt-water",
                 "pt-reconstruct",
             ]
             .iter()
@@ -1308,7 +1337,9 @@ pub fn toggle(
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-lights"));
     let fill_key = keys.just_pressed(KeyCode::Backslash) && control.is_some();
-    let filter_step = (fill_key && ctrl)
+    let water_step = (fill_key && ctrl && shift)
+        || scripted.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("pt-water"));
+    let filter_step = (fill_key && ctrl && !shift)
         || scripted.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("pt-filter"));
     let fill_step = (fill_key && shift && !ctrl)
         || scripted
@@ -1318,7 +1349,8 @@ pub fn toggle(
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-ambient"));
-    let step = filter_step
+    let step = water_step
+        || filter_step
         || ambient_step
         || fill_step
         || light_step
@@ -1338,7 +1370,9 @@ pub fn toggle(
             control.hidden = !control.hidden;
             return;
         }
-        if filter_step {
+        if water_step {
+            control.water = !control.water;
+        } else if filter_step {
             if !frame.pass.supports_filter() { return; }
             control.filtered = !control.filtered;
         } else if ambient_step {
@@ -1358,12 +1392,12 @@ pub fn toggle(
         frame.bounce = Some(true);
         frame.timing = default();
         shared.log.lock().unwrap().summary(format!(
-            "PT: selected {} bounces material={:?} local={} fill={:?} {} indirect_filter={}",
+            "PT: selected {} bounces material={:?} local={} fill={:?} {} indirect_filter={} water={}",
             control.depth,
             control.material,
             control.lights_enabled,
             control.lights.fill_mode,
-            control.lights.fill, control.filtered && frame.pass.supports_filter()
+            control.lights.fill, control.filtered && frame.pass.supports_filter(), control.water
         ));
         if scene.surface_view == Some(4) {
             return;
@@ -1431,6 +1465,35 @@ mod pub_probe;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires stock Daventry data in KQ8_GAME_DIR"]
+    fn daventry_water_material() {
+        let game = kq8_data::GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
+        let world = load::World::open(&game, "Daventry").unwrap();
+        let mut log = Log::create("water-material").unwrap();
+        log.quiet = true;
+        let ground = load::load_ground(&game, &world, &mut log).unwrap();
+        // Locate a dry bank looking north over several water squares.
+        let (width, _) = ground.terrain.squares();
+        let size = ground.terrain.settings.square_size();
+        let flags = &ground.terrain.square_flags;
+        let (i, span) = (0..flags.len()).filter(|&i| !plain_water(flags[i]))
+            .map(|i| (i, flags[i..].iter().step_by(width).skip(1).take_while(|&&f| plain_water(f)).count()))
+            .max_by_key(|&(_, span)| span).unwrap();
+        println!("bank x={} y={} span={span}", (i % width) as f32 * size + size * 0.5, (i / width) as f32 * size + size * 0.9);
+        let tagged = terrain_vertices(&ground, true);
+        let matte = terrain_vertices(&ground, false);
+        let wet = tagged.iter().filter(|v| v[1][3] < 0.).count();
+        println!("plain water triangles={} total={}", wet / 3, tagged.len() / 3);
+        assert_eq!(wet, 197 * 6);
+        assert_eq!(tagged.len(), matte.len());
+        for (mut a, b) in tagged.into_iter().zip(matte) {
+            a[1][3] = 0.;
+            assert_eq!(a, b);
+        }
+    }
+
     #[test]
     fn prop_shadow_tracks_instances_and_clears_after_removal() {
         let mut props = PropMeshes::default();
