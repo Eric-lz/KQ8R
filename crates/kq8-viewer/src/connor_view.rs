@@ -1396,6 +1396,7 @@ pub fn spawn_connor(
 /// Keys: Connor's movement keys (held order) and the test keys G and B.
 #[allow(clippy::too_many_arguments)]
 pub fn connor_keys(
+    pad: Option<Res<crate::gamepad_input::Pad>>,
     keys: Res<ButtonInput<KeyCode>>,
     sim: Option<ResMut<ConnorSim>>,
     shared: Res<Shared>,
@@ -1624,6 +1625,23 @@ pub fn connor_keys(
         sim.log.detail(line);
     }
     sim.intent.turn = sim.turn_keys.turn;
+    // Use the same heading conventions for the stick and Modern movement keys.
+    if let Some(cam) = game_cam.as_deref().filter(|cam| cam.following && !cam.is_first_person()) {
+        let yaw = cam.angles()[2];
+        let stick = pad.as_deref().and_then(|p| p.walk);
+        if !sim.hands_off && sim.walker.mode == Mode::Free && (cam.modern_active() || stick.is_some()) {
+            let c = &sim.controls;
+            let direction = match stick {
+                Some(w) => Some(kq8_core::orbit_camera::steer_to(yaw, w.angle, w.back)),
+                None => kq8_core::orbit_camera::steer(yaw, forward, c.axis(c.left, c.right)),
+            };
+            sim.intent.turn = 0;
+            if let Some((heading, amount)) = direction {
+                sim.walker.heading = heading;
+                sim.intent.forward = amount;
+            }
+        }
+    }
     if run_pressed && sim.hands_off {
         let line = format!("connor update {}: run key pressed: ignored (handsOff)", sim.updates);
         sim.log.detail(line);

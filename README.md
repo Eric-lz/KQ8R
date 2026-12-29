@@ -16,7 +16,7 @@ see [CREDITS.md](CREDITS.md).
 
 ## Current state
 
-This branch has an untested Modern camera prototype and controller rules, with gamepad input still pending.
+This branch adds a Modern camera and Xbox-style controller input to Enhanced launches, with hardware testing pending.
 
 A rough picture of how far the project has come.
 The detailed plans are in [docs/DESIGN.md](docs/DESIGN.md), and
@@ -133,7 +133,37 @@ and use console commands. Type `help` to get a list of commands.
 
 ### Key bindings
 
-Follows original game's default keybindings, plus extra debugging keys.
+Choose **Options → Enhancements → 3rd-Person Camera** to cycle through Original, Enhanced and Modern.
+Launching with `--original` disables the new camera and controller input.
+
+| Modern camera | Action |
+| --- | --- |
+| Mouse / wheel | Look around / zoom |
+| WASD or movement keys | Move relative to the camera |
+| Left click / E | Attack or use an item / interact even with a weapon drawn |
+| F / X | Draw or put away a weapon / return the held item |
+| Z, middle or right click | Switch between aiming and the inventory pointer |
+| Home | Center behind Connor |
+
+A gold ring indicates an interaction within reach, gray indicates a distant target and red indicates a combat target.
+
+| Xbox-style controller | Action |
+| --- | --- |
+| Left / right stick | Move / look |
+| A / X | Jump / interact |
+| Y / D-pad up | Draw or put away a weapon / switch weapons |
+| RT / LT + RT | Attack / heavy melee attack |
+| B | Return a held item or open and close inventory |
+| D-pad, A, X in inventory | Select, use or describe an item |
+| LB / RB / D-pad down | Select previous or next consumable / use it |
+| Left stick press / D-pad right | Toggle run / bottom bar |
+| Right stick press / double press | Center view / toggle first person |
+| View / Start | Map / menu |
+| Left stick and A on map | Point and drag, with LB and RB to change pages |
+| Right stick and triggers on map | Pan and zoom |
+| D-pad or left stick, A, B in menus | Navigate or point, confirm, go back |
+
+The camera and controller modules are adapted from [ksavila's fork](https://github.com/ksavila/KQ8-REA).
 
 | Debug key | What it does |
 | --- | --- |

@@ -61,6 +61,8 @@ mod door_view;
 mod draw_distance;
 mod effects_view;
 mod game_camera;
+mod gamepad_input;
+mod modern_aim;
 mod ground_haze;
 mod ground_anim_view;
 mod ground_drain_view;
@@ -566,6 +568,7 @@ N is an update number (15 updates per second):
   --no-ai                    creatures never notice or attack Connor (F4 flips it)
   --god                      god mode: Connor can't be hurt or die from a fall (F3 flips it)
   --item TYPE                give Connor an item of that type and hold it
+  --key pad:BUTTON,N         simulate a controller tap at frame N in Enhanced mode
   --key NAME,N               press space, tab, f3, f4, f5 or 1-8, or click a bar control
                              (left:NAME / right:NAME), before update N + 1 (repeatable);
                              mappan:DX:DY / mapzoom:DX drag the magic map (layout pixels)
@@ -955,6 +958,10 @@ fn main() -> ExitCode {
             // and run by `world_build::build_pending` at Startup (or later
             // when a New game is started from the Main Menu, M4 4f-3).
             world_build::add(&mut app);
+            if game_mode.is_enhanced() {
+                gamepad_input::install(&mut app, &mut args.key);
+                modern_aim::install(&mut app);
+            }
             world_build::remember_options(app.world_mut(), &opts);
             if args.begin && maybe_read.is_some() {
                 app.insert_resource(world_build::BeginNow(args.world.clone()));

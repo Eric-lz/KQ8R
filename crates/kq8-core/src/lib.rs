@@ -9,6 +9,8 @@ pub mod camera;
 pub mod orbit_camera;
 pub mod controls;
 pub mod gamepad;
+pub mod pad_help;
+pub mod modern_help;
 pub mod camera_flight;
 pub mod caption;
 pub mod character;

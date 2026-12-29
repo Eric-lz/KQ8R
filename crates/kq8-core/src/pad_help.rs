@@ -1,27 +1,35 @@
-//! The help popups' texts for a player with a gamepad (M8, ours;
-//! docs/DESIGN.md "M8 help texts for the gamepad"). The wording is ours; the
-//! original's texts are read from the player's own game.
-
+//! Xbox-style controller help adapted from ksavila/KQ8-REA a6bc30c0.
 use crate::controls::Action;
 use crate::gamepad::{self, effect, Button, Effect, Inventory, MenuKey, Place, FIRST_PERSON};
 
 /// The button that causes `wanted` in `place`, as the texts show it.
 fn named(place: Place, wanted: Effect) -> String {
-    let button = Button::ALL.into_iter().find(|b| effect(*b, place, false) == Some(wanted));
+    let button = Button::ALL
+        .into_iter()
+        .find(|b| effect(*b, place, false) == Some(wanted));
     format!("[{}]", button.map_or("?", Button::label))
 }
 
 /// What popup `case` (`500.MSG`) says instead of the original's text;
 /// `None`: the original's names no key or click, so it stays. `modern`: the
-/// camera style.
+/// camera uses camera-relative movement.
 pub fn text(case: u8, modern: bool) -> Option<String> {
     let play = |wanted| named(Place::Play { crosshair: modern }, wanted);
     let row = |row| play(Effect::Row(row));
     let bars = |wanted| named(Place::Inventory { crosshair: modern }, Effect::Inventory(wanted));
-    let (jump, run, centre, map) = (row(gamepad::JUMP), row(gamepad::RUN), row(gamepad::CENTRE), row(gamepad::MAP));
+    let (jump, run, centre, map) = (
+        row(gamepad::JUMP),
+        row(gamepad::RUN),
+        row(gamepad::CENTRE),
+        row(gamepad::MAP),
+    );
     let inventory = play(Effect::OpenInventory);
     let (take, describe) = (bars(Inventory::Use), bars(Inventory::Describe));
-    let act = play(if modern { Effect::Do(Action::Interact) } else { Effect::InteractClick });
+    let act = play(if modern {
+        Effect::Do(Action::Interact)
+    } else {
+        Effect::InteractClick
+    });
     let attack = play(Effect::Click);
     let swap = row(gamepad::SWAP_WEAPON);
     let first_person = format!("[{}]", FIRST_PERSON.label());
@@ -29,7 +37,7 @@ pub fn text(case: u8, modern: bool) -> Option<String> {
     let aim = if modern { "aim at" } else { "face" };
     Some(match case {
         127 if modern => format!("CAMERA: The right stick looks around Connor. Press {centre} to bring the view back behind him."),
-        127 => format!("CAMERA: Press {centre} to bring the view back behind Connor. Press {first_person} twice quickly for first person; there the right stick looks around."),
+        127 => format!("CAMERA: Press {centre} to bring the view back behind Connor. Press {first_person} twice quickly for first person; use the right stick to look around."),
         128 => format!("ROPE AND HOOK: Near a climbable place a rope and hook icon shows in the lower-right corner, with an arrow for up or down. Press {inventory}, pick the rope with the D-pad and {take}, then {aim} the place and press {act}."),
         131 if modern => format!(
             "HEALTH ITEMS: Mushrooms, crystals and potions, for example. {} and {} choose one, {} uses it. In the inventory, {inventory}, {describe} describes an item and {take} uses it.",
@@ -56,4 +64,20 @@ pub fn text(case: u8, modern: bool) -> Option<String> {
         153 => format!("MAP: Once you have the magic map, {map} opens and closes it. There the right stick moves it, [{}] zooms in and [{}] zooms out.", Button::Rt.label(), Button::Lt.label()),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn controller_prompts_fit_and_refer_to_mapped_buttons() {
+        for orbit in [true, false] {
+            for message in (127..=153).filter_map(|id| text(id, orbit)) {
+                assert_eq!(crate::help::wrap_help_text(&message).join(" "), message);
+                for button in message.split('[').skip(1).map(|s| s.split(']').next().unwrap()) {
+                    assert!(Button::ALL.iter().any(|b| b.label() == button), "{button}");
+                }
+            }
+        }
+    }
 }

@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Modern targeting and controller integration (2026-12-29)
+
+- **Changed** Imported ksavila's controller reader and help text with author credit. Connected the camera, world interaction, inventory, map and menus in the modern-controls working tree. Documented the controls and differences in README.md and STATUS.md.
+- **Tested** 82 targeted core tests and the final viewer check passed. Seven viewer tests and a release build passed before the final help and map changes. Logged simulations opened Sara's door, restored the camera after save/load, used a potion, navigated menus and sent map page actions. The original launch ignored simulated pad input.
+- **Blocked** The final release rebuild and lower-memory retry both logged allocation failures. Final executable, physical controller and visuals **not tested**. See STATUS.md for commands and outstanding differences.
+
 ## Modern camera verification retry (2026-12-29)
 
 - **Changed** Fixed the camera log that still expected an on/off switch and the outdated menu assertion. Added a test covering all three styles in both directions, including settings reload and independent first-person selection.

@@ -4655,3 +4655,34 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
 3. Connect controller movement, looking, actions, menus and inventory to
    the compatible cameras. Keep the original launch isolated from all new input.
 4. Check both launch modes with targeted tests and logs, including reload.
+
+### Modern controls input and targeting (2026-12-29)
+
+1. Reuse the existing cursor lock and click handling. Use one center ray
+   for target feedback and actions, keeping conversation and combat distinct.
+2. Read ksavila's controller mappings only in Enhanced launches. Route input
+   through existing movement, camera, menu, inventory and world actions.
+   Release input on focus loss, disconnect, menu transitions and cutscenes.
+3. Show contextual hints, check simulated pad and camera behavior, and check
+   the existing save/load paths. Controller state is transient.
+
+The viewer installs `gamepad_input.rs` and `modern_aim.rs` only on an
+Enhanced launch. The Original camera choice inside that launch still
+allows a controller. The separate `--original` launch never installs
+either input or targeting system.
+
+`gamepad_input.rs` reads the controller and asks `gamepad.rs` what each
+button does in the current screen. Movement and menu buttons use the
+player's key bindings for one frame. Real keys stay down until the player
+releases them. The inventory selector uses the existing item actions,
+including the checks for held items. It displays a list one item at a time.
+The map uses the usual saved map view. The selected inventory index,
+controller prompts and button history are temporary. `pad_help.rs` and
+`modern_help.rs` supply the relevant control tips.
+
+`door_view.rs` traces a line through the center of the view for both
+the target preview and the actual click. It checks the preview once per
+world update and checks again on each click. Only a click queues an action.
+The Modern camera starts the line near Connor so scenery behind his
+shoulder does not catch it. `modern_aim.rs` draws the dot, range ring
+and input hints. A scripted `--key pad:x,37` simulates X at frame 37.

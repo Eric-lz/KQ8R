@@ -106,6 +106,15 @@ fn state(a: &Active) -> DoorState {
 }
 
 #[test]
+fn crosshair_reach_preview_does_not_activate_the_door() {
+    let a = active(FRONT, &[("Front::Entered", "0")]);
+    assert_eq!(a.click_reach("condoor", NEAR, 2350.0), Some(true));
+    assert_eq!(a.click_reach("condoor", [100000.0; 3], 2350.0), Some(false));
+    assert_eq!(a.click_reach("missing", NEAR, 2350.0), None);
+    assert_eq!(a.scripts.vars.get("Front::Entered"), Some("0"));
+}
+
+#[test]
 fn click_in_reach_opens_for_15_updates_then_open_and_a_second_click_keeps_it_open() {
     let mut a = active(FRONT, &[("Front::Entered", "0")]);
     let r = a.click("condoor", NEAR, 2350.0, None);

@@ -598,6 +598,7 @@ pub struct Camera {
     /// Enhanced 3rd-person orbit camera state (M7 Step 2).
     style: CameraStyle,
     modern: crate::orbit_camera::Rig,
+    pub modern_pick_start: f32,
     /// Enhanced 1st-person FPS camera flag (M7 Step 3).
     enhanced_1p: bool,
     orbit_yaw: f32,
@@ -853,6 +854,7 @@ impl Camera {
             check_return_clearance: false,
             style: CameraStyle::Original,
             modern: Default::default(),
+            modern_pick_start: 0.0,
             enhanced_1p: false,
             orbit_yaw: 0.0,
             orbit_pitch: ENHANCED_DEFAULT_PITCH,
@@ -887,6 +889,7 @@ impl Camera {
 
     pub fn set_camera_style(&mut self, style: CameraStyle) {
         self.style = style;
+        self.modern_pick_start = 0.0;
         if style != CameraStyle::Original {
             self.orbit_synced = false;
         } else {
@@ -1212,6 +1215,7 @@ impl Camera {
             self.modern.zoom_by(input.mouse_scroll);
             if input.reset_tilt { self.modern.centre_behind(followed.facing); }
             let pose = self.modern.place(followed.base, self.range.1, 1.0 / 15.0, view.unwrap_or(&ClearView));
+            self.modern_pick_start = pose.pick_start;
             self.position = pose.eye;
             let floor = ground.ground(pose.eye[0], pose.eye[1]).map(|g| g.0);
             if let Some(z) = floor {

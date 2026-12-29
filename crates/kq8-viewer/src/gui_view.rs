@@ -371,6 +371,7 @@ pub struct Gui {
     pub panels: Panels,
     /// The Portal state's question, while open (M6 6e-6).
     pub popup: Option<PopupShown>,
+    input_help: (bool, bool, bool),
     meters: Meters,
     /// The armour, hand and ranged slots' item types (rule 34).
     slot_types: [Option<String>; 3],
@@ -444,6 +445,17 @@ impl GuiCover {
 }
 
 impl Gui {
+    pub(crate) fn controller_items(&self) -> Vec<String> {
+        let mut items = self.strip().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        for name in [self.inv.rope.as_ref(), self.inv.rocks.as_ref().map(|s| &s.0),
+            self.inv.gold.as_ref().map(|s| &s.0), self.inv.mask.as_ref().map(|s| &s.0)]
+            .into_iter().flatten().chain(self.slot_items.iter().flatten())
+            .chain(self.inv.slots.iter().flatten().filter(|s| s.1 > 0).map(|s| &s.0)) {
+            if !items.contains(name) { items.push(name.clone()); }
+        }
+        items
+    }
+
     pub(crate) fn allows_fps_lock(&self) -> bool {
         self.popup.is_none() && !self.panels.shown(Panel::Map)
     }
@@ -586,6 +598,7 @@ pub fn load_gui(game: &GameDir, world: &crate::load::World, main: &mut Log) -> O
     let panels = Panels::new(&[Panel::BottomLeft, Panel::Slots, Panel::Meters, Panel::BottomRight]);
     Some(Gui {
         popup: None,
+        input_help: (false, false, false),
         game: game.clone(),
         world: world.name.clone(),
         gui_vol,
@@ -1357,7 +1370,7 @@ impl Gui {
     /// `magic-map.md` rule 30 (M6 6d-3): the map key or a left click on
     /// the mini-map toggles the window, only if the map is active; nothing
     /// else is checked (not handsOff, not a conversation).
-    fn toggle_map(&mut self, how: &str) {
+    pub(crate) fn toggle_map(&mut self, how: &str) {
         if self.map.as_ref().is_some_and(|m| m.active) {
             self.panels.toggle_map(&format!("{how} (magic-map.md rule 30)"));
         } else {
@@ -2246,7 +2259,8 @@ pub fn pointer_draw(
         return;
     }
     let Some(mut gui) = gui else { return };
-    let can_lock = game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active())
+    let modern = game_cam.as_deref().is_some_and(|c| c.modern_active());
+    let can_lock = window.focused && (modern || game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active()))
         && choice.as_deref().is_some_and(|c| c.game)
         && connor.as_deref().is_some_and(|c| !c.hands_off)
         && gui.allows_fps_lock();
@@ -2299,7 +2313,7 @@ pub fn pointer_draw(
         }
     }
 
-    let marker = shown.handle.as_ref().filter(|_| want_fps_lock);
+    let marker = shown.handle.as_ref().filter(|_| want_fps_lock && (!modern || gui.hand.is_some()));
     let marker_image = marker.and_then(|handle| images.get(handle).map(|image| (handle, image)));
     if let Some((handle, image)) = marker_image {
         // The existing native cursor hotspot is at (0, 0). Put that corner
@@ -2437,6 +2451,14 @@ fn queue_popup_click(sim: &mut DoorSim, why: &str) {
     ));
 }
 
+fn input_help(gui: &Gui, number: u32) -> Option<String> {
+    let (controller, orbit, modern) = gui.input_help;
+    let case = u8::try_from(number).ok()?;
+    if controller { kq8_core::pad_help::text(case, orbit) }
+    else if modern { kq8_core::modern_help::text(case) }
+    else { None }
+}
+
 fn sync_help_popup(gui: &mut Gui, sim: &DoorSim, hp: kq8_core::help::HelpPopup, shared: &Shared) {
     use kq8_core::help::{HELP_BOOK_ENTRIES, HelpPopup, expand_key_placeholders, wrap_help_text};
     match hp {
@@ -2449,7 +2471,7 @@ fn sync_help_popup(gui: &mut Gui, sim: &DoorSim, hp: kq8_core::help::HelpPopup, 
                     }
                 }
             }
-            let raw = message_500(sim, text_number).unwrap_or_else(|| format!("(missing 500.MSG #{text_number})"));
+            let raw = input_help(gui, text_number).or_else(|| message_500(sim, text_number)).unwrap_or_else(|| format!("(missing 500.MSG #{text_number})"));
             let key_names = gui.resolve_movekey_names(sim);
             let lines = wrap_help_text(&expand_key_placeholders(&raw, &key_names));
             let ok = message_500(sim, 148).unwrap_or_else(|| "OK".into());
@@ -2479,7 +2501,7 @@ fn sync_help_popup(gui: &mut Gui, sim: &DoorSim, hp: kq8_core::help::HelpPopup, 
                 _ => 0,
             };
             let text_number = HELP_BOOK_ENTRIES[index];
-            let raw = message_500(sim, text_number).unwrap_or_else(|| format!("(missing 500.MSG #{text_number})"));
+            let raw = input_help(gui, text_number).or_else(|| message_500(sim, text_number)).unwrap_or_else(|| format!("(missing 500.MSG #{text_number})"));
             let key_names = gui.resolve_movekey_names(sim);
             let lines = wrap_help_text(&expand_key_placeholders(&raw, &key_names));
             let close = message_500(sim, 155).unwrap_or_else(|| "Close".into());
@@ -2519,6 +2541,8 @@ fn close_help_popup(gui: &mut Gui, sim: &mut DoorSim, shared: &Shared, how: &str
 /// the Portal yes/no popup, scripted/built-in `doPopup` tips, and the F1 Help Book.
 #[allow(clippy::too_many_arguments)]
 pub fn popup_step(
+    pad: Option<Res<crate::gamepad_input::Pad>>,
+    camera: Option<Res<crate::game_camera::GameCam>>,
     gui: Option<ResMut<Gui>>,
     sim: Option<ResMut<DoorSim>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -2534,6 +2558,9 @@ pub fn popup_step(
 ) {
     let (Some(mut gui), Some(mut sim)) = (gui, sim) else { return };
     let gui = &mut *gui;
+    gui.input_help = (pad.as_deref().is_some_and(|p| p.active),
+        camera.as_deref().is_some_and(|c| c.camera_style() != kq8_core::kq8r_settings::CameraStyle::Original),
+        camera.as_deref().is_some_and(|c| c.modern_active()));
     if sim.active.world.portal_asking() {
         if !matches!(gui.popup.as_ref().map(|p| &p.kind), Some(PopupKind::Portal { .. })) {
             gui.popup = None;
