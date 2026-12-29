@@ -431,6 +431,10 @@ impl ConnorSim {
         }
     }
 
+    pub fn drawn_position(&self, a: f32) -> [f32; 3] {
+        std::array::from_fn(|i| self.previous.0[i] + (self.current.0[i] - self.previous.0[i]) * a)
+    }
+
     /// Sets Connor's live yaw immediately for zero-latency enhanced 1P FPS mouse look.
     pub fn set_fps_heading(&mut self, yaw: f32) {
         self.walker.heading = yaw;
@@ -3408,9 +3412,9 @@ pub fn connor_draw(
 ) {
     let Some(mut sim) = sim else { return };
     let a = fixed.overstep_fraction();
-    let (p0, h0, phase0, b0) = sim.previous;
-    let (p1, h1, phase, b1) = sim.current;
-    let p: [f32; 3] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * a);
+    let (_, h0, phase0, b0) = sim.previous;
+    let (_, h1, phase, b1) = sim.current;
+    let p = sim.drawn_position(a);
     let heading = h0 + (h1 - h0) * a;
     let bank = if sim.first_person { 0.0 } else { b0 + (b1 - b0) * a };
     let mut placement = sim.placement.clone();

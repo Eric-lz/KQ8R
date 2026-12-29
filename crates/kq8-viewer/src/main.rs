@@ -62,6 +62,7 @@ mod draw_distance;
 mod effects_view;
 mod game_camera;
 mod gamepad_input;
+mod button_hints;
 mod modern_aim;
 mod ground_haze;
 mod ground_anim_view;

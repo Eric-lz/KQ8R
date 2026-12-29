@@ -10,9 +10,9 @@ use kq8_core::hints::{self, Hint, Tone};
 
 use crate::connor_view::ConnorSim;
 use crate::door_view::DoorSim;
-use crate::gui_view::{Gui, ScreenFrame};
+use crate::gui_view::Gui;
 use crate::log::Log;
-use crate::modern_camera::{held_corner, ModernCamera};
+use crate::modern_aim::{Preview, CrosshairTarget};
 
 /// A button's size: a share of the window's height, within limits (window
 /// pixels).
@@ -49,10 +49,11 @@ impl Default for HintLog {
 pub fn draw(
     mut commands: Commands,
     pad: Option<Res<crate::gamepad_input::Pad>>,
-    (gui, frame): (Option<Res<Gui>>, Option<Res<ScreenFrame>>),
-    modern: Option<Res<ModernCamera>>,
+    gui: Option<Res<Gui>>,
+    scale: Res<bevy::ui::UiScale>,
+    modern: Res<Preview>,
     (connor, doors): (Option<Res<ConnorSim>>, Option<Res<DoorSim>>),
-    (speech, preferences): (Option<Res<crate::talk_view::Speech>>, Option<Res<crate::option_settings::Preferences>>),
+    speech: Option<Res<crate::talk_view::Speech>>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<&Camera, With<Camera3d>>,
     mut rows: Query<(Entity, &mut HintRow, &mut Node, &mut Visibility)>,
@@ -65,22 +66,22 @@ pub fn draw(
     let mut wanted: [Option<(Hint, Vec2)>; PLACES] = Default::default();
     let update = connor.as_ref().map_or(0, |c| c.updates);
     let size = window.single().map_or(0.0, |w| (w.height() * SIZE).clamp(SIZE_LIMITS[0], SIZE_LIMITS[1]));
-    if let (true, Some(gui), Some(connor), Some(doors)) = (pad.is_some_and(|p| p.wants_hints()), gui, connor, doors) {
+    if let (true, Some(gui), Some(connor), Some(doors)) = (pad.is_some_and(|p| p.active && p.inventory.is_none() && modern.visible), gui, connor, doors) {
         let w = &doors.active.world;
-        let free = !connor.hands_off && !matches!(connor.walker.mode, Mode::Dying | Mode::Dead) && w.conversation.is_none();
+        let free = gui.allows_fps_lock() && !connor.hands_off && !matches!(connor.walker.mode, Mode::Dying | Mode::Dead) && w.conversation.is_none();
         if free && !w.connor_roping && connor.rock.is_none() {
-            let target = modern.as_ref().and_then(|m| m.in_reach());
+            let target = match &modern.target { CrosshairTarget::InReach(name) => Some(name.as_str()), _ => None };
             let centre = camera.single().ok().and_then(|c| c.logical_viewport_rect()).map(|r| r.center());
             if let Some(centre) = centre {
-                let from = centre + held_corner(w.hand.is_some());
+                let from = centre / scale.0 + Vec2::new(18.0, 12.0);
                 for (k, hint) in hints::at_crosshair(&doors.active, target).into_iter().take(HEALING).enumerate() {
                     wanted[k] = Some((hint, from + Vec2::new(0.0, k as f32 * size * LINE)));
                 }
             }
         }
         // Captions stand where the slots' hint does.
-        let caption = speech.is_some_and(|s| s.caption.is_some()) && preferences.is_none_or(|p| p.settings.subtitles);
-        if let (true, false, Some([x, top])) = (free, caption, frame.and_then(|f| gui.healing_slot_top(f.0))) {
+        let caption = speech.is_some_and(|s| s.caption.is_some());
+        if let (true, false, Some([x, top])) = (free, caption, gui.pad_marks[0].map(|[l,t,r,_]| [(l+r)/2.0,t])) {
             wanted[HEALING] = Some((hints::healing(), Vec2::new(x - size * (0.5 + MARGIN), top - size * LINE)));
         }
     }
@@ -109,6 +110,7 @@ fn row(place: usize) -> impl Bundle {
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
         Visibility::Hidden,
         HintRow { place, shown: None },
+        Pickable::IGNORE, ZIndex(98),
     )
 }
 
@@ -183,4 +185,33 @@ fn d_pad(p: &mut ChildSpawnerCommands, arm: Button, size: f32) {
         p.spawn((part(0.0, third, size, third), BackgroundColor(grey)));
         p.spawn((part(left, top, third, third), BackgroundColor(Color::WHITE)));
     });
+}
+
+#[derive(Component)]
+pub struct SlotMark(usize);
+
+/// The selected item gets a gold border. Darken the other filled healing slots.
+pub fn slots(mut commands: Commands, gui: Option<Res<Gui>>,
+    mut marks: Query<(&SlotMark, &mut Node, &mut Visibility)>) {
+    if marks.is_empty() {
+        for i in 0..9 {
+            commands.spawn((
+                SlotMark(i), ZIndex(89), Pickable::IGNORE, Visibility::Hidden,
+                Node { position_type: PositionType::Absolute,
+                    border: UiRect::all(Val::Px(if i == 0 { 2.0 } else { 0.0 })), ..default() },
+                BorderColor::all(Color::srgb(1.0, 0.82, 0.25)),
+                BackgroundColor(if i == 0 { Color::NONE } else { Color::srgba(0.0,0.0,0.0,0.38) }),
+            ));
+        }
+    }
+    for (mark, mut node, mut vis) in &mut marks {
+        let rect = gui.as_ref().and_then(|g| g.pad_marks[mark.0]);
+        vis.set_if_neq(if rect.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        if let Some([l,t,r,b]) = rect {
+            node.left = Val::Px(l);
+            node.top = Val::Px(t);
+            node.width = Val::Px(r-l);
+            node.height = Val::Px(b-t);
+        }
+    }
 }

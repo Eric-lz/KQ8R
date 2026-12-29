@@ -1,34 +1,11 @@
 # STATUS
 
-## Modern controls worktree (2026-12-29)
+## Follow-up build checkpoint (2026-12-29)
 
-The Modern camera and gamepad integration is in the working tree. The
-credited imports are 6462282f, 257a6a3b and 5c62803d. Preserve the local
-edits, including the new modern_aim.rs. Nothing was pushed.
-
-- Stop after two Windows allocation failures on the final viewer rebuild.
-  See target/controls-final-build.log and target/controls-low-memory.log.
-  Both show a 2 MB allocation failure. The earlier release build succeeded.
-  The shared executable has a later timestamp, so its source is uncertain.
-- The final code passed cargo check and 82 core tests. Seven viewer tests
-  passed before the final help and map changes. The last executable with
-  those changes is **not tested**. Real hardware and visuals are **not tested**.
-- Earlier logged runs in target/verify-*/kq8-artifacts/logs confirmed menu
-  navigation, map controls, a potion, inventory description, first-person
-  toggling and the Original launch ignoring controller actions. In verify-resume
-  the crosshair picked saradoor at update 36 and the door started opening.
-  The longer run restored Modern after loading padtest and accepted another
-  interaction. The two shorter runs ended before load completed.
-- When resuming with enough Windows allocation headroom, run from this worktree
-  `$env:CARGO_TARGET_DIR='C:\Games\KQ8R\target'` then
-  `cargo build --release --offline -j 1 -p kq8-viewer` and
-  `cargo test --release --offline -j 1 -p kq8-viewer --bin kq8r -- gamepad_input:: game_camera:: gui_view::tests::locked_cursor`.
-  Expect a successful build and seven passing tests. Repeat both launch modes.
-- Remaining differences from ksavila/KQ8-REA include frame-by-frame camera
-  movement and blending (03bd0512), icons at the target (1719dca7), inventory
-  and healing slot outlines (5cfe261d, 9bf74b06, b4960d95), Controls tabs
-  (10d452fc), and the Swamp target exception (ed2ce19b on main). Keep all
-  three camera choices and the original launch guard when adapting them.
+A viewer check stopped on a 2 MB allocation and Windows later refused to
+start rustc (1455). The core test check and 73 isolated tests passed.
+Allocation headroom has since risen from under 1 GB to 7.6 GB.
+The one-job viewer check then passed. Release verification pending.
 
 ## Earlier project handoff
 

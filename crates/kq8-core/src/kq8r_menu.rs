@@ -398,7 +398,7 @@ impl EnhancedOptionsState {
         let rows = vec![
             link(0, texts.opt_rows[0].clone()),
             link(1, "Enhancements".into()),
-            link(2, texts.opt_rows[1].clone()),
+            link(2, "Controls".to_owned()),
             slider(3, texts.opt_rows[2].clone(), self.music_slider),
             slider(4, texts.opt_rows[3].clone(), self.sfx_slider),
             slider(5, texts.opt_rows[4].clone(), self.speech_slider),

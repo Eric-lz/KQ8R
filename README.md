@@ -134,6 +134,8 @@ and use console commands. Type `help` to get a list of commands.
 ### Key bindings
 
 Choose **Options → Enhancements → 3rd-Person Camera** to cycle through Original, Enhanced and Modern.
+In **Options ? Controls**, switch between Keyboard and Gamepad with Tab, left/right or the D-pad.
+Controller prompts appear beside the crosshair and a gold border marks the selected item.
 Launching with `--original` disables the new camera and controller input.
 
 | Modern camera | Action |

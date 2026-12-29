@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Modern camera, buttons and Controls tabs (2026-12-29)
+
+- **Changed** Adapted ksavila's per-frame camera and return blend, controller icons, inventory and healing highlights, and Enhanced Controls tabs. The selected slot follows the moving bars. The Gamepad tab lists fixed bindings.
+- **Why** Bring the default launch closer to the fork while keeping all three camera options.
+- **Tested how** Checked the core tests and viewer with Cargo and ran the camera, settings and controller modules in isolation against the local data library.
+- **Result** 73 tests passed including the Original override and frame timing. Windows allocation failures interrupted the first viewer check and an expanded standalone run. The viewer check passed after memory became available.
+- **Still broken** Physical controller and visuals **not tested**.
+- **Next** Check both launches and save/load with the release executable.
+
 ## Modern targeting and controller integration (2026-12-29)
 
 - **Changed** Imported ksavila's controller reader and help text with author credit. Connected the camera, world interaction, inventory, map and menus in the modern-controls working tree. Documented the controls and differences in README.md and STATUS.md.

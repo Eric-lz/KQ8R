@@ -4686,3 +4686,14 @@ world update and checks again on each click. Only a click queues an action.
 The Modern camera starts the line near Connor so scenery behind his
 shoulder does not catch it. `modern_aim.rs` draws the dot, range ring
 and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
+
+### Modern controls follow-up (2026-12-29)
+
+1. Draw the Modern camera every frame, blending back after changes of view.
+   Keep saved poses and interaction in sync with the displayed view.
+2. Use ksavila's contextual controller hints, inventory outline and healing
+   selection on the existing HUD.
+3. Offer Keyboard and Gamepad tabs on the Enhanced Controls page while
+   retaining the three camera choices. Verify both launch modes and reload.
+4. Finally, suppress the crosshair preview for every Swamp puzzle tile.
+   Leave actual clicks and puzzle scripts alone.

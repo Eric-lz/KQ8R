@@ -90,6 +90,7 @@ pub struct Pad {
     pub interact: bool,
     pub inventory: Option<usize>,
     healing: usize,
+    pub healing_slot: Option<usize>,
     pub hint: String,
     pointer: bool,
     virtual_keys: Vec<KeyCode>,
@@ -333,6 +334,7 @@ fn read(
             .and_then(|b| vk_to_keycode(b.vk))
     };
     pad.hint.clear();
+    pad.healing_slot = None;
     pad.look = Vec2::ZERO;
     pad.attack = false;
     pad.interact = false;
@@ -465,6 +467,7 @@ fn read(
                     1
                 };
                 pad.healing = step_index(pad.healing, by, slots.len());
+                if let Some(g) = gui.as_deref_mut() { g.show_healing(); }
             }
             Effect::Do(Action::UseHealing) => {
                 if let Some(&slot) = slots.get(pad.healing) {
@@ -480,7 +483,10 @@ fn read(
             }
             Effect::Inventory(Inventory::Close) => pad.inventory = None,
             Effect::Inventory(Inventory::Step([x, y])) => {
-                pad.inventory = Some(step_index(pad.inventory.unwrap_or(0), x + y, items.len()));
+                let from = pad.inventory.unwrap_or(0);
+                pad.inventory = Some(gui.as_deref()
+                    .and_then(|g| g.next_controller_item(&items, from, [x,y]))
+                    .unwrap_or_else(|| step_index(from, x + y, items.len())));
             }
             Effect::Inventory(action) => {
                 let left = action == Inventory::Use;
@@ -494,6 +500,7 @@ fn read(
         }
     }
     if pad.active {
+        pad.healing_slot = slots.get(pad.healing).copied();
         pad.hint = match place {
             Place::Play { .. } | Place::Inventory { .. } => {
                 if let Some(index) = pad.inventory {
@@ -506,11 +513,7 @@ fn read(
                         .unwrap_or("Empty");
                     format!("Inventory   < {item} >    D-pad Select    A Use    X Describe    B Close")
                 } else {
-                    let slot = slots.get(pad.healing).map_or("None", |&k| {
-                        kq8_core::connor_inventory::SLOT_TYPES[k].trim_start_matches("INVITEM_")
-                    });
-                    "A Jump    X Interact    RT Attack    Y Weapon    B Items    ".to_owned()
-                        + &format!("LB/RB Select    Down Use {slot}")
+                    String::new()
                 }
             }
             Place::Menu { choosing_key: false } | Place::Question => {

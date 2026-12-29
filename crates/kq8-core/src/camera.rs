@@ -1199,36 +1199,44 @@ impl Camera {
         self.prev_aim = Some(self.aim_point(base));
     }
 
+    /// Update the shoulder view from Connor's interpolated position.
+    pub fn modern_frame(&mut self, followed: Followed, moved: bool, input: &Input,
+        ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>, dt: f32) -> Report {
+        if !self.orbit_synced {
+            self.modern.take_over(self.heading, self.view_tilt);
+            self.orbit_synced = true;
+        }
+        if input.mouse_held {
+            self.modern.look(-input.mouse_x, input.mouse_forward);
+        }
+        self.modern.zoom_by(input.mouse_scroll);
+        if input.reset_tilt { self.modern.centre_behind(followed.facing); }
+        let pose = self.modern.place(followed.base, self.range.1, dt, view.unwrap_or(&ClearView));
+        self.modern_pick_start = pose.pick_start;
+        self.position = pose.eye;
+        let floor = ground.ground(pose.eye[0], pose.eye[1]).map(|g| g.0);
+        if let Some(z) = floor {
+            self.position[2] = self.position[2].max(z + ENHANCED_GROUND_CLEARANCE);
+        }
+        self.heading = wrap(pose.heading + self.shake_yaw);
+        self.view_tilt = pose.tilt + if self.shaking { self.tilt - DEFAULT_TILT } else { 0.0 };
+        self.last_base = Some(followed.base);
+        self.last_facing = Some(followed.facing);
+        let aim = self.aim_point(followed.base);
+        self.prev_aim = Some(aim);
+        self.prev_offset = Some(sub(self.position, aim));
+        Report { aim, distance: pose.distance, moving: moved, terrain_below: floor, ..Default::default() }
+    }
+
     /// One camera update, with the obstacle rules (camera.md "Obstacles",
     /// steps 6–9) when `view` is given. `moved`: a "Connor moved" message is
     /// among this update's causes.
     pub fn update_with(&mut self, followed: Followed, moved: bool, input: &Input, ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>) -> Report {
         let check_return_clearance = std::mem::take(&mut self.check_return_clearance);
         if self.style == CameraStyle::Modern && !input.suspend_orbit_trailing {
-            if !self.orbit_synced {
-                self.modern.take_over(self.heading, self.view_tilt);
-                self.orbit_synced = true;
-            }
-            if input.mouse_held {
-                self.modern.look(-input.mouse_x, input.mouse_forward);
-            }
-            self.modern.zoom_by(input.mouse_scroll);
-            if input.reset_tilt { self.modern.centre_behind(followed.facing); }
-            let pose = self.modern.place(followed.base, self.range.1, 1.0 / 15.0, view.unwrap_or(&ClearView));
-            self.modern_pick_start = pose.pick_start;
-            self.position = pose.eye;
-            let floor = ground.ground(pose.eye[0], pose.eye[1]).map(|g| g.0);
-            if let Some(z) = floor {
-                self.position[2] = self.position[2].max(z + ENHANCED_GROUND_CLEARANCE);
-            }
-            self.heading = wrap(pose.heading + self.shake_yaw);
-            self.view_tilt = pose.tilt + if self.shaking { self.tilt - DEFAULT_TILT } else { 0.0 };
-            self.last_base = Some(followed.base);
-            self.last_facing = Some(followed.facing);
-            let aim = self.aim_point(followed.base);
-            self.prev_aim = Some(aim);
-            self.prev_offset = Some(sub(self.position, aim));
-            return Report { aim, distance: pose.distance, moving: moved, terrain_below: floor, ..Default::default() };
+            // Frame drawing advances the easing clock. A fixed update only
+            // synchronizes gameplay, so it cannot apply that time twice.
+            return self.modern_frame(followed, moved, input, ground, view, 0.0);
         }
         if self.style == CameraStyle::Modern { self.orbit_synced = false; }
         if self.style == CameraStyle::Enhanced {
@@ -2715,6 +2723,23 @@ mod tests {
             c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
         }
         assert!((length(sub(c.position, Camera::aim_for(base))) - DEFAULT_RANGE.1).abs() < 2.0);
+    }
+
+    #[test]
+    fn modern_recentering_advances_on_frames_without_double_counting_ticks() {
+        let mut cam = Camera::new([3000.0, 0.0, AIM_HEIGHT + 1200.0]);
+        cam.set_camera_style(CameraStyle::Modern);
+        let target = Followed { base: [0.0; 3], facing: cam.heading - std::f32::consts::FRAC_PI_2 };
+        let flat = Flat(-5000.0);
+        cam.update_with(target, false, &Input { reset_tilt: true, ..Default::default() }, &flat, None);
+        let before = cam.heading;
+        cam.update_with(target, false, &Input::default(), &flat, None);
+        assert_eq!(before, cam.heading);
+        cam.modern_frame(target, false, &Input::default(), &flat, None, 1.0 / 60.0);
+        assert!(wrap(cam.heading - before) > 0.0);
+        let after = cam.heading;
+        cam.update_with(target, false, &Input::default(), &flat, None);
+        assert_eq!(after, cam.heading);
     }
 
     #[test]

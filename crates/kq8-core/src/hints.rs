@@ -1,6 +1,6 @@
 //! Which button does what right now (M8, ours; docs/DESIGN.md "M8 button
 //! hints"). Reads the game and changes nothing; the viewer draws it.
-use crate::active::Active;
+use crate::world::Active;
 use crate::chest::ChestState;
 use crate::door::DoorState;
 use crate::gamepad::Button;

@@ -371,6 +371,10 @@ pub struct GameCam {
     /// Mouse movement (pixels) and presses gathered between updates.
     mouse: Vec2,
     stick_look: bool,
+    frame_camera: Option<bool>,
+    blend_from: Option<(Transform, f32)>,
+    frame_count: u32,
+    frame_log_time: f32,
     /// Accumulated mouse wheel scroll notches between updates (M7 Step 2).
     scroll_zoom: f32,
     /// Live per-frame FPS yaw (Connor heading) and pitch (zero-latency mouse look, M7 Step 3).
@@ -906,6 +910,10 @@ pub fn make(
         keys,
         mouse: Vec2::ZERO,
         stick_look: false,
+        frame_camera: None,
+        blend_from: None,
+        frame_count: 0,
+        frame_log_time: 0.0,
         scroll_zoom: 0.0,
         fps_yaw: heading,
         fps_pitch: kq8_core::camera::FP_ENTRY_TILT,
@@ -1378,17 +1386,72 @@ pub fn camera_step(
 /// Draws the view from the game camera, blended between its last two
 /// updates: from its position, along its view heading and tilt.
 pub fn camera_draw(
-    game: Option<Res<GameCam>>,
+    game: Option<ResMut<GameCam>>,
+    sim: Option<Res<ConnorSim>>,
+    lookup: Option<Res<GroundLookup>>,
+    buildings: Option<Res<Buildings>>,
+    blockers: Option<Res<ViewBlockerSet>>,
+    doors: Option<Res<DoorSim>>,
+    time: Res<Time>,
     choice: Res<CameraChoice>,
     fixed: Res<Time<Fixed>>,
     mut camera: Query<&mut Transform, With<Camera3d>>,
 ) {
-    let Some(game) = game else { return };
+    let Some(mut game) = game else { return };
+    let game = &mut *game;
     if !choice.game {
+        game.frame_camera = Some(false);
+        game.blend_from = None;
         return;
     }
     let Ok(mut t) = camera.single_mut() else { return };
     let a = fixed.overstep_fraction();
+    let modern = game.modern_active() && !game.cam.hold && game.around.is_none()
+        && sim.as_deref().is_some_and(|s| !s.hands_off) && lookup.is_some();
+    let previous = game.frame_camera.replace(modern);
+    if modern {
+        // Adapted from ksavila/KQ8-REA 03bd0512. Start a world directly at
+        // its saved view, but glide back from a different active camera.
+        if previous == Some(false) { game.blend_from = Some((*t, 0.0)); }
+        let sim = sim.as_deref().unwrap();
+        let terrain = &lookup.as_deref().unwrap().0;
+        let view = view_blockers(terrain, buildings.as_deref(), blockers.as_deref(), doors.as_deref());
+        let input = Input {
+            mouse_held: true, mouse_x: -game.mouse.x, mouse_forward: game.mouse.y,
+            mouse_scroll: std::mem::take(&mut game.scroll_zoom),
+            reset_tilt: std::mem::take(&mut game.pressed_reset), ..Default::default()
+        };
+        game.mouse = Vec2::ZERO;
+        game.stick_look = false;
+        let followed = Followed { base: sim.drawn_position(a), facing: sim.walker.heading };
+        let dt = time.delta_secs();
+        game.cam.modern_frame(followed, false, &input, terrain, Some(&view), dt);
+        game.current = (game.cam.position, game.cam.view_tilt, game.cam.heading);
+        let dir = view_direction(game.cam.view_tilt, game.cam.heading);
+        let eye = Vec3::from(to_bevy(game.cam.position, [0.0; 3]));
+        let mut now = Transform::from_translation(eye).looking_to(Vec3::from(to_bevy(dir, [0.0; 3])), Vec3::Y);
+        if let Some((from, elapsed)) = game.blend_from.take() {
+            let spent = elapsed + dt;
+            if spent < 0.35 {
+                let x = spent / 0.35;
+                let x = x * x * (3.0 - 2.0 * x);
+                now.translation = from.translation.lerp(now.translation, x);
+                now.rotation = from.rotation.slerp(now.rotation, x);
+                game.blend_from = Some((from, spent));
+            }
+        }
+        *t = now;
+        game.frame_count += 1;
+        game.frame_log_time += dt;
+        if game.frame_log_time >= 1.0 {
+            game.log.detail(format!("Modern camera: {} frames in {:.3}s at tick {}, heading {:.3}",
+                game.frame_count, game.frame_log_time, game.updates, game.cam.heading));
+            game.frame_count = 0;
+            game.frame_log_time = 0.0;
+        }
+        return;
+    }
+    game.blend_from = None;
     let (p0, t0, h0) = game.previous;
     let (p1, t1, h1) = game.current;
     let p: [f32; 3] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * a);

@@ -26,7 +26,9 @@ struct Hint;
 pub fn install(app: &mut App) {
     app.init_resource::<Preview>()
         .add_systems(Startup, setup)
-        .add_systems(Update, draw.after(crate::gui_view::pointer_draw));
+        .init_resource::<crate::button_hints::HintLog>()
+        .add_systems(Update, (crate::button_hints::draw, draw).chain().after(crate::gui_view::pointer_draw))
+        .add_systems(Update, crate::button_hints::slots.after(crate::gui_view::gui_draw));
 }
 
 fn setup(mut commands: Commands) {
@@ -117,7 +119,7 @@ fn draw(
     }
     let hint = if !pad.hint.is_empty() {
         &pad.hint
-    } else if visible && matches!(preview.target, CrosshairTarget::InReach(_)) {
+    } else if visible && !pad.active && matches!(preview.target, CrosshairTarget::InReach(_)) {
         "E   Interact"
     } else {
         ""
