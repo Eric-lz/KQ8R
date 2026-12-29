@@ -402,6 +402,8 @@ pub(crate) struct BounceControl {
     hidden: bool,
     filtered: bool,
     water: bool,
+    metal: bool,
+    plate: bool,
     lights: PtLights,
     lights_enabled: bool,
 }
@@ -502,9 +504,10 @@ fn bounce_label(
             FillMode::Occluded => format!("AO {}", control.lights.fill),
         };
         let rays = if control.filtered && frame.pass.supports_filter() { "4 rays + 5x5" } else { "8 rays" };
+        let gear = if !control.metal { "   Matte gear" } else if control.plate { "" } else { "   Basic plate" };
         let comparison = if control.water { "   Water reflections" } else { "" };
         format!(
-            "{} {unit}   {rays}{comparison}   {:?}   Lights {lights}   Fill {fill}   GPU {cost}",
+            "{} {unit}   {rays}{comparison}{gear}   {:?}   Lights {lights}   Fill {fill}   GPU {cost}",
             control.depth, control.material
         )
     } else {
@@ -516,14 +519,19 @@ fn bounce_label(
     }
 }
 
+pub(crate) mod plate;
+
 pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial, lights: PtLights) {
     if let Some(depth) = depth {
+        plate::add(app);
         app.insert_resource(BounceControl {
             depth,
             material,
             hidden: false,
             filtered: true,
             water: false,
+            metal: true,
+            plate: true,
             lights,
             lights_enabled: true,
         })
@@ -809,6 +817,17 @@ fn extract_sun(
                             if visible.get() {
                                 // A world can turn off cast shadows without turning off lighting.
                                 slots.append_shadow_vertices(gpu, buffers, body, &mut current.connor, Some(&mut current.receivers[0].samples));
+                                // Negative seeds ask for the extra highlight in Connor's row.
+                                // Restore the original seed before tracing diffuse light.
+                                if frame.bounce == Some(true) && control.as_ref().is_some_and(|c| c.metal)
+                                    && slots.shows_metal(gpu, materials)
+                                {
+                                    let plate = control.as_ref().is_some_and(|c| c.plate) && c.looks.wearing_plate();
+                                    let tag = if plate { 1.5 } else { 1. };
+                                    for sample in &mut current.receivers[0].samples {
+                                        sample[1][3] = -tag - sample[1][3];
+                                    }
+                                }
                                 if !crate::shadow_view::connor_casts_shadow(mask, c.first_person, translucent) {
                                     current.connor.clear();
                                 }
@@ -1308,6 +1327,8 @@ pub fn toggle(
                 "pt-fill",
                 "pt-filter",
                 "pt-water",
+                "pt-metal",
+                "pt-plate",
                 "pt-reconstruct",
             ]
             .iter()
@@ -1327,12 +1348,16 @@ pub fn toggle(
         return;
     }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let material_step = (shift && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let plate_step = (ctrl && shift && keys.just_pressed(KeyCode::BracketLeft) && control.is_some())
+        || scripted.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("pt-plate"));
+    let metal_step = (ctrl && shift && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
+        || scripted.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("pt-metal"));
+    let material_step = (!ctrl && shift && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-material"));
-    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    let light_step = (ctrl && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
+    let light_step = (!shift && ctrl && keys.just_pressed(KeyCode::BracketRight) && control.is_some())
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-lights"));
@@ -1349,7 +1374,9 @@ pub fn toggle(
         || scripted
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("pt-ambient"));
-    let step = water_step
+    let step = plate_step
+        || metal_step
+        || water_step
         || filter_step
         || ambient_step
         || fill_step
@@ -1366,11 +1393,16 @@ pub fn toggle(
         ) else {
             return;
         };
-        if ctrl && keys.just_pressed(KeyCode::BracketLeft) {
+        if !shift && ctrl && keys.just_pressed(KeyCode::BracketLeft) {
             control.hidden = !control.hidden;
             return;
         }
-        if water_step {
+        if plate_step {
+            control.plate = !control.plate;
+            control.metal = true;
+        } else if metal_step {
+            control.metal = !control.metal;
+        } else if water_step {
             control.water = !control.water;
         } else if filter_step {
             if !frame.pass.supports_filter() { return; }
@@ -1392,12 +1424,12 @@ pub fn toggle(
         frame.bounce = Some(true);
         frame.timing = default();
         shared.log.lock().unwrap().summary(format!(
-            "PT: selected {} bounces material={:?} local={} fill={:?} {} indirect_filter={} water={}",
+            "PT: selected {} bounces material={:?} local={} fill={:?} {} indirect_filter={} water={} metal={} plate={}",
             control.depth,
             control.material,
             control.lights_enabled,
             control.lights.fill_mode,
-            control.lights.fill, control.filtered && frame.pass.supports_filter(), control.water
+            control.lights.fill, control.filtered && frame.pass.supports_filter(), control.water, control.metal, control.plate
         ));
         if scene.surface_view == Some(4) {
             return;

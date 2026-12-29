@@ -441,6 +441,18 @@ impl Slots {
         }
     }
 
+    #[cfg(feature = "path-tracing")]
+    pub fn shows_metal(&self, gpu: &AnimGpu, materials: &Assets<crate::object_light::ObjectMaterial>) -> bool {
+        let Some((anim, _, _)) = self.shown.and_then(|(m, _)| self.movements.get(m)) else {
+            return false;
+        };
+        self.shown_parts(gpu).iter().any(|part| {
+            self.materials.get(&(*anim, part.material))
+                .and_then(|handle| materials.get(handle))
+                .is_some_and(|m| m.settings.metal != Vec2::ZERO)
+        })
+    }
+
     // Mirror object_light.wesl model_corner. The part centre subtracted
     // in the shader is added back by the child transform, so use the body.
     #[cfg(feature = "path-tracing")]

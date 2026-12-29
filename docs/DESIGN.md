@@ -4987,3 +4987,44 @@ Optional modern FPS first-person camera attached to **Options â†’ Enhancements â
    texture as a tint. Keep reflections separate from filtered bounce.
 3. Log coverage and provide a diffuse comparison. Check with windowless
    GPU tests. No new assets, gameplay changes or saved state.
+
+### Connor metal material (implemented) (2026-12-29)
+
+1. Start with named weapon textures and Connor's active metal body
+   armour in Daventry. Use the existing skin list on equipment changes.
+   Exclude the face, invisible skins and unrecognised materials.
+2. For third-person bounce lighting, reuse sun and lamp visibility at
+   Connor's animated corners. Send a separate view-dependent highlight
+   alongside the diffuse colour. Limit it to plausible metal colours
+   before haze. Leave gameplay, saved data and Original mode alone.
+3. Add a live matte comparison and check the response without a window.
+4. After the subtle first trial, measure colour selection on stock gear.
+   Strengthen highlights over a wider range of angles while preserving
+   shadow visibility, the matte comparison and dark texture outlines.
+
+### Daventry plate material trial (implemented, 2026-12-29)
+
+1. Compare the original plate-only and unarmoured textures in memory.
+   Identify steel regions and painted lighting before choosing a mask.
+2. Test a per-pixel metal and roughness response on that outfit. Retain
+   its stock details and existing shadow tests. Keep a comparison with
+   the previous sheen and leave other outfits and gameplay unchanged.
+3. Check the mask and light response numerically without a game window.
+
+### Preserve painted scale overlaps (2026-12-29)
+
+1. Measure the painted dark-to-light transitions on the stock torso.
+2. Keep painted shading as the base. Treat dark overlaps as sheltered
+   from reflections and give exposed scales a shallow directional tilt
+   instead of deriving a dome from each painted highlight.
+3. Check coverage and slopes on the stock map without a viewer window.
+
+### Live plate tuning (implemented, 2026-12-29)
+
+1. Use the player-selected percentages for new plate settings files.
+   Shine is 200, roughness 50, relief 100 and paint 10. Keep existing files.
+2. Read four bounded percentages from optional plate.cfg alongside the
+   enhanced user settings. Check for edits twice per second in bounce
+   mode. Preserve the last valid values during incomplete edits.
+3. Apply tuning to existing and newly equipped plate materials only.
+   Test settings reload without opening the game. No save fields change.

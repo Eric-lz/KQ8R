@@ -8,6 +8,10 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-28)
 
+- **Plate trial (2026-12-29).** [Compare plate-only armour](docs/PATH-TRACING.md#plate-scale-trial) with Ctrl+Shift+[. Vulkan matched 239/239 samples and both scripted switches passed. The player saw blue scales. Corrected packed blue decoding and neutralised the steel and sky estimates. Windowless decoder check passed. The player found the softer scales looked like bubbles. Restored painted shading and changed the relief to a shallow tilt. The player preferred the overlap and requested more shine. [Live settings](docs/PATH-TRACING.md#live-plate-settings) use the player-approved defaults of 200 shine, 50 roughness, 100 relief and 10 paint. Reload and invalid edits checked on Vulkan. Performance **not tested**.
+
+- **Metal gear (2026-12-29).** [Third-person test](docs/PATH-TRACING.md#connor-metal-highlights) passed for plate and Lake Sword switching on Vulkan. The first trial was too subtle. Stronger, wider highlights passed the windowless GPU test. Review this tuning by eye. Physical shortcut, appearance, other gear, FPS and DX12 **not tested**.
+
 - **Water reflections (2026-12-29).** [Try the Daventry bank](docs/PATH-TRACING.md#water-reflections). Windowless stock coverage and Vulkan angle, blocker and matte comparisons passed. The player confirmed the effect works but looks poor. Disabled by default. FPS and DX12 **not tested**.
 
 - **Live indirect filter (2026-12-29).** [Daventry bounce mode](docs/PATH-TRACING.md#live-indirect-filter) now defaults to four rays and a 5 by 5 filter. Ctrl+Backslash selects the eight-ray comparison. The scripted pub check measured about 53 to 54 FPS filtered vs 40 unfiltered on Vulkan. Player confirmed similar appearance and a small FPS gain. Grain remains subtle.

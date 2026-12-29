@@ -7318,3 +7318,40 @@ mod item_tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "path-tracing"))]
+#[test]
+#[ignore = "requires stock Daventry data in KQ8_GAME_DIR"]
+fn daventry_plate_map() {
+    let game = GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
+    let world = World::open(&game, "Daventry").unwrap();
+    let mut log = Log::create("gear-mask").unwrap();
+    let palette = load_palette(&world, Some("daventry.ppl"), &game, &mut log).unwrap();
+    let Look::Texture { width: 256, height: 256, rgba, .. } =
+        load_texture(&world, &game, "con18.bmp", &palette, &mut log) else { panic!("expected stock plate atlas") };
+    let pixels = crate::potion_view::plate_pixels(&rgba);
+    let mut steel = 0;
+    let mut relief = 0;
+    let mut sheltered = 0;
+    let mut roughness = (255, 0);
+    for (i, p) in pixels.chunks_exact(4).enumerate() {
+        let (x,y) = (i % 256, i / 256);
+        if (34..51).contains(&x) && (57..93).contains(&y) {
+            let peak = *rgba[4*i..4*i+3].iter().max().unwrap();
+            if peak <= 60 {
+                assert_eq!(p[2], 0, "reflection on painted seam at {x},{y}");
+                sheltered += 1;
+            }
+        }
+        if p[2] == 0 { continue; }
+        assert!(p[0].abs_diff(128) <= 20 && (103..=128).contains(&p[1]));
+        assert!((36..130).contains(&y) && !(93..102).contains(&y));
+        assert!(y < 77 || (22..235).contains(&x));
+        steel += 1;
+        relief += usize::from(p[0].abs_diff(128) + p[1].abs_diff(128) > 12);
+        roughness = (roughness.0.min(p[3]), roughness.1.max(p[3]));
+    }
+    log.summary(format!("plate pixels={steel} sloped={relief} sheltered={sheltered} roughness={roughness:?}"));
+    assert!(sheltered > 50);
+    assert!(steel > 4500 && relief > 2500 && roughness.1 - roughness.0 > 40);
+}

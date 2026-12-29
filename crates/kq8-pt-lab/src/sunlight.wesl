@@ -105,8 +105,24 @@ fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32,
 // Test the cheap bounds before tracing. Only geometry between the
 // receiver and this light can block it. A scale of one keeps the
 // cottage prototype's linear fade. Longer tails fade smoothly to zero.
-fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool) -> vec3f {
-    var sum = vec3f(0);
+struct DirectLight { diffuse: vec3f, highlight: vec3f }
+
+// A broad Blinn-Phong lobe tolerates the sparse normals on the original
+// models. The light already includes incidence, attenuation and visibility.
+fn sheen(n: vec3f, eye: vec3f, source: vec3f) -> f32 {
+    let h = eye + source;
+    if dot(eye,n) <= 0.0 || dot(h,h) < 1e-8 { return 0.0; }
+    let c = clamp(dot(n,normalize(h)),0.0,1.0);
+    // The narrow peak alone often falls between the sword's vertices.
+    // Retain a broader shoulder as the camera moves off the reflection.
+    let c2 = c*c;
+    let c4 = c2*c2;
+    let c8 = c4*c4;
+    return 0.58*c2 + 1.02*c8*c8;
+}
+
+fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool, eye: vec3f) -> DirectLight {
+    var sum = DirectLight();
     if PROFILE && ((primary && frame.local.y == -4.) || (!primary && frame.local.y == -3.)) {
         return sum;
     }
@@ -136,7 +152,11 @@ fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool) -> 
         } else {
             visibility = select(1.0,0.0,trace_to(start,delta/distance,distance-0.005).valid);
         }
-        sum += source.colour.rgb * (facing / distance * scale * visibility);
+        let incident = source.colour.rgb * (facing / distance * scale * visibility);
+        sum.diffuse += incident;
+        if any(eye != vec3f(0.)) {
+            sum.highlight += incident * sheen(normal,eye,delta/distance);
+        }
     }
     return sum;
 }
@@ -209,7 +229,7 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
         let face = select(-n,n,dot(n,dir)<0.0);
         start = start + hit.distance*dir + 0.005*face;
         weight *= reflectance(vertices[i].paint.rgb);
-        var direct = local_lighting(start,face,false,false);
+        var direct = local_lighting(start,face,false,false,vec3f(0.)).diffuse;
         let c = dot(face,frame.sun.xyz);
         if c > 0.0 && !trace(start,frame.sun.xyz).valid {
             direct += frame.direct.rgb*c;
@@ -248,9 +268,11 @@ struct TraceSample {
     @location(1) geometry: vec4f,
 }
 
-struct Lighting { rgb: vec3f, before: f32, sign_z: f32, indirect: vec3f }
+struct Lighting { rgb: vec3f, before: f32, sign_z: f32, indirect: vec3f, highlight: vec3f, sun_visibility: f32 }
 
-fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool) -> Lighting {
+fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f) -> Lighting {
+    var highlight = vec3f(0.);
+    var sun_visibility = 0.0;
     let cosine = dot(n, frame.sun.xyz);
     var depth = 1.0;
     var light = vec3f(0);
@@ -261,7 +283,9 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool) -> Lighting
         if !(PROFILE && frame.local.y == -5.) { paths = bounce(start,n,sample_id,surface); }
         floor_light = frame.local.z * (1.0 - frame.local.w * paths.w);
         indirect = paths.rgb;
-        light = paths.rgb + local_lighting(start,n,true,surface);
+        let lamps = local_lighting(start,n,true,surface,eye);
+        light = paths.rgb + lamps.diffuse;
+        highlight = lamps.highlight;
     } else {
         light = frame.ambient.rgb;
     }
@@ -272,8 +296,11 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool) -> Lighting
         } else {
             visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025,false,false);
         }
+        sun_visibility = visibility;
         if visibility == 0.0 { depth = -depth; }
-        light += frame.direct.rgb * (cosine * visibility);
+        let incident = frame.direct.rgb * (cosine * visibility);
+        light += incident;
+        if any(eye != vec3f(0.)) { highlight += incident * sheen(n,eye,frame.sun.xyz); }
     }
     let luma = vec3f(0.2126,0.7152,0.0722);
     let before = dot(light,luma);
@@ -285,7 +312,7 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool) -> Lighting
         light += fill;
         indirect += fill;
     }
-    return Lighting(light, before, depth, indirect);
+    return Lighting(light, before, depth, indirect, highlight, sun_visibility);
 }
 
 // Each point covers one texel. The alpha channel stores the packed
@@ -310,7 +337,31 @@ fn model_point(@builtin(vertex_index) i: u32, @location(0) p: vec4f,
 fn model_light(s: ModelPoint) -> @location(0) vec4f {
     let n = normalize(s.normal_seed.xyz);
     // Offset from the skin and use a stable pattern across animation frames.
-    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(s.normal_seed.w, 0.0),false);
+    let gear = s.normal_seed.w < 0.0;
+    // A half-step selects the plate trial without changing the diffuse seed.
+    let plate = gear && fract(-s.normal_seed.w) == 0.5;
+    let seed = select(s.normal_seed.w, floor(-1.0 - s.normal_seed.w), gear);
+    var eye = vec3f(0.);
+    if gear { eye = normalize(frame.eye.xyz - s.position_key.xyz); }
+    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(seed, 0.0),false,eye);
+    if gear && frame.eye.w != 2.0 && (plate || any(result.highlight > vec3f(0.0005))) {
+        // Rgba32Float: keep the exact key, pack diffuse and highlight as
+        // half floats per channel. Bias the upper half to avoid subnormal
+        // or non-finite transport values. Negative signals a packed entry.
+        let spec = 1.0 + min(result.highlight,vec3f(4.));
+        var packed = vec3u(pack2x16float(vec2f(result.rgb.r,spec.r)),
+                           pack2x16float(vec2f(result.rgb.g,spec.g)),
+                           pack2x16float(vec2f(result.rgb.b,spec.b)));
+        if plate {
+            // Blue upper word below half(1) tags plate. Store all 18 possible
+            // visibility counts and 9 bits of sqrt-encoded blue highlight.
+            // Bias away from float subnormals and preserve diffuse blue.
+            let count = u32(round(result.sun_visibility * 17.0));
+            let blue = u32(round(sqrt(spec.b - 1.0) * 255.5));
+            packed.b = (packed.b & 65535u) | ((4096u + count*512u + blue) << 16u);
+        }
+        return vec4f(-bitcast<vec3f>(packed),s.position_key.w);
+    }
     // Mark the in-memory reconstruction diagnostic without changing the key.
     return vec4f(result.rgb, select(s.position_key.w, -s.position_key.w, frame.eye.w == 2.0));
 }
@@ -341,7 +392,7 @@ fn water_enabled(s: Surface) -> bool {
 
 fn surface_lighting(s: Surface) -> Lighting {
     let start = s.p + 0.005*s.normal;
-    var result = lighting(start, s.normal, s.clip.xy, true);
+    var result = lighting(start, s.normal, s.clip.xy, true, vec3f(0.));
     if water_enabled(s) {
         let incident = normalize(s.p - frame.eye.xyz);
         // Schlick approximation with water's normal-incidence reflectance.

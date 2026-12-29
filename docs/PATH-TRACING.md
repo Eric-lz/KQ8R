@@ -21,9 +21,163 @@ Keep Original mode isolated. Art tuning and presets can wait.
    emitting materials, spells and switches.
 6. **Movement.** Connor, nearby characters and solid world props cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
 7. **Noise.** Spatial filtering is live for bounced surface lighting. Temporal filtering remains open.
-8. **Materials.** Daventry water reflections are experimental and off by default. Review armour and weapons next.
+8. **Materials.** Daventry water reflections are experimental and off by default. Connor's metal gear has a first highlight pass.
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
+
+### Live plate settings
+
+From the path-tracing worktree, launch the [gear test](#connor-metal-highlights).
+Use the default experimental plate in third person. Open the settings
+in another PowerShell window with `notepad .\kq8-artifacts\user\plate.cfg`.
+Edit the whole percentages without adding a percent sign and save.
+Bounce mode reads this file twice a second. Resume play if paused.
+The file stays local and applies on later launches. Deleting it before
+launch restores the defaults. A missing or invalid edit during play
+keeps the last valid values. Check the PT entries in viewer.log.
+
+| Setting | Default | Range | Effect |
+|---|---:|---:|---|
+| shine | 200 | 0-200 | Reflection strength. 100 restores the previous trial. |
+| roughness | 50 | 50-150 | Lower gives sharper glints, higher gives a softer finish. |
+| relief | 100 | 0-200 | Strength of the scale tilt. Zero flattens the surface. |
+| paint | 10 | 0-100 | Original shading retained on fully exposed metal. |
+
+Try changing only shine to 100 and back to 200. Dark seams stay protected.
+The sword, other outfits, basic and matte modes are unaffected. The
+reader and default template are in `crates/kq8-viewer/src/path_tracing/plate.rs`.
+The scale mask is in `potion_view.rs` and the shading in `object_light.wesl`.
+Source edits require a new build. Config edits apply live.
+
+The targeted test `cargo test --release --offline --locked -p kq8-viewer --features path-tracing plate_settings` checks the template and parser.
+An earlier muted Vulkan run with an isolated config loaded 115, switched to 100,
+rejected 999 and restored 115 in the same session.
+
+### Plate scale trial
+
+Use the [Connor gear command](#connor-metal-highlights) in third person
+with just PlateMail as body armour. **Ctrl+Shift+[** switches between
+the default experimental plate and the previous **Basic plate** sheen.
+It also re-enables metal if it was off. **Ctrl+Shift+]** still compares
+against matte gear. The sword keeps its existing response.
+
+The 256 by 256 Daventry CON18.BMP atlas shows overlapping scales with
+painted highlights, dark seams, shoulder pieces and a belt. Comparison
+with CON0.BMP shows the head, hands and boots share the same sheet.
+When the stock plate-only skin is loaded, generate a linear texture in
+memory. Use the scale regions and neutral colours for metal coverage,
+a shallow lateral curve and a consistent tilt towards the lower lip.
+Brightness estimates roughness. The darkest gaps remain matte.
+The map assumes the stock layout. Other equipment combinations can
+select different skins and keep the previous response.
+
+A separate shader for this material derives texture directions on each
+animated triangle. It reduces relief at a distance and evaluates a GGX
+sun highlight per pixel. It reuses the model's 17 sun visibility tests
+and existing lamp highlights. A half-step on the negative seed selects
+the alternate packed blue channel, storing a visibility count and nine
+bits of highlight above the original half-float diffuse value. A neutral sky
+and ground brightness gradient approximates reflected surroundings.
+The light supplies the colour. The
+trial does no scene reflection tracing. Painted highlights remain partly
+visible and inferred slopes can disagree with the original geometry.
+
+The first trial showed blue reflections. The shader replaced its packed
+blue word with diffuse blue before extracting the highlight and sun
+visibility. A temporary windowless Vulkan check ran the viewer decode
+block on model output. At 0.15 diffuse blue the old code read a false
+0.00957 highlight and 5.118 visibility. Keeping the original word gave
+zero and 1.0 respectively, and blocked visibility was zero. A separate
+encoded blue highlight near 1 returned 1.004. The steel and sky estimates
+also had a blue bias, now removed. The initial model sample check alone
+missed the bug because it examined the encoder output before decoding.
+
+The player found the corrected scales too reflective. The next trial
+reduces the environment contribution by 20% and compresses bright glints
+more strongly. At input strengths 0.1, 1 and 10, the highlight term
+falls by 15%, 25% and 32% respectively before display conversion.
+That adjustment left the relief and painted shading unchanged.
+
+The player then reported a bubble effect and loss of overlap depth.
+The previous pass turned every highlight into a dome and kept only
+22% of the painted colour at full coverage. The current pass retains
+10% there with the player settings and 100% in dark seams. Highlight coverage ramps smoothly
+from 60 to 144 on the original 8-bit brightness scale. The shader
+reduces the reflected contribution to compensate for the restored base.
+
+The stock map test counted 6,724 pixels with some coverage, down from
+12,040. All 150 dark pixels in the sampled chest patch had zero
+reflection weight. Run it from the worktree root.
+
+```powershell
+$env:KQ8_GAME_DIR=(Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --features path-tracing daventry_plate_map -- --ignored --nocapture
+```
+
+An earlier muted Vulkan run used the gear command below with
+`--key pt-plate,80 --key pt-plate,106 --sound off --turbo --frames 136`.
+All 239 model samples matched and both switches were logged in
+`kq8-artifacts/logs/plate-viewer.log`. The original log calls these
+highlight samples. The counter now says packed samples because the
+plate trial also packs shadowed points with no highlight.
+
+### Connor metal highlights
+
+From the worktree root, start outdoors in third person. The give
+commands equip test gear in the running game. Avoid saving over an
+existing adventure with this loadout.
+
+```powershell
+cargo run --release --offline --locked -p kq8-viewer --features path-tracing -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-material corrected --dynamic on --at 284684,192527,-1.57 --god --command "give PlateMail 1,1" --command "give LakeSword 1,2" --key delete,7
+```
+
+Turn in sunlight and near a lamp. **Ctrl+Shift+]** toggles highlights.
+**Matte gear** appears when disabled. Compare the sword and plate with
+his face and clothing. Watch for shine on pale cloth, missed metal,
+bright edges in shadow or a highlight that pops between poses.
+
+Daventry bounce mode uses the current third-person skin list entry for
+plate, bronze, full armour and mail, plus exact weapon textures
+`ldysword.bmp`, `axdagger.bmp` and `gldsword.bmp`. A colour estimate
+favours lighter neutral pixels for steel and warm pixels for bronze
+and gold. Mixed textures can fool it. Faces, first-person arms, invisible
+skins, ordinary clothes and unknown weapons receive no added highlight.
+
+This is a broad view-dependent highlight. It uses existing direct light
+and shadow rays. It does not reflect scenery or introduce new maps.
+While gear is active, negative sample seeds request highlights in
+Connor's row. The GPU restores the seed for diffuse lighting. Negative
+RGB channels each carry a pair of half floats for diffuse and highlight,
+leaving the normal key intact. The model shader decodes them before
+interpolation, applies the colour mask and adds the highlight before haze.
+No inventory, world or save fields change.
+
+Windowless verification uses these two commands.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --features path-tracing metal_response
+cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture
+```
+
+Both passed. On a synthetic surface the sun and lamp each measured
+1.600 head-on, 0.345 at a grazing view and zero behind a blocker.
+The first trial measured 1.0, 0.067 and zero. The player found it
+too subtle. We widened the highlight and allowed darker, slightly
+coloured steel. In a temporary numerical check of stock Daventry
+textures through the object palette, the fraction of pixels with
+steel weight above 0.25 rose from 7.3% to 11.8% for plate and from
+10.4% to 12.5% for the Lake Sword. Those are whole texture counts,
+not visible screen coverage. A looser mask also selected 8.6% of the
+ordinary body texture, so we kept the intermediate setting (0.17%).
+Ordinary clothes are also excluded by the equipment check.
+
+The first trial's scripted Vulkan check appended
+`--key pt-metal,80 --key pt-metal,106 --sound off --turbo --frames 136`
+to the launch above. It selected con18.bmp and the Lake Sword, matched
+239/239 samples, found 36 with highlights before masking, then selected
+matte and restored highlights. Water stayed off. See
+`kq8-artifacts/logs/metal-viewer.log`. Appearance, physical shortcut,
+other gear in play, performance and DX12 **not tested**.
 
 ### Water reflections
 

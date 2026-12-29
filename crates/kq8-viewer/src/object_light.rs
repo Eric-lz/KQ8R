@@ -102,6 +102,10 @@ pub struct Settings {
     pub cutout: u32,
     /// Row zero is Connor. Other characters get separate rows on spawn.
     pub model_row: u32,
+    /// Connor only. Steel response and warm metal response, respectively.
+    pub metal: Vec2,
+    /// Shine, roughness multiplier, scale tilt and painted base weight.
+    pub plate_tuning: Vec4,
 }
 
 /// Each corner's model part ball (rule 24): centre in model space (Bevy
@@ -141,6 +145,8 @@ pub struct ObjectMaterial {
     pub haze_params: Handle<ShaderBuffer>,
     #[texture(9, filterable = false)]
     pub model_light: Option<Handle<Image>>,
+    #[texture(10)]
+    pub plate_map: Option<Handle<Image>>,
     /// Drawn from the animation buffers (a topology mesh and a `MeshTag`)
     /// instead of a finished mesh.
     pub animated: bool,
@@ -150,11 +156,12 @@ pub struct ObjectMaterial {
 #[derive(Eq, PartialEq, Hash, Copy, Clone)]
 pub struct ObjectKey {
     animated: bool,
+    plate: bool,
 }
 
 impl From<&ObjectMaterial> for ObjectKey {
     fn from(m: &ObjectMaterial) -> Self {
-        ObjectKey { animated: m.animated }
+        ObjectKey { animated: m.animated, plate: m.plate_map.is_some() }
     }
 }
 
@@ -262,8 +269,11 @@ impl Material for ObjectMaterial {
         };
         descriptor.vertex.buffers = vec![vertex_layout];
         let def = ShaderDefVal::Bool("ANIMATED".into(), animated);
+        let plate = ShaderDefVal::Bool("PLATE".into(), key.bind_group_data.plate);
+        descriptor.vertex.shader_defs.push(plate.clone());
         descriptor.vertex.shader_defs.push(def.clone());
         if let Some(f) = descriptor.fragment.as_mut() {
+            f.shader_defs.push(plate);
             f.shader_defs.push(def);
         }
         // objects.md "See-through objects (Q14)" rule 5, crystal-dragon.md rule 14 (Q222):
@@ -436,6 +446,8 @@ impl ObjectLight {
             haze_from: Vec4::ZERO,
             cutout: 0,
             model_row: 0,
+            metal: Vec2::ZERO,
+            plate_tuning: Vec4::ONE,
         }
     }
 
@@ -528,6 +540,7 @@ pub fn object_material(look: Look, shading: Shading, light: &ObjectLight, images
         anim_joins: anim(|a| &a.joins),
         haze_params: light.haze_buffer.clone(),
         model_light: None,
+        plate_map: None,
         animated: false,
     }
 }

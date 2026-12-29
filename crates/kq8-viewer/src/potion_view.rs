@@ -47,6 +47,89 @@ use crate::object_light::{see_through, ObjectMaterial};
 use bevy::asset::AssetId;
 use crate::terrain_view::bevy_transform_from;
 
+// Use the skin actually found after the game's fallback rules. A leather
+// outfit with metal gloves alone is too mixed for a body-wide estimate.
+#[cfg(feature = "path-tracing")]
+pub(crate) fn metal_response(name: &str, skins: &kq8_data::characters::SkinList, invisible: bool) -> Vec2 {
+    if invisible { return Vec2::ZERO; }
+    match name {
+        "ldysword.bmp" => return Vec2::new(0.75, 0.),
+        "axdagger.bmp" => return Vec2::new(0.55, 0.),
+        "gldsword.bmp" => return Vec2::new(0.4, 0.65),
+        _ => {}
+    }
+    let Some((_, bits)) = skins.entries.iter().find(|(skin, _)| skin.eq_ignore_ascii_case(name)) else {
+        return Vec2::ZERO;
+    };
+    let has = |item| skins.bit_of(item).is_some_and(|bit| bits & bit != 0);
+    if has("BronzePlate") {
+        Vec2::new(0.12, 0.28)
+    } else if has("PlateMail") || has("FullArmor") {
+        Vec2::new(0.42, 0.)
+    } else if has("ChainMailSuit") || has("ChainMailShirt") {
+        Vec2::new(0.21, 0.)
+    } else {
+        Vec2::ZERO
+    }
+}
+
+#[cfg(all(test, feature = "path-tracing"))]
+#[test]
+fn metal_response_follows_visible_gear() {
+    let skins = kq8_data::characters::SkinList {
+        items: ["LeatherArmor", "PlateMail", "ChainMailShirt"].map(|s| format!("INVITEM_{s}")).to_vec(),
+        entries: vec![("hide".into(), 1), ("plate".into(), 2), ("mail".into(), 4)],
+    };
+    let steel = |name| metal_response(name, &skins, false).x;
+    assert!(steel("ldysword.bmp") > steel("plate") && steel("plate") > steel("mail"));
+    assert!(steel("mail") > 0.);
+    for name in ["hide", "con0.bmp", "cf0.bmp", "crossbow.bmp"] {
+        assert_eq!(steel(name), 0.);
+    }
+    assert_eq!(metal_response("plate", &skins, true), Vec2::ZERO);
+}
+
+// The stock con18 atlas contains front, back and side panels on the
+// same sheet as the face, bare arms, belt and boots. The painted seams
+// describe overlapping rows. They must stay dark even under a bright sky.
+#[cfg(feature = "path-tracing")]
+pub(crate) fn plate_pixels(rgba: &[u8]) -> Vec<u8> {
+    let mut exposure = vec![0f32; 256 * 256];
+    let mut map = vec![0u8; 256 * 256 * 4];
+    for (i, p) in rgba.chunks_exact(4).enumerate() {
+        let (x, y) = (i % 256, i / 256);
+        let torso = (22..78).contains(&x) || (98..157).contains(&x) || (179..235).contains(&x);
+        if !(36..130).contains(&y) || (y >= 77 && !torso) || (93..102).contains(&y) { continue; }
+        let hi = f32::from(*p[..3].iter().max().unwrap());
+        let lo = f32::from(*p[..3].iter().min().unwrap());
+        let neutral = ((lo / hi.max(1.) - 0.58) * 4.).clamp(0., 1.);
+        let relief = ((hi - 22.) / 160.).clamp(0., 1.);
+        // Stock scale boundaries are mostly 0..56, exposed faces 96..192.
+        // Weight the reflection independently of the painted base colour.
+        let t = ((hi - 60.) / 84.).clamp(0., 1.);
+        let mask = neutral * t*t*(3. - 2.*t);
+        exposure[i] = mask;
+        let roughness = 0.64 - 0.29 * relief;
+        map[4*i+2] = (255. * mask).round() as u8;
+        map[4*i+3] = (255. * roughness).round() as u8;
+    }
+    for y in 36..130 {
+        for x in 0..256 {
+            let i = y*256 + x;
+            let left = i - usize::from(x > 0);
+            let right = i + usize::from(x < 255);
+            // A shallow lateral curve and a consistent outward tilt toward
+            // the lower lip. Taking a vertical brightness derivative would
+            // curl both ends back into the body and make each scale a dome.
+            let blur = |k: usize| (exposure[k-256] + 2.*exposure[k] + exposure[k+256])*0.25;
+            let edge = (exposure[i] - exposure[i+256]).max(0.);
+            map[4*i] = (128. + 20.*(blur(left) - blur(right))).round() as u8;
+            map[4*i+1] = (128. - 16.*exposure[i] - 9.*edge).round() as u8;
+        }
+    }
+    map
+}
+
 /// What the potions change on Connor's model (5g-5, 5g-6).
 pub struct ConnorLooks {
     /// Every material of his model: its texture file (lower case) and its
@@ -57,6 +140,8 @@ pub struct ConnorLooks {
     /// H-1: the skin list and its armour pictures (lower case).
     skins: kq8_data::characters::SkinList,
     armour: BTreeMap<String, Handle<Image>>,
+    #[cfg(feature = "path-tracing")]
+    plate_map: Option<Handle<Image>>,
     /// The skin list entry drawn for his body skin now (`None`: the body
     /// skin itself).
     skin: Option<String>,
@@ -88,7 +173,20 @@ pub struct ConnorLooks {
 }
 
 impl ConnorLooks {
+    #[cfg(feature = "path-tracing")]
+    pub fn wearing_plate(&self) -> bool {
+        self.skin.as_deref() == Some("con18.bmp") && self.plate_map.is_some() && !self.invisible
+    }
+
     pub fn new(l: crate::load::PotionLooks, materials: Vec<(Handle<ObjectMaterial>, String, Option<Handle<Image>>)>, images: &mut Assets<Image>) -> Self {
+        #[cfg(feature = "path-tracing")]
+        let plate_map = l.armour.iter().find_map(|(name, look)| {
+            let crate::load::Look::Texture { width: 256, height: 256, rgba, .. } = look else { return None };
+            if name != "con18.bmp" || rgba.len() != 256*256*4 { return None; }
+            let mut map = crate::object_light::texture_image(256, 256, plate_pixels(rgba), bevy::image::ImageAddressMode::Repeat);
+            map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+            Some(images.add(map))
+        });
         let mut image = |look: crate::load::Look| match look {
             crate::load::Look::Texture { width, height, rgba, .. } => Some(images.add(crate::object_light::texture_image(width, height, rgba, bevy::image::ImageAddressMode::Repeat))),
             _ => None,
@@ -105,6 +203,8 @@ impl ConnorLooks {
             iron,
             skins: l.skins,
             armour,
+            #[cfg(feature = "path-tracing")]
+            plate_map,
             skin: None,
             fp_skins: l.fp_skins,
             fp_body_skin: l.fp_body_skin.map(|s| s.to_ascii_lowercase()),
@@ -246,11 +346,27 @@ pub fn orbit_step(mut commands: Commands, sim: Option<ResMut<DoorSim>>, connor: 
 /// Invisible look follow the potions; worked out again whenever one of
 /// them changes (rule 29: the textures are converted again when his skin
 /// or face changes). Each change in `connor.log` and `items.log`.
-pub fn look_step(sim: Option<ResMut<DoorSim>>, connor: Option<ResMut<ConnorSim>>, mut materials: ResMut<Assets<ObjectMaterial>>, mut images: ResMut<Assets<Image>>) {
+pub fn look_step(
+    sim: Option<ResMut<DoorSim>>,
+    connor: Option<ResMut<ConnorSim>>,
+    mut materials: ResMut<Assets<ObjectMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    #[cfg(feature = "path-tracing")] tuning: Option<Res<crate::path_tracing::plate::PlateTuning>>,
+) {
     let (Some(mut sim), Some(mut c)) = (sim, connor) else { return };
     let c = &mut *c;
     let w = &mut sim.active.world;
     let updates = w.updates;
+    // A file edit only changes material uniforms. Leave potion and skin
+    // state alone, including during a save reload or a weapon switch.
+    #[cfg(feature = "path-tracing")]
+    if let Some(settings) = tuning.as_ref().filter(|t| t.is_changed()) {
+        for (handle, _, _) in &c.looks.materials {
+            if materials.get(handle).is_some_and(|m| m.plate_map.is_some()) {
+                materials.get_mut(handle).unwrap().settings.plate_tuning = settings.0;
+            }
+        }
+    }
     let strength = w.potions.iter().any(|r| r.effect == kq8_core::potions::Effect::Strength);
     let invisible = w.connor_invisible();
     let bits = kq8_core::potions::list_bits(w, &c.looks.faces.items);
@@ -335,6 +451,12 @@ pub fn look_step(sim: Option<ResMut<DoorSim>>, connor: Option<ResMut<ConnorSim>>
         if let Some(mut m) = materials.get_mut(h) {
             m.texture = pic;
             m.settings.cutout = u32::from(invisible);
+            #[cfg(feature = "path-tracing")]
+            {
+                m.settings.metal = metal_response(&name, &c.looks.skins, invisible);
+                if let Some(settings) = &tuning { m.settings.plate_tuning = settings.0; }
+                m.plate_map = if name == "con18.bmp" && !invisible { c.looks.plate_map.clone() } else { None };
+            }
         }
     }
     lines.push(if invisible { format!("{ghosted} materials with an I_ picture, {meshed} with a mesh copy") } else { format!("{plain} materials with their plain pictures") });

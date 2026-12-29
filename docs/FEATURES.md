@@ -1,5 +1,11 @@
 # What works, in detail
 
+The [live plate settings](PATH-TRACING.md#live-plate-settings) adjust shine, roughness, relief and painted shading without a rebuild.
+
+Daventry [plate shading](PATH-TRACING.md#plate-scale-trial) estimates the relief and roughness of individual scales from the original texture.
+
+Third-person Daventry bounce mode adds [metal highlights](PATH-TRACING.md#connor-metal-highlights) to selected armour and weapons with **Ctrl+Shift+]** for comparison.
+
 Daventry bounce mode defaults to matte water with optional [water reflections](PATH-TRACING.md#water-reflections), toggled with **Ctrl+Shift+Backslash**.
 
 Daventry bounce mode uses [filtered indirect light](PATH-TRACING.md#live-indirect-filter) on terrain and buildings, with **Ctrl+Backslash** for comparison.

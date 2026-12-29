@@ -1469,6 +1469,8 @@ pub fn gui_step(
                 && lower != "pt-fill"
                 && lower != "pt-filter"
                 && lower != "pt-water"
+                && lower != "pt-metal"
+                && lower != "pt-plate"
                 && lower != "pt-reconstruct"
                 && lower != "escape"
         });

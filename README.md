@@ -240,6 +240,9 @@ Other debugging tools:
 - The [chandelier check](docs/PATH-TRACING.md#pub-chandelier-investigation) measures how much light the fixture blocks.
 - The [pub GPU profiler](docs/PATH-TRACING.md#pub-gpu-profile) compares lighting costs and lamp shadow differences on a single frame with `KQ8_PT_PROFILE=1`.
 - The optional [pub lighting study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) tests source placement offline in `crates/kq8-viewer/src/path_tracing/pub_probe.rs`.
+- Edit [plate.cfg](docs/PATH-TRACING.md#live-plate-settings) in `kq8-artifacts/user` to adjust plate shading live during the Daventry trial.
+- **Ctrl+Shift+[** compares [experimental plate shading](docs/PATH-TRACING.md#plate-scale-trial) with basic highlights on Connor's plate-only skin.
+- **Ctrl+Shift+]** toggles [metal highlights](docs/PATH-TRACING.md#connor-metal-highlights) on Connor's gear in third-person Daventry bounce mode.
 - **Ctrl+Shift+Backslash** toggles experimental [water reflections](docs/PATH-TRACING.md#water-reflections) in Daventry bounce mode, off by default.
 - **Ctrl+Backslash** switches [indirect lighting](docs/PATH-TRACING.md#live-indirect-filter) between four filtered rays and eight unfiltered rays in Daventry bounce mode.
 - **Backslash** cycles [shadow fill](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) in Daventry bounce mode and **Shift+Backslash** steps its strength.

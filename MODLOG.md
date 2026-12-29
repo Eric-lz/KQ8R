@@ -3,6 +3,54 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Player-selected plate defaults (2026-12-29, path-tracing branch)
+
+- The player approved the proof of concept after tuning the plate. Use shine 200, roughness 50, relief 100 and paint 10 for fresh configurations. Preserve existing local files.
+- Checked the template against the local settings and updated the targeted plate_settings test. See [live plate settings](docs/PATH-TRACING.md#live-plate-settings).
+- No new game run. Performance with these settings **not tested**.
+
+## Live plate tuning (2026-12-29, path-tracing branch)
+
+- The player preferred the restored scale depth and wanted a little more shine. Increased reflection strength by 15%. Added [plate.cfg](docs/PATH-TRACING.md#live-plate-settings) for live editing without a rebuild. No saved game changes.
+- Release build, ordinary check and targeted plate_settings test passed. One isolated muted Vulkan run with con18.bmp loaded 115, accepted 100, rejected 999 and restored 115 without restarting. See kq8-artifacts/plate-test-22568/kq8-artifacts/logs/viewer.log.
+- Appearance **not tested**. Compare 100 and 115 while turning in sunlight.
+
+## Restore overlapping plate scales (2026-12-29, path-tracing branch)
+
+- The player found that the rounded highlights flattened the overlapping rows. Keep 85% to 100% of the original shading, exclude dark seams from reflections and tilt the exposed scales towards their lower edges. The sword is unchanged.
+- The [windowless stock map test](docs/PATH-TRACING.md#plate-scale-trial) passed. All 150 sampled dark chest pixels had zero reflection weight. 6,724 pixels on the full sheet take some reflection.
+- Revised appearance **not tested**. Compare against matte gear with Ctrl+Shift+] and check that the overlapping rows stay visible when turning.
+
+## Soften plate reflections (2026-12-29, path-tracing branch)
+
+- The player found the plate too reflective after the blue fix. Reduced reflected sky and ground brightness by 20% and compressed the strongest sun and lamp glints. Kept the scale relief, colour and weapons unchanged.
+- A numerical sweep of 10,001 highlight inputs from 0 to 100 confirmed a smooth increase that stays below the previous response for positive inputs. [Compare plate shading](docs/PATH-TRACING.md#plate-scale-trial) with Ctrl+Shift+[.
+- In-game appearance **not tested**.
+
+## Fix blue armour reflections (2026-12-29, path-tracing branch)
+
+- The player reported blue scales. Preserve the packed blue word before reading diffuse light, so the shader gets the intended highlight and sun visibility. Use neutral steel and sky brightness.
+- The [temporary windowless decoder test](docs/PATH-TRACING.md#plate-scale-trial) reproduced a false blue highlight and invalid sun visibility. It passed after the fix with both zero and nonzero blue highlights.
+- Revised appearance **not tested**. Compare sunlit scales and shaded edges with Ctrl+Shift+[.
+
+## Plate scale material experiment (2026-12-29, path-tracing branch)
+
+- Compared the stock plate-only and plain body textures in memory. Generate a separate relief, roughness and steel map for con18.bmp. Use shadowed per-pixel sun shading, approximate sky and ground colours and keep the existing lamp sheen. Ctrl+Shift+[ compares with basic plate. No gameplay or save changes.
+- [Stock map check](docs/PATH-TRACING.md#plate-scale-trial) found 12,040 affected pixels. Windowless GPU visibility check, release build, ordinary check and one muted Vulkan run passed. The plate counter included shadowed points, so its label was corrected after the run.
+- Actual appearance, physical key, performance and DX12 **not tested**. Look for moving light along scales, overly bright edges and shimmer before extending to other outfits.
+
+## Stronger gear highlights (2026-12-29, path-tracing branch)
+
+- The player saw little difference in the first trial. Widened the highlight and adjusted steel selection using a temporary stock texture check. Rejected the loosest mask because it also selected clothing.
+- [Windowless Vulkan check](docs/PATH-TRACING.md#connor-metal-highlights) passed. Head-on response rose from 1.0 to 1.6, grazing response from 0.067 to 0.345. Blocked lights contributed zero. No additional rays.
+- Revised appearance and performance **not tested** in game. Check plate and sword while turning using Ctrl+Shift+] for comparison.
+
+## Connor metal highlights (2026-12-29, path-tracing branch)
+
+- Give selected weapons and worn armour a view-dependent highlight using existing sun and lamp shadows. Estimate metal from the active skin and pixel colour. Ctrl+Shift+] toggles the effect. No new game assets or saved state.
+- Release build, ordinary release check and [two focused tests](docs/PATH-TRACING.md#connor-metal-highlights) passed. A single muted Vulkan run equipped plate and drew the Lake Sword. All 239 samples matched, 36 carried highlights before masking, both scripted switches worked and water stayed off.
+- Pale fabric may catch highlights on mixed textures. Appearance, physical shortcut, other gear in play, performance and DX12 **not tested**. Review strength and material selection before expanding.
+
 ## Daventry water reflections (2026-12-29, path-tracing branch)
 
 - Use stock flags to add an angle-dependent reflection to plain water in bounce mode. The player confirmed the effect works but looks poor. Default to matte water and keep Ctrl+Shift+Backslash for experiments. Keep the animated tint. No new assets, gameplay or saved state.

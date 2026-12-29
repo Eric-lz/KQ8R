@@ -60,6 +60,8 @@ struct Settings {
     // 1 = texture pixels with alpha below one half are holes (Invisible).
     cutout: u32,
     model_row: u32,
+    metal: vec2f,
+    plate_tuning: vec4f,
 };
 
 // Shared world haze buffer (`object_light.rs::HazeBuffer`), updated in O(1)
@@ -115,6 +117,9 @@ struct NodeFrame {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> haze_params: HazeParams;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var model_light: texture_2d<f32>;
+
+@if(PLATE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var plate_map: texture_2d<f32>;
 
 struct ObjectIn {
     @builtin(instance_index) instance_index: u32,
@@ -206,6 +211,15 @@ struct LitVertex {
     @location(1) light: vec3<f32>,
     // The object's haze before the material's halving (rule 19).
     @location(2) @interpolate(flat) haze: f32,
+    @location(3) highlight: vec3f,
+    @if(PLATE)
+    @location(4) plate_normal: vec3f,
+    @if(PLATE)
+    @location(5) plate_eye: vec3f,
+    @if(PLATE)
+    @location(6) plate_sun: vec2f,
+    @if(PLATE)
+    @location(7) lamp_sheen: vec3f,
 };
 
 // Rule 24: how much of a point light reaches a corner at distance d
@@ -288,6 +302,21 @@ fn prop_corner(v: ObjectIn) -> vec4f {
     return vec4f(0.0);
 }
 
+// Remove the previous vertex sun highlight before evaluating the sun
+// per pixel. Local lamps keep their shadowed broad highlight.
+@if(PLATE)
+fn plate_lamps(total: vec3f, visibility: f32, n: vec3f, to_eye: vec3f) -> vec3f {
+    if visibility <= 0.0 || dot(to_eye,n) <= 0.0 { return total; }
+    let sun = -normalize(settings.sun_aim[0].xyz);
+    let h = sun + normalize(to_eye);
+    let c = clamp(dot(n,h) * inverseSqrt(max(1e-8,dot(h,h))),0.,1.);
+    let c2 = c*c;
+    let c4 = c2*c2;
+    let c8 = c4*c4;
+    let incident = settings.sun_colour[0].rgb * (4.0 * max(dot(n,sun),0.) * visibility);
+    return max(total - incident * (0.58*c2 + 1.02*c8*c8), vec3f(0.));
+}
+
 @vertex
 fn vertex(v: ObjectIn) -> LitVertex {
     let corner = model_corner(v);
@@ -301,6 +330,8 @@ fn vertex(v: ObjectIn) -> LitVertex {
 
     var light = vec3<f32>(1.0);
     var traced = vec4f(0.0);
+    var highlight = vec3f(0.0);
+    var plate_sun = vec2f(0.0);
     @if(ANIMATED)
     if settings.lighting != 0u && settings.mode != 2u {
         traced = traced_corner(v);
@@ -311,6 +342,24 @@ fn vertex(v: ObjectIn) -> LitVertex {
     }
     if settings.lighting != 0u && settings.mode != 2u {
         if traced.w != 0.0 {
+            // Negative RGB stores a pair of half floats per channel in
+            // Connor's row. Never decode the negative diagnostic sentinel.
+            if traced.w > 0.0 && traced.x < 0.0 {
+                let r = unpack2x16float(bitcast<u32>(-traced.x));
+                let g = unpack2x16float(bitcast<u32>(-traced.y));
+                // Keep the packed word. After unpacking, traced.z is only
+                // diffuse blue and carries no visibility or highlight bits.
+                let blue_word = bitcast<u32>(-traced.z);
+                let b = unpack2x16float(blue_word);
+                traced = vec4f(r.x, g.x, b.x, traced.w);
+                highlight = vec3f(r.y, g.y, b.y) - 1.0;
+                if b.y < 1.0 {
+                    let code = (blue_word >> 16u) - 4096u;
+                    let blue = f32(code % 512u) / 255.5;
+                    highlight.b = blue * blue;
+                    plate_sun = vec2f(f32(code / 512u) / 17.0, 1.0);
+                }
+            }
             // Existing interpolation, haze and brightness use screen colour.
             light = linear_to_screen(max(traced.rgb, vec3f(0.0)));
         } else {
@@ -342,6 +391,15 @@ fn vertex(v: ObjectIn) -> LitVertex {
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = v.uv;
     out.light = light;
+    out.highlight = highlight;
+    @if(PLATE)
+    out.plate_normal = normal;
+    @if(PLATE)
+    out.plate_eye = view.world_position - world_position.xyz;
+    @if(PLATE)
+    out.plate_sun = plate_sun;
+    @if(PLATE)
+    out.lamp_sheen = plate_lamps(highlight, plate_sun.x, normal, view.world_position - world_position.xyz);
     // Negative haze is reserved for the numerical reconstruction check.
     out.haze = select(haze, select(-1.0, -2.0, traced.x < 0.0), traced.w < 0.0);
     return out;
@@ -380,6 +438,68 @@ fn apply_brightness(c: vec3<f32>, factor: f32) -> vec3<f32> {
     return screen_to_linear(s);
 }
 
+@if(PLATE)
+fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
+    let tuning = settings.plate_tuning;
+    let map = textureSample(plate_map, colour_sampler, input.uv);
+    let dx = -dpdx(input.plate_eye);
+    let dy = -dpdy(input.plate_eye);
+    let u = dpdx(input.uv);
+    let v = dpdy(input.uv);
+    if input.plate_sun.y < 0.99 || settings.base_colour.a < 1.0 || dot(input.plate_normal,input.plate_normal) < 1e-6 {
+        return previous;
+    }
+    let light = screen_to_linear(input.light);
+    let original = base * light;
+    if map.b < 0.001 { return original; }
+
+    // Recover texture directions from the actual animated triangle,
+    // including mirrored islands. Fade detail when a pixel spans scales.
+    let face = normalize(input.plate_normal);
+    let tangent = cross(dy,face)*u.x + cross(face,dx)*v.x;
+    let bitangent = cross(dy,face)*u.y + cross(face,dx)*v.y;
+    let inv = inverseSqrt(max(1e-20,max(dot(tangent,tangent),dot(bitangent,bitangent))));
+    let orientation = sign(dot(cross(dx,dy),face));
+    let slope = (map.rg * 255.0 - 128.0) * (orientation / 128.0);
+    let detail = 1.0 - smoothstep(1.5, 5.0, 256.0 * max(length(u),length(v)));
+    let n = normalize(face + (tangent*slope.x + bitangent*slope.y) * (inv * detail * tuning.z));
+    let eye = normalize(input.plate_eye);
+    let sun = -normalize(settings.sun_aim[0].xyz);
+    let half_dir = (sun + eye) * inverseSqrt(max(dot(sun + eye,sun + eye),1e-8));
+    let nv = clamp(dot(n,eye),0.025,1.0);
+    let nl = clamp(dot(n,sun),0.,1.);
+    let nh = clamp(dot(n,half_dir),0.,1.);
+    let vh = clamp(dot(eye,half_dir),0.,1.);
+    let roughness = clamp(max(0.35,map.a) * tuning.y + 0.12*(1.0-detail),0.24,0.95);
+    let alpha = roughness*roughness;
+    let a2 = alpha*alpha;
+    // GGX distribution, correlated Smith visibility and Schlick Fresnel.
+    // The diffuse light buffer already folds in the Lambertian 1/pi.
+    let d = 1.0 + nh*nh*(a2-1.0);
+    let distribution = a2 / (d*d);
+    let g = nl*sqrt(nv*nv*(1.0-a2)+a2) + nv*sqrt(nl*nl*(1.0-a2)+a2);
+    let steel = vec3f(0.57);
+    let fresnel = steel + (1.0-steel)*pow(1.0-vh,5.0);
+    let direct = settings.sun_colour[0].rgb * (4.0 * input.plate_sun.x);
+    let spec = direct * fresnel * (nl * distribution * 0.5 / max(g,0.001));
+
+    // A sky/ground approximation, weighted by available light.
+    let reflected = reflect(-eye,n);
+    let sky = smoothstep(-0.25,0.45,reflected.y);
+    // Let the actual lighting supply the colour of the reflection.
+    let environment = mix(0.145,0.86,sky);
+    let grazing = pow(1.0-nv,5.0);
+    let ambient = environment * light * mix(steel,vec3f(1.0),grazing);
+    let sheen = spec + input.lamp_sheen * steel;
+    // Keep the scale relief and painted seams. Compress bright glints
+    // more than dim ones so the scales read as worn steel.
+    let reflection = 0.8 * ambient + sheen / (1.15 + 1.5 * sheen);
+    // Retain the artist's overlap shadows. Only exposed metal trades a
+    // small part of the original shading for the moving reflection.
+    let exposed = original * tuning.w + reflection * tuning.x * (0.30 + 0.30*(1.0-map.a));
+    return mix(original, exposed, map.b);
+}
+
 @fragment
 fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     var colour = settings.base_colour;
@@ -404,6 +524,18 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     // as shown on screen, so the light goes through the sRGB curve before
     // it multiplies Bevy's linear colour.
     var lit = vec4<f32>(colour.rgb * screen_to_linear(in.light), colour.a);
+    if any(settings.metal > vec2f(0.0)) && settings.cutout == 0u && settings.base_colour.a >= 1.0 {
+        // Reject dark outlines and saturated leather on mixed texture sheets.
+        let peak = max(colour.r, max(colour.g, colour.b));
+        let low = min(colour.r, min(colour.g, colour.b));
+        let steel = smoothstep(0.24, 0.65, low / max(peak, 0.001));
+        let gold = smoothstep(0.32, 0.64, colour.g / max(peak, 0.001))
+                 * smoothstep(0.1, 0.45, colour.r - colour.b);
+        let tint = vec3f(settings.metal.x * steel) + vec3f(1.,0.68,0.28) * settings.metal.y * gold;
+        lit = vec4f(lit.rgb + in.highlight * tint * smoothstep(0.006, 0.105, peak), lit.a);
+    }
+    @if(PLATE)
+    lit = vec4f(plate_shading(in, colour.rgb, lit.rgb),lit.a);
     if haze_params.colour_on.w > 0.5 {
         var h = in.haze;
         if settings.haze_halved == 1u {

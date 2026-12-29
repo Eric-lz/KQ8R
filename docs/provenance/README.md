@@ -13,6 +13,20 @@ Source types:
 - **Disassembly**: from studying `Mask.exe`. Not used yet. See the working
   method in `docs/DESIGN.md` before using this source.
 
+## Daventry plate trial (2026-12-29, path-tracing branch)
+
+The [plate trial](../PATH-TRACING.md#plate-scale-trial) uses the original
+CON18.BMP and CON0.BMP textures read in memory with the Daventry palette
+for layout analysis. The bounds, material estimates, GGX implementation
+and approximate sky response are our choices. No asset files were added.
+
+## Connor metal highlights (2026-12-29, path-tracing branch)
+
+[Material choices](../PATH-TRACING.md#connor-metal-highlights) use the
+stock GAME/Kq/Connor.kq skin list, the existing equipment lookup and
+Daventry texture names logged by the viewer. The Blinn-Phong highlight,
+colour mask, response strengths and GPU packing are our rendering choices.
+
 ## Daventry water (2026-12-29, path-tracing branch)
 
 The [water pass](../PATH-TRACING.md#water-reflections) uses the stock

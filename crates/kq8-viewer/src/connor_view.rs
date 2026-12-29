@@ -602,6 +602,11 @@ fn animation_materials(
             };
             let mut material = object_material(look, l, light, images);
             material.model_light = light.model_light.clone();
+            #[cfg(feature = "path-tracing")]
+            {
+                // Weapons already loaded before the first equipment change.
+                material.settings.metal = crate::potion_view::metal_response(&texture, &Default::default(), false);
+            }
             let handle = materials.add(material);
             all_materials.push((handle.clone(), texture, materials.get(&handle).and_then(|m| m.texture.clone())));
             if is_face {

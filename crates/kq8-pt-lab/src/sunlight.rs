@@ -52,7 +52,8 @@ fn model_mean(row: &[[f32; 4]], source: &ModelRow) -> (usize, [f32; 3]) {
         if p[3].abs() == sample[0][3] && p.iter().all(|v| v.is_finite()) {
             valid += 1;
             for i in 0..3 {
-                mean[i] += p[i];
+                // Connor's packed entries keep diffuse light in the low half.
+                mean[i] += if p[i] < 0. { positive_half(p[i].to_bits() as u16) } else { p[i] };
             }
         }
     }
@@ -178,6 +179,49 @@ fn prop_shadows_without_window() -> Result<()> {
     params[9] = [0.,0.,4.5,5.];
     params[10] = [0.,1.,0.,5.];
     params[11] = [10.,1.,0.,0.];
+    // Check the packed highlights with both direct sources at the
+    // normal, a glancing camera and a blocker beyond the receiver.
+    let model = device.create_texture(&TextureDescriptor {
+        label: None, size: Extent3d { width: MODEL_WIDTH, height: MODEL_ROWS, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba32Float, view_formats: &[],
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+    });
+    let gear = |x: f32, props: &[[f32;3]]| -> Result<[f32;3]> {
+        let mut frame = params;
+        frame[4][0] = x;
+        pass.casters.lock().unwrap().update(&device, &queue, [&[], &[], &[], props, &[]]);
+        let rows = [ModelRow { index: 0, samples: vec![
+            [[0.,0.,0.5,7.], [0.,0.,1.,-1.]],
+            [[0.,0.,0.5,6.], [0.,0.,1.,0.]],
+            [[0.,0.,0.5,5.], [0.,0.,1.,-1.5]],
+        ] }];
+        let buffer = pass.submit(&device,&queue,&target,&geometry,&frame,0,Some((&model,&rows))).2.unwrap();
+        let data = gpu::read::<[f32;4]>(&device,buffer)?;
+        assert_eq!(data[0][3], 7.);
+        assert_eq!(data[1][3], 6.);
+        assert_eq!(data[2][3], 5.);
+        let plate = ((-data[2][2]).to_bits() >> 16) - 4096;
+        assert_eq!(plate / 512, if props.is_empty() { 17 } else { 0 });
+        assert_eq!(plate % 512, 0);
+        assert_eq!(positive_half(data[2][0].to_bits() as u16), data[1][0]);
+        Ok([0,1,2].map(|i| {
+            let packed = data[0][i];
+            let diffuse = if packed < 0. { positive_half(packed.to_bits() as u16) } else { packed };
+            assert!((diffuse - data[1][i]).abs() < 0.001);
+            if packed < 0. { positive_half(((-packed).to_bits() >> 16) as u16) - 1. } else { 0. }
+        }))
+    };
+    let front = gear(0., &[])?;
+    let grazing = gear(10., &[])?;
+    let dark = gear(0., &blocker)?;
+    println!("gear [sun, lamp, unused] front={front:?} grazing={grazing:?} blocked={dark:?}");
+    assert_eq!([front[2], grazing[2]], [0.,0.]);
+    for i in 0..2 {
+        assert!((front[i] - 1.6).abs() < 0.002);
+        assert!((0.30..0.40).contains(&grazing[i]));
+    }
+    assert_eq!(dark, [0.;3]);
     let edge_width = |z| -> Result<[usize;2]> {
         let edge = [[0.,-2.,z],[0.,2.,z],[-2.,0.,z]];
         pass.casters.lock().unwrap().update(&device, &queue, [&[], &[], &[], &edge, &[]]);
@@ -617,6 +661,11 @@ impl Sunlight {
             for (i, source) in model.iter().enumerate() {
                 let range = i * width..(i + 1) * width;
                 let (valid, rgb) = model_mean(&data[range.clone()], source);
+                if source.index == 0 {
+                    // Plate entries also carry visibility when the highlight is zero.
+                    let packed = data[range.clone()].iter().filter(|p| p[0] < 0.).count();
+                    report.push_str(&format!(" connor_packed_samples={packed}"));
+                }
                 report.push_str(&format!(
                     " row={} model_valid={valid}/{} model_rgb={rgb:.5?}",
                     source.index,
