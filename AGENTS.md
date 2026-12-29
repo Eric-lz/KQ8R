@@ -31,6 +31,14 @@ of the game, like controls, graphics, gameplay elements and more.
    and official 1.03 `<world>/patch/` folders. Optional compatibility with
    patched files (`.avi`, `save4x6.pbm`) or existing `MASK/save/` files is fine
    only as an optional preference/fallback, never required.
+8. **`--original` must automatically disable every enhancement.** In every
+   session, put all new or improved enhancements in Enhanced mode (the default
+   launch). This includes any improvement that changes core game mechanics,
+   controls, or visuals, whether part of M7 or added later. With `--original`,
+   preserve the original game's behavior and appearance. Keep enhancements
+   off for the entire session, even if settings, other launch flags, hotkeys,
+   or a loaded save would enable them. Verify each change in both launch modes
+   with targeted tests or logs and report the results.
 
 ## How to work
 

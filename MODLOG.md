@@ -3,6 +3,11 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Original mode rule for future enhancements (2026-12-29)
+
+- **Changed** AGENTS.md to require every session to keep enhancements off under `--original` and verify both launch modes.
+- **Checked** rule 8 against README.md and the M7 design. Game behavior **not tested**. Only documentation changed.
+
 ## F5 free camera movement (2026-12-27)
 
 - **Changed** F5 so movement, turning, and jumping controls stop driving Connor while the camera flies independently. Pressing F5 again restores those controls. Scripts and physics keep running. This uses the existing free camera toggle and Connor's standing animation.
