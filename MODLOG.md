@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Release verification for modern-controls (2026-12-29)
+
+- **Changed** Updated STATUS.md and corrected the README menu path.
+- **Why** Record the completed retry after Windows allocation failures.
+- **Tested how** Built the release viewer with one job. Ran 87 targeted core tests, 7 viewer tests, scripted Daventry and menu runs in both modes, a 3300-frame save/load run and a real-time camera check.
+- **Result** All 94 passed. Logs confirmed contextual prompts, moving selection, both tabs, Sara's door opening, Modern after reload, and 180 frames over 15 ticks. Original ignored the controller and stayed on the classic camera and menu.
+- **Still broken** Physical gamepad, visuals and full Swamp playthrough **not tested**.
+- **Next** Try the release build with a controller using the steps in STATUS.md.
+
 ## Swamp puzzle crosshair (2026-12-29)
 
 - **Changed** Adapted ksavila's ed2ce19b so every registered Swamp tile suppresses the targeting preview.

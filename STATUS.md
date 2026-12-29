@@ -1,11 +1,26 @@
 # STATUS
 
-## Follow-up build checkpoint (2026-12-29)
+## Modern controls verification (2026-12-29)
 
-A viewer check stopped on a 2 MB allocation and Windows later refused to
-start rustc (1455). The core test check and 73 isolated tests passed.
-Allocation headroom has since risen from under 1 GB to 7.6 GB.
-The one-job viewer check then passed. Release verification pending.
+Local branch modern-controls includes ksavila's credited imports, camera and
+controller adaptations b39fd8d1, and the Swamp preview change 4ceb7e16.
+Nothing was pushed. Earlier low-memory failures cleared when Windows
+allocation headroom increased. The shared release executable now builds.
+
+- 87 targeted core and 7 viewer tests passed. The Swamp test covers both
+  types of tile, two distances and an ordinary door.
+- In target/verify-newhud, logs show healing and inventory highlights,
+  then X Open and X Interact. In verify-hudtabs, the D-pad switched tabs.
+- In verify-hudorig and verify-hudorigtabs, Original ignored Modern settings,
+  simulated pad presses and the scripted tab switch.
+- In verify-hudsave, X opened Sara's door at update 34. The game saved and
+  loaded padtest, resumed Modern and accepted another interaction.
+- In verify-hudfps, Modern rendered 180 frames during 15 simulation ticks.
+- Physical controller, visual appearance and full Swamp playthrough **not tested**.
+
+From C:\Games\KQ8R run `.\target\release\kq8r.exe --game .\MASK --world Daventry`.
+Choose Modern in Options > Enhancements, try B and D-pad inventory selection,
+then repeat with `--original` and expect the classic controls and menus.
 
 ## Earlier project handoff
 
