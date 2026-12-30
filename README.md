@@ -16,13 +16,13 @@ see [CREDITS.md](CREDITS.md).
 
 ## Current state
 
-This branch adds a Modern camera and Xbox-style controller input to Enhanced launches, with hardware testing pending.
+The game should be playable with no major game-breaking bugs. The main story line *should* be beatable, with minor visual bugs at most.
+Side quests can be bugged, as they weren't all tested yet.
 
-Both launch modes include fixes for puzzle interactions, world transitions and saved terrain changes.
+A full playthrough from the start has not been completed, so bugs are definitely expected. If you do run into one, please contact me or open a new issue,
+I'll look into it as quickly as possible.
 
-A rough picture of how far the project has come.
-The detailed plans are in [docs/DESIGN.md](docs/DESIGN.md), and
-the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
+A rough history of the project:
 
 | Milestone | What it means | Status |
 | --- | --- | --- |
@@ -48,9 +48,9 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 - **M4 – Talk, listen, use the menus.** Speech with captions, HUD and inventory,
   NPCs and conversations, help popups, main menu and submenus, saving and loading, and video cutscenes.
 - **M5 – Fight.** Creature AI, weapons, melee and ranged combat, item drops, corpses,
-  health itemsm, and timed potions work.
-- **M6 – Match the original.** All 12 worlds, puzzles, bosses, rope climbing, magic map,
-  world travel, first-person mode, movies, saving/loading, and official 1.03 patches are
+  health items, and timed potions work.
+- **M6 – Match the original.** Puzzles, bosses, rope climbing, magic map,
+  world travel, first-person mode, movies, and saving/loading are
   implemented and the full main quest from intro to credits works.
 
 ### Next
@@ -58,9 +58,9 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 - **Bug fixing & playthrough verification:** Fix edge-case bugs found during live playthroughs
   and complete remaining eye/ear checks across all worlds.
 - **M7 – Improve on the original.** The improvements this project was started for:
-  better controls, better graphics and gameplay fixes (enhanced menus, optional adjustable cameras, smooth animations, widescreen HUD).
+  better controls, better graphics and gameplay enhancements.
 
-## Running a prebuilt release
+## How to play
 
 1. **Download** a [prebuilt release](https://github.com/Eric-lz/KQ8R/releases);
 2. **Extract** it into your existing *King's Quest: Mask of Eternity* install folder;
@@ -73,7 +73,7 @@ the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Building from source
 
-You will need:
+### You will need:
 
 - Windows (only tested on Windows 11, should work on Linux).
 - [Rust](https://www.rust-lang.org/tools/install), stable, with the MSVC
@@ -94,7 +94,7 @@ You will need:
 > fix (also used as a no-CD patch), because the GOG.com release does not work
 > out of the box on Windows 11.
 
-## Try it
+### Building
 
 Open a terminal in this folder and run:
 
@@ -107,8 +107,6 @@ which disables all enhancements:
 
 ```sh
 cargo play --original
-# or
-
 ```
 
 To spawn Connor directly in a specific world, e.g. in the Swamp, run:
@@ -135,12 +133,7 @@ and use console commands. Type `help` to get a list of commands.
 
 ### Key bindings
 
-Choose **Options → Enhancements → 3rd-Person Camera** to cycle through Original, Enhanced and Modern.
-In **Options → Controls**, adjust sensitivity, press Tab to switch lists, scroll with the wheel or D-pad, and select a keyboard action to rebind it.
-In **Options → Graphics**, choose a screen shape and resolution, anti-aliasing and anisotropic filtering.
-Controller prompts appear beside the crosshair and a gold border marks the selected item.
-Use `--camera classic`, `--camera orbit` or `--camera modern` for one run (Original, Enhanced or Modern).
-Launching with `--original` disables the new camera and controller input, including camera overrides.
+The default key bindings have been modified from the original to make gameplay more intuitive.
 
 | Modern camera | Action |
 | --- | --- |
@@ -172,18 +165,17 @@ A gold ring indicates an interaction within reach, gray indicates a distant targ
 | D-pad or left stick, A, B in menus | Navigate or point, confirm, go back |
 
 The camera, controller and menu changes build on [ksavila's fork](https://github.com/ksavila/KQ8-REA) and the graphics work in [rpmasse's fork](https://github.com/rpmasse/KQ8-REA).
-The new modules are `resolution.rs` in core and `controls_page.rs`, `anti_alias.rs`, `anisotropic.rs` and `fullscreen_switch.rs` in the viewer.
 
 | Debug key | What it does |
 | --- | --- |
-| F3 | Test: god mode on / off (Connor can't be hurt or die from a fall) |
-| F4 | Test: creatures' AI off / on (they don't notice or attack Connor) |
-| F5 | Free flying camera (W/A/S/D, Q/E, right mouse to look) and back. Connor's movement controls pause while flying. |
+| F3 | God mode (Connor can't be hurt or die from a fall) |
+| F4 | Creatures' AI off / on (they don't notice or attack Connor) |
+| F5 | Free flying camera (W/A/S/D, Q/E, right mouse to look). Connor's movement controls pause while flying. |
 | F6 | Teleport Connor to the camera's current position (exiting free camera if active) |
-| F7 / F8 | Test: lift Connor high / a little and let him fall |
-| F9 | Show hidden/unused objects (real bounding boxes for traps/triggers, cubes for point markers) |
-| F10 | Visual debug menu (item grid by category, AI, god mode, hidden objects, haze, water floor, map & teleports) |
-| F12 | Show / hide on-screen debug text |
+| F7 / F8 | Lift Connor high / a little and let him fall |
+| F9 | Show hidden objects (triggers, emitters, unused props) |
+| F10 | Visual debug menu |
+| F12 | On-screen debug text |
 
 Remapping keys is possible through the Options menu in-game.
 
