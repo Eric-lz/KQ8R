@@ -3,6 +3,24 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Brighten gold conductor F0 and Temple Shield gold coverage (path-tracing branch)
+
+- **Changed and why** - Fixed dark/under-reflective gold on `shield.bmp` (and other gold trim) caused by two issues: (1) `object_light.wesl::plate_shading` derived conductor F0 directly from linear albedo (`base / base_peak * 0.78`), which squared gold's green/blue channels relative to steel and made gold reflect dimly; switched to perceptual `sqrt(base / base_peak) * 0.90` (keeping neutral steel at `0.57`). (2) Lowered `shield.bmp`'s gold/antique-gold threshold in `gear_pbr.rs` (`46..108` + bronze midtone fallback, roughness `0.20..0.34`) so the entire sculpted sun crest, sunburst, and rim reflect brightly. `--original` unchanged.
+- **Tested how and result** - Built release `kq8-viewer --features path-tracing` (0 new warnings) and ran muted Vulkan Daventry smoke check with `TempleArmor` + `TempleSword` (`EXIT=0`, `connor_packed_samples=254`, `model_valid=254/254`, `RESULT: PASS`, 0 shader errors).
+- **Not tested** - Visual appearance of the brightened gold on the shield/sword/armour, DX12, and `--original` runtime are **not tested** for this tweak.
+
+## 2026-12-30 - Upgrade Connor armour and weapon upscaling from 2× to 4× (path-tracing branch)
+
+- **Changed and why** - Added `upscale_4x` in `crates/kq8-viewer/src/path_tracing/gear_pbr.rs` (two chained 2× edge-directed Catmull-Rom passes with 30% then 22% ring-free sharpening) and scale-aware normal tap spacing (`sobel_step`) for both Sobel normals and PlateMail's scale-lip relief so 4× PBR maps keep full relief steepness. Switched `connor_view.rs` and `potion_view.rs` to 4× in Enhanced mode (`256×256` → `1024×1024` for armour/body skins; `64×64` → `256×256` and `128×128` → `512×512` for weapons/shield). `--original` stays 1×.
+- **Tested how and result** - `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- gear_pbr` (3 passed, including 4× anti-ringing check) and `daventry_plate_map` + 4× `daventry_all_gear_pbr_maps --ignored --nocapture` (2 passed; all 24 textures upscaled 4× + PBR-mapped in 1.96 s total). Built release `kq8-viewer --features path-tracing` (0 new warnings). Muted Vulkan Daventry smoke checks with `TempleArmor` + `TempleSword` passed in Enhanced PT (`ENH_EXIT=0`, `first_frame_after_ms=2791`, `connor_packed_samples=254`, `model_valid=254/254`, `GPU_ms median=12.689`, `RESULT: PASS`) and `--original` (`ORIG_EXIT=0`, `first_frame_after_ms=2346`, `RESULT: PASS`).
+- **Not tested** - Visual appearance of 4× vs 2× in play, save/load with 4×, DX12, and non-Daventry worlds are **not tested**.
+
+## 2026-12-30 - Deduplicate Connor 2× upscaling and weapon PBR generation during load (path-tracing branch)
+
+- **Changed and why** - Added a per-load `GearCache` in `crates/kq8-viewer/src/connor_view.rs::animation_materials` (passed from `spawn_connor` and `load_connor_anm_set`) so each unique Connor body/weapon texture (`con0.bmp`, `ldysword.bmp`, etc.) is upscaled 2× and PBR-mapped once per load instead of once per animation (~200–300× for `con0.bmp` and ~50× per weapon set), eliminating the multi-second white-screen hang before Daventry appeared. `--original` remains untouched.
+- **Tested how and result** - Built release `kq8-viewer --features path-tracing` and checked without `--features path-tracing` (0 new warnings after removing two unused `mut` qualifiers). Muted Vulkan Daventry timing checks: Enhanced PT `Startup` → `entities made` took 583 ms (`first_frame_after_ms=2555`, `connor_packed_samples=254`, `model_valid=254/254`, `RESULT: PASS`) vs `--original` 466 ms (`first_frame_after_ms=2393`, `RESULT: PASS`) — total Enhanced PT + 2× upscale startup overhead is now ~117 ms.
+- **Not tested** - Live interactive launch feel and non-Daventry worlds are **not tested**.
+
 ## 2026-12-30 - Runtime 2× edge-directed upscaling for Connor's armour and weapon textures (path-tracing branch)
 
 - **Changed and why** - Added `upscale_2x` (edge-directed Catmull-Rom 2× with 2×2 anti-ringing clamping + ring-free luminance unsharp masking) and made `armor_pbr_pixels` resolution-independent in `crates/kq8-viewer/src/path_tracing/gear_pbr.rs`. In Enhanced mode only (`light.haze_buffer.is_enhanced_launch()`), Connor's 3rd-person body/armour skins (`con*.bmp` 256×256 → 512×512, lazily cached in `ConnorLooks`) and all 12 weapon/shield textures (`64×64` → `128×128`, `128×128` → `256×256` on load in `connor_view.rs`) are upscaled 2× at runtime, and their procedural PBR maps are generated at the same 2× resolution for smoother diagonal edges, finer normal bevels, and cleaner highlights. `--original` skips all upscaling and PBR generation, keeping stock 1× textures.

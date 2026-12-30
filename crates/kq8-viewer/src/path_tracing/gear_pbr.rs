@@ -16,13 +16,18 @@ pub(crate) fn is_connor_body_texture(name: &str) -> bool {
 }
 
 /// Edge-directed Catmull-Rom 2× upscaler with anti-ringing neighbourhood clamping and
-/// subtle ring-free luminance unsharp masking.
+/// subtle ring-free luminance unsharp masking (`sharpen` controls unsharp strength).
 ///
 /// Designed for 1998 painted 8-bit textures (64×64, 128×128, 256×256):
 /// - Preserves painted shading gradients and metal/leather texture detail.
 /// - Follows diagonal edges (blades, sun rays, shield rims, scale curves) smoothly.
 /// - Clamps bicubic & sharpen output to local min/max so dark outlines never ring or halo.
-pub(crate) fn upscale_2x(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+pub(crate) fn upscale_2x_with_sharpen(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    sharpen: f32,
+) -> (u32, u32, Vec<u8>) {
     let (w, h) = (width as usize, height as usize);
     if w == 0 || h == 0 || rgba.len() != w * h * 4 {
         return (width, height, rgba.to_vec());
@@ -159,7 +164,7 @@ pub(crate) fn upscale_2x(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec
                 + 2.0 * lum_at(ox, yp)
                 + lum_at(xp, yp))
                 * (1.0 / 16.0);
-            let delta = (l_c - l_blur) * 0.32;
+            let delta = (l_c - l_blur) * sharpen;
             if delta.abs() < 0.25 {
                 continue;
             }
@@ -181,6 +186,19 @@ pub(crate) fn upscale_2x(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec
     }
 
     (ow as u32, oh as u32, out)
+}
+
+/// 2× edge-directed upscale (32% ring-free unsharp mask).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn upscale_2x(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+    upscale_2x_with_sharpen(width, height, rgba, 0.32)
+}
+
+/// 4× edge-directed upscale via two chained 2× passes (30% then 22% ring-free sharpening)
+/// so diagonal edges stay smooth without over-sharpening.
+pub(crate) fn upscale_4x(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+    let (w2, h2, pass2) = upscale_2x_with_sharpen(width, height, rgba, 0.30);
+    upscale_2x_with_sharpen(w2, h2, &pass2, 0.22)
 }
 
 /// Returns true if `name` (case-insensitive) is one of Connor's 12 weapon/shield
@@ -295,25 +313,28 @@ fn is_skin_tone(p: &[u8]) -> bool {
 
 /// Apply standard Sobel-like tangent-space normal slopes to pixels where `mask[i] > 0`
 /// and `normal_written[i]` is false (so PlateMail's custom scale-lip normals stay untouched).
+/// `step` spaces the Sobel tap so 2×/4× upscaled maps keep full relief steepness.
 fn fill_sobel_normals(
     width: usize,
     height: usize,
+    step: usize,
     height_field: &[f32],
     mask: &[f32],
     normal_written: &[bool],
     strength: &[f32],
     map: &mut [u8],
 ) {
+    let step = step.max(1);
     for y in 0..height {
-        let ym = y.saturating_sub(1);
-        let yp = (y + 1).min(height - 1);
+        let ym = y.saturating_sub(step);
+        let yp = (y + step).min(height - 1);
         for x in 0..width {
             let i = y * width + x;
             if mask[i] <= 0.001 || normal_written[i] {
                 continue;
             }
-            let xm = x.saturating_sub(1);
-            let xp = (x + 1).min(width - 1);
+            let xm = x.saturating_sub(step);
+            let xp = (x + step).min(width - 1);
             let h = |xx: usize, yy: usize| height_field[yy * width + xx];
             let dx = (h(xm, ym) + 2.0 * h(xm, y) + h(xm, yp))
                 - (h(xp, ym) + 2.0 * h(xp, y) + h(xp, yp));
@@ -466,6 +487,8 @@ pub(crate) fn armor_pbr_pixels(
         (10..33).contains(&y) && (39..61).contains(&x)
     };
 
+    let sobel_step = (w / 256).max(1);
+
     // 1. Strength / Iron Skin (`coniron.bmp`): chrome-iron limbs, head, gauntlets; matte cloth tabard.
     if is_iron {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
@@ -483,7 +506,7 @@ pub(crate) fn armor_pbr_pixels(
                 write_pbr(i, w, rough, hi / 255.0, 14.0, &mut coverage, &mut height_field, &mut strength, &mut map);
             }
         }
-        fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
+        fill_sobel_normals(w, h, sobel_step, &height_field, &coverage, &normal_written, &strength, &mut map);
         return Some(map);
     }
 
@@ -505,7 +528,7 @@ pub(crate) fn armor_pbr_pixels(
                 write_pbr(i, s_w, rough, hi / 255.0, 16.0, &mut coverage, &mut height_field, &mut strength, &mut map);
             }
         }
-        fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
+        fill_sobel_normals(w, h, sobel_step, &height_field, &coverage, &normal_written, &strength, &mut map);
         return Some(map);
     }
 
@@ -577,18 +600,19 @@ pub(crate) fn armor_pbr_pixels(
             }
         }
         let y_start = (36 * h) / 256;
-        let y_end = ((130 * h) / 256).min(h - 1);
-        for py in y_start.max(1)..y_end {
+        let y_end = ((130 * h) / 256).min(h - sobel_step);
+        for py in y_start.max(sobel_step)..y_end {
             for px in 0..w {
                 let i = py * w + px;
                 let (x256, y256) = to_256(i);
                 if !in_torso(x256, y256) {
                     continue;
                 }
-                let left = i - usize::from(px > 0);
-                let right = i + usize::from(px + 1 < w);
-                let blur = |k: usize| (exposure[k - w] + 2.0 * exposure[k] + exposure[k + w]) * 0.25;
-                let edge = (exposure[i] - exposure[i + w]).max(0.0);
+                let left = py * w + px.saturating_sub(sobel_step);
+                let right = py * w + (px + sobel_step).min(w - 1);
+                let dy_stride = sobel_step * w;
+                let blur = |k: usize| (exposure[k - dy_stride] + 2.0 * exposure[k] + exposure[k + dy_stride]) * 0.25;
+                let edge = (exposure[i] - exposure[i + dy_stride]).max(0.0);
                 map[4 * i] = (128.0 + 20.0 * (blur(left) - blur(right))).round() as u8;
                 map[4 * i + 1] = (128.0 - 16.0 * exposure[i] - 9.0 * edge).round() as u8;
                 normal_written[i] = true;
@@ -721,7 +745,7 @@ pub(crate) fn armor_pbr_pixels(
         }
     }
 
-    fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
+    fill_sobel_normals(w, h, sobel_step, &height_field, &coverage, &normal_written, &strength, &mut map);
     Some(map)
 }
 
@@ -807,13 +831,17 @@ pub(crate) fn weapon_pbr_pixels(
                 }
             }
             "shield.bmp" => {
-                // Left half: polished steel face + raised gold sun crest & rim.
+                // Left half: polished steel face + bright raised gold sun crest, sunburst & rim.
                 // Right half: rougher dark iron shield back.
                 let front = x * 16 < w * 9;
                 let s_w = steel_weight(p, 0.60, 42.0, 124.0);
-                let g_w = if front { gold_weight(p, 74.0, 145.0) } else { 0.0 };
+                let g_w = if front {
+                    gold_weight(p, 46.0, 108.0).max(bronze_weight(p, 44.0, 105.0) * 0.90)
+                } else {
+                    0.0
+                };
                 if g_w >= s_w && g_w > 0.001 {
-                    let rough = 0.38 - 0.14 * ((hi - 74.0) / 160.0).clamp(0.0, 1.0);
+                    let rough = 0.34 - 0.14 * ((hi - 44.0) / 160.0).clamp(0.0, 1.0);
                     write_pbr(i, g_w, rough, hi / 255.0, 24.0, &mut coverage, &mut height_field, &mut strength, &mut map);
                 } else if s_w > 0.001 {
                     let rough = if front {
@@ -940,7 +968,9 @@ pub(crate) fn weapon_pbr_pixels(
         }
     }
 
-    fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
+    let stock_w = if matches!(lower.as_str(), "ldysword.bmp" | "axdagger.bmp") { 64 } else { 128 };
+    let sobel_step = (w / stock_w).max(1);
+    fill_sobel_normals(w, h, sobel_step, &height_field, &coverage, &normal_written, &strength, &mut map);
     Some(map)
 }
 
@@ -1031,6 +1061,13 @@ mod tests {
         assert_eq!(dst.len(), 16 * 16 * 4);
         for p in dst.chunks_exact(4) {
             assert!(p[0] >= 10 && p[0] <= 220, "ringing out of [10,220]: {}", p[0]);
+            assert_eq!(p[3], 255);
+        }
+        let (ow4, oh4, dst4) = upscale_4x(8, 8, &src);
+        assert_eq!((ow4, oh4), (32, 32));
+        assert_eq!(dst4.len(), 32 * 32 * 4);
+        for p in dst4.chunks_exact(4) {
+            assert!(p[0] >= 10 && p[0] <= 220, "4x ringing out of [10,220]: {}", p[0]);
             assert_eq!(p[3], 255);
         }
     }

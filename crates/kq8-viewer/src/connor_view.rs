@@ -578,6 +578,9 @@ fn drawn_movement(m: &crate::load::ConnorMovement, loops: &[MovementLoop], frame
     }
 }
 
+#[cfg(feature = "path-tracing")]
+type GearCache = std::collections::HashMap<String, (Handle<Image>, Option<Handle<Image>>, bool)>;
+
 /// One animation's materials: one per look (its texture file and own
 /// picture go to `all_materials`, the face's to `face`; the drawing uses
 /// their animated copies, `share_copies`). With `record`, also the first
@@ -591,6 +594,7 @@ fn animation_materials(
     images: &mut Assets<Image>,
     face: &mut Vec<Handle<ObjectMaterial>>,
     all_materials: &mut Vec<(Handle<ObjectMaterial>, String, Option<Handle<Image>>)>,
+    #[cfg(feature = "path-tracing")] gear_cache: &mut GearCache,
     record: bool,
 ) -> (Option<Vec<Vec3>>, Vec<(i32, Handle<ObjectMaterial>)>) {
     let looks: Vec<(i32, Handle<ObjectMaterial>, crate::load::Shading)> = anim
@@ -609,43 +613,64 @@ fn animation_materials(
             #[cfg(feature = "path-tracing")]
             let enhanced = light.haze_buffer.is_enhanced_launch();
             #[cfg(feature = "path-tracing")]
-            if enhanced
+            let is_gear = enhanced
                 && (crate::path_tracing::gear_pbr::is_weapon_pbr(&texture)
-                    || crate::path_tracing::gear_pbr::is_connor_body_texture(&texture))
-            {
-                if let crate::load::Look::Texture { width, height, rgba, .. } = &mut look {
-                    let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_2x(*width, *height, rgba);
-                    *width = uw;
-                    *height = uh;
-                    *rgba = up;
-                }
-            }
+                    || crate::path_tracing::gear_pbr::is_connor_body_texture(&texture));
             #[cfg(feature = "path-tracing")]
-            let weapon_pbr = if enhanced {
-                match &look {
-                    crate::load::Look::Texture { width, height, rgba, .. } => {
-                        crate::path_tracing::gear_pbr::weapon_pbr_pixels(&texture, *width, *height, rgba).map(|pixels| {
-                            let mut map = crate::object_light::texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
-                            map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-                            images.add(map)
-                        })
+            let material = if is_gear {
+                if let Some((cached_tex, cached_pbr, cached_solid)) = gear_cache.get(&texture) {
+                    let mut mat = object_material(crate::load::Look::Color([255, 255, 255]), l, light, images);
+                    mat.solid_texture = *cached_solid;
+                    mat.texture = Some(cached_tex.clone());
+                    mat.settings.textured = 1;
+                    mat.settings.base_colour = Vec4::ONE;
+                    mat.model_light = light.model_light.clone();
+                    mat.settings.metal = crate::potion_view::metal_response(&texture, &Default::default(), false);
+                    if let Some(pbr) = cached_pbr {
+                        mat.settings.plate_tuning = crate::path_tracing::plate::default_tuning();
+                        mat.plate_map = Some(pbr.clone());
                     }
-                    _ => None,
+                    mat
+                } else {
+                    if let crate::load::Look::Texture { width, height, rgba, .. } = &mut look {
+                        let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_4x(*width, *height, rgba);
+                        *width = uw;
+                        *height = uh;
+                        *rgba = up;
+                    }
+                    let weapon_pbr = match &look {
+                        crate::load::Look::Texture { width, height, rgba, .. } => {
+                            crate::path_tracing::gear_pbr::weapon_pbr_pixels(&texture, *width, *height, rgba).map(|pixels| {
+                                let mut map = crate::object_light::texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
+                                map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                                images.add(map)
+                            })
+                        }
+                        _ => None,
+                    };
+                    let mut mat = object_material(look, l, light, images);
+                    mat.model_light = light.model_light.clone();
+                    mat.settings.metal = crate::potion_view::metal_response(&texture, &Default::default(), false);
+                    if let Some(pbr) = &weapon_pbr {
+                        mat.settings.plate_tuning = crate::path_tracing::plate::default_tuning();
+                        mat.plate_map = Some(pbr.clone());
+                    }
+                    if let Some(tex) = mat.texture.clone() {
+                        gear_cache.insert(texture.clone(), (tex, weapon_pbr, mat.solid_texture));
+                    }
+                    mat
                 }
             } else {
-                None
+                let mut mat = object_material(look, l, light, images);
+                mat.model_light = light.model_light.clone();
+                mat
             };
-            let mut material = object_material(look, l, light, images);
-            material.model_light = light.model_light.clone();
-            #[cfg(feature = "path-tracing")]
-            if enhanced {
-                // Weapons already loaded before the first equipment change.
-                material.settings.metal = crate::potion_view::metal_response(&texture, &Default::default(), false);
-                if let Some(pbr) = weapon_pbr {
-                    material.settings.plate_tuning = crate::path_tracing::plate::default_tuning();
-                    material.plate_map = Some(pbr);
-                }
-            }
+            #[cfg(not(feature = "path-tracing"))]
+            let material = {
+                let mut mat = object_material(look, l, light, images);
+                mat.model_light = light.model_light.clone();
+                mat
+            };
             let handle = materials.add(material);
             all_materials.push((handle.clone(), texture, materials.get(&handle).and_then(|m| m.texture.clone())));
             if is_face {
@@ -801,13 +826,26 @@ fn load_connor_anm_now(
         _ => (vec![usize::MAX; animations.len()], Vec::new()),
     };
     let (mut original_face, mut original_all) = (Vec::new(), Vec::new());
+    #[cfg(feature = "path-tracing")]
+    let mut gear_cache = GearCache::new();
     let mut by_index = Vec::new();
     let frames: Vec<usize> = animations
         .into_iter()
         .enumerate()
         .map(|(n, a)| {
             let count = a.frame_count;
-            let (_, own) = animation_materials(a, late.lip_base.as_deref(), materials, light, images, &mut original_face, &mut original_all, false);
+            let (_, own) = animation_materials(
+                a,
+                late.lip_base.as_deref(),
+                materials,
+                light,
+                images,
+                &mut original_face,
+                &mut original_all,
+                #[cfg(feature = "path-tracing")]
+                &mut gear_cache,
+                false,
+            );
             by_index.extend(own.into_iter().map(|(m, h)| ((anims[n], m), h)));
             count
         })
@@ -1229,9 +1267,22 @@ pub fn spawn_connor(
     let anims: Vec<usize> = (0..assets.animations.len()).collect();
     let mut by_index = Vec::new();
     let (mut original_face, mut original_all) = (Vec::new(), Vec::new());
+    #[cfg(feature = "path-tracing")]
+    let mut gear_cache = GearCache::new();
     for (n, anim) in assets.animations.into_iter().enumerate() {
         let record = first_frame_normals.is_none();
-        let (normals, own) = animation_materials(anim, lip_base.as_deref(), materials, light, images, &mut original_face, &mut original_all, record);
+        let (normals, own) = animation_materials(
+            anim,
+            lip_base.as_deref(),
+            materials,
+            light,
+            images,
+            &mut original_face,
+            &mut original_all,
+            #[cfg(feature = "path-tracing")]
+            &mut gear_cache,
+            record,
+        );
         if normals.is_some() {
             first_frame_normals = normals;
         }

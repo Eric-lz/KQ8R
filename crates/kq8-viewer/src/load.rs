@@ -7390,10 +7390,10 @@ fn daventry_all_gear_pbr_maps() {
         else {
             panic!("missing stock armor texture {skin}");
         };
-        let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_2x(256, 256, &rgba);
-        assert_eq!((uw, uh), (512, 512));
+        let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_4x(256, 256, &rgba);
+        assert_eq!((uw, uh), (1024, 1024));
         let map = crate::path_tracing::gear_pbr::armor_pbr_pixels(skin, uw, uh, &up, &skins)
-            .unwrap_or_else(|| panic!("expected 2x PBR map for {skin}"));
+            .unwrap_or_else(|| panic!("expected 4x PBR map for {skin}"));
         let mut cov = 0usize;
         let mut sloped = 0usize;
         let mut r_min = 255u8;
@@ -7420,10 +7420,10 @@ fn daventry_all_gear_pbr_maps() {
         else {
             panic!("missing stock weapon texture {weapon}");
         };
-        let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_2x(width, height, &rgba);
-        assert_eq!((uw, uh), (width * 2, height * 2));
+        let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_4x(width, height, &rgba);
+        assert_eq!((uw, uh), (width * 4, height * 4));
         let map = crate::path_tracing::gear_pbr::weapon_pbr_pixels(weapon, uw, uh, &up)
-            .unwrap_or_else(|| panic!("expected 2x PBR map for {weapon}"));
+            .unwrap_or_else(|| panic!("expected 4x PBR map for {weapon}"));
         let mut cov = 0usize;
         let mut sloped = 0usize;
         let mut r_min = 255u8;

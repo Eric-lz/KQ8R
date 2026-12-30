@@ -183,7 +183,7 @@ impl ConnorLooks {
             return Some(handle);
         }
         let Some(rgba) = img.data.as_deref() else { return Some(handle) };
-        let (uw, uh, pixels) = crate::path_tracing::gear_pbr::upscale_2x(img.width(), img.height(), rgba);
+        let (uw, uh, pixels) = crate::path_tracing::gear_pbr::upscale_4x(img.width(), img.height(), rgba);
         let up = images.add(crate::object_light::texture_image(
             uw,
             uh,

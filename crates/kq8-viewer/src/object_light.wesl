@@ -493,12 +493,13 @@ fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
     let distribution = a2 / (d*d);
     let g = nl*sqrt(nv*nv*(1.0-a2)+a2) + nv*sqrt(nl*nl*(1.0-a2)+a2);
     // Neutral steel stays at 0.57; saturated metals (gold, bronze, ice-steel)
-    // tint F0 by albedo; dielectric leather uses low grazing F0 = 0.06.
+    // derive perceptual F0 tint from sqrt(linear albedo) so gold reflects brightly
+    // like a real conductor instead of darkening in linear space; dielectric leather uses 0.06.
     let base_peak = max(base.r, max(base.g, base.b));
     let base_low = min(base.r, min(base.g, base.b));
     let base_sat = clamp((base_peak - base_low) / max(base_peak, 0.001), 0.0, 1.0);
-    let base_tint = base / max(base_peak, 0.001);
-    let metal_f0 = mix(vec3f(0.57), clamp(base_tint * 0.78, vec3f(0.18), vec3f(0.92)), smoothstep(0.18, 0.55, base_sat));
+    let base_tint = sqrt(clamp(base / max(base_peak, 0.001), vec3f(0.0), vec3f(1.0)));
+    let metal_f0 = mix(vec3f(0.57), clamp(base_tint * 0.90, vec3f(0.24), vec3f(0.96)), smoothstep(0.18, 0.55, base_sat));
     let f0 = mix(metal_f0, vec3f(0.06), is_dielectric);
     let fresnel = f0 + (1.0-f0)*pow(1.0-vh,5.0);
     let direct = settings.sun_colour[0].rgb * (4.0 * input.plate_sun.x);
