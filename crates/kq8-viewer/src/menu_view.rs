@@ -21,7 +21,7 @@ use kq8_core::gui_draw::{self, Pic, Piece};
 use kq8_core::journey::{belongs_to_world, Journey};
 use kq8_core::kq8r_menu::{
     EnhancedAction, EnhancedGraphicsState, EnhancedOptionsState, EnhancementsState,
-    ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS, ENH_SENSITIVITY_ROW,
+    ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS,
 };
 use kq8_core::kq8r_settings::{GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
@@ -365,7 +365,7 @@ pub struct MenuView {
     pub enh_graphics_state: EnhancedGraphicsState,
     pub enhancements_state: EnhancementsState,
     pub movekeys_state: MoveKeysState,
-    controller_tab: bool,
+    controls: controls_page::Controls,
     pub saveload_state: Option<SaveLoadState>,
     pub sl_preview_rgba: Option<Vec<u8>>,
     sl_preview_rev: u64,
@@ -443,23 +443,8 @@ fn load_saveload_bg(game: &GameDir) -> Option<(String, Vec<Bitmap>)> {
     None
 }
 
-// The controller bindings are fixed. Group related pairs so all controls
-// fit the existing 13-row keyboard layout at the original resolution.
-const PAD_ROWS: [(&str, &str); MOVE_KEY_COUNT] = [
-    ("Move / Look", "Left / Right stick"),
-    ("Jump / Run toggle", "A / L3"),
-    ("Interact", "X"),
-    ("Attack / Power attack", "RT / LT + RT"),
-    ("Draw or sheathe", "Y"),
-    ("Switch weapon", "D-pad Up"),
-    ("Inventory / Cancel", "B"),
-    ("Choose healing item", "LB / RB"),
-    ("Use healing item", "D-pad Down"),
-    ("Center / First person", "R3 / Double R3"),
-    ("Bottom bar", "D-pad Right"),
-    ("Map / Menu", "View / Start"),
-    ("Select / Use / Describe", "D-pad / A / X"),
-];
+#[path = "controls_page.rs"]
+mod controls_page;
 
 impl MenuView {
     pub fn load(
@@ -638,7 +623,7 @@ impl MenuView {
             enh_graphics_state: EnhancedGraphicsState::default(),
             enhancements_state: EnhancementsState::default(),
             movekeys_state,
-            controller_tab: false,
+            controls: Default::default(),
             saveload_state: None,
             sl_preview_rgba: None,
             sl_preview_rev: 0,
@@ -1365,29 +1350,12 @@ impl MenuView {
         gui_draw::draw([0, 0], [640, 480], 1.0, &pieces, &self.palette)
     }
 
-    fn select_controls_tab(&mut self, controller: bool) {
-        if self.game_mode.is_original() || self.movekeys_state.capturing.is_some() { return; }
-        self.controller_tab = controller;
-        self.last_drawn_key = None;
-        self.note(format!("Controls tab: {}", if controller { "Gamepad" } else { "Keyboard" }));
-    }
-
     fn render_movekeys(&self) -> gui_draw::Canvas {
         let mut pieces: Vec<Piece> = Vec::new();
         self.push_submenu_bg(&mut pieces, SUBMENU_BG_PICTURE);
 
-        if self.game_mode.is_enhanced() {
-            if let Some(font) = self.fonts.get(&ITEM_FONT.to_ascii_lowercase()) {
-                for (tab, rect, label) in [(false, [40, 10, 310, 55], "Keyboard"), (true, [330, 10, 600, 55], "Gamepad")] {
-                    let text = label.to_string();
-                    pieces.push(if tab == self.controller_tab {
-                        Piece::Text { rect, font, justification: 0xC, text }
-                    } else {
-                        Piece::TextDithered { rect, font, justification: 0xC, text }
-                    });
-                }
-            }
-        } else if let Some(font) = self.fonts.get(&TITLE_FONT.to_ascii_lowercase()) {
+        if self.game_mode.is_enhanced() { return self.render_controls(); }
+        if let Some(font) = self.fonts.get(&TITLE_FONT.to_ascii_lowercase()) {
             pieces.push(Piece::Text {
                 rect: MOVE_TITLE_RECT,
                 font,
@@ -1400,12 +1368,6 @@ impl MenuView {
         let font27 = self.fonts.get(&ITEM_FONT.to_ascii_lowercase());
         if let Some(font) = font20 {
             for row in 0..MOVE_KEY_COUNT {
-                if self.controller_tab {
-                    let (action, binding) = PAD_ROWS[row];
-                    pieces.push(Piece::Text { rect: move_label_rect(row), font, justification: 0xA, text: action.into() });
-                    pieces.push(Piece::Text { rect: move_value_rect(row), font, justification: 0x9, text: binding.into() });
-                    continue;
-                }
                 pieces.push(Piece::Text {
                     rect: move_label_rect(row),
                     font,
@@ -1440,9 +1402,7 @@ impl MenuView {
             }
         }
 
-        if !self.controller_tab {
-            self.push_submenu_cursors(&mut pieces, self.movekeys_state.cursor_rects());
-        }
+        self.push_submenu_cursors(&mut pieces, self.movekeys_state.cursor_rects());
 
         pieces.reverse();
         gui_draw::draw([0, 0], [640, 480], 1.0, &pieces, &self.palette)
@@ -2253,7 +2213,7 @@ pub fn menu_step(
     mut sim: Option<ResMut<crate::door_view::DoorSim>>,
     mut connor: Option<ResMut<crate::connor_view::ConnorSim>>,
     mut change: ResMut<WorldChange>,
-    (time, mut keys, mut buttons, window, frame, mut key_at, mut char_events, mut movie, _scroll, mut fps_limiter): (
+    (time, mut keys, mut buttons, window, frame, mut key_at, mut char_events, mut movie, scroll, mut fps_limiter): (
         Res<Time<Real>>,
         ResMut<ButtonInput<KeyCode>>,
         ResMut<ButtonInput<MouseButton>>,
@@ -2736,8 +2696,7 @@ pub fn menu_step(
                                 "hud" | "corners" | "row2" => Some(2),
                                 "cam3p" | "row3" => Some(3),
                                 "cam1p" | "row4" => Some(4),
-                                "sensitivity" | "row5" => Some(ENH_SENSITIVITY_ROW),
-                                "back" | "row6" => Some(ENH_BACK_ROW),
+                                "back" | "row5" => Some(ENH_BACK_ROW),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -2750,16 +2709,12 @@ pub fn menu_step(
                         _ => {}
                     }
                 }
+                MenuScreen::MoveKeys if menu.game_mode.is_enhanced() => {
+                    menu.controls_command(sub.strip_prefix("mk:").unwrap_or(&sub), &mut sub_actions, &mut enh_actions);
+                }
                 MenuScreen::MoveKeys => {
                     let mv = &mut *menu;
                     match sub.as_str() {
-                        "left" | "mk:left" => mv.select_controls_tab(false),
-                        "right" | "mk:right" => mv.select_controls_tab(true),
-                        _ if mv.controller_tab => {
-                            if matches!(sub.as_str(), "escape" | "close" | "enter") {
-                                sub_actions.extend(mv.movekeys_state.press_escape());
-                            }
-                        }
                         "up" | "mk:up" => sub_actions.extend(mv.movekeys_state.move_selection(-1)),
                         "down" | "mk:down" => sub_actions.extend(mv.movekeys_state.move_selection(1)),
                         "enter" | "mk:enter" => sub_actions.extend(mv.movekeys_state.activate()),
@@ -3080,29 +3035,12 @@ pub fn menu_step(
                     mv.enh_slider_drag = None;
                 }
             }
+            MenuScreen::MoveKeys if menu.game_mode.is_enhanced() => {
+                menu.controls_input(&mut keys, &buttons, cursor_layout, &scroll, &mut sub_actions, &mut enh_actions);
+            }
             MenuScreen::MoveKeys => {
                 let mv = &mut *menu;
-                let click = buttons.just_pressed(MouseButton::Left).then_some(cursor_layout).flatten();
-                let tab = if mv.game_mode.is_original() || mv.movekeys_state.capturing.is_some() {
-                    None
-                } else if keys.just_pressed(KeyCode::ArrowLeft) {
-                    Some(false)
-                } else if keys.just_pressed(KeyCode::ArrowRight) {
-                    Some(true)
-                } else if keys.just_pressed(KeyCode::Tab) {
-                    Some(!mv.controller_tab)
-                } else {
-                    click.filter(|[x,y]| (40.0..600.0).contains(x) && (10.0..55.0).contains(y)).map(|[x,_]| x >= 320.0)
-                };
-                if let Some(controller) = tab {
-                    mv.select_controls_tab(controller);
-                } else if mv.controller_tab {
-                    if keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::NumpadEnter])
-                        || click.is_some_and(|[x,y]| (40.0..600.0).contains(&x) && (430.0..470.0).contains(&y)) {
-                        keys.clear_just_pressed(KeyCode::Escape);
-                        sub_actions.extend(mv.movekeys_state.press_escape());
-                    }
-                } else if mv.movekeys_state.capturing.is_some() {
+                if mv.movekeys_state.capturing.is_some() {
                     if let Some(vk) = just_pressed_vk(&keys) {
                         keys.clear_just_pressed(KeyCode::Escape);
                         sub_actions.extend(mv.movekeys_state.press_vk(vk));
@@ -3715,7 +3653,8 @@ pub fn menu_step(
             }
             EnhancedAction::SwitchScreen(MenuScreen::MoveKeys) => {
                 menu.movekeys_state.reset_on_open();
-                menu.select_controls_tab(false);
+                menu.controls = Default::default();
+                menu.note("Controls tab: Keyboard");
                 menu.screen = MenuScreen::MoveKeys;
                 menu.last_drawn_key = None;
                 menu.summary(&shared, "opened Remap Move Keys screen (submenus.md rules 20-22)");
@@ -3802,7 +3741,7 @@ pub fn menu_step(
                 if let Some(options) = change.options.as_mut() {
                     options.first_person_sensitivity = percent;
                 }
-                menu.note(format!("enhancements Camera Sensitivity -> {percent}%"));
+                menu.note(format!("Controls Camera Sensitivity -> {percent}%"));
             }
             EnhancedAction::Note(line) => {
                 menu.note(line);

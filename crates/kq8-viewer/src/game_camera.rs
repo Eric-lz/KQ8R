@@ -185,7 +185,7 @@ impl GameCam {
     pub fn set_first_person_sensitivity(&mut self, percent: i32) {
         if self.first_person_sensitivity != percent {
             self.first_person_sensitivity = percent;
-            self.log.detail(format!("first-person mouse sensitivity -> {percent}%"));
+            self.log.detail(format!("camera sensitivity -> {percent}%"));
         }
     }
 
@@ -1003,7 +1003,8 @@ pub fn camera_input(
         return;
     }
     let modern = game.modern_active();
-    let look = pad.as_deref().map_or(Vec2::ZERO, |p| p.look);
+    let sensitivity = game.first_person_sensitivity as f32 / 100.0;
+    let look = pad.as_deref().map_or(Vec2::ZERO, |p| p.look) * sensitivity;
     let enhanced_1p_live = (game.is_enhanced_1p_active() || modern)
         && !debug_menu.open
         && map_drag.0.is_none()
@@ -1032,7 +1033,7 @@ pub fn camera_input(
                 // Skip one frame of motion delta after re-locking to prevent any jump.
             } else if modern {
                 if let Ok(w) = windows.single() {
-                    game.mouse += motion.delta / w.height().max(1.0);
+                    game.mouse += motion.delta * sensitivity / w.height().max(1.0);
                 }
             } else if motion.delta != Vec2::ZERO || look != Vec2::ZERO {
                 let sens = kq8_core::camera::ENHANCED_FP_MOUSE_SENS
@@ -1062,7 +1063,8 @@ pub fn camera_input(
     if !debug_menu.open && map_drag.0.is_none() && (!enhanced_1p_live || modern) {
         if let (true, Ok(w)) = (!modern && game.keys.mouse.is_some_and(|b| buttons.pressed(b)), windows.single()) {
             if w.width() > 0.0 && w.height() > 0.0 {
-                game.mouse += motion.delta / Vec2::new(w.width(), w.height());
+                let gain = if game.camera_style() == CameraStyle::Enhanced { sensitivity } else { 1.0 };
+                game.mouse += motion.delta * gain / Vec2::new(w.width(), w.height());
             }
         }
         let dy = match scroll.unit {

@@ -1,5 +1,14 @@
 # STATUS
 
+## Menu verification (2026-12-29)
+
+The shared release executable includes Enhanced Controls and Graphics.
+26 targeted core tests and 9 viewer tests passed. The menu-changes,
+menu-normal, menu-classic, menu-classicmenu and menu-filters runs under
+target cover menu selection, restart, the original launch and save/load.
+Physical gamepad, visual layout, mouse drags and exclusive fullscreen
+switching **not tested**. See MODLOG.md for reproduction commands.
+
 ## Modern controls verification (2026-12-29)
 
 Local branch modern-controls includes ksavila's credited imports, camera and

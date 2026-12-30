@@ -76,6 +76,7 @@ fn setup(mut commands: Commands) {
 fn draw(
     mut preview: ResMut<Preview>,
     pad: Res<Pad>,
+    menu: Option<Res<crate::menu_view::MenuView>>,
     camera: Query<&Camera, With<Camera3d>>,
     ui_scale: Res<bevy::ui::UiScale>,
     gui: Option<Res<crate::gui_view::Gui>>,
@@ -117,10 +118,14 @@ fn draw(
             fill.set_if_neq(BackgroundColor(color.unwrap_or(Color::WHITE)));
         }
     }
-    let hint = if !pad.hint.is_empty() {
+    let prompt;
+    let hint: &str = if !pad.hint.is_empty() {
         &pad.hint
     } else if visible && !pad.active && matches!(preview.target, CrosshairTarget::InReach(_)) {
-        "E   Interact"
+        let key = menu.as_deref().map_or(69, |m| m.kq8r_settings.modern_keys[0]);
+        prompt = format!("{}   Interact", kq8_core::submenus::bindable_key_info(key)
+            .map_or_else(String::new, |(_,word)| word.to_uppercase()));
+        &prompt
     } else {
         ""
     };

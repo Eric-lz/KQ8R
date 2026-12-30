@@ -58,29 +58,16 @@ impl AntiAliasing {
 }
 
 pub const DEFAULT_FIRST_PERSON_SENSITIVITY: i32 = 100;
-pub const MIN_FIRST_PERSON_SENSITIVITY: i32 = 30;
-pub const MAX_FIRST_PERSON_SENSITIVITY: i32 = 150;
+pub const MIN_FIRST_PERSON_SENSITIVITY: i32 = 25;
+pub const MAX_FIRST_PERSON_SENSITIVITY: i32 = 200;
 
-/// Positions 0, 50 and 100 represent the minimum, default and maximum speed.
+// Keep the old config key so existing players retain their sensitivity.
 pub fn first_person_sensitivity_from_slider(position: i32) -> i32 {
-    let position = position.clamp(0, 100);
-    let (start, end, offset) = if position <= 50 {
-        (MIN_FIRST_PERSON_SENSITIVITY, DEFAULT_FIRST_PERSON_SENSITIVITY, position)
-    } else {
-        (DEFAULT_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY, position - 50)
-    };
-    start + ((end - start) * offset + 25) / 50
+    25 + ((position.clamp(0, 100) * 35 + 50) / 100) * 5
 }
 
 pub fn first_person_sensitivity_to_slider(percent: i32) -> i32 {
-    let percent = percent.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY);
-    let (start, end, offset) = if percent <= DEFAULT_FIRST_PERSON_SENSITIVITY {
-        (MIN_FIRST_PERSON_SENSITIVITY, DEFAULT_FIRST_PERSON_SENSITIVITY, 0)
-    } else {
-        (DEFAULT_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY, 50)
-    };
-    let span = end - start;
-    offset + ((percent - start) * 50 + span / 2) / span
+    ((percent.clamp(25,200) - 25) * 100 + 87) / 175
 }
 
 /// Converts a smooth-join duration (`0..=500 ms`) to a `0..=100` slider position.
@@ -282,6 +269,8 @@ pub struct Kq8rSettings {
     pub resolution: Option<[u32; 2]>,
     pub anti_aliasing: AntiAliasing,
     pub anisotropic: Anisotropic,
+    /// Interact, draw/sheathe and return item (virtual key codes).
+    pub modern_keys: [u32; 3],
     pub fps_limit: FpsLimit,
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
@@ -301,6 +290,7 @@ impl Default for Kq8rSettings {
             resolution: None,
             anti_aliasing: AntiAliasing::Off,
             anisotropic: Anisotropic::default(),
+            modern_keys: [69, 70, 88],
             fps_limit: FpsLimit::Unlimited,
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
@@ -352,6 +342,14 @@ impl Kq8rSettings {
                 "anisotropic" => {
                     if let Ok(level) = val.parse() {
                         if Anisotropic::CHOICES.contains(&level) { s.anisotropic = Anisotropic { level }; }
+                    }
+                }
+                "modern_keys" => {
+                    let keys: Vec<_> = val.split(',').map(|v| v.trim().parse::<u32>()).collect::<Result<_,_>>().unwrap_or_default();
+                    if let [a,b,c] = keys[..] {
+                        if a != b && a != c && b != c && keys.iter().all(|&k| crate::submenus::bindable_key_info(k).is_some()) {
+                            s.modern_keys = [a,b,c];
+                        }
                     }
                 }
                 "resolution" => {
@@ -421,6 +419,7 @@ impl Kq8rSettings {
             "# KQ8R M7 settings\r\n\
              anti_aliasing = {}\r\n\
              anisotropic = {}\r\n\
+             modern_keys = {},{},{}\r\n\
              resolution = {}\r\n\
              display_mode = {}\r\n\
              fps_limit = {}\r\n\
@@ -431,6 +430,7 @@ impl Kq8rSettings {
              enhanced_1p_camera = {}\r\n\
              first_person_sensitivity = {}\r\n",
             self.anti_aliasing.label(), self.anisotropic.level,
+            self.modern_keys[0], self.modern_keys[1], self.modern_keys[2],
             self.resolution.map_or_else(|| "default".to_string(), |[w,h]| format!("{w}x{h}")),
             self.display_mode.config_value(),
             self.fps_limit.config_value(),
@@ -516,6 +516,7 @@ mod tests {
             resolution: Some([1280, 720]),
             anti_aliasing: AntiAliasing::Fxaa,
             anisotropic: Anisotropic { level: 16 },
+            modern_keys: [74,75,76],
             fps_limit: FpsLimit::Cap60,
             smooth_animations: true,
             smooth_join_ms: 250,
@@ -552,19 +553,16 @@ no_equals_line
 
     #[test]
     fn first_person_sensitivity_keeps_config_values_in_slider_range() {
-        for (input, expected) in [("invalid", 100), ("-1", 30), ("200", 150)] {
+        for (input, expected) in [("invalid", 100), ("-1", 25), ("201", 200)] {
             let config = format!("first_person_sensitivity = {input}");
             assert_eq!(Kq8rSettings::parse(config.as_bytes()).first_person_sensitivity, expected);
         }
     }
 
     #[test]
-    fn sensitivity_slider_keeps_midpoint_and_round_trips_every_position() {
-        assert_eq!(first_person_sensitivity_from_slider(0), 30);
-        assert_eq!(first_person_sensitivity_from_slider(50), 100);
-        assert_eq!(first_person_sensitivity_from_slider(100), 150);
-        for position in 0..=100 {
-            assert_eq!(first_person_sensitivity_to_slider(first_person_sensitivity_from_slider(position)), position);
+    fn sensitivity_slider_round_trips_every_step() {
+        for value in (25..=200).step_by(5) {
+            assert_eq!(first_person_sensitivity_from_slider(first_person_sensitivity_to_slider(value)), value);
         }
     }
 }

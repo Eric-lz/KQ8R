@@ -134,7 +134,8 @@ and use console commands. Type `help` to get a list of commands.
 ### Key bindings
 
 Choose **Options → Enhancements → 3rd-Person Camera** to cycle through Original, Enhanced and Modern.
-In **Options → Controls**, switch between Keyboard and Gamepad with Tab, left/right or the D-pad.
+In **Options → Controls**, adjust sensitivity, press Tab to switch lists, scroll with the wheel or D-pad, and select a keyboard action to rebind it.
+In **Options → Graphics**, choose a screen shape and resolution, anti-aliasing and anisotropic filtering.
 Controller prompts appear beside the crosshair and a gold border marks the selected item.
 Launching with `--original` disables the new camera and controller input.
 
@@ -165,7 +166,8 @@ A gold ring indicates an interaction within reach, gray indicates a distant targ
 | Right stick and triggers on map | Pan and zoom |
 | D-pad or left stick, A, B in menus | Navigate or point, confirm, go back |
 
-The camera and controller modules are adapted from [ksavila's fork](https://github.com/ksavila/KQ8-REA).
+The camera, controller and menu changes build on [ksavila's fork](https://github.com/ksavila/KQ8-REA) and the graphics work in [rpmasse's fork](https://github.com/rpmasse/KQ8-REA).
+The new modules are `resolution.rs` in core and `controls_page.rs`, `anti_alias.rs` and `anisotropic.rs` in the viewer.
 
 | Debug key | What it does |
 | --- | --- |

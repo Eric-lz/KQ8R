@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Scrolling Controls and camera sensitivity (2026-12-29)
+
+- **Changed** Adapted the fork's scrolling Keyboard and Gamepad lists. Moved sensitivity from Enhancements to Controls, applied it to enhanced camera look, and made Modern Interact, Draw or Sheathe and Put Item Back rebindable.
+- **Why** Keep the existing camera choices while putting input preferences together.
+- **Tested how** Ran release checks, 26 core and 9 viewer tests, scripted tab and scroll navigation, rebinding, settings restart and Daventry save/load. Repeated menu and world runs with `--original`.
+- **Result** All 35 tests passed. Logs in target/menu-changes recorded the last gamepad rows and Interact assigned to J. The config saved 105% sensitivity, which returned after loading menucheck. Original used 100% and classic menus. The release build reported an existing unused method in light_view.rs.
+- **Still broken** Physical controller, mouse dragging and visual layout **not tested**.
+- **Next** From C:\Games\KQ8R run `.\target\release\kq8r.exe --game .\MASK --menu` and try Controls and Graphics. Append `--original` to check the classic pages.
+
 ## Enhanced Graphics and slider values (2026-12-29)
 
 - **Changed** Adapted the rpmasse graphics presets, anti-aliasing, texture filtering and slider labels plus ksavila's linked lists. Saved pixel sizes use the current monitor. Borderless uses desktop size.

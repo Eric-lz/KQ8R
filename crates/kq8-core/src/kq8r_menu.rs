@@ -9,7 +9,6 @@
 
 use crate::kq8r_settings::CameraStyle;
 use crate::kq8r_settings::{
-    first_person_sensitivity_from_slider, first_person_sensitivity_to_slider,
     slider_to_smooth_join_ms, smooth_join_to_slider, DisplayMode, FpsLimit, Kq8rSettings,
 };
 use crate::submenus::{
@@ -750,9 +749,8 @@ impl EnhancedGraphicsState {
 // 3. Enhancements screen (`MenuScreen::Enhancements`, M7-only)
 // ---------------------------------------------------------------------------
 
-pub const ENH_PAGE_ROW_COUNT: usize = 7;
-pub const ENH_SENSITIVITY_ROW: usize = 5;
-pub const ENH_BACK_ROW: usize = 6;
+pub const ENH_PAGE_ROW_COUNT: usize = 6;
+pub const ENH_BACK_ROW: usize = 5;
 
 pub const ENH_PAGE_ROW_RECTS: [[i32; 4]; ENH_PAGE_ROW_COUNT] = [
     [40, 100, 600, 130], // 0: Smooth Animations
@@ -760,12 +758,10 @@ pub const ENH_PAGE_ROW_RECTS: [[i32; 4]; ENH_PAGE_ROW_COUNT] = [
     [40, 180, 600, 210], // 2: Widescreen HUD
     [40, 230, 600, 260], // 3: 3rd-Person Camera
     [40, 265, 600, 295], // 4: 1st-Person Camera
-    [40, 300, 600, 330], // 5: Camera Sensitivity
-    ENH_BACK_RECT,       // 6: Back to Options Menu
+    ENH_BACK_RECT,       // 5: Back to Options Menu
 ];
 
 pub const ENH_JOIN_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 148, ENH_SLIDER_RIGHT, 158];
-const ENH_SENSITIVITY_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 310, ENH_SLIDER_RIGHT, 320];
 
 /// State machine for the M7 Enhancements screen.
 #[derive(Debug, Clone)]
@@ -788,7 +784,6 @@ impl EnhancementsState {
         match row {
             0 | 2 | 3 | 4 | ENH_BACK_ROW => true,
             1 => kq8r.smooth_animations,
-            ENH_SENSITIVITY_ROW => kq8r.enhanced_1p_camera,
             _ => false,
         }
     }
@@ -850,15 +845,6 @@ impl EnhancementsState {
         ]
     }
 
-    fn set_sensitivity(slider: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        let percent = first_person_sensitivity_from_slider(slider);
-        if kq8r.first_person_sensitivity == percent {
-            return Vec::new();
-        }
-        kq8r.first_person_sensitivity = percent;
-        vec![EnhancedAction::SetFirstPersonSensitivity(percent)]
-    }
-
     pub fn set_slider_from_x(&mut self, row: usize, x: f32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
         if !Self::is_row_enabled(row, kq8r) {
             return Vec::new();
@@ -866,7 +852,6 @@ impl EnhancementsState {
         self.selected = row;
         match row {
             1 => Self::set_join_from_x(x, kq8r),
-            ENH_SENSITIVITY_ROW => Self::set_sensitivity(slider_from_x(x), kq8r),
             _ => Vec::new(),
         }
     }
@@ -917,10 +902,6 @@ impl EnhancementsState {
             2 => self.toggle_widescreen_hud(kq8r),
             3 => self.step_camera(delta, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
-            ENH_SENSITIVITY_ROW if kq8r.enhanced_1p_camera => {
-                let slider = first_person_sensitivity_to_slider(kq8r.first_person_sensitivity);
-                Self::set_sensitivity(step_slider_5(slider, delta), kq8r)
-            }
             _ => Vec::new(),
         }
     }
@@ -945,7 +926,7 @@ impl EnhancementsState {
 
     /// Returns the actions and the row whose slider was grabbed, if any.
     pub fn click_at(&mut self, pos: [f32; 2], kq8r: &mut Kq8rSettings) -> (Vec<EnhancedAction>, Option<usize>) {
-        for (row, track) in [(1, ENH_JOIN_SLIDER_RECT), (ENH_SENSITIVITY_ROW, ENH_SENSITIVITY_SLIDER_RECT)] {
+        for (row, track) in [(1, ENH_JOIN_SLIDER_RECT)] {
             if point_in_rect(pos, track) {
                 if !Self::is_row_enabled(row, kq8r) {
                     return (Vec::new(), None);
@@ -994,7 +975,6 @@ impl EnhancementsState {
             value(2, "Widescreen HUD", on_off(kq8r.widescreen_hud, texts).to_string(), true),
             value(3, "3rd-Person Camera", kq8r.camera_style.to_string(), true),
             value(4, "1st-Person Camera", on_off(kq8r.enhanced_1p_camera, texts).to_string(), true),
-            slider(ENH_SENSITIVITY_ROW, "Camera Sensitivity", first_person_sensitivity_to_slider(kq8r.first_person_sensitivity), ENH_SENSITIVITY_SLIDER_RECT),
             EnhancedRow {
                 row_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
                 label_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
@@ -1120,7 +1100,7 @@ mod tests {
         let mut kq8r = Kq8rSettings::default();
         let mut st = EnhancementsState::default();
 
-        // Both sliders are skipped while their options are off.
+        // Smooth Join is skipped while smoothing is off.
         st.move_selection(1, &kq8r);
         assert_eq!(st.selected, 2);
         st.move_selection(1, &kq8r);
@@ -1258,32 +1238,12 @@ mod tests {
     }
 
     #[test]
-    fn first_person_sensitivity_supports_keyboard_and_drag_when_camera_is_enabled() {
-        let mut kq8r = Kq8rSettings::default();
-        let mut st = EnhancementsState { selected: 4 };
-        assert_eq!(st.click_at([430.0, 315.0], &mut kq8r), (vec![], None));
-        st.activate(&mut kq8r);
-        st.move_selection(1, &kq8r);
-        assert_eq!(st.selected, ENH_SENSITIVITY_ROW);
-        let view = st.view(&SubmenuTexts::default(), &kq8r);
-        assert_eq!(
-            view.rows[ENH_SENSITIVITY_ROW].kind,
-            EnhancedRowKind::Slider { value: 50, track_rect: ENH_SENSITIVITY_SLIDER_RECT }
-        );
-        assert_eq!(
-            st.adjust_left_right(-1, &mut kq8r),
-            vec![EnhancedAction::SetFirstPersonSensitivity(93)]
-        );
-        let (actions, drag) = st.click_at([529.5, 315.0], &mut kq8r);
-        assert_eq!(actions, vec![EnhancedAction::SetFirstPersonSensitivity(150)]);
-        assert_eq!(drag, Some(ENH_SENSITIVITY_ROW));
-        assert!(st.adjust_left_right(1, &mut kq8r).is_empty());
-        assert_eq!(
-            st.set_slider_from_x(ENH_SENSITIVITY_ROW, 250.0, &mut kq8r),
-            vec![EnhancedAction::SetFirstPersonSensitivity(30)]
-        );
-        assert_eq!(kq8r.first_person_sensitivity, 30);
-        assert_eq!(kq8r.smooth_join_ms, 150);
+    fn sensitivity_is_no_longer_on_enhancements() {
+        let settings = Kq8rSettings { enhanced_1p_camera: true, ..Default::default() };
+        let mut page = EnhancementsState { selected: 4 };
+        page.move_selection(1, &settings);
+        assert_eq!(page.selected, ENH_BACK_ROW);
+        assert_eq!(page.view(&SubmenuTexts::default(), &settings).rows.len(), 6);
     }
 
     #[test]

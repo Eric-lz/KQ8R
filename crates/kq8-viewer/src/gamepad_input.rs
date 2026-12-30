@@ -372,15 +372,13 @@ fn read(
                 (KeyCode::KeyA, gamepad::LEFT),
                 (KeyCode::KeyD, gamepad::RIGHT),
             ] {
-                if keys.pressed(alias) && !(0..13).any(|i| row_key(i) == Some(alias)) {
+                if keys.pressed(alias) && !menu.kq8r_settings.modern_keys.iter().any(|&k| vk_to_keycode(k) == Some(alias)) && !(0..13).any(|i| row_key(i) == Some(alias)) {
                     virtual_keys.extend(row_key(row));
                 }
             }
-            for (key, action) in [
-                (KeyCode::KeyE, Action::Interact),
-                (KeyCode::KeyF, Action::DrawOrSheathe),
-                (KeyCode::KeyX, Action::PutBack),
-            ] {
+            for (vk, action) in menu.kq8r_settings.modern_keys.into_iter()
+                .zip([Action::Interact, Action::DrawOrSheathe, Action::PutBack]) {
+                let Some(key) = vk_to_keycode(vk) else { continue };
                 if keys.just_pressed(key)
                     && !(0..13).any(|i| i != gamepad::HOLD_TO_INTERACT && row_key(i) == Some(key))
                 {
