@@ -11,7 +11,7 @@ controls, graphics and gameplay.
 
 Unofficial fan project, not affiliated with or endorsed by the game's owners.
 
-The code is written with AI coding agents (Claude Code and Antigravity);
+The code is written with AI coding agents (mainly Claude Code, Antigravity and Codex);
 see [CREDITS.md](CREDITS.md).
 
 ## Current state
