@@ -355,6 +355,8 @@ pub struct ObjectLight {
     pub brightness: f32,
     /// The scene's light list (M1 7c), set by `add`.
     pub scene_lights: Handle<ShaderBuffer>,
+    /// Shared sun depth image and projection for ground and buildings.
+    pub shadows: crate::shadow_map::Bindings,
     /// Shared GPU haze parameters (`HazeBuffer`), set by `add`.
     pub haze_buffer: Handle<ShaderBuffer>,
     /// The animation buffers (step 4), set by `add`.
@@ -373,6 +375,7 @@ impl ObjectLight {
             haze_on,
             brightness: 1.0,
             scene_lights: Handle::default(),
+            shadows: default(),
             haze_buffer: Handle::default(),
             anim: None,
             images: Default::default(),

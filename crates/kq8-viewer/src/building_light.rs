@@ -249,6 +249,10 @@ pub struct BuildingMaterial {
     /// Shared haze parameters (`HazeBuffer`).
     #[storage(7, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
+    #[texture(8, sample_type = "depth")]
+    pub shadow_map: Handle<Image>,
+    #[storage(9, read_only)]
+    pub shadow_rows: Handle<ShaderBuffer>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -335,6 +339,8 @@ pub fn building_material(
         corners,
         factors,
         haze_params: light.haze_buffer.clone(),
+        shadow_map: light.shadows.image.clone(),
+        shadow_rows: light.shadows.rows.clone(),
         alpha_mode: AlphaMode::Opaque,
     }
 }

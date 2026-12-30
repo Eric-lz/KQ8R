@@ -18,6 +18,8 @@ kq8-data.workspace = true
 kq8-core.workspace = true
 kq8-audio.workspace = true
 bevy.workspace = true
+wgpu = { version = "30", default-features = false }
+bytemuck = "1"
 winit = { version = "0.30", default-features = false }
 crossterm.workspace = true
 mimalloc.workspace = true

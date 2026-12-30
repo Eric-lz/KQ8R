@@ -1490,6 +1490,34 @@ pub fn anim_draw(
     }
 }
 
+/// Shown model roots for the Enhanced sun pass. Use the same gameplay
+/// visibility tests as the projected shadows below, including first person.
+pub(crate) fn shadow_frames(
+    sim: Option<&AnimSim>, doors: Option<&DoorSim>, connor: Option<&crate::connor_view::ConnorSim>,
+    drawn: bool, mask: u32, visibility: &Query<&Visibility>, mut add: impl FnMut(Entity),
+) {
+    let translucent = doors.and_then(|d| d.active.world.connor_translucency).is_some_and(|t| t < 256.0);
+    if let Some(c) = connor.filter(|c| drawn && mask & 1 != 0 && !c.first_person && !translucent) {
+        if let Some(frame) = c.shown {
+            add(frame);
+        }
+    }
+    let (Some(sim), Some(doors)) = (sim, doors) else { return };
+    let world = &doors.active.world;
+    for p in sim.playing.iter().filter(|p| p.casts && p.shown.is_some()) {
+        let Source::Core(i) = p.source else { continue };
+        if kq8_data::characters::casts_shadow(mask, p.shadow_mask, true, p.translucency)
+            && world.anims.get(i).is_some_and(|a| !a.gone)
+            && world.characters_in_range.contains(&p.name.to_ascii_lowercase())
+            && visibility.get(p.body).is_ok_and(|v| *v != Visibility::Hidden)
+        {
+            if let Some(draw) = &p.new_draw {
+                add(draw.root());
+            }
+        }
+    }
+}
+
 /// `characters.md` rules 36, 37 (M4 4d-7b-2): each character that casts a
 /// shadow and is drawn (near or far, not hidden), and Connor (4d-7b-2b),
 /// get, every frame, the triangles of their shown model frame thrown along

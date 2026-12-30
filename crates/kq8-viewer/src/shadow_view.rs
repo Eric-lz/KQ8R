@@ -221,7 +221,7 @@ impl FrameSources {
 }
 
 /// One mesh entity's triangles in the game's space and corner order.
-fn mesh_triangles(part: Entity, parts: &PartQuery, meshes: &Assets<Mesh>, sources: &FrameSources, model: &mut Vec<[shadow::V3; 3]>) {
+pub(crate) fn mesh_triangles(part: Entity, parts: &PartQuery, meshes: &Assets<Mesh>, sources: &FrameSources, model: &mut Vec<[shadow::V3; 3]>) {
     let Ok((at, handle, slot)) = parts.get(part) else { return };
     // Step 4: a part drawn the new way, from its model.
     if let Some(slot) = slot {
@@ -244,7 +244,7 @@ fn mesh_triangles(part: Entity, parts: &PartQuery, meshes: &Assets<Mesh>, source
 }
 
 /// The mesh entities shown under `root` (not under a hidden entity).
-fn shown_meshes(root: Entity, children: &Query<&Children>, visibility: &Query<&Visibility>, parts: &PartQuery, out: &mut Vec<Entity>) {
+pub(crate) fn shown_meshes(root: Entity, children: &Query<&Children>, visibility: &Query<&Visibility>, parts: &PartQuery, out: &mut Vec<Entity>) {
     if visibility.get(root).is_ok_and(|v| *v == Visibility::Hidden) {
         return;
     }
@@ -292,7 +292,7 @@ pub fn show_shadow(cast: &[[shadow::V3; 3]], slot: &mut Option<ShadowSlot>, comm
         }
         None => {
             let h = meshes.add(mesh);
-            let entity = commands.spawn((Mesh3d(h.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Inherited, bevy::light::NotShadowCaster)).id();
+            let entity = commands.spawn((crate::shadow_map::ProjectedShadow, Mesh3d(h.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Inherited, bevy::light::NotShadowCaster)).id();
             *slot = Some(ShadowSlot { entity, mesh: h, shown: true });
         }
     }

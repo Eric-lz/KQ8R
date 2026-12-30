@@ -86,6 +86,7 @@ mod portal_view;
 mod potion_view;
 mod renderer;
 mod scene_lights;
+mod shadow_map;
 mod shadow_view;
 mod smooth_view;
 mod sound_view;
@@ -971,6 +972,7 @@ fn main() -> ExitCode {
             // and run by `world_build::build_pending` at Startup (or later
             // when a New game is started from the Main Menu, M4 4f-3).
             world_build::add(&mut app);
+            shadow_map::install(&mut app, game_mode);
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);
@@ -1075,7 +1077,6 @@ fn main() -> ExitCode {
                 .add_systems(FixedUpdate, audit_view::audit_step.after(anim_view::anim_step).after(gui_view::gui_step).run_if(world_build::running))
                 .add_systems(Update, (audit_view::audit_batch_input_sync, audit_view::audit_advance_step).chain().after(movie_view::movie_step))
                 // Characters' shadows (M4 4d-7b-2), with this frame's poses.
-                .add_systems(PostUpdate, (anim_view::shadow_draw, shadow_view::object_shadow_draw).after(bevy::transform::TransformSystems::Propagate).run_if(world_build::running))
                 .add_systems(Update, gui_view::fit_screen)
                 .add_systems(Update, debug_menu::debug_menu_toggle.before(menu_view::menu_step))
                 .add_systems(Update, (debug_menu::debug_menu_interact, debug_menu::debug_menu_scroll).chain().after(debug_menu::debug_menu_toggle))

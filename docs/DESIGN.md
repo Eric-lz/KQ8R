@@ -2596,9 +2596,9 @@ Improvements already noted (original behaviour we copy until then):
 
 - Pushed barrels go through walls (`pushing.md` rule 4.1, the user's
   check 2026-10-18): make walls stop them, after M7.
-- Character shadows darken the ground twice where parts of the figure
+- In Original mode character shadows darken the ground twice where parts of the figure
   overlap (`characters.md` rule 36, the user's check 2026-10-19): draw
-  each shadow as one even shape, after M7. A way (2026-10-22): a
+  each shadow as one even shape in Enhanced mode (implemented below, 2026-12-30). The initial idea (2026-10-22) was a
   **shadow map** drawn by the graphics card (the characters seen from
   the sun into a hidden depth picture; the ground and buildings check it
   per point), so a spot is darkened once however many parts cover it,
@@ -4748,3 +4748,54 @@ and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
 4. Exclude the Ice World elevator's script-only destination marker from
    physical blocking. Check walking and the elevator prompt independently.
 5. Verify both launch modes with isolated runtime logs and targeted tests.
+
+## Enhanced directional shadows (2026-12-30)
+
+Plan before implementation
+
+1. Keep the old projected triangles for Original mode. In Enhanced mode use
+   the same visible model frames, sun direction, masks and script switches.
+2. Draw those triangles once into a shared 2048-square depth image on the
+   graphics card. Follow Connor in whole image pixels over a 30,000-unit
+   span. Keep the map separate from the gameplay camera and activity tests.
+3. Compare ground and building points with that image before haze. Blend
+   neighbouring comparisons for softer edges and fade near the boundary.
+   Keep baked light maps. No new saved state or game files.
+4. Test projection, overlap and range, then check both launch modes in
+   logs, including live shadow switches. Measure preparation time and
+   check shader errors. Keep visual checks for the player.
+
+Implementation
+
+`crates/kq8-viewer/src/shadow_map.rs` checks the launch mode at startup.
+Original registers the projected shadow systems and supplies zero projection
+rows to the shared ground and building shaders. Improved Shadows collects the
+existing model triangles on the CPU, then sends them to the graphics card
+in one draw. The nearest depth along each sun ray wins. The two surfaces
+use the same four neighbouring depth comparisons and fade across the outer
+fifth of the map. Ordinary lighting and haze still apply.
+
+The map spans 30,000 units **across** the sun's view, with Connor in the
+middle. It replaces the old vertical terrain and nearby building cutoffs.
+It does not keep an actor visible beyond the game's draw distance. Only
+eligible models write depth, so a floor between a caster and a lower
+surface cannot block the shadow. The model points still come from the
+animation frame cache, without interpolation between frames.
+
+### Improved Shadows switch (2026-12-30)
+
+1. Add an On by default setting under Options > Enhancements and save it
+   in kq8r.cfg. Leave the separate Graphics shadow categories alone.
+2. On resuming play, run just the chosen renderer. Clear the sun projection
+   when switching off and hide cached projected meshes when switching on.
+   Original mode always registers only the projected renderer.
+3. Check mouse and keyboard navigation, persistence, switching both ways,
+   and Original mode with an Enhanced settings file present.
+
+The Enhanced viewer reads `improved_shadows` from the menu when play
+resumes. Switching off clears the projection rows and the triangle list.
+Switching on removes cached classic meshes from the camera's view without
+changing which ones are hidden by gameplay. Switching back restores their
+normal camera layer. The depth image stays allocated for quick switching.
+The viewer log records each switch. `shadow-map.log` contains sun map
+counts and `shadows.log` keeps the classic object counts.

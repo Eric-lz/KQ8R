@@ -285,6 +285,7 @@ pub struct Kq8rSettings {
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
+    pub improved_shadows: bool,
     /// Third-person camera preference in Enhanced mode.
     pub camera_style: CameraStyle,
     /// Whether the M7 enhanced 1st-person camera is enabled.
@@ -305,6 +306,7 @@ impl Default for Kq8rSettings {
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
+            improved_shadows: true,
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
@@ -388,6 +390,11 @@ impl Kq8rSettings {
                         s.smooth_join_ms = ms.min(2000);
                     }
                 }
+                "improved_shadows" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.improved_shadows = b;
+                    }
+                }
                 "widescreen_hud" => {
                     if let Some(b) = parse_bool(val) {
                         s.widescreen_hud = b;
@@ -435,6 +442,7 @@ impl Kq8rSettings {
              fps_limit = {}\r\n\
              smooth_animations = {}\r\n\
              smooth_join_ms = {}\r\n\
+             improved_shadows = {}\r\n\
              widescreen_hud = {}\r\n\
              camera_style = {}\r\n\
              enhanced_1p_camera = {}\r\n\
@@ -446,6 +454,7 @@ impl Kq8rSettings {
             self.fps_limit.config_value(),
             self.smooth_animations,
             self.smooth_join_ms.min(2000),
+            self.improved_shadows,
             self.widescreen_hud,
             self.camera_style,
             self.enhanced_1p_camera,
@@ -466,6 +475,8 @@ mod tests {
         assert!(!s.smooth_animations);
         assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
+        assert!(s.improved_shadows);
+        assert!(Kq8rSettings::parse(b"widescreen_hud = true").improved_shadows);
         assert_eq!(s.camera_style, CameraStyle::Original);
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
@@ -542,6 +553,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
+            improved_shadows: false,
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,

@@ -67,6 +67,7 @@ struct WallIn {
 
 struct WallVertex {
     @builtin(position) position: vec4<f32>,
+    @location(4) sun_world: vec3<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) light_uv: vec2<f32>,
     // The surface's haze (rule 29); above 1 = left out.
@@ -101,6 +102,7 @@ fn vertex(vertex_in: WallIn) -> WallVertex {
         haze = select(2.0, 0.99, settings.haze_solid == 1u);
     }
     var out: WallVertex;
+    out.sun_world = world_position.xyz;
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = vertex_in.uv;
     out.light_uv = vertex_in.uv_b;
@@ -141,6 +143,33 @@ fn apply_brightness(c: vec3<f32>, factor: f32) -> vec3<f32> {
     return screen_to_linear(s);
 }
 
+// The same sun space as shadow_map.rs. Four depth comparisons soften
+// the silhouette. A single lookup result covers all overlapping models.
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_map: texture_depth_2d;
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var<storage, read> sun_rows: array<vec4<f32>, 3>;
+
+fn sun_factor(world: vec3<f32>) -> f32 {
+    let p = vec4<f32>(vec3<f32>(world.x, -world.z, world.y) * settings.game_units, 1.0);
+    let q = vec3<f32>(dot(sun_rows[0], p), dot(sun_rows[1], p), dot(sun_rows[2], p));
+    let edge = max(abs(q.x), abs(q.y));
+    if q.z <= 0.0 || q.z >= 1.0 || edge >= 0.995 {
+        return 1.0;
+    }
+    let uv = q.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    let pixel = uv * vec2<f32>(textureDimensions(sun_map)) - vec2<f32>(0.5);
+    let a = vec2<i32>(floor(pixel));
+    let t = fract(pixel);
+    let depths = vec4<f32>(
+        textureLoad(sun_map, a, 0),
+        textureLoad(sun_map, a + vec2<i32>(1, 0), 0),
+        textureLoad(sun_map, a + vec2<i32>(0, 1), 0),
+        textureLoad(sun_map, a + vec2<i32>(1, 1), 0));
+    let shaded = step(depths + vec4<f32>(0.00005), vec4<f32>(q.z));
+    let coverage = mix(mix(shaded.x, shaded.y, t.x), mix(shaded.z, shaded.w, t.x), t.y);
+    // 0.27 in linear light is about 55% brightness on screen.
+    return 1.0 - 0.73 * coverage * (1.0 - smoothstep(0.8, 0.995, edge));
+}
+
 @fragment
 fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     var colour = settings.base_colour;
@@ -156,7 +185,7 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     }
     // STAND-IN (as the ground and the objects): the multiply is meant on
     // the colour as shown on screen.
-    var lit = colour.rgb * screen_to_linear(light);
+    var lit = colour.rgb * screen_to_linear(light) * sun_factor(in.sun_world);
     if haze_params.colour_on.w > 0.5 {
         if in.haze > 1.0 {
             discard; // rule 29: left out

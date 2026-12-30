@@ -3,6 +3,39 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Improved Shadows menu switch
+
+**Changed and why**
+
+- Options > Enhancements now switches between sun map and classic shadows on resume. The choice defaults to On, persists in `kq8r.cfg` and leaves the Graphics categories intact. Original mode still registers only the classic renderer.
+
+**Tested how and result**
+
+- `cargo test --release -p kq8-core kq8r_` passed 19 tests, including menu navigation, click, arrow keys, Enter, older settings and saving the new value.
+- `cargo play --world Daventry` with scripted menu clicks logged On → Off → On → Off. Relaunch started Off and switched back On. With On saved, `cargo play --world Daventry --original --smooth` logged 258 classic pieces for Connor at update 59 and no Enhanced switch.
+
+**Still broken / next**
+
+- Visual switching **not tested**. Check Connor on a slope while switching both ways. The depth texture stays allocated while Off in Enhanced mode.
+
+## 2026-12-30 - Enhanced sun shadows
+
+**Changed and why**
+
+- Added `shadow_map.rs` to draw eligible model triangles into one 2048-square depth image. Ground and building shaders check the nearest depth once per sample, so overlaps cannot stack and there is no lifted shadow mesh on slopes. Original keeps the projected triangles.
+- The map follows Connor in whole pixels over a 30,000-unit span, with a soft edge and a fade near the boundary. Existing visibility, Graphics categories and script switches still apply. No save format changes.
+
+**Tested how and result**
+
+- `cargo test --release -p kq8-viewer shadow_map::tests -- --include-ignored` passed all three tests, including GPU depth readback for overlapping triangles, projection along a sun ray, coverage and stability. The first compile needed Bevy's extraction label and optional vertex layouts. Stopped a duplicate debug dependency build and used release tests.
+- `cargo play --world Daventry --turbo --no-ai --frames 190 --hold 1,0,0,10,50 --command "allowShadows 0,70" --command "allowShadows 1,95"` with and without `--original` passed on Vulkan. Both logs switched off at frame 72 and on at 97. Original logged 247 projected pieces for Connor.
+- Enhanced DirectX 12 run with all shadow categories enabled through Graphics submitted 608 animated and 419 object triangles before and after the switch. Average CPU preparation through frame 120 was 0.104 ms, including disabled frames. This excludes GPU cost.
+- Isolated Daventry runs used `--key f2,30 --key f2,85 --console "save test,140" --console "load test,175"` in both modes. Enhanced recorded 384, 0, then 384 animated triangles with only Connor enabled.
+
+**Still broken / next**
+
+- Visual appearance and GPU timing **not tested**. Check slopes, overlapping silhouettes and the distance fade in play. A lower floor can receive a shadow through an upper floor. Visible model range still limits casting.
+
 ## Playtest follow-up - Gnome, Modern crosshair, Swamp and Ice World
 
 **Changed and why**

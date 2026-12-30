@@ -2699,7 +2699,8 @@ pub fn menu_step(
                                 "hud" | "corners" | "row2" => Some(2),
                                 "cam3p" | "row3" => Some(3),
                                 "cam1p" | "row4" => Some(4),
-                                "back" | "row5" => Some(ENH_BACK_ROW),
+                                "improved_shadows" | "row5" => Some(5),
+                                "back" | "row6" => Some(ENH_BACK_ROW),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
