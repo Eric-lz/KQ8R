@@ -5350,3 +5350,9 @@ scenery limit in each world.
   today's Enhanced baseline. Aim for under 5% extra rendering time.
   If needed, reduce the default range or limit which scenery draws
   farther. Record results and any remaining player checks in MODLOG.
+
+### Ray Tracing submenu under Options → Graphics (2026-12-30, path-tracing branch)
+
+1. **Settings (`kq8r_settings.rs`):** Add `RayTracingMode` (`Off`, `DirectSun`, `Bounce`), `RayTracingMaterial` (`Original`, `Corrected`, `Neutral`), `RayTracingFill` (`Off`, `Flat`, `Ao`), and `RayTracingFillLevel` (`0.005`, `0.01`, `0.02`, `0.04`), plus all 11 RT fields on `Kq8rSettings` persisted in `kq8r.cfg` and locked off under `--original`.
+2. **Menu state (`submenus.rs`, `kq8r_menu.rs`):** Add `MenuScreen::RayTracing`, a **Ray Tracing** link row on `EnhancedGraphicsState` (row 9, shifting Back to row 10; classic `--original` Graphics untouched), and `RayTracingState` with all 11 options (`Ray Tracing`, `Bounces`, `Bounce Material`, `Indirect Filter`, `Local Lights`, `Shadow Fill`, `Shadow Fill Level`, `Water Reflections`, `Metal Highlights`, `Plate Armour Scales`, `Stats Overlay`) plus `Back` returning to `MenuScreen::Graphics`. Dependent rows grey out and are skipped when their parent mode is off.
+3. **Viewer wiring & live sync (`menu_view.rs`, `main.rs`, `path_tracing.rs`):** Render and handle input for `MenuScreen::RayTracing`; prepare display ray tracing in Enhanced path-tracing builds (zero tracing cost while `Off`, CLI `--pt-*` flags still override initial session state); live-sync menu changes to `BounceControl`, `DisplayScene`, and ground/building materials; verify with targeted unit tests and muted Vulkan smoke checks in both Enhanced (including save/reload) and `--original` modes.

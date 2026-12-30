@@ -321,11 +321,19 @@ fn setup_sun(
     row.texture_descriptor.size.width = kq8_pt_lab::sunlight::MODEL_WIDTH;
     row.texture_descriptor.size.height = kq8_pt_lab::sunlight::MODEL_ROWS;
     let model_light = images.add(row);
+    let initial_mode = world
+        .get_resource::<BounceControl>()
+        .map(|c| c.mode)
+        .unwrap_or(kq8_core::kq8r_settings::RayTracingMode::Bounce);
     let mut light = world.resource_mut::<crate::object_light::ObjectLight>();
     light.model_light = Some(model_light.clone());
     light.sun_image = Some(target.clone());
     light.sun_geometry = Some(geometry.clone());
-    light.surface_view = Some(4);
+    light.surface_view = Some(if initial_mode == kq8_core::kq8r_settings::RayTracingMode::Off {
+        0
+    } else {
+        4
+    });
     let shared = world.resource::<Shared>().clone();
     shared.log.lock().unwrap().summary(format!("PT: sunlight {WIDTH}x{HEIGHT} direction={direction:?} ambient={ambient:?} direct={direct:?}"));
     if bounce {
@@ -354,11 +362,13 @@ fn setup_sun(
         .iter()
         .find(|(p, _, _)| p.name.eq_ignore_ascii_case("Pub"))
         .map(|(p, _, _)| Vec3::from(crate::to_bevy(p.position, [0.; 3])));
+    let initial_bounce = bounce
+        && initial_mode == kq8_core::kq8r_settings::RayTracingMode::Bounce;
     Some(SunFrame {
         filtered: pass.supports_filter(),
         water: false,
         pass: Arc::new(pass),
-        bounce: bounce.then_some(true),
+        bounce: bounce.then_some(initial_bounce),
         depth: 1,
         material: BounceMaterial::Original,
         pub_center,
@@ -397,6 +407,7 @@ struct BounceLabel;
 // Launch-local, so loading a save does not change the selected experiment.
 #[derive(Resource)]
 pub(crate) struct BounceControl {
+    mode: kq8_core::kq8r_settings::RayTracingMode,
     depth: u32,
     material: BounceMaterial,
     hidden: bool,
@@ -465,12 +476,15 @@ fn bounce_label(
     let Some(frame) = display.as_ref().and_then(|d| d.sunlight.as_ref()) else {
         return;
     };
-    visibility.set_if_neq(if control.hidden {
+    let hide = control.hidden
+        || (control.mode == kq8_core::kq8r_settings::RayTracingMode::Off
+            && scene.as_ref().is_some_and(|l| l.surface_view == Some(0)));
+    visibility.set_if_neq(if hide {
         Visibility::Hidden
     } else {
         Visibility::Inherited
     });
-    if control.hidden {
+    if hide {
         return;
     }
     fps.0 += time.delta_secs();
@@ -521,31 +535,144 @@ fn bounce_label(
 
 pub(crate) mod plate;
 
-pub fn add_sun(app: &mut App, depth: Option<u32>, material: BounceMaterial, lights: PtLights) {
+pub fn add_sun(
+    app: &mut App,
+    depth: Option<u32>,
+    material: BounceMaterial,
+    lights: PtLights,
+    settings: &kq8_core::kq8r_settings::Kq8rSettings,
+) {
     if let Some(depth) = depth {
         plate::add(app);
         app.insert_resource(BounceControl {
+            mode: settings.rt_mode,
             depth,
             material,
-            hidden: false,
-            filtered: true,
-            water: false,
-            metal: true,
-            plate: true,
+            hidden: !settings.rt_stats_overlay,
+            filtered: settings.rt_indirect_filter,
+            water: settings.rt_water_reflections,
+            metal: settings.rt_metal_highlights,
+            plate: settings.rt_plate_scales,
             lights,
-            lights_enabled: true,
+            lights_enabled: settings.rt_local_lights,
         })
         .add_systems(
             Update,
             bounce_label
                 .after(toggle)
                 .run_if(crate::world_build::running),
-        );
+        )
+        .add_systems(PostUpdate, sync_menu_settings);
     }
     app.add_systems(PostUpdate, pack_props.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
     app.sub_app_mut(RenderApp)
         .add_systems(ExtractSchedule, extract_sun)
         .add_systems(Render, draw_sun.in_set(RenderSystems::PrepareBindGroups));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RtMenuSnapshot {
+    mode: kq8_core::kq8r_settings::RayTracingMode,
+    bounces: u32,
+    material: kq8_core::kq8r_settings::RayTracingMaterial,
+    filtered: bool,
+    local_lights: bool,
+    fill: kq8_core::kq8r_settings::RayTracingFill,
+    fill_level: kq8_core::kq8r_settings::RayTracingFillLevel,
+    water: bool,
+    metal: bool,
+    plate: bool,
+    overlay: bool,
+}
+
+impl RtMenuSnapshot {
+    fn from_settings(s: &kq8_core::kq8r_settings::Kq8rSettings) -> Self {
+        Self {
+            mode: s.rt_mode,
+            bounces: s.rt_bounces,
+            material: s.rt_material,
+            filtered: s.rt_indirect_filter,
+            local_lights: s.rt_local_lights,
+            fill: s.rt_shadow_fill,
+            fill_level: s.rt_shadow_fill_level,
+            water: s.rt_water_reflections,
+            metal: s.rt_metal_highlights,
+            plate: s.rt_plate_scales,
+            overlay: s.rt_stats_overlay,
+        }
+    }
+}
+
+fn sync_menu_settings(
+    menu: Option<Res<crate::menu_view::MenuView>>,
+    mut control: ResMut<BounceControl>,
+    mut display: Option<ResMut<DisplayScene>>,
+    mut scene: Option<ResMut<crate::object_light::ObjectLight>>,
+    mut materials: ResMut<Assets<crate::ground_haze::GroundMaterial>>,
+    mut walls: ResMut<Assets<crate::building_light::BuildingMaterial>>,
+    shared: Res<Shared>,
+    mut last: Local<Option<RtMenuSnapshot>>,
+) {
+    let Some(menu) = menu else { return };
+    if !menu.game_mode.is_enhanced() {
+        return;
+    }
+    let now = RtMenuSnapshot::from_settings(&menu.kq8r_settings);
+    if *last == Some(now) {
+        return;
+    }
+    let changed = last.is_some();
+    *last = Some(now);
+    if !changed {
+        return;
+    }
+    control.mode = now.mode;
+    control.depth = now.bounces;
+    control.material = match now.material {
+        kq8_core::kq8r_settings::RayTracingMaterial::Original => BounceMaterial::Original,
+        kq8_core::kq8r_settings::RayTracingMaterial::Corrected => BounceMaterial::Corrected,
+        kq8_core::kq8r_settings::RayTracingMaterial::Neutral => BounceMaterial::Neutral,
+    };
+    control.filtered = now.filtered;
+    control.lights_enabled = now.local_lights;
+    control.lights.fill_mode = match now.fill {
+        kq8_core::kq8r_settings::RayTracingFill::Off => FillMode::Off,
+        kq8_core::kq8r_settings::RayTracingFill::Flat => FillMode::Flat,
+        kq8_core::kq8r_settings::RayTracingFill::Ao => FillMode::Occluded,
+    };
+    control.lights.fill = now.fill_level.value();
+    control.water = now.water;
+    control.metal = now.metal;
+    control.plate = now.plate;
+    control.hidden = !now.overlay;
+    let target_view = match now.mode {
+        kq8_core::kq8r_settings::RayTracingMode::Off => 0,
+        kq8_core::kq8r_settings::RayTracingMode::DirectSun
+        | kq8_core::kq8r_settings::RayTracingMode::Bounce => 4,
+    };
+    if let Some(frame) = display.as_mut().and_then(|d| d.sunlight.as_mut()) {
+        frame.bounce = Some(now.mode == kq8_core::kq8r_settings::RayTracingMode::Bounce);
+        frame.timing = default();
+    }
+    if let Some(scene) = scene.as_mut() {
+        if scene.surface_view.is_some() {
+            set_surface_view(scene, &mut materials, &mut walls, target_view);
+        }
+    }
+    shared.log.lock().unwrap().summary(format!(
+        "PT: menu sync mode={} bounces={} material={} filter={} lights={} fill={} {} water={} metal={} plate={} overlay={}",
+        now.mode.label(),
+        now.bounces,
+        now.material.label(),
+        now.filtered,
+        now.local_lights,
+        now.fill.label(),
+        now.fill_level.label(),
+        now.water,
+        now.metal,
+        now.plate,
+        now.overlay,
+    ));
 }
 
 #[derive(Clone, Debug)]

@@ -924,7 +924,37 @@ fn main() -> ExitCode {
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
     let requested = args.path_tracing || args.surface_views || args.ray_check;
-    let trace = requested && game_mode.is_enhanced() && cfg!(feature = "path-tracing") && args.model.is_none();
+    // In Enhanced path-tracing builds (outside model/bake/surface diagnostics),
+    // prepare the display ray-tracing pass so the Options -> Graphics -> Ray Tracing
+    // submenu can toggle Ray Tracing live without restarting (zero tracing cost while Off).
+    let rt_menu_capable = cfg!(feature = "path-tracing")
+        && game_mode.is_enhanced()
+        && args.model.is_none()
+        && !args.path_tracing
+        && !args.surface_views;
+    let trace = (requested || rt_menu_capable) && game_mode.is_enhanced() && cfg!(feature = "path-tracing") && args.model.is_none();
+    if game_mode.is_original() {
+        kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::Off;
+    } else {
+        if args.bounce {
+            kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::Bounce;
+            kq8r_settings.rt_bounces = args.bounce_count;
+            kq8r_settings.rt_material = match args.bounce_material {
+                BounceMaterial::Original => kq8_core::kq8r_settings::RayTracingMaterial::Original,
+                BounceMaterial::Corrected => kq8_core::kq8r_settings::RayTracingMaterial::Corrected,
+                BounceMaterial::Neutral => kq8_core::kq8r_settings::RayTracingMaterial::Neutral,
+            };
+            kq8r_settings.rt_shadow_fill = match args.pt_lights.fill_mode {
+                FillMode::Off => kq8_core::kq8r_settings::RayTracingFill::Off,
+                FillMode::Flat => kq8_core::kq8r_settings::RayTracingFill::Flat,
+                FillMode::Occluded => kq8_core::kq8r_settings::RayTracingFill::Ao,
+            };
+            kq8r_settings.rt_shadow_fill_level =
+                kq8_core::kq8r_settings::RayTracingFillLevel::from_f32(args.pt_lights.fill);
+        } else if args.direct_sun {
+            kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::DirectSun;
+        }
+    }
     if requested {
         log.summary(if trace { "PT: requested for Daventry" } else if args.original { "PT: bypassed by --original" } else { "PT: unavailable in this build or view, using normal lighting" });
     }
@@ -963,13 +993,13 @@ fn main() -> ExitCode {
     // How any world is built (M6 6e-1).
     let opts = world_build::Options {
         #[cfg(feature = "path-tracing")]
-        trace_api: (trace && !args.surface_views && !args.ray_check).then_some(args.renderer.name()),
+        trace_api: (trace && args.path_tracing && !args.surface_views && !args.ray_check).then_some(args.renderer.name()),
         #[cfg(feature = "path-tracing")]
-        ray_check: trace && args.ray_check,
+        ray_check: trace && (args.ray_check || rt_menu_capable),
         #[cfg(feature = "path-tracing")]
-        direct_sun: trace && args.direct_sun && !args.surface_views,
+        direct_sun: trace && (args.direct_sun || rt_menu_capable) && !args.surface_views,
         #[cfg(feature = "path-tracing")]
-        bounce: trace && args.bounce && !args.surface_views,
+        bounce: trace && (args.bounce || rt_menu_capable) && !args.surface_views,
         surface_views: trace && args.surface_views,
         game: app_paths.game_dir.clone(),
         light: args.light,
@@ -1053,7 +1083,7 @@ fn main() -> ExitCode {
                 primary_window: Some(window),
                 ..default()
             })
-            .set(args.renderer.plugin(trace && args.ray_check)),
+            .set(args.renderer.plugin(trace && (args.ray_check || rt_menu_capable))),
     )
     .insert_resource(renderer::RendererChoice(args.renderer))
     .insert_resource(gui_view::NoOsCursorGrab(
@@ -1106,13 +1136,30 @@ fn main() -> ExitCode {
             shadow_map::install(&mut app, game_mode, kq8r_settings.improved_shadows);
             #[cfg(feature = "path-tracing")]
             if opts.direct_sun {
+                let mut rt_lights = args.pt_lights.clone();
+                if !args.bounce {
+                    rt_lights.fill_mode = match kq8r_settings.rt_shadow_fill {
+                        kq8_core::kq8r_settings::RayTracingFill::Off => FillMode::Off,
+                        kq8_core::kq8r_settings::RayTracingFill::Flat => FillMode::Flat,
+                        kq8_core::kq8r_settings::RayTracingFill::Ao => FillMode::Occluded,
+                    };
+                    rt_lights.fill = kq8r_settings.rt_shadow_fill_level.value();
+                }
+                let rt_mat = match kq8r_settings.rt_material {
+                    kq8_core::kq8r_settings::RayTracingMaterial::Original => BounceMaterial::Original,
+                    kq8_core::kq8r_settings::RayTracingMaterial::Corrected => BounceMaterial::Corrected,
+                    kq8_core::kq8r_settings::RayTracingMaterial::Neutral => BounceMaterial::Neutral,
+                };
                 path_tracing::add_sun(
-                    &mut app, opts.bounce.then_some(args.bounce_count),
-                    args.bounce_material, args.pt_lights.clone(),
+                    &mut app,
+                    opts.bounce.then_some(kq8r_settings.rt_bounces),
+                    rt_mat,
+                    rt_lights,
+                    &kq8r_settings,
                 );
             }
             #[cfg(feature = "path-tracing")]
-            if trace && (!args.ray_check || args.surface_views || args.direct_sun) {
+            if trace && (!args.ray_check || args.surface_views || args.direct_sun || rt_menu_capable) {
                 app.add_systems(Update, path_tracing::toggle.before(light_view::paint_ground).run_if(world_build::running));
             }
             if game_mode.is_enhanced() {

@@ -27,6 +27,8 @@ pub enum MenuScreen {
     Credits = 8,
     /// KQ8R M7-only Enhancements sub-page (never opened in `--original` mode).
     Enhancements = 9,
+    /// KQ8R path-tracing sub-page under Options → Graphics (never opened in `--original` mode).
+    RayTracing = 10,
 }
 
 /// Persisted user settings matching the 10 lines of `Options.cs`

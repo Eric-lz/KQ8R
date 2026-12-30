@@ -428,6 +428,213 @@ impl DrawDistance {
     }
 }
 
+/// Valid bounce counts for path-traced indirect lighting.
+pub const RT_BOUNCE_COUNTS: [u32; 6] = [0, 1, 2, 3, 4, 8];
+
+/// Master Ray Tracing mode in Enhanced mode (locked off under `--original`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RayTracingMode {
+    #[default]
+    Off,
+    DirectSun,
+    Bounce,
+}
+
+impl RayTracingMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::DirectSun, Self::Bounce];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::DirectSun => "Direct Sun",
+            Self::Bounce => "Bounce",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::DirectSun => "direct_sun",
+            Self::Bounce => "bounce",
+        }
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "0" | "false" | "original" => Some(Self::Off),
+            "direct_sun" | "direct" | "sun" | "direct sun" => Some(Self::DirectSun),
+            "bounce" | "on" | "1" | "true" => Some(Self::Bounce),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&v| v == self).unwrap_or(0) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        Self::ALL[(idx + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Bounce material response for path-traced lighting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RayTracingMaterial {
+    Original,
+    #[default]
+    Corrected,
+    Neutral,
+}
+
+impl RayTracingMaterial {
+    pub const ALL: [Self; 3] = [Self::Original, Self::Corrected, Self::Neutral];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::Corrected => "Corrected",
+            Self::Neutral => "Neutral",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Corrected => "corrected",
+            Self::Neutral => "neutral",
+        }
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "original" => Some(Self::Original),
+            "corrected" => Some(Self::Corrected),
+            "neutral" => Some(Self::Neutral),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&v| v == self).unwrap_or(1) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        Self::ALL[(idx + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Shadow fill mode for path-traced indirect lighting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RayTracingFill {
+    Off,
+    Flat,
+    #[default]
+    Ao,
+}
+
+impl RayTracingFill {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Flat, Self::Ao];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Flat => "Flat",
+            Self::Ao => "AO",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Flat => "flat",
+            Self::Ao => "ao",
+        }
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "flat" => Some(Self::Flat),
+            "ao" | "occluded" => Some(Self::Ao),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&v| v == self).unwrap_or(2) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        Self::ALL[(idx + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Discrete shadow fill level choices (matching `--pt-fill` / `Shift+\`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RayTracingFillLevel {
+    L0005,
+    L001,
+    #[default]
+    L002,
+    L004,
+}
+
+impl RayTracingFillLevel {
+    pub const ALL: [Self; 4] = [Self::L0005, Self::L001, Self::L002, Self::L004];
+
+    pub fn value(self) -> f32 {
+        match self {
+            Self::L0005 => 0.005,
+            Self::L001 => 0.01,
+            Self::L002 => 0.02,
+            Self::L004 => 0.04,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::L0005 => "0.005",
+            Self::L001 => "0.01",
+            Self::L002 => "0.02",
+            Self::L004 => "0.04",
+        }
+    }
+
+    pub fn from_f32(v: f32) -> Self {
+        *Self::ALL
+            .iter()
+            .min_by(|a, b| (a.value() - v).abs().total_cmp(&(b.value() - v).abs()))
+            .unwrap_or(&Self::L002)
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        let v = s.trim().parse::<f32>().ok()?;
+        (0.001..=0.1).contains(&v).then(|| Self::from_f32(v))
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&v| v == self).unwrap_or(2) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        Self::ALL[(idx + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Steps `rt_bounces` through [`RT_BOUNCE_COUNTS`].
+pub fn step_rt_bounces(current: u32, delta: i32) -> u32 {
+    if delta == 0 {
+        return current;
+    }
+    let idx = RT_BOUNCE_COUNTS.iter().position(|&n| n == current).unwrap_or(1) as isize;
+    let step = if delta > 0 { 1isize } else { -1isize };
+    RT_BOUNCE_COUNTS[(idx + step).rem_euclid(RT_BOUNCE_COUNTS.len() as isize) as usize]
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
@@ -451,6 +658,18 @@ pub struct Kq8rSettings {
     pub enhanced_1p_camera: bool,
     /// Mouse look speed as a percentage of the default.
     pub first_person_sensitivity: i32,
+    /// Ray Tracing submenu settings (path-tracing branch; ignored in `--original`).
+    pub rt_mode: RayTracingMode,
+    pub rt_bounces: u32,
+    pub rt_material: RayTracingMaterial,
+    pub rt_indirect_filter: bool,
+    pub rt_local_lights: bool,
+    pub rt_shadow_fill: RayTracingFill,
+    pub rt_shadow_fill_level: RayTracingFillLevel,
+    pub rt_water_reflections: bool,
+    pub rt_metal_highlights: bool,
+    pub rt_plate_scales: bool,
+    pub rt_stats_overlay: bool,
 }
 
 impl Default for Kq8rSettings {
@@ -472,6 +691,17 @@ impl Default for Kq8rSettings {
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
+            rt_mode: RayTracingMode::default(),
+            rt_bounces: 1,
+            rt_material: RayTracingMaterial::default(),
+            rt_indirect_filter: true,
+            rt_local_lights: true,
+            rt_shadow_fill: RayTracingFill::default(),
+            rt_shadow_fill_level: RayTracingFillLevel::default(),
+            rt_water_reflections: false,
+            rt_metal_highlights: true,
+            rt_plate_scales: true,
+            rt_stats_overlay: true,
         }
     }
 }
@@ -601,6 +831,63 @@ impl Kq8rSettings {
                             percent.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY);
                     }
                 }
+                "rt_mode" => {
+                    if let Some(m) = RayTracingMode::parse_value(val) {
+                        s.rt_mode = m;
+                    }
+                }
+                "rt_bounces" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        if RT_BOUNCE_COUNTS.contains(&n) {
+                            s.rt_bounces = n;
+                        }
+                    }
+                }
+                "rt_material" => {
+                    if let Some(m) = RayTracingMaterial::parse_value(val) {
+                        s.rt_material = m;
+                    }
+                }
+                "rt_indirect_filter" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.rt_indirect_filter = b;
+                    }
+                }
+                "rt_local_lights" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.rt_local_lights = b;
+                    }
+                }
+                "rt_shadow_fill" => {
+                    if let Some(f) = RayTracingFill::parse_value(val) {
+                        s.rt_shadow_fill = f;
+                    }
+                }
+                "rt_shadow_fill_level" => {
+                    if let Some(l) = RayTracingFillLevel::parse_value(val) {
+                        s.rt_shadow_fill_level = l;
+                    }
+                }
+                "rt_water_reflections" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.rt_water_reflections = b;
+                    }
+                }
+                "rt_metal_highlights" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.rt_metal_highlights = b;
+                    }
+                }
+                "rt_plate_scales" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.rt_plate_scales = b;
+                    }
+                }
+                "rt_stats_overlay" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.rt_stats_overlay = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -626,7 +913,18 @@ impl Kq8rSettings {
              widescreen_hud = {}\r\n\
              camera_style = {}\r\n\
              enhanced_1p_camera = {}\r\n\
-             first_person_sensitivity = {}\r\n",
+             first_person_sensitivity = {}\r\n\
+             rt_mode = {}\r\n\
+             rt_bounces = {}\r\n\
+             rt_material = {}\r\n\
+             rt_indirect_filter = {}\r\n\
+             rt_local_lights = {}\r\n\
+             rt_shadow_fill = {}\r\n\
+             rt_shadow_fill_level = {}\r\n\
+             rt_water_reflections = {}\r\n\
+             rt_metal_highlights = {}\r\n\
+             rt_plate_scales = {}\r\n\
+             rt_stats_overlay = {}\r\n",
             self.anti_aliasing.label(), self.anisotropic.level,
             self.modern_keys[0], self.modern_keys[1], self.modern_keys[2],
             self.resolution.map_or_else(|| "default".to_string(), |[w,h]| format!("{w}x{h}")),
@@ -642,6 +940,17 @@ impl Kq8rSettings {
             self.camera_style,
             self.enhanced_1p_camera,
             self.first_person_sensitivity.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY),
+            self.rt_mode.config_value(),
+            self.rt_bounces,
+            self.rt_material.config_value(),
+            if self.rt_indirect_filter { "on" } else { "off" },
+            if self.rt_local_lights { "on" } else { "off" },
+            self.rt_shadow_fill.config_value(),
+            self.rt_shadow_fill_level.label(),
+            if self.rt_water_reflections { "on" } else { "off" },
+            if self.rt_metal_highlights { "on" } else { "off" },
+            if self.rt_plate_scales { "on" } else { "off" },
+            if self.rt_stats_overlay { "on" } else { "off" },
         )
     }
 }
@@ -791,6 +1100,17 @@ mod tests {
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,
+            rt_mode: RayTracingMode::Bounce,
+            rt_bounces: 4,
+            rt_material: RayTracingMaterial::Neutral,
+            rt_indirect_filter: false,
+            rt_local_lights: false,
+            rt_shadow_fill: RayTracingFill::Flat,
+            rt_shadow_fill_level: RayTracingFillLevel::L004,
+            rt_water_reflections: true,
+            rt_metal_highlights: false,
+            rt_plate_scales: false,
+            rt_stats_overlay: false,
         };
         let text = original.format();
         let parsed = Kq8rSettings::parse(text.as_bytes());

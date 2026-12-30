@@ -21,7 +21,8 @@ use kq8_core::gui_draw::{self, Pic, Piece};
 use kq8_core::journey::{belongs_to_world, Journey};
 use kq8_core::kq8r_menu::{
     EnhancedAction, EnhancedGraphicsState, EnhancedOptionsState, EnhancementsState,
-    ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS,
+    RayTracingState, ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS,
+    RT_BACK_ROW, RT_ROW_RECTS,
 };
 use kq8_core::kq8r_settings::{GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
@@ -365,6 +366,7 @@ pub struct MenuView {
     pub enh_options_state: EnhancedOptionsState,
     pub enh_graphics_state: EnhancedGraphicsState,
     pub enhancements_state: EnhancementsState,
+    pub ray_tracing_state: RayTracingState,
     pub movekeys_state: MoveKeysState,
     controls: controls_page::Controls,
     pub saveload_state: Option<SaveLoadState>,
@@ -415,6 +417,7 @@ struct MenuDrawKey {
     enh_graphics_selected: usize,
     display_list: Option<kq8_core::kq8r_menu::DisplayList>,
     enhancements_selected: usize,
+    ray_tracing_selected: usize,
     kq8r_settings: Kq8rSettings,
     movekeys_state: (usize, Option<usize>, Option<usize>, Vec<(u32, String)>),
     saveload_state: Option<(bool, usize, usize, usize, Option<ButtonPress>, String, bool, Option<SaveLoadPopup>, Option<ButtonPress>, usize, u64)>,
@@ -624,6 +627,7 @@ impl MenuView {
             style_before_override: None,
             enh_graphics_state: EnhancedGraphicsState::default(),
             enhancements_state: EnhancementsState::default(),
+            ray_tracing_state: RayTracingState::default(),
             movekeys_state,
             controls: Default::default(),
             saveload_state: None,
@@ -942,6 +946,7 @@ impl MenuView {
             enh_graphics_selected: self.enh_graphics_state.selected,
             display_list: self.enh_graphics_state.list.clone(),
             enhancements_selected: self.enhancements_state.selected,
+            ray_tracing_selected: self.ray_tracing_state.selected,
             kq8r_settings: self.kq8r_settings.clone(),
             movekeys_state: (
                 self.movekeys_state.selected,
@@ -1052,6 +1057,12 @@ impl MenuView {
             MenuScreen::Enhancements => {
                 let page = self
                     .enhancements_state
+                    .view(&self.submenu_texts, &self.kq8r_settings);
+                return crate::menu_enhanced::render_enhanced_page(&page, self);
+            }
+            MenuScreen::RayTracing => {
+                let page = self
+                    .ray_tracing_state
                     .view(&self.submenu_texts, &self.kq8r_settings);
                 return crate::menu_enhanced::render_enhanced_page(&page, self);
             }
@@ -2654,7 +2665,8 @@ pub fn menu_step(
                                 "dynamic" | "row6" => Some(6),
                                 "shadows" | "connor_shadow" | "row7" => Some(7),
                                 "brightness" | "row8" => Some(8),
-                                "back" | "row9" => Some(9),
+                                "ray_tracing" | "rt" | "row9" => Some(9),
+                                "back" | "row10" => Some(10),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -2708,6 +2720,41 @@ pub fn menu_step(
                                 let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
                                 let (acts, _) = mv.enhancements_state.click_at(mid, &mut mv.kq8r_settings);
                                 enh_actions.extend(acts);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                MenuScreen::RayTracing => {
+                    let mv = &mut *menu;
+                    match sub.as_str() {
+                        "up" | "rt:up" => enh_actions.extend(mv.ray_tracing_state.move_selection(-1, &mv.kq8r_settings)),
+                        "down" | "rt:down" => enh_actions.extend(mv.ray_tracing_state.move_selection(1, &mv.kq8r_settings)),
+                        "left" | "rt:left" => enh_actions.extend(mv.ray_tracing_state.adjust_left_right(-1, &mut mv.kq8r_settings)),
+                        "right" | "rt:right" => enh_actions.extend(mv.ray_tracing_state.adjust_left_right(1, &mut mv.kq8r_settings)),
+                        "enter" | "rt:enter" => enh_actions.extend(mv.ray_tracing_state.activate(&mut mv.kq8r_settings)),
+                        "escape" | "close" | "rt:escape" => enh_actions.extend(mv.ray_tracing_state.press_escape()),
+                        click if click.starts_with("click:") => {
+                            let target = &click[6..];
+                            let row_idx = match target {
+                                "mode" | "ray_tracing" | "row0" => Some(0),
+                                "bounces" | "row1" => Some(1),
+                                "material" | "row2" => Some(2),
+                                "filter" | "indirect_filter" | "row3" => Some(3),
+                                "lights" | "local_lights" | "row4" => Some(4),
+                                "fill" | "shadow_fill" | "row5" => Some(5),
+                                "fill_level" | "row6" => Some(6),
+                                "water" | "water_reflections" | "row7" => Some(7),
+                                "metal" | "metal_highlights" | "row8" => Some(8),
+                                "plate" | "plate_scales" | "row9" => Some(9),
+                                "overlay" | "stats_overlay" | "row10" => Some(10),
+                                "back" | "row11" => Some(RT_BACK_ROW),
+                                _ => None,
+                            };
+                            if let Some(row) = row_idx {
+                                let r = RT_ROW_RECTS[row];
+                                let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
+                                enh_actions.extend(mv.ray_tracing_state.click_at(mid, &mut mv.kq8r_settings));
                             }
                         }
                         _ => {}
@@ -3037,6 +3084,33 @@ pub fn menu_step(
                     }
                 } else {
                     mv.enh_slider_drag = None;
+                }
+            }
+            MenuScreen::RayTracing => {
+                let mv = &mut *menu;
+                if keys.just_pressed(KeyCode::ArrowUp) {
+                    enh_actions.extend(mv.ray_tracing_state.move_selection(-1, &mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::ArrowDown) {
+                    enh_actions.extend(mv.ray_tracing_state.move_selection(1, &mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::ArrowLeft) {
+                    enh_actions.extend(mv.ray_tracing_state.adjust_left_right(-1, &mut mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::ArrowRight) {
+                    enh_actions.extend(mv.ray_tracing_state.adjust_left_right(1, &mut mv.kq8r_settings));
+                }
+                if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+                    enh_actions.extend(mv.ray_tracing_state.activate(&mut mv.kq8r_settings));
+                }
+                if keys.just_pressed(KeyCode::Escape) {
+                    keys.clear_just_pressed(KeyCode::Escape);
+                    enh_actions.extend(mv.ray_tracing_state.press_escape());
+                }
+                if buttons.just_pressed(MouseButton::Left) {
+                    if let Some(pos) = cursor_layout {
+                        enh_actions.extend(mv.ray_tracing_state.click_at(pos, &mut mv.kq8r_settings));
+                    }
                 }
             }
             MenuScreen::MoveKeys if menu.game_mode.is_enhanced() => {
@@ -3656,6 +3730,26 @@ pub fn menu_step(
                     menu.kq8r_settings.camera_style,
                     menu.kq8r_settings.enhanced_1p_camera,
                     menu.kq8r_settings.first_person_sensitivity,
+                );
+                menu.summary(&shared, msg);
+            }
+            EnhancedAction::SwitchScreen(MenuScreen::RayTracing) => {
+                menu.ray_tracing_state.reset_on_open();
+                menu.screen = MenuScreen::RayTracing;
+                menu.last_drawn_key = None;
+                let msg = format!(
+                    "opened Ray Tracing screen: mode={}, bounces={}, material={}, filter={}, lights={}, fill={} {}, water={}, metal={}, plate={}, overlay={}",
+                    menu.kq8r_settings.rt_mode.label(),
+                    menu.kq8r_settings.rt_bounces,
+                    menu.kq8r_settings.rt_material.label(),
+                    if menu.kq8r_settings.rt_indirect_filter { "4 rays + 5x5" } else { "8 rays" },
+                    menu.kq8r_settings.rt_local_lights,
+                    menu.kq8r_settings.rt_shadow_fill.label(),
+                    menu.kq8r_settings.rt_shadow_fill_level.label(),
+                    menu.kq8r_settings.rt_water_reflections,
+                    menu.kq8r_settings.rt_metal_highlights,
+                    menu.kq8r_settings.rt_plate_scales,
+                    menu.kq8r_settings.rt_stats_overlay,
                 );
                 menu.summary(&shared, msg);
             }

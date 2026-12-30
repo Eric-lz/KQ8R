@@ -430,7 +430,7 @@ impl EnhancedOptionsState {
 // 2. Enhanced Graphics screen (`MenuScreen::Graphics` in Enhanced mode)
 // ---------------------------------------------------------------------------
 
-pub const ENH_GRA_ROW_COUNT: usize = 10;
+pub const ENH_GRA_ROW_COUNT: usize = 11;
 pub const ENH_GRA_ROW_RECTS: [[i32; 4]; ENH_GRA_ROW_COUNT] = {
     let mut rows = [ENH_BACK_RECT; ENH_GRA_ROW_COUNT];
     let mut n = 0;
@@ -648,6 +648,10 @@ impl EnhancedGraphicsState {
             0 | 3..=7 => self.adjust_left_right(1,opts,kq8r),
             9 => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
+                EnhancedAction::SwitchScreen(MenuScreen::RayTracing),
+            ],
+            10 => vec![
+                EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
             ],
             _ => Vec::new(),
@@ -725,6 +729,14 @@ impl EnhancedGraphicsState {
             EnhancedRow {
                 row_rect: ENH_GRA_ROW_RECTS[9],
                 label_rect: ENH_GRA_ROW_RECTS[9],
+                value_rect: None,
+                label: "Ray Tracing".into(),
+                kind: EnhancedRowKind::Link,
+                enabled: true,
+            },
+            EnhancedRow {
+                row_rect: ENH_GRA_ROW_RECTS[10],
+                label_rect: ENH_GRA_ROW_RECTS[10],
                 value_rect: None,
                 label: texts.gra_rows[11].clone(),
                 kind: EnhancedRowKind::Back,
@@ -1046,6 +1058,205 @@ impl EnhancementsState {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 4. Ray Tracing screen (`MenuScreen::RayTracing`, under Options -> Graphics)
+// ---------------------------------------------------------------------------
+
+pub const RT_ROW_COUNT: usize = 12;
+pub const RT_BACK_ROW: usize = 11;
+
+pub const RT_ROW_RECTS: [[i32; 4]; RT_ROW_COUNT] = {
+    let mut rows = [ENH_BACK_RECT; RT_ROW_COUNT];
+    let mut n = 0;
+    while n < RT_ROW_COUNT - 1 {
+        let top = 60 + 30 * n as i32;
+        rows[n] = [40, top, 600, top + 28];
+        n += 1;
+    }
+    rows
+};
+
+#[derive(Debug, Clone, Default)]
+pub struct RayTracingState {
+    pub selected: usize,
+}
+
+impl RayTracingState {
+    pub fn reset_on_open(&mut self) {
+        self.selected = 0;
+    }
+
+    pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
+        use crate::kq8r_settings::{RayTracingFill, RayTracingMode};
+        let bounce = kq8r.rt_mode == RayTracingMode::Bounce;
+        match row {
+            0 | RT_BACK_ROW => true,
+            1..=5 | 7 | 8 => bounce,
+            6 => bounce && kq8r.rt_shadow_fill != RayTracingFill::Off,
+            9 => bounce && kq8r.rt_metal_highlights,
+            10 => kq8r.rt_mode != RayTracingMode::Off,
+            _ => false,
+        }
+    }
+
+    pub fn move_selection(&mut self, delta: i32, kq8r: &Kq8rSettings) -> Vec<EnhancedAction> {
+        if let Some(next) = step_enabled(self.selected, RT_ROW_COUNT, delta, |r| Self::is_row_enabled(r, kq8r)) {
+            self.selected = next;
+        }
+        vec![EnhancedAction::PlaySound("click.aud")]
+    }
+
+    pub fn adjust_left_right(&mut self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        if delta == 0 || !Self::is_row_enabled(self.selected, kq8r) {
+            return Vec::new();
+        }
+        let note = match self.selected {
+            0 => {
+                kq8r.rt_mode = kq8r.rt_mode.step(delta);
+                format!("ray tracing Mode -> {}", kq8r.rt_mode.label())
+            }
+            1 => {
+                kq8r.rt_bounces = crate::kq8r_settings::step_rt_bounces(kq8r.rt_bounces, delta);
+                format!("ray tracing Bounces -> {}", kq8r.rt_bounces)
+            }
+            2 => {
+                kq8r.rt_material = kq8r.rt_material.step(delta);
+                format!("ray tracing Bounce Material -> {}", kq8r.rt_material.label())
+            }
+            3 => {
+                kq8r.rt_indirect_filter = !kq8r.rt_indirect_filter;
+                format!(
+                    "ray tracing Indirect Filter -> {}",
+                    if kq8r.rt_indirect_filter { "4 rays + 5x5" } else { "8 rays" }
+                )
+            }
+            4 => {
+                kq8r.rt_local_lights = !kq8r.rt_local_lights;
+                format!(
+                    "ray tracing Local Lights -> {}",
+                    if kq8r.rt_local_lights { "On" } else { "Off" }
+                )
+            }
+            5 => {
+                kq8r.rt_shadow_fill = kq8r.rt_shadow_fill.step(delta);
+                format!("ray tracing Shadow Fill -> {}", kq8r.rt_shadow_fill.label())
+            }
+            6 => {
+                kq8r.rt_shadow_fill_level = kq8r.rt_shadow_fill_level.step(delta);
+                format!(
+                    "ray tracing Shadow Fill Level -> {}",
+                    kq8r.rt_shadow_fill_level.label()
+                )
+            }
+            7 => {
+                kq8r.rt_water_reflections = !kq8r.rt_water_reflections;
+                format!(
+                    "ray tracing Water Reflections -> {}",
+                    if kq8r.rt_water_reflections { "On" } else { "Off" }
+                )
+            }
+            8 => {
+                kq8r.rt_metal_highlights = !kq8r.rt_metal_highlights;
+                format!(
+                    "ray tracing Metal Highlights -> {}",
+                    if kq8r.rt_metal_highlights { "On" } else { "Off" }
+                )
+            }
+            9 => {
+                kq8r.rt_plate_scales = !kq8r.rt_plate_scales;
+                format!(
+                    "ray tracing Plate Armour Scales -> {}",
+                    if kq8r.rt_plate_scales { "On" } else { "Off" }
+                )
+            }
+            10 => {
+                kq8r.rt_stats_overlay = !kq8r.rt_stats_overlay;
+                format!(
+                    "ray tracing Stats Overlay -> {}",
+                    if kq8r.rt_stats_overlay { "On" } else { "Off" }
+                )
+            }
+            _ => return Vec::new(),
+        };
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            apply_kq8r_action(kq8r),
+            EnhancedAction::Note(note),
+        ]
+    }
+
+    pub fn activate(&mut self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        if self.selected == RT_BACK_ROW {
+            return vec![
+                EnhancedAction::PlaySound("intrface.aud"),
+                EnhancedAction::SwitchScreen(MenuScreen::Graphics),
+            ];
+        }
+        self.adjust_left_right(1, kq8r)
+    }
+
+    pub fn press_escape(&mut self) -> Vec<EnhancedAction> {
+        vec![EnhancedAction::SwitchScreen(MenuScreen::Graphics)]
+    }
+
+    pub fn click_at(&mut self, pos: [f32; 2], kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        for (row, &rect) in RT_ROW_RECTS.iter().enumerate() {
+            if point_in_rect(pos, rect) {
+                if !Self::is_row_enabled(row, kq8r) {
+                    return Vec::new();
+                }
+                self.selected = row;
+                return self.activate(kq8r);
+            }
+        }
+        Vec::new()
+    }
+
+    pub fn view(&self, texts: &SubmenuTexts, kq8r: &Kq8rSettings) -> EnhancedPageView {
+        let value = |row: usize, label: &str, val: String| {
+            let r = RT_ROW_RECTS[row];
+            EnhancedRow {
+                row_rect: r,
+                label_rect: [40, r[1], 310, r[3]],
+                value_rect: Some([330, r[1], 600, r[3]]),
+                label: label.to_string(),
+                kind: EnhancedRowKind::Value { value: val },
+                enabled: Self::is_row_enabled(row, kq8r),
+            }
+        };
+        let rows = vec![
+            value(0, "Ray Tracing", kq8r.rt_mode.label().into()),
+            value(1, "Bounces", kq8r.rt_bounces.to_string()),
+            value(2, "Bounce Material", kq8r.rt_material.label().into()),
+            value(
+                3,
+                "Indirect Filter",
+                if kq8r.rt_indirect_filter { "4 rays + 5x5" } else { "8 rays" }.into(),
+            ),
+            value(4, "Local Lights", on_off(kq8r.rt_local_lights, texts).into()),
+            value(5, "Shadow Fill", kq8r.rt_shadow_fill.label().into()),
+            value(6, "Shadow Fill Level", kq8r.rt_shadow_fill_level.label().into()),
+            value(7, "Water Reflections", on_off(kq8r.rt_water_reflections, texts).into()),
+            value(8, "Metal Highlights", on_off(kq8r.rt_metal_highlights, texts).into()),
+            value(9, "Plate Armour Scales", on_off(kq8r.rt_plate_scales, texts).into()),
+            value(10, "Stats Overlay", on_off(kq8r.rt_stats_overlay, texts).into()),
+            EnhancedRow {
+                row_rect: RT_ROW_RECTS[RT_BACK_ROW],
+                label_rect: RT_ROW_RECTS[RT_BACK_ROW],
+                value_rect: None,
+                label: "Back to Graphics".into(),
+                kind: EnhancedRowKind::Back,
+                enabled: true,
+            },
+        ];
+        EnhancedPageView {
+            title: "Ray Tracing".into(),
+            rows,
+            cursor_rects: cursor_rects_for_row(RT_ROW_RECTS[self.selected.min(RT_ROW_COUNT - 1)]),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1158,6 +1369,86 @@ mod tests {
         assert_eq!(view.rows[0].label, "Display Mode");
         assert_eq!(view.rows[3].label, "FPS Limit");
         assert_eq!(view.rows[7].label, "Shadows");
+        assert_eq!(view.rows[9].label, "Ray Tracing");
+        st.selected = 9;
+        assert!(st.activate(&mut opts, &mut kq8r).contains(&EnhancedAction::SwitchScreen(MenuScreen::RayTracing)));
+    }
+
+    #[test]
+    fn ray_tracing_submenu_gates_dependent_rows_steps_all_options_and_persists() {
+        use crate::kq8r_settings::{RayTracingFill, RayTracingFillLevel, RayTracingMaterial, RayTracingMode};
+        let mut kq8r = Kq8rSettings::default();
+        let mut st = RayTracingState::default();
+        let texts = SubmenuTexts::default();
+
+        // Off by default: only row 0 and Back are enabled.
+        assert_eq!(kq8r.rt_mode, RayTracingMode::Off);
+        assert!(RayTracingState::is_row_enabled(0, &kq8r));
+        for r in 1..RT_BACK_ROW {
+            assert!(!RayTracingState::is_row_enabled(r, &kq8r), "row {r} should be disabled when Off");
+        }
+        st.move_selection(1, &kq8r);
+        assert_eq!(st.selected, RT_BACK_ROW);
+        assert!(st.activate(&mut kq8r).contains(&EnhancedAction::SwitchScreen(MenuScreen::Graphics)));
+        assert!(st.press_escape().contains(&EnhancedAction::SwitchScreen(MenuScreen::Graphics)));
+
+        // Direct Sun enables Stats Overlay (row 10) but keeps bounce rows disabled.
+        st.reset_on_open();
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_mode, RayTracingMode::DirectSun);
+        assert!(!RayTracingState::is_row_enabled(1, &kq8r));
+        assert!(RayTracingState::is_row_enabled(10, &kq8r));
+
+        // Bounce enables all bounce rows.
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_mode, RayTracingMode::Bounce);
+        for r in 0..RT_ROW_COUNT {
+            assert!(RayTracingState::is_row_enabled(r, &kq8r), "row {r} should be enabled in Bounce");
+        }
+
+        // Step every option and check dependent gating.
+        st.selected = 1;
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_bounces, 2);
+        st.selected = 2;
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_material, RayTracingMaterial::Neutral);
+        st.selected = 3;
+        st.activate(&mut kq8r);
+        assert!(!kq8r.rt_indirect_filter);
+        st.selected = 4;
+        st.activate(&mut kq8r);
+        assert!(!kq8r.rt_local_lights);
+        st.selected = 5;
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_shadow_fill, RayTracingFill::Off);
+        assert!(!RayTracingState::is_row_enabled(6, &kq8r));
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_shadow_fill, RayTracingFill::Flat);
+        assert!(RayTracingState::is_row_enabled(6, &kq8r));
+        st.selected = 6;
+        st.activate(&mut kq8r);
+        assert_eq!(kq8r.rt_shadow_fill_level, RayTracingFillLevel::L004);
+        st.selected = 7;
+        st.activate(&mut kq8r);
+        assert!(kq8r.rt_water_reflections);
+        st.selected = 8;
+        st.activate(&mut kq8r);
+        assert!(!kq8r.rt_metal_highlights);
+        assert!(!RayTracingState::is_row_enabled(9, &kq8r));
+        st.activate(&mut kq8r);
+        assert!(kq8r.rt_metal_highlights);
+        st.selected = 9;
+        st.activate(&mut kq8r);
+        assert!(!kq8r.rt_plate_scales);
+        st.selected = 10;
+        st.activate(&mut kq8r);
+        assert!(!kq8r.rt_stats_overlay);
+
+        let view = st.view(&texts, &kq8r);
+        assert_eq!(view.title, "Ray Tracing");
+        assert_eq!(view.rows.len(), RT_ROW_COUNT);
+        assert_eq!(Kq8rSettings::parse(kq8r.format().as_bytes()), kq8r);
     }
 
     #[test]
