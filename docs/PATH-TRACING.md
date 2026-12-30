@@ -21,7 +21,7 @@ Keep Original mode isolated. Art tuning and presets can wait.
    emitting materials, spells and switches.
 6. **Movement.** Connor, nearby characters and solid world props cast shadows. Connor, characters and solid world models receive traced lighting on Vulkan.
 7. **Noise.** Spatial filtering is live for bounced surface lighting. Temporal filtering remains open.
-8. **Materials.** Daventry water reflections are experimental and off by default. Connor's metal gear has a first highlight pass.
+8. **Materials.** Daventry water reflections are experimental and off by default. Connor's armour and weapons have procedural per-pixel PBR maps (normals, coverage, roughness, conductor/dielectric F0) controlled by **Plate Armour Scales** (`Ctrl+Shift+[`) and **Metal Highlights** (`Ctrl+Shift+]`).
 9. **Expansion.** Profile both APIs and test other worlds and reloads.
 
 

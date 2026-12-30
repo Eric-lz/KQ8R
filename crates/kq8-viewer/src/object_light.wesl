@@ -473,7 +473,8 @@ fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
     let inv = inverseSqrt(max(1e-20,max(dot(tangent,tangent),dot(bitangent,bitangent))));
     let orientation = sign(dot(cross(dx,dy),face));
     let slope = (map.rg * 255.0 - 128.0) * (orientation / 128.0);
-    let detail = 1.0 - smoothstep(1.5, 5.0, 256.0 * max(length(u),length(v)));
+    let dims = vec2f(textureDimensions(plate_map, 0));
+    let detail = 1.0 - smoothstep(1.5, 5.0, max(length(u * dims), length(v * dims)));
     let n = normalize(face + (tangent*slope.x + bitangent*slope.y) * (inv * detail * tuning.z));
     let eye = normalize(input.plate_eye);
     let sun = -normalize(settings.sun_aim[0].xyz);
@@ -482,7 +483,8 @@ fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
     let nl = clamp(dot(n,sun),0.,1.);
     let nh = clamp(dot(n,half_dir),0.,1.);
     let vh = clamp(dot(eye,half_dir),0.,1.);
-    let roughness = clamp(max(0.35,map.a) * tuning.y + 0.12*(1.0-detail),0.24,0.95);
+    let is_dielectric = smoothstep(0.74, 0.80, map.a);
+    let roughness = clamp(max(0.20, map.a) * tuning.y + 0.12 * (1.0 - detail), 0.18, 0.95);
     let alpha = roughness*roughness;
     let a2 = alpha*alpha;
     // GGX distribution, correlated Smith visibility and Schlick Fresnel.
@@ -490,8 +492,15 @@ fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
     let d = 1.0 + nh*nh*(a2-1.0);
     let distribution = a2 / (d*d);
     let g = nl*sqrt(nv*nv*(1.0-a2)+a2) + nv*sqrt(nl*nl*(1.0-a2)+a2);
-    let steel = vec3f(0.57);
-    let fresnel = steel + (1.0-steel)*pow(1.0-vh,5.0);
+    // Neutral steel stays at 0.57; saturated metals (gold, bronze, ice-steel)
+    // tint F0 by albedo; dielectric leather uses low grazing F0 = 0.06.
+    let base_peak = max(base.r, max(base.g, base.b));
+    let base_low = min(base.r, min(base.g, base.b));
+    let base_sat = clamp((base_peak - base_low) / max(base_peak, 0.001), 0.0, 1.0);
+    let base_tint = base / max(base_peak, 0.001);
+    let metal_f0 = mix(vec3f(0.57), clamp(base_tint * 0.78, vec3f(0.18), vec3f(0.92)), smoothstep(0.18, 0.55, base_sat));
+    let f0 = mix(metal_f0, vec3f(0.06), is_dielectric);
+    let fresnel = f0 + (1.0-f0)*pow(1.0-vh,5.0);
     let direct = settings.sun_colour[0].rgb * (4.0 * input.plate_sun.x);
     let spec = direct * fresnel * (nl * distribution * 0.5 / max(g,0.001));
 
@@ -501,14 +510,17 @@ fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
     // Let the actual lighting supply the colour of the reflection.
     let environment = mix(0.145,0.86,sky);
     let grazing = pow(1.0-nv,5.0);
-    let ambient = environment * light * mix(steel,vec3f(1.0),grazing);
-    let sheen = spec + input.lamp_sheen * steel;
+    let ambient = environment * light * mix(f0,vec3f(1.0),grazing);
+    let sheen = spec + input.lamp_sheen * f0;
     // Keep the scale relief and painted seams. Compress bright glints
-    // more than dim ones so the scales read as worn steel.
+    // more than dim ones so the gear reads as believable metal/leather.
     let reflection = 0.8 * ambient + sheen / (1.15 + 1.5 * sheen);
     // Retain the artist's overlap shadows. Only exposed metal trades a
-    // small part of the original shading for the moving reflection.
-    let exposed = original * tuning.w + reflection * tuning.x * (0.30 + 0.30*(1.0-map.a));
+    // small part of the original shading for the moving reflection;
+    // dielectric leather retains most of its painted base colour.
+    let base_keep = mix(tuning.w, 0.92, is_dielectric);
+    let refl_weight = mix(0.30 + 0.30*(1.0-map.a), 0.35, is_dielectric);
+    let exposed = original * base_keep + reflection * tuning.x * refl_weight;
     return mix(original, exposed, map.b);
 }
 

@@ -17,6 +17,10 @@ paint=10
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlateTuning(pub Vec4);
 
+pub(crate) fn default_tuning() -> Vec4 {
+    Vec4::new(2., 0.5, 1., 0.1)
+}
+
 fn parse(text: &str) -> Option<PlateTuning> {
     let mut values = [None; 4];
     for line in text.trim_start_matches('\u{feff}').lines() {

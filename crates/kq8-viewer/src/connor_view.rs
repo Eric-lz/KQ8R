@@ -604,12 +604,27 @@ fn animation_materials(
                 crate::load::Look::Texture { name, .. } => file(name).to_ascii_lowercase(),
                 _ => String::new(),
             };
+            #[cfg(feature = "path-tracing")]
+            let weapon_pbr = match &look {
+                crate::load::Look::Texture { width, height, rgba, .. } => {
+                    crate::path_tracing::gear_pbr::weapon_pbr_pixels(&texture, *width, *height, rgba).map(|pixels| {
+                        let mut map = crate::object_light::texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
+                        map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                        images.add(map)
+                    })
+                }
+                _ => None,
+            };
             let mut material = object_material(look, l, light, images);
             material.model_light = light.model_light.clone();
             #[cfg(feature = "path-tracing")]
             {
                 // Weapons already loaded before the first equipment change.
                 material.settings.metal = crate::potion_view::metal_response(&texture, &Default::default(), false);
+                if let Some(pbr) = weapon_pbr {
+                    material.settings.plate_tuning = crate::path_tracing::plate::default_tuning();
+                    material.plate_map = Some(pbr);
+                }
             }
             let handle = materials.add(material);
             all_materials.push((handle.clone(), texture, materials.get(&handle).and_then(|m| m.texture.clone())));

@@ -533,6 +533,7 @@ fn bounce_label(
     }
 }
 
+pub(crate) mod gear_pbr;
 pub(crate) mod plate;
 
 pub fn add_sun(
@@ -947,9 +948,11 @@ fn extract_sun(
                                 // Negative seeds ask for the extra highlight in Connor's row.
                                 // Restore the original seed before tracing diffuse light.
                                 if frame.bounce == Some(true) && control.as_ref().is_some_and(|c| c.metal)
-                                    && slots.shows_metal(gpu, materials)
+                                    && (slots.shows_metal(gpu, materials) || slots.shows_pbr_gear(gpu, materials))
                                 {
-                                    let plate = control.as_ref().is_some_and(|c| c.plate) && c.looks.wearing_plate();
+                                    let plate = control.as_ref().is_some_and(|c| c.plate)
+                                        && !c.looks.is_invisible()
+                                        && slots.shows_pbr_gear(gpu, materials);
                                     let tag = if plate { 1.5 } else { 1. };
                                     for sample in &mut current.receivers[0].samples {
                                         sample[1][3] = -tag - sample[1][3];

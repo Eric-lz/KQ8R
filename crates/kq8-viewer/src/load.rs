@@ -7367,3 +7367,72 @@ fn daventry_plate_map() {
     assert!(sheltered > 50);
     assert!(steel > 4500 && relief > 2500 && roughness.1 - roughness.0 > 40);
 }
+
+#[cfg(feature = "path-tracing")]
+#[test]
+#[ignore = "requires stock Daventry data in KQ8_GAME_DIR"]
+fn daventry_all_gear_pbr_maps() {
+    let game = GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
+    let world = World::open(&game, "Daventry").unwrap();
+    let mut log = Log::create("all-gear-pbr").unwrap();
+    let palette = load_palette(&world, Some("daventry.ppl"), &game, &mut log).unwrap();
+    let connor_kq = std::fs::read_to_string(game.root().join("GAME/Kq/Connor.kq")).unwrap();
+    let sections = kq8_data::kq_text::parse(connor_kq.as_bytes());
+    let section = sections.iter().find(|s| s.name.eq_ignore_ascii_case("ConnerSkinList")).unwrap();
+    let skins = kq8_data::characters::SkinList::from_section(section).unwrap();
+
+    for skin in [
+        "con1.bmp", "con2.bmp", "con3.bmp", "con8.bmp", "con12.bmp", "con18.bmp",
+        "con24.bmp", "con30.bmp", "con31.bmp", "con64.bmp", "con65.bmp", "coniron.bmp",
+    ] {
+        let Look::Texture { width: 256, height: 256, rgba, .. } =
+            load_texture(&world, &game, skin, &palette, &mut log)
+        else {
+            panic!("missing stock armor texture {skin}");
+        };
+        let map = crate::path_tracing::gear_pbr::armor_pbr_pixels(skin, &rgba, &skins)
+            .unwrap_or_else(|| panic!("expected PBR map for {skin}"));
+        let mut cov = 0usize;
+        let mut sloped = 0usize;
+        let mut r_min = 255u8;
+        let mut r_max = 0u8;
+        for p in map.chunks_exact(4) {
+            if p[2] == 0 { continue; }
+            cov += 1;
+            sloped += usize::from(p[0].abs_diff(128) + p[1].abs_diff(128) > 8);
+            r_min = r_min.min(p[3]);
+            r_max = r_max.max(p[3]);
+        }
+        log.summary(format!("armor {skin}: covered={cov} sloped={sloped} rough=({r_min}..{r_max})"));
+        assert!(cov > 400, "too few covered pixels on {skin}: {cov}");
+        assert!(sloped > 100, "too few sloped pixels on {skin}: {sloped}");
+    }
+
+    for weapon in [
+        "ldysword.bmp", "axdagger.bmp", "gldsword.bmp", "shield.bmp",
+        "weapons2.bmp", "monstr01.bmp", "items22.bmp", "frstprsn.bmp",
+        "weapons3.bmp", "weapons4.bmp", "weapons5.bmp", "crossbow.bmp",
+    ] {
+        let Look::Texture { width, height, rgba, .. } =
+            load_texture(&world, &game, weapon, &palette, &mut log)
+        else {
+            panic!("missing stock weapon texture {weapon}");
+        };
+        let map = crate::path_tracing::gear_pbr::weapon_pbr_pixels(weapon, width, height, &rgba)
+            .unwrap_or_else(|| panic!("expected PBR map for {weapon}"));
+        let mut cov = 0usize;
+        let mut sloped = 0usize;
+        let mut r_min = 255u8;
+        let mut r_max = 0u8;
+        for p in map.chunks_exact(4) {
+            if p[2] == 0 { continue; }
+            cov += 1;
+            sloped += usize::from(p[0].abs_diff(128) + p[1].abs_diff(128) > 8);
+            r_min = r_min.min(p[3]);
+            r_max = r_max.max(p[3]);
+        }
+        log.summary(format!("weapon {weapon} ({width}x{height}): covered={cov} sloped={sloped} rough=({r_min}..{r_max})"));
+        assert!(cov > 100, "too few covered pixels on {weapon}: {cov}");
+        assert!(sloped > 20, "too few sloped pixels on {weapon}: {sloped}");
+    }
+}
