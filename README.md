@@ -102,7 +102,7 @@ Open a terminal in this folder and run:
 cargo play
 ```
 
-To switch between improved and classic shadows during play, use **Options → Enhancements → Improved Shadows**.
+**Options → Enhancements → Improved Shadows** offers Off (classic), Medium (default, 2048 × 2048) and High (4096 × 4096).
 
 If you want to experience the game as close to the original as possible, you can run it with `--original`,
 which disables all enhancements:

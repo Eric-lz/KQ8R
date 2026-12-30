@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Improved Shadows quality selector
+
+- **Changed and why** — Off uses classic shadows, Medium keeps the existing 2048-square map, and High doubles each dimension to 4096 for finer detail over the same distance. Existing On settings load as Medium. Off stays Off.
+- **Tested how and result** — Before the player took over testing, `cargo test --release -p kq8-core shadow --lib` passed 19 tests and `cargo test --release -p kq8-viewer shadow_map::tests -- --include-ignored` passed three. Scripted Daventry logs showed Medium → High → Off → Medium → High on Vulkan with smoothing enabled. DirectX 12 restarted on High. Original kept classic projections with High saved.
+- **Player check** — The player confirmed the selector works. GPU timing **not tested**.
+
 ## 2026-12-30 - Smooth animation poses for improved shadows
 
 - **Changed and why** — When both enhancements are on, animated shadow casters use the model's frame blend and movement transition weights to avoid stepping at 15 updates per second. Classic projections are unchanged.

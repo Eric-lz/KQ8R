@@ -857,11 +857,11 @@ impl EnhancementsState {
         }
     }
 
-    fn toggle_shadows(&self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        kq8r.improved_shadows = !kq8r.improved_shadows;
+    fn step_shadows(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        kq8r.improved_shadows = kq8r.improved_shadows.step(delta);
         vec![
             EnhancedAction::PlaySound("intrface.aud"),
-            EnhancedAction::Note(format!("enhancements Improved Shadows -> {}", if kq8r.improved_shadows { "On" } else { "Off" })),
+            EnhancedAction::Note(format!("enhancements Improved Shadows -> {}", kq8r.improved_shadows.label())),
         ]
     }
 
@@ -911,7 +911,7 @@ impl EnhancementsState {
             2 => self.toggle_widescreen_hud(kq8r),
             3 => self.step_camera(delta, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
-            5 => self.toggle_shadows(kq8r),
+            5 => self.step_shadows(delta, kq8r),
             _ => Vec::new(),
         }
     }
@@ -922,7 +922,7 @@ impl EnhancementsState {
             2 => self.toggle_widescreen_hud(kq8r),
             3 => self.step_camera(1, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
-            5 => self.toggle_shadows(kq8r),
+            5 => self.step_shadows(1, kq8r),
             ENH_BACK_ROW => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
@@ -986,7 +986,7 @@ impl EnhancementsState {
             value(2, "Widescreen HUD", on_off(kq8r.widescreen_hud, texts).to_string(), true),
             value(3, "3rd-Person Camera", kq8r.camera_style.to_string(), true),
             value(4, "1st-Person Camera", on_off(kq8r.enhanced_1p_camera, texts).to_string(), true),
-            value(5, "Improved Shadows", on_off(kq8r.improved_shadows, texts).to_string(), true),
+            value(5, "Improved Shadows", kq8r.improved_shadows.label().into(), true),
             EnhancedRow {
                 row_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
                 label_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
@@ -1265,18 +1265,21 @@ mod tests {
     }
 
     #[test]
-    fn improved_shadows_toggle_by_click_arrows_and_enter() {
+    fn improved_shadows_cycle_by_click_arrows_and_enter() {
+        use crate::kq8r_settings::ShadowQuality::*;
         let mut settings = Kq8rSettings::default();
         let mut page = EnhancementsState::default();
         let texts = SubmenuTexts::default();
         assert_eq!(page.view(&texts, &settings).rows[5].label, "Improved Shadows");
         page.click_at([320., 330.], &mut settings);
-        assert!(!settings.improved_shadows);
-        assert_eq!(page.view(&texts, &settings).rows[5].kind, EnhancedRowKind::Value { value: "Off".into() });
-        page.adjust_left_right(1, &mut settings);
-        assert!(settings.improved_shadows);
+        assert_eq!(settings.improved_shadows, High);
+        assert_eq!(page.view(&texts, &settings).rows[5].kind, EnhancedRowKind::Value { value: "High".into() });
         page.activate(&mut settings);
-        assert!(!settings.improved_shadows);
+        assert_eq!(settings.improved_shadows, Off);
+        for (delta, expected) in [(-1, High), (-1, Medium), (-1, Off), (1, Medium), (1, High), (1, Off)] {
+            page.adjust_left_right(delta, &mut settings);
+            assert_eq!(settings.improved_shadows, expected);
+        }
     }
 
     #[test]

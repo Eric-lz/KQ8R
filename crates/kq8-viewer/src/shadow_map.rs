@@ -13,11 +13,22 @@ use bevy::{
         Render, RenderApp, RenderSystems,
     },
 };
-use kq8_core::{kq8r_settings::GameMode, shadow};
+use kq8_core::{
+    kq8r_settings::{GameMode, ShadowQuality},
+    shadow,
+};
 use std::sync::Arc;
-const SIDE: u32 = 2048;
+
 const SPAN: f32 = 30000.;
 type Triangle = [shadow::V3; 3];
+
+fn map_side(quality: ShadowQuality) -> u32 {
+    match quality {
+        ShadowQuality::Off => 1, // disabled placeholder for the shared shaders
+        ShadowQuality::Medium => 2048,
+        ShadowQuality::High => 4096,
+    }
+}
 
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Bindings {
@@ -28,6 +39,7 @@ pub struct Bindings {
 #[derive(Resource, ExtractResource, Clone, Default)]
 #[extract_app(RenderApp)]
 struct Frame {
+    side: u32,
     image: Handle<Image>,
     vertices: Arc<Vec<Triangle>>,
     rows: [[f32; 4]; 3],
@@ -37,9 +49,7 @@ fn buffer(rows: [[f32; 4]; 3]) -> ShaderBuffer {
     ShaderBuffer::new(rows.to_vec(), RenderAssetUsages::default())
 }
 
-pub fn install(app: &mut App, mode: GameMode) {
-    // Original binds a disabled placeholder for the shared receiver shaders.
-    let side = if mode.is_enhanced() { SIDE } else { 1 };
+fn depth_image(side: u32) -> Image {
     let mut image = Image::new_uninit(
         wgpu::Extent3d {
             width: side,
@@ -52,7 +62,19 @@ pub fn install(app: &mut App, mode: GameMode) {
     );
     image.texture_descriptor.usage =
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-    let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    image
+}
+
+pub fn install(app: &mut App, mode: GameMode, quality: ShadowQuality) {
+    let side = map_side(if mode.is_original() {
+        ShadowQuality::Off
+    } else {
+        quality
+    });
+    let image = app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .add(depth_image(side));
     let rows = app
         .world_mut()
         .resource_mut::<Assets<ShaderBuffer>>()
@@ -72,23 +94,27 @@ pub fn install(app: &mut App, mode: GameMode) {
         );
         return;
     }
-    app.insert_resource(Frame { image, ..default() })
-        .init_resource::<crate::smooth_view::ShadowJoins>()
-        .add_plugins(ExtractResourcePlugin::<Frame>::default())
-        .add_systems(
-            PostUpdate,
+    app.insert_resource(Frame {
+        side,
+        image,
+        ..default()
+    })
+    .init_resource::<crate::smooth_view::ShadowJoins>()
+    .add_plugins(ExtractResourcePlugin::<Frame>::default())
+    .add_systems(
+        PostUpdate,
+        (
+            switch_renderer,
             (
-                switch_renderer,
-                (
-                    collect.run_if(improved),
-                    (anim_view::shadow_draw, shadow_view::object_shadow_draw)
-                        .run_if(bevy::ecs::schedule::common_conditions::not(improved)),
-                ),
-            )
-                .chain()
-                .after(bevy::transform::TransformSystems::Propagate)
-                .run_if(world_build::running),
-        );
+                collect.run_if(improved),
+                (anim_view::shadow_draw, shadow_view::object_shadow_draw)
+                    .run_if(bevy::ecs::schedule::common_conditions::not(improved)),
+            ),
+        )
+            .chain()
+            .after(bevy::transform::TransformSystems::Propagate)
+            .run_if(world_build::running),
+    );
     app.sub_app_mut(RenderApp)
         .add_systems(Render, draw.in_set(RenderSystems::PrepareBindGroups));
 }
@@ -99,24 +125,47 @@ pub fn install(app: &mut App, mode: GameMode) {
 pub struct ProjectedShadow;
 
 fn improved(menu: Option<Res<crate::menu_view::MenuView>>) -> bool {
-    menu.is_none_or(|m| m.kq8r_settings.improved_shadows)
+    menu.is_none_or(|m| m.kq8r_settings.improved_shadows != ShadowQuality::Off)
 }
 
 fn switch_renderer(
     menu: Option<Res<crate::menu_view::MenuView>>,
-    mut previous: Local<Option<bool>>,
+    mut previous: Local<Option<ShadowQuality>>,
+    mut images: ResMut<Assets<Image>>,
+    mut light: ResMut<ObjectLight>,
+    mut ground: ResMut<Assets<crate::ground_haze::GroundMaterial>>,
+    mut buildings: ResMut<Assets<crate::building_light::BuildingMaterial>>,
     mut frame: ResMut<Frame>,
-    bindings: Res<Bindings>,
+    mut bindings: ResMut<Bindings>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     projected: Query<Entity, With<ProjectedShadow>>,
     mut commands: Commands,
     shared: Res<crate::Shared>,
 ) {
-    let enabled = improved(menu);
-    if *previous == Some(enabled) {
+    let quality = menu.as_ref().map_or(ShadowQuality::default(), |m| {
+        m.kq8r_settings.improved_shadows
+    });
+    if *previous == Some(quality) {
         return;
     }
-    *previous = Some(enabled);
+    *previous = Some(quality);
+    let enabled = quality != ShadowQuality::Off;
+    let side = map_side(quality);
+    if frame.side != side {
+        // The same handle goes to this frame, all live receivers, and
+        // future materials (including those created after a world change).
+        let image = images.add(depth_image(side));
+        frame.side = side;
+        frame.image = image.clone();
+        bindings.image = image.clone();
+        light.shadows.image = image.clone();
+        for (_, material) in ground.iter_mut() {
+            material.shadow_map = image.clone();
+        }
+        for (_, material) in buildings.iter_mut() {
+            material.shadow_map = image.clone();
+        }
+    }
     if !enabled {
         frame.vertices = default();
         frame.rows = default();
@@ -135,19 +184,19 @@ fn switch_renderer(
         "original projections"
     };
     shared.log.lock().unwrap().summary(format!(
-        "Improved Shadows = {enabled}, renderer = {renderer}, cached projections = {}",
+        "Improved Shadows = {quality:?}, renderer = {renderer}, size = {side}x{side}, cached projections = {}",
         projected.iter().count()
     ));
 }
 
 // Two axes across the sun's view, one along the rays. Snap the first two
 // to whole texels so walking does not move the grid across stationary models.
-fn projection(center: Vec3, dir: Vec3) -> [[f32; 4]; 3] {
+fn projection(center: Vec3, dir: Vec3, side: u32) -> [[f32; 4]; 3] {
     let right = dir
         .cross(if dir.z.abs() > 0.99 { Vec3::Y } else { Vec3::Z })
         .normalize();
     let axis = |v: Vec3| {
-        let step = SPAN / SIDE as f32;
+        let step = SPAN / side as f32;
         let offset = (v.dot(center) / step).round() * step;
         (v.extend(-offset) * (2. / SPAN)).to_array()
     };
@@ -290,7 +339,7 @@ fn collect(
     let rows = if triangles.is_empty() {
         default()
     } else {
-        projection(center, dir)
+        projection(center, dir, frame.side)
     };
     if frame.rows != rows {
         *buffers.get_mut(&bindings.rows).unwrap() = buffer(rows);
@@ -301,8 +350,9 @@ fn collect(
     stats.ms += start.elapsed().as_secs_f64() * 1000.;
     if stats.allow != Some(world.allow) || stats.frames.is_multiple_of(60) {
         stats.allow = Some(world.allow);
+        let side = frame.side;
         let line = format!(
-            "Enhanced {SIDE}x{SIDE} span {SPAN} frame {} allowShadows {} smooth={} animated triangles {animated}, object triangles {}, average CPU preparation {:.3} ms",
+            "Enhanced {side}x{side} span {SPAN} frame {} allowShadows {} smooth={} animated triangles {animated}, object triangles {}, average CPU preparation {:.3} ms",
             stats.frames, world.allow as u8, crate::smooth_view::on(), frame.vertices.len() - animated, stats.ms / stats.frames as f64,
         );
         if stats.log.is_none() {
@@ -452,7 +502,7 @@ mod tests {
     fn rays_share_pixels_on_slopes_and_depth_increases_away_from_sun() {
         let dir = Vec3::from(shadow::direction(Some([0., 1., -0.66])));
         let center = Vec3::new(125000., 80000., 500.);
-        let rows = projection(center, dir).map(Vec4::from);
+        let rows = projection(center, dir, 2048).map(Vec4::from);
         let cast = |p: Vec3| Vec3::from(rows.map(|r| r.dot(p.extend(1.))));
         // A hillside 3,000 units below the caster, beyond the old vertical cut.
         let hill = center + dir * (3000. / -dir.z);
@@ -465,9 +515,12 @@ mod tests {
     #[test]
     fn whole_texel_steps_and_vertical_sun() {
         let dir = -Vec3::Z;
-        let move_by = |n: f32| projection(Vec3::X * (n * SPAN / SIDE as f32), dir);
-        assert_eq!(move_by(0.), move_by(0.49));
-        assert_eq!(move_by(0.51)[0][3].abs(), 2. / SIDE as f32);
+        for (quality, side) in [(ShadowQuality::Medium, 2048), (ShadowQuality::High, 4096)] {
+            assert_eq!(map_side(quality), side);
+            let move_by = |n: f32| projection(Vec3::X * (n * SPAN / side as f32), dir, side);
+            assert_eq!(move_by(0.), move_by(0.49));
+            assert_eq!(move_by(0.51)[0][3].abs(), 2. / side as f32);
+        }
     }
 
     #[test]
@@ -493,7 +546,7 @@ mod tests {
         });
         let triangle = |z| [[-8000., -8000., z], [8000., -8000., z], [0., 8000., z]];
         let frame = Frame {
-            rows: projection(Vec3::ZERO, -Vec3::Z),
+            rows: projection(Vec3::ZERO, -Vec3::Z, 64),
             vertices: Arc::new(vec![triangle(6000.), triangle(0.), triangle(6000.)]),
             ..default()
         };

@@ -4796,7 +4796,7 @@ The Enhanced viewer reads `improved_shadows` from the menu when play
 resumes. Switching off clears the projection rows and the triangle list.
 Switching on removes cached classic meshes from the camera's view without
 changing which ones are hidden by gameplay. Switching back restores their
-normal camera layer. The depth image stays allocated for quick switching.
+normal camera layer. The quality selector below replaces the On/Off switch.
 The viewer log records each switch. `shadow-map.log` contains sun map
 counts and `shadows.log` keeps the classic object counts.
 
@@ -4815,3 +4815,19 @@ The sun pass uses the packed animation points already in memory. Each
 model part's mesh tag supplies the same frame and blend fraction the
 graphics card uses. The animation system shares the transition weights
 it just uploaded so the shadow never needs a separate timer.
+
+### Shadow quality (2026-12-30)
+
+1. Replace the Improved Shadows toggle with Off, Medium and High. Map
+   old enabled values to Medium and disabled values to Off. Default to Medium.
+2. Use one depth image sized to the selected quality, with the same
+   coverage, animation poses and distance fade. Update the pixel grid
+   and receiver bindings together. Keep Original on classic projections.
+3. Check settings migration, cycling, projection stability, live changes
+   and both launch modes using focused tests and logs.
+
+Medium uses 2048 × 2048 depth samples (16 MiB) and High uses 4096 × 4096
+(64 MiB). Both cover 30,000 units across. On resume the viewer replaces
+the image for current ground and building materials and remembers the
+new image for future materials and world loads. Off uses a one-pixel
+placeholder like Original, releasing the previous map once unused.

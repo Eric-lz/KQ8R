@@ -972,7 +972,7 @@ fn main() -> ExitCode {
             // and run by `world_build::build_pending` at Startup (or later
             // when a New game is started from the Main Menu, M4 4f-3).
             world_build::add(&mut app);
-            shadow_map::install(&mut app, game_mode);
+            shadow_map::install(&mut app, game_mode, kq8r_settings.improved_shadows);
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);

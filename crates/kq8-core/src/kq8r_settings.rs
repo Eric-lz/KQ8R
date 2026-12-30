@@ -272,6 +272,38 @@ impl std::fmt::Display for CameraStyle {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ShadowQuality {
+    Off,
+    #[default]
+    Medium,
+    High,
+}
+
+impl ShadowQuality {
+    pub fn step(self, delta: i32) -> Self {
+        let choices = [Self::Off, Self::Medium, Self::High];
+        choices[(self as i32 + delta.signum()).rem_euclid(3) as usize]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            // Earlier builds stored a boolean under the same key.
+            _ => parse_bool(value).map(|on| if on { Self::Medium } else { Self::Off }),
+        }
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
@@ -285,7 +317,7 @@ pub struct Kq8rSettings {
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
-    pub improved_shadows: bool,
+    pub improved_shadows: ShadowQuality,
     /// Third-person camera preference in Enhanced mode.
     pub camera_style: CameraStyle,
     /// Whether the M7 enhanced 1st-person camera is enabled.
@@ -306,7 +338,7 @@ impl Default for Kq8rSettings {
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
-            improved_shadows: true,
+            improved_shadows: ShadowQuality::default(),
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
@@ -391,8 +423,8 @@ impl Kq8rSettings {
                     }
                 }
                 "improved_shadows" => {
-                    if let Some(b) = parse_bool(val) {
-                        s.improved_shadows = b;
+                    if let Some(quality) = ShadowQuality::parse(val) {
+                        s.improved_shadows = quality;
                     }
                 }
                 "widescreen_hud" => {
@@ -454,7 +486,7 @@ impl Kq8rSettings {
             self.fps_limit.config_value(),
             self.smooth_animations,
             self.smooth_join_ms.min(2000),
-            self.improved_shadows,
+            self.improved_shadows.label().to_ascii_lowercase(),
             self.widescreen_hud,
             self.camera_style,
             self.enhanced_1p_camera,
@@ -475,8 +507,8 @@ mod tests {
         assert!(!s.smooth_animations);
         assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
-        assert!(s.improved_shadows);
-        assert!(Kq8rSettings::parse(b"widescreen_hud = true").improved_shadows);
+        assert_eq!(s.improved_shadows, ShadowQuality::Medium);
+        assert_eq!(Kq8rSettings::parse(b"widescreen_hud = true").improved_shadows, ShadowQuality::Medium);
         assert_eq!(s.camera_style, CameraStyle::Original);
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
@@ -542,6 +574,17 @@ mod tests {
     }
 
     #[test]
+    fn shadow_quality_migrates_booleans_and_round_trips() {
+        use ShadowQuality::*;
+        for (value, expected) in [("on", Medium), ("true", Medium), ("false", Off), ("0", Off),
+                                  ("medium", Medium), ("High", High), ("unknown", Medium)] {
+            let cfg = Kq8rSettings::parse(format!("improved_shadows = {value}").as_bytes());
+            assert_eq!(cfg.improved_shadows, expected);
+            assert_eq!(Kq8rSettings::parse(cfg.format().as_bytes()), cfg);
+        }
+    }
+
+    #[test]
     fn parse_and_format_round_trip() {
         let original = Kq8rSettings {
             display_mode: DisplayMode::Borderless,
@@ -553,7 +596,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
-            improved_shadows: false,
+            improved_shadows: ShadowQuality::Off,
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,
