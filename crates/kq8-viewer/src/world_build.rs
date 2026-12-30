@@ -462,7 +462,32 @@ pub fn read_world(game: &GameDir, name: &str, opts: &Options, arrival: Option<lo
     let mut objects = load::load_objects(game, &world, &ground.terrain, log, arrival, progress);
     part("objects", &mut since);
     let animators = std::mem::take(&mut objects.animators);
-    let animation = load::prepare_ground_animation(game, &world, &mut ground, animators, log);
+    let mut animation = load::prepare_ground_animation(game, &world, &mut ground, animators, log);
+    // kettle.cs swaps the ten swamp cycles over several cues. A reload or
+    // return rebuilds the terrain from scratch without replaying those cues.
+    if world.name.eq_ignore_ascii_case("Swamp") && objects.vars.get("Swamp::Tower::poisonOff") == Some("1") {
+        let mut cycles = 0;
+        let mut cleared = 0;
+        for a in &mut animation.animators {
+            if !a.name.to_ascii_lowercase().starts_with("animatedswamp") || a.cycle2.is_empty() {
+                continue;
+            }
+            a.switch(None);
+            cycles += 1;
+            // Set both grids before the first liquid check, even if the next
+            // animation frame is not due yet.
+            let material = a.cycle[0];
+            for &(i, j) in &a.squares {
+                animation.materials.set(i, j, material);
+                if let Some((old, new)) = ground.terrain.set_square_material(i, j, material) {
+                    if old & kq8_data::envinfo::SWAMP != 0 && new & kq8_data::envinfo::SWAMP == 0 {
+                        cleared += 1;
+                    }
+                }
+            }
+        }
+        log.summary(format!("Swamp poisonOff restored: {cycles} clean water cycles, {cleared} squares cleared before movement"));
+    }
     part("ground animation", &mut since);
     // The world whose texts and sounds this one uses (`GAME/Kq/<World>.kq`
     // `parentWorld`; mask.cs: `VolumeText`, `VolumeSound` = the parent's;
@@ -1243,8 +1268,13 @@ pub fn world_change_step(world: &mut World) {
             light.brightness = prev_brightness;
             light.scene_lights = world.resource::<crate::scene_lights::SceneLights>().buffer.clone();
             light.anim = world.get_resource::<crate::anim_gpu::AnimBuffers>().cloned();
-            let haze_buf = world.resource::<object_light::HazeBuffer>().0.clone();
+            let haze_buf = {
+                let mut haze_res = world.resource_mut::<object_light::HazeBuffer>();
+                haze_res.set_world(&request.world);
+                haze_res.clone()
+            };
             light.haze_buffer = haze_buf.clone();
+            light.shadows = world.resource::<crate::shadow_map::Bindings>().clone();
             let (new_haze, new_haze_on) = (light.haze, light.haze_on);
             world.insert_resource(light);
             object_light::write_haze_buffer(
@@ -1485,6 +1515,17 @@ pub fn world_change_step(world: &mut World) {
             }
             if let Some(p) = request.portal {
                 log.lock().unwrap().summary(format!("world change: arriving through {}: ConLoc {:?}, CamLoc {:?}, exitAnim {:?} ({:?}), exitScript {:?} (world-change.md rules 6, 20)", p.portal, p.con_loc, p.cam_loc, p.exit_anim, p.exit_list, p.exit_script));
+                // Rule 20.1: he is loaded at the portal's place. Left at the
+                // world's own start until the first update's move, the
+                // first distance test (draw_distance) took the building
+                // under the portal out of the collision world, and he fell
+                // through its floor before it was back (the castle cave).
+                if p.on_ground().is_none() {
+                    if let Some(mut connor) = world.get_resource_mut::<connor_view::ConnorSim>() {
+                        let [x, y, z, _, _, heading] = p.con_loc;
+                        connor.put([x, y, z], heading);
+                    }
+                }
                 world.insert_resource(crate::portal_view::ArrivalNow::new(*p));
             }
         }

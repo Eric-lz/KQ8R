@@ -271,6 +271,10 @@ pub fn setup_ground(
     let below = t.height_at(cx, cy).map_or(0.0, |g| g.height);
     let start = [cx, cy, below + 4000.0];
     let extent = nx.max(ny) as f32 * size / UNITS_PER_METRE;
+    let mut far = extent * 2.0;
+    if haze.haze_buffer.is_enhanced_launch() {
+        far = far.max(haze.haze_buffer.scenery_limit(&haze.haze) / UNITS_PER_METRE + 1.0);
+    }
     log.summary(format!(
         "spawned ground: {triangles} triangles; camera starts at game ({:.0}, {:.0}, {:.0}), {:.0} units above the ground",
         start[0], start[1], start[2], start[2] - below
@@ -289,7 +293,7 @@ pub fn setup_ground(
         // The whole ground must stay inside the view distance. Field of
         // view 70 degrees vertically (Bevy's default is 45; user's choice).
         // modified manually to what feels more natural, but could be wrong
-        Projection::Perspective(PerspectiveProjection { fov: 50f32.to_radians(), far: extent * 2.0, ..default() }),
+        Projection::Perspective(PerspectiveProjection { fov: 50f32.to_radians(), far, ..default() }),
         Transform::from_translation(Vec3::from(to_bevy(start, [0.0; 3]))),
     ));
     commands.insert_resource(GroundLookup(ground.terrain));
@@ -450,8 +454,17 @@ pub fn setup_objects(
     let mut shadow_surfaces: Vec<Vec<Vec<[[f32; 3]; 3]>>> = Vec::new();
     // Each model's `.kqs` ball (M4 4d-7b-5b); `None` for buildings.
     let mut model_balls: Vec<Option<crate::shadow_view::ModelBall>> = Vec::new();
+    let mut scenery_bounds = Vec::new();
     let mut db_dead_chains_img: Option<Handle<Image>> = None;
     for (shape_name, model) in objects.shapes {
+        // A trunk's collision box can be much smaller than its canopy.
+        // Measure the visible model once and share the result across its parts.
+        let min = Vec3::from(model.min);
+        let max = Vec3::from(model.max);
+        let radius = min.distance(max) * 0.5;
+        let scenery = light.haze_buffer.is_enhanced_launch() && (model.light_atlas.is_some() || radius >= 1_000.0);
+        let centre = Vec3::from(to_bevy(((min + max) * 0.5).to_array(), [0.0; 3]));
+        scenery_bounds.push(scenery.then_some((centre, radius)));
         let is_dragon_corpse = shape_name
             .rsplit(['/', '\\'])
             .next()
@@ -494,6 +507,7 @@ pub fn setup_objects(
                     };
                     let mesh = model_mesh(&group.triangles, group.shading.lighting, [0.0; 3]);
                     let mut material = object_material(group.look, group.shading, &light, &mut images);
+                    material.settings.scenery = u32::from(scenery);
                     if is_dragon_corpse && tex_name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("chains.bmp")) {
                         let zeroed = crate::object_light::apply_black_cutout(&mut material, &mut images, &mut db_dead_chains_img);
                         log.detail(format!(
@@ -571,7 +585,10 @@ pub fn setup_objects(
             worst = worst.max((game - bevy).length() * UNITS_PER_METRE);
         }
         // Draw distance (M1 6h): one test per object, on each of its parts.
-        let test = (!*unused).then(|| balls.test_at(p, *i));
+        let test = (!*unused).then(|| crate::draw_distance::DistanceTest {
+            scenery: scenery_bounds[*i],
+            ..balls.test_at(p, *i)
+        });
         let opacity = p.opacity();
         if opacity < 1.0 {
             see_through += 1;
@@ -609,10 +626,10 @@ pub fn setup_objects(
         // A building's draw-distance ball (rule 40, M1 7h).
         if let (false, Some(t)) = (built_walls[*i].is_empty(), &test) {
             log.detail(format!(
-                "draw distance: building [{}] ball radius {:.0} (half the .dig box diagonal), centre = box middle {:.0} from its position, turned with it (the original: at its position)",
+                "draw distance: building [{}] ball radius {:.0} (half the .dig box diagonal), centre = placed origin; box middle {:.0} away, retained for shadows",
                 p.name,
                 t.radius,
-                t.centre.length() * UNITS_PER_METRE
+                balls.building_box_centre(*i).map_or(0.0, |c| Vec3::from(to_bevy(c, [0.0; 3])).length() * UNITS_PER_METRE)
             ));
         }
         // Shadows on buildings (M4 4d-7b-3, `characters.md` rule 37 (2)):
@@ -620,7 +637,9 @@ pub fn setup_objects(
         if let (false, Some(t)) = (built_walls[*i].is_empty(), &test) {
             let place = p.transform();
             let surfaces = shadow_surfaces[*i].iter().filter_map(|s| kq8_core::shadow::ReceivingSurface::new(s.iter().map(|tri| tri.map(|c| place.apply(c))).collect())).collect();
-            let c = transform.transform_point(t.centre) * UNITS_PER_METRE;
+            let box_centre = balls.building_box_centre(*i)
+                .map_or(t.centre, |c| Vec3::from(to_bevy(c, [0.0; 3])));
+            let c = transform.transform_point(box_centre) * UNITS_PER_METRE;
             shadow_receivers.push((t.object, kq8_core::shadow::ReceivingBuilding { name: p.name.clone(), centre: [c.x, -c.z, c.y], radius: t.radius, surfaces }));
         }
         // Point lights (M1 7d): this copy's own light picture and haze

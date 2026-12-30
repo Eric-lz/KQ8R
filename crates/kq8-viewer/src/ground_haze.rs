@@ -59,6 +59,10 @@ pub struct GroundMaterial {
     pub sun_image: Option<Handle<Image>>,
     #[texture(7, filterable = false)]
     pub sun_geometry: Option<Handle<Image>>,
+    #[texture(8, sample_type = "depth")]
+    pub shadow_map: Handle<Image>,
+    #[storage(9, read_only)]
+    pub shadow_rows: Handle<ShaderBuffer>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -118,9 +122,11 @@ pub fn ground_material(
         },
         texture,
         light_map,
-        haze_params: light.haze_buffer.clone(),
+        haze_params: light.haze_buffer.handle.clone(),
         sun_image: light.sun_image.clone(),
         sun_geometry: light.sun_geometry.clone(),
+        shadow_map: light.shadows.image.clone(),
+        shadow_rows: light.shadows.rows.clone(),
         alpha_mode: AlphaMode::Opaque,
     }
 }
@@ -144,6 +150,13 @@ pub fn tinted(material: &GroundMaterial, tint: Color) -> GroundMaterial {
 /// distances).
 pub fn report_ground_haze(light: Res<ObjectLight>, materials: Res<Assets<GroundMaterial>>, shared: Res<Shared>) {
     let h = &light.haze;
+    if light.haze_buffer.per_pixel() {
+        shared.log.lock().unwrap().summary(format!(
+            "per-pixel haze: start {:.0}, scenery full {:.0}, scenery limit {:.0}, activity limit {:.0}",
+            h.start, light.haze_buffer.scenery_end(h), light.haze_buffer.scenery_limit(h), h.visible
+        ));
+        return;
+    }
     let at = |d: f32| format!("{d:.0}: {:.3}", h.ground_amount(d));
     shared.log.lock().unwrap().summary(format!(
         "ground haze (rule 27): starts at {:.0}, 0.99 at {:.0} (visibleDistance), nothing drawn beyond it; haze at {}, {}, {}, {}; {} ground materials",

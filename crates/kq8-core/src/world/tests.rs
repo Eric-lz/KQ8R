@@ -106,6 +106,15 @@ fn state(a: &Active) -> DoorState {
 }
 
 #[test]
+fn crosshair_reach_respects_collider_switch() {
+    let mut a = active(FRONT, &[("Front::Entered", "0")]);
+    a.switch_collider("ConDoor",false);
+    assert_eq!(a.click_reach("condoor",NEAR,2350.0),None);
+    a.switch_collider("condoor",true);
+    assert_eq!(a.click_reach("ConDoor",NEAR,2350.0),Some(true));
+}
+
+#[test]
 fn crosshair_reach_preview_does_not_activate_the_door() {
     let a = active(FRONT, &[("Front::Entered", "0")]);
     assert_eq!(a.click_reach("condoor", NEAR, 2350.0), Some(true));
@@ -1740,6 +1749,19 @@ fn a_zombie_rises_chases_and_sinks_back() {
     assert_eq!(log.matches("alarmed: seen from underground").count(), 2, "{log}");
     assert_eq!(log.matches("rises (rule 30)").count(), 2, "{log}");
     assert!(!a.world.anims[0].character.as_ref().unwrap().unborn);
+
+    // A script can also send a risen zombie back to Unborn. It must
+    // cease blocking Connor in the same update, before a later AI step.
+    a.world.characters_solid.insert("zom".into());
+    a.world.update_character_colliders();
+    assert_eq!(a.world.character_colliders.len(), 1);
+    let actor = &mut a.world.anims[0];
+    let line = actor.character.as_deref_mut().unwrap().set_state(
+        &mut actor.player, "Unborn", &[], a.world.updates as f64 / 15.0,
+    );
+    assert!(line.contains("underground"), "{line}");
+    a.world.update_character_colliders();
+    assert!(a.world.character_colliders.is_empty());
 }
 
 #[test]
@@ -1796,8 +1818,10 @@ fn the_tower_skeleton_greets_connor_once_on_a_rope_and_hears_a_ranged_weapon() {
         a.update();
     };
     tell(&mut a, "2", "4096");
+    assert!(!a.world.fight_log.join("\n").contains("the greeting"));
+    tell(&mut a, "4096", "2");
     let log = a.world.fight_log.join("\n");
-    assert!(log.contains("Connor goes on a rope the first time: the greeting"), "{log}");
+    assert!(log.contains("Connor gets off a rope the first time: the greeting"), "{log}");
     assert!(a.world.log.iter().any(|l| l.contains("speak") && l.contains("2000 16 0 18")), "{:?}", a.world.log);
     // Its line is not said in this test world: the greeting ends at
     // once; with no camera place known, the controls come back here.
@@ -1807,7 +1831,7 @@ fn the_tower_skeleton_greets_connor_once_on_a_rope_and_hears_a_ranged_weapon() {
         a.update();
     }
     assert!(a.world.fight_log.join("\n").contains("greeting (fighting.md 7a): the music mtower.aud"), "0.2 s later: {:?}", a.world.fight_log);
-    tell(&mut a, "2", "4096");
+    tell(&mut a, "4096", "2");
     assert_eq!(a.world.fight_log.iter().filter(|l| l.contains("the greeting")).count(), 1, "only once");
     // A swap ending with a ranged weapon ready; one ending with none: nothing.
     a.world.weapon_mode = crate::weapons::WeaponMode::Ranged;
@@ -1838,7 +1862,7 @@ fn the_greeting_flies_the_camera_back_and_cue_201_from_connor_wakes_the_tower_sk
     // The greeting with the camera's place known: the cut, then the flight back.
     a.world.camera_at = Some([100.0, -6000.0, 2000.0]);
     let now = a.world.now();
-    a.world.queue.send(now, 0.0, &name, "StateChange", &["Connor".into(), "2".into(), "4096".into()], "test");
+    a.world.queue.send(now, 0.0, &name, "StateChange", &["Connor".into(), "4096".into(), "2".into()], "test");
     a.update();
     assert!(a.world.log.iter().any(|l| l.contains("move KQCamera 0 ")), "the cut: {:?}", a.world.log);
     a.update();
@@ -1849,6 +1873,14 @@ fn the_greeting_flies_the_camera_back_and_cue_201_from_connor_wakes_the_tower_sk
     let log = a.world.fight_log.join("\n");
     assert!(log.contains("after its greeting: the camera follows Connor, controls on") && log.contains("-> 5000 (realAlarm)"), "{log}");
     assert_eq!(a.world.anims[0].character.as_ref().unwrap().ai.as_ref().unwrap().settings.alarm_radius, 5000.0);
+    let mut loaded = fighter();
+    let c = loaded.world.anims[0].character.as_deref_mut().unwrap();
+    c.tower = Some(crate::tower_skeleton::TowerSkeleton::new(Some(5000.0), None, None, 0.0));
+    c.ai.as_mut().unwrap().settings.alarm_radius = 0.0;
+    loaded.world.restore_alarm_spoken(&a.world.alarm_spoken);
+    let c = loaded.world.anims[0].character.as_ref().unwrap();
+    assert!(c.tower.as_ref().unwrap().greeted);
+    assert_eq!(c.ai.as_ref().unwrap().settings.alarm_radius, 5000.0);
 }
 
 #[test]
@@ -2026,6 +2058,28 @@ fn hit_goblin() -> Active {
     a.set_connor_stats(ConnorStats { stats: Stats([10, 10, 0, 0, 0]), level: 1 });
     a.world.connor_at = Some([0.0, -1400.0, 100.0]);
     a
+}
+
+#[test]
+fn attack_timer_changes_only_if_a_hit_interrupts_wait_or_move() {
+    use crate::character::State;
+    for state in [State::Wait, State::Move] {
+        for react in [false, true] {
+            let mut a = hit_goblin();
+            watch(&mut a, &[], 40);
+            let actor = &mut a.world.anims[0];
+            actor.player.cut_short = true;
+            let c = actor.character.as_deref_mut().unwrap();
+            c.state = state;
+            let f = c.fight.as_mut().unwrap();
+            f.attack_time = crate::fight::NEVER;
+            f.settings.normal_react_percent = Some(if react { 0.0 } else { 2.0 });
+            a.world.hit_character(0, "Connor", 10, crate::fight::HitKind::Normal);
+            let f = a.world.anims[0].character.as_ref().unwrap().fight.as_ref().unwrap();
+            assert_eq!(f.flinching.is_some(), react, "{state:?}");
+            assert_eq!(f.attack_time.is_finite(), react, "{state:?}");
+        }
+    }
 }
 
 #[test]
@@ -3183,6 +3237,11 @@ fn batch_2_small_commands() {
     a.test_command("KQMonster::setReactPercent Connor -1", "t");
     a.test_command("KQMonster::setSpecialReact Connor none -1", "t");
     assert_eq!(a.world.connor_react, (None, None), "back to his own 0.5");
+    for clear in ["none", "null"] {
+        a.test_command("KQMonster::setSpecialReact Connor reactback 0.48", "t");
+        assert_eq!(a.test_command(&format!("KQMonster::setSpecialReact Connor {clear}"), "t").as_deref(), Some("0"));
+        assert_eq!(a.world.connor_react.1, None, "clearing needs no percent (towSklTp.cs Off)");
+    }
     assert_eq!(a.test_command("KQMonster::setSpecialReact Connor reactback", "t").as_deref(), Some("1"), "a short line is refused");
     a.world.connor_at = Some([1000.0, 2000.0, 300.0]);
     a.world.connor_heading = 0.0;

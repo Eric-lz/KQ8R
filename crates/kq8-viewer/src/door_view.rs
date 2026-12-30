@@ -520,12 +520,23 @@ fn spawn_body(
     let transform = bevy_transform_from(placement.rotation, placement.position);
     // Its name for `dither` only (Q144; not `ObjectName`, which the plain
     // objects' `move` and hiding use).
+    let scenery = test.scenery.is_some();
     let body = commands.spawn((transform, Visibility::default(), test, crate::potion_view::DitherName(name.to_string()))).id();
     // Step 4c: drawn the new way too.
     let own: Vec<((usize, i32), Handle<ObjectMaterial>)> = animations
         .iter()
         .flat_map(|a| built[*a].materials.iter().map(move |(m, h)| ((*a, *m), h.clone())))
-        .map(|(k, h)| (k, crate::object_light::for_object(materials, &h, 1.0, haze.0, haze.1)))
+        .map(|(k, h)| {
+            let handle = crate::object_light::for_object(materials, &h, 1.0, haze.0, haze.1);
+            if scenery {
+                // Door animations can share their source materials with other props.
+                let mut own = materials.get(&handle).unwrap().clone();
+                own.settings.scenery = 1;
+                (k, materials.add(own))
+            } else {
+                (k, handle)
+            }
+        })
         .collect();
     let texture_names = crate::anim_view::dedup_texture_names(
         animations
@@ -755,8 +766,12 @@ pub fn spawn_doors(
         if let Some(state) = d.initial_door_state {
             door = door.with_state(state);
         }
+        let mut test = balls.test_shape(p, &d.shape);
+        if light.haze_buffer.is_enhanced_launch() {
+            test.scenery = Some((test.centre, test.radius));
+        }
         let spawned_door =
-            spawn_body(commands, &door.placement(), &animations, &built, materials, (p.haze_solid, p.haze_multiplier), balls.test_shape(p, &d.shape), &anim_lights, p.turn_off_dyn_lighting, gpu, &p.name);
+            spawn_body(commands, &door.placement(), &animations, &built, materials, (p.haze_solid, p.haze_multiplier), test, &anim_lights, p.turn_off_dyn_lighting, gpu, &p.name);
         let active = ActiveDoor {
             door,
             script: d.script.clone(),
@@ -2366,13 +2381,13 @@ use crate::modern_aim::CrosshairTarget;
 
 // Adapted from ksavila/KQ8-REA 03bd0512. Preview the same ray as the click.
 impl DoorSim {
-    pub fn crosshair_target(&self, origin: [f32; 3], dir: [f32; 3], connor: &ConnorSim,
+    pub fn crosshair_target(&self, origin: [f32; 3], dir: [f32; 3], connor: &ConnorSim, ctrl: bool,
         objects: &[kq8_core::collide::BoxCollider], buildings: &[kq8_core::collide::BuildingCollider]) -> CrosshairTarget {
         use kq8_core::weapons::{WeaponMode, AIM_PICK, PLAIN_CLICK_BIT, SWING_PICK, TALK_PICK, ICEWATER};
         let w = &self.active.world;
         if connor.hands_off || connor.rock.is_some() { return CrosshairTarget::Nothing; }
         let fights = match w.weapon_mode {
-            _ if w.hand.is_some() => None,
+            _ if ctrl || w.hand.is_some() => None,
             WeaponMode::Hand => Some((SWING_PICK, SWING_PICK)),
             WeaponMode::Ranged => Some((TALK_PICK, AIM_PICK)),
             WeaponMode::None => None,
@@ -2428,6 +2443,7 @@ pub fn door_click_input(
     let updates = sim.active.world.updates;
     let due = aim.0.iter().position(|(_, n)| updates >= *n).map(|i| aim.0.remove(i).0);
     let interact = pad.as_deref().is_some_and(|p| p.interact);
+    let ctrl = interact || keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let pad_click = interact || pad.as_deref().is_some_and(|p| p.attack);
     let center = pad_click || game_cam.as_deref().is_some_and(|cam| cam.is_fps_locked());
     let show = game_cam.as_deref().is_some_and(|cam| cam.following && (
@@ -2439,7 +2455,7 @@ pub fn door_click_input(
         if !clicked { return; }
     } else if !clicked {
         // The world changes at 15 Hz. Always resample immediately on a click.
-        if let Some(p) = preview.as_deref_mut().filter(|p| p.sampled == Some(updates)) {
+        if let Some(p) = preview.as_deref_mut().filter(|p| p.sampled == Some((updates, ctrl))) {
             p.visible = true;
             return;
         }
@@ -2502,14 +2518,14 @@ pub fn door_click_input(
             let dir = to_game(*ray.direction);
             if show && fps_locked {
                 if let (Some(p), Some(c)) = (preview.as_deref_mut(), connor.as_deref()) {
-                    let target = sim.crosshair_target(origin, dir, c,
+                    let target = sim.crosshair_target(origin, dir, c, ctrl,
                         objects.as_deref().map_or(&[], |o| o.0.as_slice()),
                         buildings.as_deref().map_or(&[], |b| b.0.as_slice()));
                     if p.target != target {
                         sim.log.detail(format!("update {updates}: crosshair -> {target:?}"));
                         p.target = target;
                     }
-                    p.sampled = Some(updates);
+                    p.sampled = Some((updates, ctrl));
                     p.visible = true;
                 }
             }
@@ -2536,7 +2552,6 @@ pub fn door_click_input(
     // fighting.md rule 39 (M5 5c-5; the input side is a stand-in from the
     // manual): with a hand weapon ready a left click swings toward the
     // click (Shift: the big swing); Ctrl held gives the plain click.
-    let ctrl = interact || keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     // ranged-weapons.md rule 13 (M5 5f-5): an item on the pointer wins:
     // the click uses it, whatever is ready.
     let held = sim.active.world.hand.is_some();

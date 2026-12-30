@@ -246,6 +246,16 @@ pub enum CameraStyle {
 }
 
 impl CameraStyle {
+    /// Accept both the PR's names and the labels in our camera selector.
+    pub fn launch_value(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "classic" | "original" => Some(Self::Original),
+            "orbit" | "enhanced" => Some(Self::Enhanced),
+            "modern" => Some(Self::Modern),
+            _ => None,
+        }
+    }
+
     pub fn for_mode(self, mode: GameMode) -> Self {
         if mode.is_original() { Self::Original } else { self }
     }
@@ -262,6 +272,162 @@ impl std::fmt::Display for CameraStyle {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ShadowQuality {
+    Off,
+    #[default]
+    Medium,
+    High,
+}
+
+impl ShadowQuality {
+    pub fn step(self, delta: i32) -> Self {
+        let choices = [Self::Off, Self::Medium, Self::High];
+        choices[(self as i32 + delta.signum()).rem_euclid(3) as usize]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            // Earlier builds stored a boolean under the same key.
+            _ => parse_bool(value).map(|on| if on { Self::Medium } else { Self::Off }),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AtmosphericFog {
+    Original,
+    #[default]
+    Enhanced,
+}
+
+impl AtmosphericFog {
+    pub const ALL: [Self; 2] = [Self::Original, Self::Enhanced];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::Enhanced => "Enhanced",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Enhanced => "enhanced",
+        }
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "original" | "classic" | "off" => Some(Self::Original),
+            "enhanced" | "on" => Some(Self::Enhanced),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        match self {
+            Self::Original => Self::Enhanced,
+            Self::Enhanced => Self::Original,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum DrawDistance {
+    P100,
+    #[default]
+    P130,
+    P150,
+    P175,
+    P200,
+}
+
+impl DrawDistance {
+    pub const ALL: [Self; 5] = [
+        Self::P100,
+        Self::P130,
+        Self::P150,
+        Self::P175,
+        Self::P200,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::P100 => "100%",
+            Self::P130 => "130%",
+            Self::P150 => "150%",
+            Self::P175 => "175%",
+            Self::P200 => "200%",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::P100 => "100",
+            Self::P130 => "130",
+            Self::P150 => "150",
+            Self::P175 => "175",
+            Self::P200 => "200",
+        }
+    }
+
+    pub fn limit_scale(self) -> f32 {
+        match self {
+            Self::P100 => 1.00,
+            Self::P130 => 1.30,
+            Self::P150 => 1.50,
+            Self::P175 => 1.75,
+            Self::P200 => 2.00,
+        }
+    }
+
+    pub fn end_scale(self) -> f32 {
+        match self {
+            Self::P100 => 0.96,
+            Self::P130 => 1.25,
+            Self::P150 => 1.44,
+            Self::P175 => 1.68,
+            Self::P200 => 1.92,
+        }
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        match s.trim().trim_end_matches('%').trim() {
+            "100" => Some(Self::P100),
+            "130" => Some(Self::P130),
+            "150" => Some(Self::P150),
+            "175" => Some(Self::P175),
+            "200" => Some(Self::P200),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&d| d == self).unwrap_or(1) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        let next = (idx + step).rem_euclid(Self::ALL.len() as isize) as usize;
+        Self::ALL[next]
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
@@ -275,6 +441,10 @@ pub struct Kq8rSettings {
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
+    pub improved_shadows: ShadowQuality,
+    pub atmospheric_fog: AtmosphericFog,
+    pub draw_distance: DrawDistance,
+    pub height_fog: bool,
     /// Third-person camera preference in Enhanced mode.
     pub camera_style: CameraStyle,
     /// Whether the M7 enhanced 1st-person camera is enabled.
@@ -295,6 +465,10 @@ impl Default for Kq8rSettings {
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
+            improved_shadows: ShadowQuality::default(),
+            atmospheric_fog: AtmosphericFog::default(),
+            draw_distance: DrawDistance::default(),
+            height_fog: true,
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
@@ -378,6 +552,26 @@ impl Kq8rSettings {
                         s.smooth_join_ms = ms.min(2000);
                     }
                 }
+                "improved_shadows" => {
+                    if let Some(quality) = ShadowQuality::parse(val) {
+                        s.improved_shadows = quality;
+                    }
+                }
+                "atmospheric_fog" => {
+                    if let Some(fog) = AtmosphericFog::parse_value(val) {
+                        s.atmospheric_fog = fog;
+                    }
+                }
+                "draw_distance" => {
+                    if let Some(dist) = DrawDistance::parse_value(val) {
+                        s.draw_distance = dist;
+                    }
+                }
+                "height_fog" => {
+                    if let Some(b) = parse_bool(val) {
+                        s.height_fog = b;
+                    }
+                }
                 "widescreen_hud" => {
                     if let Some(b) = parse_bool(val) {
                         s.widescreen_hud = b;
@@ -425,6 +619,10 @@ impl Kq8rSettings {
              fps_limit = {}\r\n\
              smooth_animations = {}\r\n\
              smooth_join_ms = {}\r\n\
+             improved_shadows = {}\r\n\
+             atmospheric_fog = {}\r\n\
+             draw_distance = {}\r\n\
+             height_fog = {}\r\n\
              widescreen_hud = {}\r\n\
              camera_style = {}\r\n\
              enhanced_1p_camera = {}\r\n\
@@ -436,6 +634,10 @@ impl Kq8rSettings {
             self.fps_limit.config_value(),
             self.smooth_animations,
             self.smooth_join_ms.min(2000),
+            self.improved_shadows.label().to_ascii_lowercase(),
+            self.atmospheric_fog.config_value(),
+            self.draw_distance.config_value(),
+            if self.height_fog { "on" } else { "off" },
             self.widescreen_hud,
             self.camera_style,
             self.enhanced_1p_camera,
@@ -456,6 +658,11 @@ mod tests {
         assert!(!s.smooth_animations);
         assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
+        assert_eq!(s.improved_shadows, ShadowQuality::Medium);
+        assert_eq!(s.atmospheric_fog, AtmosphericFog::Enhanced);
+        assert_eq!(s.draw_distance, DrawDistance::P130);
+        assert!(s.height_fog);
+        assert_eq!(Kq8rSettings::parse(b"widescreen_hud = true").improved_shadows, ShadowQuality::Medium);
         assert_eq!(s.camera_style, CameraStyle::Original);
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
@@ -499,6 +706,17 @@ mod tests {
     }
 
     #[test]
+    fn camera_launch_names_still_obey_original() {
+        for (name, style) in [("classic",CameraStyle::Original), ("Original",CameraStyle::Original),
+            ("orbit",CameraStyle::Enhanced), ("enhanced",CameraStyle::Enhanced), ("Modern",CameraStyle::Modern)] {
+            let parsed = CameraStyle::launch_value(name).unwrap();
+            assert_eq!(parsed.for_mode(GameMode::Enhanced),style);
+            assert_eq!(parsed.for_mode(GameMode::Original),CameraStyle::Original);
+        }
+        assert_eq!(CameraStyle::launch_value("unknown"),None);
+    }
+
+    #[test]
     fn camera_styles_round_trip_and_original_launch_overrides_every_style() {
         for style in [CameraStyle::Original, CameraStyle::Enhanced, CameraStyle::Modern] {
             let settings = Kq8rSettings { camera_style: style, ..Default::default() };
@@ -507,6 +725,51 @@ mod tests {
             assert_eq!(loaded.camera_style.for_mode(GameMode::Original), CameraStyle::Original);
             assert_eq!(style.step(1).step(-1), style);
         }
+    }
+
+    #[test]
+    fn shadow_quality_migrates_booleans_and_round_trips() {
+        use ShadowQuality::*;
+        for (value, expected) in [("on", Medium), ("true", Medium), ("false", Off), ("0", Off),
+                                  ("medium", Medium), ("High", High), ("unknown", Medium)] {
+            let cfg = Kq8rSettings::parse(format!("improved_shadows = {value}").as_bytes());
+            assert_eq!(cfg.improved_shadows, expected);
+            assert_eq!(Kq8rSettings::parse(cfg.format().as_bytes()), cfg);
+        }
+    }
+
+    #[test]
+    fn atmospheric_fog_and_draw_distance_step_parse_and_round_trip() {
+        assert_eq!(AtmosphericFog::Enhanced.step(1), AtmosphericFog::Original);
+        assert_eq!(AtmosphericFog::Original.step(-1), AtmosphericFog::Enhanced);
+        assert_eq!(AtmosphericFog::Enhanced.step(0), AtmosphericFog::Enhanced);
+        assert_eq!(AtmosphericFog::parse_value("original"), Some(AtmosphericFog::Original));
+        assert_eq!(AtmosphericFog::parse_value("enhanced"), Some(AtmosphericFog::Enhanced));
+        assert_eq!(AtmosphericFog::parse_value("unknown"), None);
+
+        assert_eq!(DrawDistance::P100.step(1), DrawDistance::P130);
+        assert_eq!(DrawDistance::P200.step(1), DrawDistance::P100);
+        assert_eq!(DrawDistance::P100.step(-1), DrawDistance::P200);
+        assert_eq!(DrawDistance::P150.step(0), DrawDistance::P150);
+        assert_eq!(DrawDistance::P100.limit_scale(), 1.00);
+        assert_eq!(DrawDistance::P130.limit_scale(), 1.30);
+        assert_eq!(DrawDistance::P150.limit_scale(), 1.50);
+        assert_eq!(DrawDistance::P175.limit_scale(), 1.75);
+        assert_eq!(DrawDistance::P200.limit_scale(), 2.00);
+        assert_eq!(DrawDistance::P100.end_scale(), 0.96);
+        assert_eq!(DrawDistance::P130.end_scale(), 1.25);
+        assert_eq!(DrawDistance::P150.end_scale(), 1.44);
+        assert_eq!(DrawDistance::P175.end_scale(), 1.68);
+        assert_eq!(DrawDistance::P200.end_scale(), 1.92);
+        assert_eq!(DrawDistance::parse_value("175%"), Some(DrawDistance::P175));
+        assert_eq!(DrawDistance::parse_value("150"), Some(DrawDistance::P150));
+        assert_eq!(DrawDistance::parse_value("999"), None);
+
+        let cfg = Kq8rSettings::parse(b"atmospheric_fog = original\ndraw_distance = 175%\nheight_fog = off\n");
+        assert_eq!(cfg.atmospheric_fog, AtmosphericFog::Original);
+        assert_eq!(cfg.draw_distance, DrawDistance::P175);
+        assert!(!cfg.height_fog);
+        assert_eq!(Kq8rSettings::parse(cfg.format().as_bytes()), cfg);
     }
 
     #[test]
@@ -521,6 +784,10 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
+            improved_shadows: ShadowQuality::Off,
+            atmospheric_fog: AtmosphericFog::Original,
+            draw_distance: DrawDistance::P175,
+            height_fog: false,
             camera_style: CameraStyle::Original,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,

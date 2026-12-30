@@ -59,6 +59,7 @@ struct Settings {
     haze_from: vec4<f32>,
     // 1 = texture pixels with alpha below one half are holes (Invisible).
     cutout: u32,
+    scenery: u32,
     model_row: u32,
     metal: vec2f,
     plate_tuning: vec4f,
@@ -71,8 +72,12 @@ struct HazeParams {
     distances: vec4<f32>,
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
-    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), yzw unused.
+    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
+    // z = scenery slope, w = scenery drawing limit.
     brightness: vec4<f32>,
+    sky: vec4<f32>,
+    // x = curve power (1.0 linear), y = height fog strength (0.0 off), z/w unused.
+    atmosphere: vec4<f32>,
 };
 
 // One light of the scene (`scene_lights.rs`): position (world space; w = 1
@@ -151,7 +156,7 @@ fn game_to_bevy(g: vec3<f32>) -> vec3<f32> {
 }
 
 @if(!ANIMATED)
-fn model_corner(v: ObjectIn) -> Corner {
+fn model_corner(v: ObjectIn, instance_index: u32) -> Corner {
     return Corner(v.position, v.normal, v.part_ball);
 }
 
@@ -178,8 +183,8 @@ fn node_corner(node: NodeFrame, corner: vec2<u32>) -> array<vec3<f32>, 2> {
 // ours): bits 24-31 name a join record; the pose so far is then drawn
 // mixed from the old part's pose (a change of movement).
 @if(ANIMATED)
-fn model_corner(v: ObjectIn) -> Corner {
-    let tag = mesh_functions::get_tag(v.instance_index);
+fn model_corner(v: ObjectIn, instance_index: u32) -> Corner {
+    let tag = mesh_functions::get_tag(instance_index);
     let node = anim_nodes[tag & 0x3FFFFu];
     let here = node_corner(node, v.corner);
     var g = here[0];
@@ -212,14 +217,15 @@ struct LitVertex {
     // The object's haze before the material's halving (rule 19).
     @location(2) @interpolate(flat) haze: f32,
     @location(3) highlight: vec3f,
+    @location(4) world_position: vec3<f32>,
     @if(PLATE)
-    @location(4) plate_normal: vec3f,
+    @location(5) plate_normal: vec3f,
     @if(PLATE)
-    @location(5) plate_eye: vec3f,
+    @location(6) plate_eye: vec3f,
     @if(PLATE)
-    @location(6) plate_sun: vec2f,
+    @location(7) plate_sun: vec2f,
     @if(PLATE)
-    @location(7) lamp_sheen: vec3f,
+    @location(8) lamp_sheen: vec3f,
 };
 
 // Rule 24: how much of a point light reaches a corner at distance d
@@ -319,7 +325,10 @@ fn plate_lamps(total: vec3f, visibility: f32, n: vec3f, to_eye: vec3f) -> vec3f 
 
 @vertex
 fn vertex(v: ObjectIn) -> LitVertex {
-    let corner = model_corner(v);
+    // Read the builtin at the entry point: on DX12 a struct passed to a
+    // helper loses its first-instance correction (wgpu issue 4564).
+    // This matches Bevy's decompress_vertex workaround.
+    let corner = model_corner(v, v.instance_index);
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     let world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(corner.position, 1.0));
     // Unit length; a zero normal (degenerate triangles) stays zero and
@@ -375,16 +384,18 @@ fn vertex(v: ObjectIn) -> LitVertex {
         light = vec3<f32>(1.0);
     }
 
-    // Rule 19: distance from the camera to the object's position, in game
-    // units; 0.01 closer than the start, capped at 1. Particles: from their
-    // emitter's location (rule 30).
-    let at = select(world_from_local[3].xyz, settings.haze_from.xyz, settings.haze_from.w > 0.5);
-    let distance = length(at - view.world_position) * settings.game_units;
-    let haze_start = haze_params.distances.x;
-    let haze_end = haze_params.distances.y;
     var haze = 0.01;
-    if distance >= haze_start {
-        haze = min((distance - haze_start) / max(haze_end - haze_start, 0.001), 1.0);
+    if haze_params.brightness.y == 0.0 || settings.haze_from.w > 0.5 {
+        // Rule 19: distance from the camera to the object's position, in game
+        // units; 0.01 closer than the start, capped at 1. Particles: from their
+        // emitter's location (rule 30).
+        let at = select(world_from_local[3].xyz, settings.haze_from.xyz, settings.haze_from.w > 0.5);
+        let distance = length(at - view.world_position) * settings.game_units;
+        let haze_start = haze_params.distances.x;
+        let haze_end = haze_params.distances.y;
+        if distance >= haze_start {
+            haze = min((distance - haze_start) / max(haze_end - haze_start, 0.001), 1.0);
+        }
     }
 
     var out: LitVertex;
@@ -392,6 +403,7 @@ fn vertex(v: ObjectIn) -> LitVertex {
     out.uv = v.uv;
     out.light = light;
     out.highlight = highlight;
+    out.world_position = world_position.xyz;
     @if(PLATE)
     out.plate_normal = normal;
     @if(PLATE)
@@ -538,21 +550,48 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     lit = vec4f(plate_shading(in, colour.rgb, lit.rgb),lit.a);
     if haze_params.colour_on.w > 0.5 {
         var h = in.haze;
-        if settings.haze_halved == 1u {
-            h = h * 0.5; // rule 20
+        var fog_colour = haze_params.colour_on.rgb;
+        let per_pixel = haze_params.brightness.y > 0.0 && settings.haze_from.w <= 0.5;
+        // Particles still fade together using their emitter position.
+        if per_pixel {
+            let d = length(in.world_position - view.world_position) * settings.game_units;
+            let slope = select(haze_params.brightness.y, haze_params.brightness.z, settings.scenery == 1u);
+            let t = clamp((d - haze_params.distances.x) * slope, 0.0, 1.0);
+            let curve = max(haze_params.atmosphere.x, 0.01);
+            let base_h = smoothstep(0.0, 1.0, select(0.0, pow(t, curve), t > 0.0));
+            let dy = (in.world_position.y - view.world_position.y) * settings.game_units;
+            let hf = haze_params.atmosphere.y;
+            let mist_start = haze_params.distances.x * 0.35;
+            let mist_end = max(haze_params.distances.x * 1.05, mist_start + 1.0);
+            let mist_dist = smoothstep(mist_start, mist_end, d);
+            let ground_mask = 1.0 - smoothstep(-1800.0, -100.0, dy);
+            let roof_mask = smoothstep(-400.0, 1400.0, dy);
+            let mid_bell = base_h * (1.0 - base_h) * 4.0;
+            let h_cleared = clamp(base_h - roof_mask * (hf * 0.65) * mid_bell, 0.0, 1.0);
+            let early_mist = mist_dist * ground_mask * min(hf * 0.55, 0.50);
+            h = clamp(h_cleared + early_mist * (1.0 - h_cleared), 0.0, 1.0);
+            if settings.scenery == 1u {
+                fog_colour = mix(fog_colour, haze_params.sky.rgb, smoothstep(0.85, 1.0, h));
+            }
+        } else {
+            if settings.haze_halved == 1u {
+                h = h * 0.5; // rule 20
+            }
+            if h >= 1.0 && settings.haze_solid == 0u {
+                discard; // rule 21
+            }
+            h = clamp(h * settings.haze_multiplier, 0.0, 1.0); // rule 22
         }
-        if h >= 1.0 && settings.haze_solid == 0u {
-            discard; // rule 21
-        }
-        h = clamp(h * settings.haze_multiplier, 0.0, 1.0); // rule 22
         if settings.base_colour.a < 1.0 {
             // See-through: no haze colour, a fade (rule 23).
-            if h >= 0.5 {
+            if per_pixel {
+                lit.a = lit.a * (1.0 - h);
+            } else if h >= 0.5 {
                 lit.a = lit.a * max(1.2 - h, 0.0);
             }
         } else {
             // Rule 23: plain blend on screen colours (M1 6d).
-            lit = vec4<f32>(haze_blend(lit.rgb, haze_params.colour_on.rgb, h), lit.a);
+            lit = vec4<f32>(haze_blend(lit.rgb, fog_colour, h), lit.a);
         }
     }
     return vec4<f32>(apply_brightness(lit.rgb, haze_params.brightness.x), lit.a);

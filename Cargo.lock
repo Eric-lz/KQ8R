@@ -3518,6 +3518,7 @@ name = "kq8-viewer"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "crossterm",
  "kq8-audio",
  "kq8-core",
@@ -3525,6 +3526,8 @@ dependencies = [
  "kq8-pt-lab",
  "libmimalloc-sys",
  "mimalloc",
+ "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

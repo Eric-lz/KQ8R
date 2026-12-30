@@ -15,7 +15,7 @@ pub enum CrosshairTarget {
 pub struct Preview {
     pub target: CrosshairTarget,
     pub visible: bool,
-    pub sampled: Option<u64>,
+    pub sampled: Option<(u64, bool)>,
 }
 
 #[derive(Component)]
@@ -34,6 +34,7 @@ pub fn install(app: &mut App) {
 fn setup(mut commands: Commands) {
     for (ring, size) in [(false, 4.0), (true, 24.0)] {
         commands.spawn((
+            crate::world_build::Persistent,
             Mark(ring),
             Node {
                 position_type: PositionType::Absolute,
@@ -51,6 +52,7 @@ fn setup(mut commands: Commands) {
         ));
     }
     commands.spawn((
+        crate::world_build::Persistent,
         Hint,
         Text::new(""),
         TextFont {
@@ -74,6 +76,9 @@ fn setup(mut commands: Commands) {
 }
 
 fn draw(
+    change: Res<crate::world_build::WorldChange>,
+    mut seen: Local<u64>,
+    shared: Res<crate::Shared>,
     mut preview: ResMut<Preview>,
     pad: Res<Pad>,
     menu: Option<Res<crate::menu_view::MenuView>>,
@@ -89,6 +94,12 @@ fn draw(
     )>,
     mut hints: Query<(&mut Text, &mut Visibility), (With<Hint>, Without<Mark>)>,
 ) {
+    if crate::world_build::new_world(&change, &mut seen) {
+        preview.sampled = None;
+        shared.log.lock().unwrap().detail(format!(
+            "Modern overlay after world build: {} marks, {} hints", marks.iter().count(), hints.iter().count()
+        ));
+    }
     let visible = std::mem::take(&mut preview.visible)
         && pad.inventory.is_none()
         && gui.as_deref().is_some_and(|g| g.allows_fps_lock());
@@ -138,5 +149,23 @@ fn draw(
         if text.0 != hint {
             text.0 = hint.to_owned();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn modern_overlay_survives_world_cleanup() {
+        let mut app = App::new();
+        crate::world_build::add(&mut app);
+        let world = app.world_mut();
+        world.run_system_once(setup).unwrap();
+        world.flush();
+        assert_eq!(world.query::<&Mark>().iter(world).count(), 2);
+        assert_eq!(world.query::<&Hint>().iter(world).count(), 1);
+        assert_eq!(world.query_filtered::<Entity, (With<crate::world_build::WorldEntity>, Or<(With<Hint>, With<Mark>)>)>().iter(world).count(), 0);
     }
 }

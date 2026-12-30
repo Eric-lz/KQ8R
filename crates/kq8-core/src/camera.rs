@@ -598,6 +598,8 @@ pub struct Camera {
     /// Enhanced 3rd-person orbit camera state (M7 Step 2).
     style: CameraStyle,
     modern: crate::orbit_camera::Rig,
+    modern_started: bool,
+    modern_shake: [f32; 2],
     pub modern_pick_start: f32,
     /// Enhanced 1st-person FPS camera flag (M7 Step 3).
     enhanced_1p: bool,
@@ -854,6 +856,8 @@ impl Camera {
             check_return_clearance: false,
             style: CameraStyle::Original,
             modern: Default::default(),
+            modern_started: false,
+            modern_shake: [0.0; 2],
             modern_pick_start: 0.0,
             enhanced_1p: false,
             orbit_yaw: 0.0,
@@ -890,6 +894,8 @@ impl Camera {
     pub fn set_camera_style(&mut self, style: CameraStyle) {
         self.style = style;
         self.modern_pick_start = 0.0;
+        self.modern_started = false;
+        self.modern_shake = [0.0; 2];
         if style != CameraStyle::Original {
             self.orbit_synced = false;
         } else {
@@ -902,7 +908,14 @@ impl Camera {
 
     /// Marks the enhanced orbit camera out of sync so its next update derives
     /// yaw, pitch, and distance from the current pose without snapping.
+    pub fn reset_loaded_view(&mut self) {
+        self.modern_started = false;
+        self.modern_pick_start = 0.0;
+        self.reset_enhanced_sync();
+    }
+
     pub fn reset_enhanced_sync(&mut self) {
+        self.modern_shake = [0.0; 2];
         self.orbit_synced = false;
     }
 
@@ -1203,7 +1216,18 @@ impl Camera {
     pub fn modern_frame(&mut self, followed: Followed, moved: bool, input: &Input,
         ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>, dt: f32) -> Report {
         if !self.orbit_synced {
-            self.modern.take_over(self.heading, self.view_tilt);
+            // A classic view points at Connor instead of over his shoulder.
+            // Reusing its angles on every return gradually shifts the camera.
+            let mut heading = self.heading;
+            let mut tilt = self.view_tilt;
+            if self.modern_started {
+                tilt = self.modern.tilt;
+                if wrap(heading - self.modern.yaw).abs() < 0.3 {
+                    heading = self.modern.yaw;
+                }
+            }
+            self.modern.take_over(heading, tilt);
+            self.modern_started = true;
             self.orbit_synced = true;
         }
         if input.mouse_held {
@@ -1218,8 +1242,14 @@ impl Camera {
         if let Some(z) = floor {
             self.position[2] = self.position[2].max(z + ENHANCED_GROUND_CLEARANCE);
         }
-        self.heading = wrap(pose.heading + self.shake_yaw);
-        self.view_tilt = pose.tilt + if self.shaking { self.tilt - DEFAULT_TILT } else { 0.0 };
+        // Keep steering, scripts and saved poses independent of transient shake.
+        self.heading = pose.heading;
+        self.view_tilt = pose.tilt;
+        let target = if self.shaking { [self.tilt - DEFAULT_TILT, self.shake_yaw] } else { [0.0; 2] };
+        let weight = 1.0 - (-30.0 * dt.max(0.0)).exp();
+        for (drawn, wanted) in self.modern_shake.iter_mut().zip(target) {
+            *drawn += (wanted - *drawn) * weight;
+        }
         self.last_base = Some(followed.base);
         self.last_facing = Some(followed.facing);
         let aim = self.aim_point(followed.base);
@@ -1228,12 +1258,16 @@ impl Camera {
         Report { aim, distance: pose.distance, moving: moved, terrain_below: floor, ..Default::default() }
     }
 
+    pub fn modern_draw_angles(&self) -> (f32, f32) {
+        (self.view_tilt + self.modern_shake[0], wrap(self.heading + self.modern_shake[1]))
+    }
+
     /// One camera update, with the obstacle rules (camera.md "Obstacles",
     /// steps 6–9) when `view` is given. `moved`: a "Connor moved" message is
     /// among this update's causes.
     pub fn update_with(&mut self, followed: Followed, moved: bool, input: &Input, ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>) -> Report {
         let check_return_clearance = std::mem::take(&mut self.check_return_clearance);
-        if self.style == CameraStyle::Modern && !input.suspend_orbit_trailing {
+        if self.style == CameraStyle::Modern && !self.hold && !input.suspend_orbit_trailing {
             // Frame drawing advances the easing clock. A fixed update only
             // synchronizes gameplay, so it cannot apply that time twice.
             return self.modern_frame(followed, moved, input, ground, view, 0.0);
@@ -2723,6 +2757,36 @@ mod tests {
             c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
         }
         assert!((length(sub(c.position, Camera::aim_for(base))) - DEFAULT_RANGE.1).abs() < 2.0);
+    }
+
+    #[test]
+    fn modern_hold_resumes_without_drift_and_shake_is_draw_only() {
+        let mut cam = Camera::new([3000.0, 0.0, AIM_HEIGHT + 1200.0]);
+        cam.set_camera_style(CameraStyle::Modern);
+        let follow = Followed { base: [0.0; 3], facing: 0.0 };
+        let ground = Flat(-5000.0);
+        let input = Input::default();
+        cam.modern_frame(follow, false, &input, &ground, None, 0.05);
+        let before = (cam.view_tilt, cam.heading);
+        cam.hold = true;
+        let height = cam.position[2];
+        let report = cam.update_with(follow, true, &input, &ground, None);
+        assert!(report.events.iter().any(|e| e.contains("hold:")));
+        assert_eq!(cam.position[2], height);
+        cam.hold = false;
+        cam.heading = before.1 + 0.1;
+        cam.view_tilt = before.0 + 0.1;
+        cam.shaking = true;
+        cam.shake_yaw = 0.2;
+        cam.modern_frame(follow, false, &input, &ground, None, 0.01);
+        assert!((cam.view_tilt - before.0).abs() < 0.001);
+        assert!(wrap(cam.heading - before.1).abs() < 0.001);
+        let delta = wrap(cam.modern_draw_angles().1 - cam.heading);
+        assert!(delta > 0.0 && delta < 0.2);
+        cam.reset_loaded_view();
+        cam.heading = before.1 + 0.15;
+        cam.modern_frame(follow, false, &input, &ground, None, 0.0);
+        assert!((wrap(cam.heading - before.1) - 0.15).abs() < 0.001);
     }
 
     #[test]

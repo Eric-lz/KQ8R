@@ -3,6 +3,208 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Merge main into path-tracing (2026-12-30)
+
+- **Changed** Brought in 19 commits from `main` through `a39a9777` (Modern camera polish, KQ8-REA fixes, Improved Shadows, Enhanced atmospheric fog & draw distance, and Windowed cursor-lock fix) into the `path-tracing` worktree (`--no-commit --no-ff`). Reconciled bind group slots, vertex outputs, Enhanced fog, Improved Shadows, and path-tracing reconstruction/plate shading across `building_light`, `ground_haze`, `object_light`, `smooth_view`, and `main.rs`, plus `MODLOG.md`, `STATUS.md`, and `docs/DESIGN.md`.
+- **Tested how** Built release tests with `--features path-tracing`, ran 20 targeted `kq8-viewer` unit tests, ran `cargo check --release` without `--features path-tracing`, and ran muted Vulkan Daventry smoke checks in Enhanced path-tracing mode (with `save mergtest` / `load mergtest`) and `--original` mode.
+- **Result** All 20 unit tests passed, both feature builds succeeded with 0 new warnings, Enhanced PT + save/reload exited 0 (`RESULT: PASS`, 64/64 ground & building rays, 194/194 Connor + 409/409 static model samples, per-pixel haze active), and `--original` exited 0 (`RESULT: PASS`, classic ground haze, no PT/Enhanced features).
+- **Still broken** Visual appearance, DX12, physical input, and sustained FPS **not tested**.
+- **Next** Review the staged merge in `.worktrees/path-tracing` and commit if approved (`git -C .worktrees/path-tracing commit`).
+
+## 2026-12-30 - Fix Windowed-mode cursor lock clicking outside and stuck cursor on exit
+
+- **Changed and why** - Fixed two Windows cursor-grab bugs caused by `winit 0.30.13`'s `CursorGrabMode::Locked` implementation: (1) on Windows, `winit` locks the cursor with `ClipCursor` to a 1×1 rect at the cursor's *current* desktop position instead of inside the window, so launching or regaining focus in Windowed mode with the mouse outside the window let mouse motion turn the camera while clicks landed on the underlying window and stole focus; `gui_view::pointer_draw` now warps the native cursor to the window center (`set_cursor_position`) immediately before locking (`set_cursor_grab(Locked)` with `Confined` fallback) and sets `fps_just_locked = true` for both Modern and Enhanced 1st-person modes so the warp never jumps the camera. (2) `winit` skips `ClipCursor(NULL)` when a window loses focus or is destroyed on shutdown, which could leave the user's Windows cursor trapped in a 1×1 box after the game exited (especially after automated `--frames`/`--turbo` test runs). Added `release_os_cursor_clip()`, `OsCursorClipGuard` (RAII around `app.run()` in `main.rs`), `release_cursor_on_exit` (`Last` schedule on `AppExit`), and `NoOsCursorGrab` (suppresses OS cursor warping/clipping during automated `--frames`/`--turbo`/`--audit-*` runs while keeping `cam.fps_locked` game logic intact). `--original` remains completely unaffected.
+- **Tested how and result** - `cargo test --release -p kq8-viewer gui_view::tests` passed 5 tests (including `os_cursor_lock_helpers_respect_automated_flag_and_window_size`). `cargo build --release -p kq8-viewer` succeeded with 0 new warnings. Smoke checks `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --frames 60` (`ENHANCED_EXIT=0`, `RESULT: PASS`, `FPS cursor locked -> true` in `gui.log` with OS grab suppressed) and `.\target\release\kq8r.exe --world Daventry --original --turbo --no-ai --frames 60` (`ORIGINAL_EXIT=0`, `RESULT: PASS`, no cursor lock in `gui.log`) both passed cleanly.
+- **Player check** - Confirmed working live by user (2026-12-30). Launch in Windowed mode (`cargo play --world Daventry`) while keeping the Windows cursor outside the game window, move the mouse and left-click to verify clicks register in-game without losing focus, and close while locked to verify the Windows cursor is immediately free.
+
+## 2026-12-30 - Enhanced Graphics fog controls (step 4)
+
+- **Changed and why** - Added `AtmosphericFog` (`Original`/`Enhanced`, default `Enhanced`), `DrawDistance` (`100%`/`130%`/`150%`/`175%`/`200%`, default `130%`), and `height_fog` (`Off`/`On`, default `On`) to `kq8r.cfg` (`kq8r_settings.rs`) and placed them on **Options → Enhancements** right below Improved Shadows (`kq8r_menu.rs`, `menu_view.rs`). `Draw Distance` and `Height Fog` grey out and are skipped when `Atmospheric Fog` is `Original`. Added `FogOptions`, `is_enhanced_launch()`, `apply_settings()`, and live `sync_fog_settings` in `object_light.rs` so changing any control updates `HazeBuffer`, `ObjectLight`, and camera far planes immediately without reloading. Tagged scenery at load time on `is_enhanced_launch()` in `terrain_view.rs` and `door_view.rs` so live toggling works in Enhanced mode while `--original` stays 100% classic for the entire session.
+- **Tested how and result** - `cargo test --release -p kq8-core kq8r_` passed 22 tests (including `atmospheric_fog_and_draw_distance_step_parse_and_round_trip` and `fog_controls_cycle_disable_when_original_and_persist`). `cargo test --release -p kq8-viewer object_light::tests` passed 7 tests (including `original_mode_ignores_fog_settings_updates` and `DrawDistance::P200` / `height_fog: false` / `AtmosphericFog::Original` buffer checks). `cargo build --release -p kq8-viewer` succeeded with 0 new warnings (only the pre-existing `light_view.rs:68` unused `next` warning). Smoke check `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --frames 120` exited with code 0 (`RESULT: PASS`, Vulkan RTX 4060 Ti, 40 pipelines prepared, 0 shader errors/warnings) and logged `start 18000, models full 25920, scenery full 33750, scenery limit 35100, activity limit 27000, curve 1.25, height_fog 0.48`.
+- **Player check** - Run `cargo play --world Daventry`, open **Options → Enhancements**, and test toggling **Atmospheric Fog**, cycling **Draw Distance** (`100%`–`200%`), and toggling **Height Fog** (`Off`/`On`). Verify settings persist across restart and world travel, and that `--original` ignores them.
+- **Not tested** - Live menu clicking in-game, visual appearance, DX12, save/load, `--original` runtime, other worlds, and performance are **not tested**.
+
+## 2026-12-30 - Final Step 3 calibration to camera height (~1,800)
+
+- **Changed and why** - Dialed back the temporary preview exaggeration to balanced levels calibrated to the 3rd-person camera height (~1,800 units above flat ground). Mist now spans `0.35×` to `1.05×` of `haze_start`, ground band `-1800..-100`, roof clearing `-400..1400`, with outdoor `height_fog` strengths set to Daventry/CastleD `0.48`, Swamp `0.68`, DeadCity `0.42`, Barren `0.38`, IceWorld/Snowexit `0.42` (enclosed Gnome/temple1–4 remain `0.0`, `1.0×` range). Kept the `0.96×` outdoor non-scenery `model_end` fix (`25,920` in Daventry). Original mode and particles are unchanged.
+- **Tested how and result** - `cargo test --release -p kq8-viewer object_light::tests` passed 6 tests (matching `0.35..1.05`, `-1800..-100`, `-400..1400`, `model_end` = `25,920` outdoor / `22,950` enclosed, and updated `height_fog` values). `cargo build --release -p kq8-viewer` succeeded with 0 new warnings (only the pre-existing `light_view.rs:68` unused `next` warning). Smoke check `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --frames 120` exited with code 0 (`RESULT: PASS`, Vulkan RTX 4060 Ti, 44 pipelines prepared, 0 shader errors/warnings) and logged `start 18000, models full 25920, scenery full 33750, scenery limit 35100, activity limit 27000, curve 1.25, height_fog 0.48`.
+- **Player check** - Run `cargo play --world Daventry` to confirm the balanced ground mist and rooftop separation, and compare with `cargo play --world Daventry --original`.
+- **Not tested** - Visual appearance of this final calibration, DX12, save/load, `--original` runtime, other worlds, and performance are **not tested**.
+
+## 2026-12-30 - Exaggerated mist preview and extended model fog end (step 3 follow-up)
+
+- **Changed and why** - Based on player feedback in Daventry: (1) extended non-scenery object fog end in outdoor Enhanced worlds from `haze.end` (`0.85×` visible) to `(0.96× visible).max(haze.end)` (`25,920` instead of `22,950` in Daventry) so smaller props stay aligned with surrounding terrain/buildings while still fading completely before their `27,000` cutoff; enclosed worlds (`Gnome`, `temple1`–`temple4`) and Original mode remain unchanged. (2) Temporarily exaggerated ground mist and rooftop separation so the effect is unmistakable for visual review: mist now spans `0.20×` to `0.85×` of `haze_start`, ground band `-2800..-900`, roof clearing `-1200..600`, and outdoor `height_fog` raised to Daventry/CastleD `0.75`, Swamp `0.90`, DeadCity `0.65`, Barren `0.60`, IceWorld/Snowexit `0.65` (enclosed worlds stay `0.0`). Updated `object_light.rs`, all three `.wesl` shaders, and `report_haze()` (now logs actual `models full` distance).
+- **Tested how and result** - `cargo test --release -p kq8-viewer object_light::tests` passed 6 tests (verifying `model_end` = `25,920` outdoor / `22,950` enclosed, zero fog near Connor, strong early ground mist at `d = 12,000` while roofs stay clear, exaggerated mid-distance separation > `0.55`, exact `1.0` at full fog for every height, and `hf = 0.0` matching `base_h`). `cargo build --release -p kq8-viewer` succeeded with 0 new warnings (only the pre-existing `light_view.rs:68` unused `next` warning). Smoke check `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --frames 120` exited with code 0 (`RESULT: PASS`, Vulkan RTX 4060 Ti, 42 pipelines prepared, 0 shader errors/warnings) and logged `start 18000, models full 25920, scenery full 33750, scenery limit 35100, activity limit 27000, curve 1.25, height_fog 0.75`.
+- **Player check** - Run `cargo play --world Daventry` to see the exaggerated ground mist vs cleared rooftops and check that smaller props now match surrounding terrain/buildings better. Compare with `cargo play --world Daventry --original`.
+- **Not tested** - Visual appearance, DX12, save/load, `--original` runtime, other worlds, and performance are **not tested**.
+
+## 2026-12-30 - Stronger ground mist and rooftop separation (step 3 follow-up)
+
+- **Changed and why** - After the player checked Daventry and reported the ground mist was barely noticeable, started low ground mist earlier (`0.45×` to `1.15×` of `haze_start`), lowered the height band to match the 3rd-person camera (`dy` from `-3200` to `-200` for ground mist, `-800` to `+1800` for mid-distance rooftop clearing), and raised outdoor `height_fog` strengths (Daventry/CastleD `0.45`, Swamp `0.65`, DeadCity `0.40`, Barren `0.35`, IceWorld/Snowexit `0.40`; enclosed Gnome/temple1–4 remain `0.0`). Updated all three shaders (`ground_haze.wesl`, `building_light.wesl`, `object_light.wesl`) and the matching Rust unit test helper while keeping `h = 0` near Connor and `h = 1` at full fog at every height. Original mode and particles are unchanged.
+- **Tested how and result** - `cargo test --release -p kq8-viewer object_light::tests` passed 6 tests (including zero fog near Connor `d <= 0.45 * haze_start`, visible early ground mist at `d = 15000` while roofs stay at `0.0`, strong mid-distance ground-vs-roof separation, exact `1.0` at full fog for every height, and `hf = 0.0` matching `base_h`). `cargo build --release -p kq8-viewer` succeeded with 0 new warnings (only the pre-existing `light_view.rs:68` unused `next` warning). Smoke check `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --frames 120` exited with code 0 (`RESULT: PASS`, Vulkan RTX 4060 Ti, 48 pipelines prepared, 0 shader errors/warnings) and logged `start 18000, models full 22950, scenery full 33750, scenery limit 35100, activity limit 27000, curve 1.25, height_fog 0.45`.
+- **Player check** - Run `cargo play --world Daventry` and compare low ground mist vs higher rooftops, and compare with `cargo play --world Daventry --original`.
+- **Not tested** - Visual appearance, DX12, save/load, `--original` runtime, other worlds, and performance are **not tested**.
+
+## 2026-12-30 - Atmosphere tuning: smooth fog curve, height fog and per-world profiles (step 3)
+
+- **Changed and why** - Added per-world `AtmosphereProfile` tuning in `object_light.rs` (`curve_power`, `height_fog`, `scenery_end_scale`, `scenery_limit_scale`) stored on `HazeBuffer` and updated on world load in `main.rs` and `world_build.rs`. Expanded `HazeBuffer` from 64 to 80 bytes (5 × `vec4<f32>`) with `atmosphere: [curve_power, height_fog, 0.0, 0.0]` in Enhanced and `[1.0, 0.0, 0.0, 0.0]` in Original. All three shaders (`ground_haze.wesl`, `building_light.wesl`, `object_light.wesl`) now apply a smooth fog curve and subtle camera-relative height fog in Enhanced per-pixel mode only, keeping `h = 0` at fog start and `h = 1` at full fog at every height. Outdoor worlds keep the 1.3× scenery limit (full fog at 1.25×) with tuned curve/mist (Daventry/CastleD `1.25 / 0.22`, Swamp `0.85 / 0.32`, DeadCity `1.0 / 0.18`, Barren `1.10 / 0.15`, IceWorld/Snowexit `1.20 / 0.18`), while enclosed worlds (`Gnome`, `temple1`–`temple4`) stay at their original `1.0×` visibility limit and fog end with height fog off. Switched `draw_distance.rs`, `terrain_view.rs`, `ground_haze.rs`, and `report_haze()` to the profile-aware helpers and logged `curve`, `height_fog`, and `scenery_limit`. Original mode and particle emitter fog are unchanged.
+- **Tested how and result** - `cargo test --release -p kq8-viewer haze` passed 5 tests and `cargo test --release -p kq8-viewer object_light::tests` passed 6 tests (including the new profile and curve/height-fog tests). `cargo build --release -p kq8-viewer` succeeded with 0 new warnings (only the pre-existing `light_view.rs:68` unused `next` warning). Smoke check `.\target\release\kq8r.exe --world Daventry --turbo --no-ai --frames 120` exited with code 0 (`RESULT: PASS`, Vulkan RTX 4060 Ti, 49 pipelines prepared in 233 ms, 0 shader errors/warnings) and logged `start 18000, models full 22950, scenery full 33750, scenery limit 35100, activity limit 27000, curve 1.25, height_fog 0.22`.
+- **Player check** - Run `cargo play --world Daventry` to inspect the softer fade and subtle ground mist, compare with Swamp, DeadCity, Barren, IceWorld and Gnome, and compare with `cargo play --world Daventry --original`.
+- **Not tested** - Visual appearance, DX12, save/load, `--original` runtime, other worlds, and performance are **not tested**.
+
+## 2026-12-30 - Reduce Enhanced scenery range to 1.3x
+
+- **Changed and why** - The player preferred a shorter view. Scenery reaches full fog at 125% of the live visibility distance and drops out at 130%. The fog start stays unchanged.
+- **Smoke check** - `cargo play --world Daventry --turbo --no-ai --frames 160` and the same run with `--original` passed using the release executable in isolated folders. Enhanced logged full fog at 33,750 and a 35,100 scenery limit with seven extra scenery objects. Original kept 27,000 and added zero. Both retained the same activity counts.
+- **Player check** - Run `cargo play --world Daventry` to check the shorter fade. Visuals, performance and unit tests **not tested**.
+
+## 2026-12-30 - Extended scenery distance (step 2)
+
+- **Changed and why** - Enhanced draws terrain, buildings, doors and large static scenery to 175% of the current visibility distance. Distant scenery fades into the sky before the cutoff. Gameplay distances stay unchanged.
+- **Smoke check** - Ran the release executable in isolated folders with `--world Daventry --turbo --no-ai --frames 160`, then with `--original`. Both completed with shaders ready. Enhanced logged full scenery fog at 45,000, a 47,250 limit and 18 extra scenery objects. Original kept 27,000 and added zero. Both logged 34 near, 13 far and 378 off for gameplay.
+- **Player check** - Run `cargo play --world Daventry` and compare with `cargo play --world Daventry --original`. Check distant trees, buildings, doors and rooflines. Visuals, performance, other worlds, save/load and unit tests **not tested** for this step.
+
+## 2026-12-30 - Per-pixel fog at the existing draw distance (step 1)
+
+- **Changed and why** - Enhanced fades walls, ground and models by each pixel's distance from the camera. It skips the nearest-corner cutoff and surface-specific fog multipliers. Transparent models fade continuously, particles keep emitter fog, and Original keeps the classic rules. Daventry still draws to 27,000 units. Terrain now reaches full fog at 22,950 with the buildings. No gameplay ranges changed.
+- **Tested how** - `cargo test --release -p kq8-viewer haze -- --include-ignored` passed all five tests. Repeat the approach and retreat with `cargo play --world Daventry --turbo --no-ai --frames 720 --at 264000,197000,3.14159 --hold 1,0,0,150,240 --hold -1,0,0,285,440`, then append `--original`. Enhanced logs per-pixel haze at 18,000 to 22,950. Original logs classic wall counts and ground rule 27. Both Vulkan runs completed with shaders ready.
+- **Save/load** - In separate test directories under `target/fog1`, both modes ran with `--world Daventry --turbo --no-ai --frames 2200 --command "setHaze 5000,75" --console "save test,140" --command "setHaze 18000,190" --console "load test,270"`. Both restored 5,000 with a 7,500 limit and retained their fog mode.
+- **Timing** - Bounded runs now report real frame intervals after 120 warm-up frames. On an RTX 4060 Ti at turbo's 320 x 240, the DirectX 12 Enhanced route (add `--renderer dx12`) went from 4.064 to 3.967 ms median and 6.127 to 5.487 ms at the 95th percentile. Vulkan medians varied from 2.952 to 16.662 ms in Enhanced and 4.451 to 16.652 ms in Original. These timings include presentation. The 5% target remains unconfirmed.
+- **Issues and next** - Fixed a missing argument in the first build. The initial route hit a wall and the 620-frame reload ended during loading. The longer checks above completed. Visual seams, point-lit walls, other worlds and full-resolution GPU cost **not tested**. Check the fade in motion before extending scenery range.
+
+## 2026-12-30 - Enhanced haze and scenery distance plan
+
+- **Changed and why** - Recorded a four-step plan in `docs/DESIGN.md` to smooth out disappearing building surfaces while preserving world colours and gameplay distances.
+- **Tested how and result** - Reviewed the documentation diff and ran `git diff --check -- docs/DESIGN.md MODLOG.md`. Runtime behaviour and performance **not tested**. No code changed.
+- **Next** - Measure the current Daventry approach in both modes before implementing per-pixel fog at the existing range.
+
+## 2026-12-30 - Improved Shadows quality selector
+
+- **Changed and why** — Off uses classic shadows, Medium keeps the existing 2048-square map, and High doubles each dimension to 4096 for finer detail over the same distance. Existing On settings load as Medium. Off stays Off.
+- **Tested how and result** — Before the player took over testing, `cargo test --release -p kq8-core shadow --lib` passed 19 tests and `cargo test --release -p kq8-viewer shadow_map::tests -- --include-ignored` passed three. Scripted Daventry logs showed Medium → High → Off → Medium → High on Vulkan with smoothing enabled. DirectX 12 restarted on High. Original kept classic projections with High saved.
+- **Player check** — The player confirmed the selector works. GPU timing **not tested**.
+
+## 2026-12-30 - Smooth animation poses for improved shadows
+
+- **Changed and why** — When both enhancements are on, animated shadow casters use the model's frame blend and movement transition weights to avoid stepping at 15 updates per second. Classic projections are unchanged.
+- **Build** — The first compile found a mesh tag field mismatch. Updated it to use `value` and `cargo check --offline -p kq8-viewer` passed with the existing unused method warning.
+- **Testing** — Runtime and unit tests **not tested** at the player's request. Use `cargo play --world Daventry --smooth` with Improved Shadows on and compare Connor's shadow while walking, stopping and turning. Compare with Smooth Animations off and with `cargo play --world Daventry --original`.
+
+## 2026-12-30 - Improved Shadows menu switch
+
+**Changed and why**
+
+- Options > Enhancements now switches between sun map and classic shadows on resume. The choice defaults to On, persists in `kq8r.cfg` and leaves the Graphics categories intact. Original mode still registers only the classic renderer.
+
+**Tested how and result**
+
+- `cargo test --release -p kq8-core kq8r_` passed 19 tests, including menu navigation, click, arrow keys, Enter, older settings and saving the new value.
+- `cargo play --world Daventry` with scripted menu clicks logged On → Off → On → Off. Relaunch started Off and switched back On. With On saved, `cargo play --world Daventry --original --smooth` logged 258 classic pieces for Connor at update 59 and no Enhanced switch.
+
+**Still broken / next**
+
+- Visual switching **not tested**. Check Connor on a slope while switching both ways. The depth texture stays allocated while Off in Enhanced mode.
+
+## 2026-12-30 - Enhanced sun shadows
+
+**Changed and why**
+
+- Added `shadow_map.rs` to draw eligible model triangles into one 2048-square depth image. Ground and building shaders check the nearest depth once per sample, so overlaps cannot stack and there is no lifted shadow mesh on slopes. Original keeps the projected triangles.
+- The map follows Connor in whole pixels over a 30,000-unit span, with a soft edge and a fade near the boundary. Existing visibility, Graphics categories and script switches still apply. No save format changes.
+
+**Tested how and result**
+
+- `cargo test --release -p kq8-viewer shadow_map::tests -- --include-ignored` passed all three tests, including GPU depth readback for overlapping triangles, projection along a sun ray, coverage and stability. The first compile needed Bevy's extraction label and optional vertex layouts. Stopped a duplicate debug dependency build and used release tests.
+- `cargo play --world Daventry --turbo --no-ai --frames 190 --hold 1,0,0,10,50 --command "allowShadows 0,70" --command "allowShadows 1,95"` with and without `--original` passed on Vulkan. Both logs switched off at frame 72 and on at 97. Original logged 247 projected pieces for Connor.
+- Enhanced DirectX 12 run with all shadow categories enabled through Graphics submitted 608 animated and 419 object triangles before and after the switch. Average CPU preparation through frame 120 was 0.104 ms, including disabled frames. This excludes GPU cost.
+- Isolated Daventry runs used `--key f2,30 --key f2,85 --console "save test,140" --console "load test,175"` in both modes. Enhanced recorded 384, 0, then 384 animated triangles with only Connor enabled.
+
+**Still broken / next**
+
+- Visual appearance and GPU timing **not tested**. Check slopes, overlapping silhouettes and the distance fade in play. A lower floor can receive a shadow through an upper floor. Visible model range still limits casting.
+
+## Playtest follow-up - Gnome, Modern crosshair, Swamp and Ice World
+
+**Changed and why**
+
+- Gnome's start room was hidden by the preceding origin-only change. `draw_distance.rs` now uses the nearer of the placed origin and the actual room bounds for buildings, keeping the Dragon support check.
+- `modern_aim.rs` marks the startup crosshair and prompt as persistent and invalidates the cached target sample after world builds. Original does not install the overlay.
+- `world_build.rs` restores the kettle's clean cycles and damage flags from the existing saved `Swamp::Tower::poisonOff` variable before movement. The existing world variable save and load paths work without a format change.
+- `load.rs` excludes Ice World's teleport marker from solid collision while preserving the elevator script. The playtest log showed Connor hitting that marker at Y 306437.
+
+**Tested** with `cargo test --release --offline -p kq8-viewer -- draw_distance modern_overlay` (5 passed) and isolated runs in Enhanced and Original. Results and repeat checks follow.
+
+- `cargo play --world Gnome` starts with haze on and the floor active. The prior Gnome05 Off entry is gone.
+- `cargo play --world IceWorld --camera modern --console "goworld portal teleport.kq,15"` should keep the centre dot on arrival in Barren. The Enhanced travel and Swamp reload logs both retained two marks and one hint. Original had no overlay.
+- `cargo play --world Swamp --at 165484,29728,3.14 --command "give Ladle 1,1"` lets you use the ladle on the kettle, save and reload. Automated runs used the kettle cues and console save/load. Both restored 10 clean cycles and cleared the swamp flag on 153 squares.
+- `cargo play --world IceWorld --command "move Connor 0 308500 306150 17500 0 0 3.14,10" --hold 1,0,0,18,40` walks past the former wall. The first test with --at started below the platform. Starting at elevator height reached Y 308099 or farther in both modes. Elevator Cue 10 still opened the question.
+- Repeat with `--original`. The user confirmed all four fixes in play. The automated checks did not cover the full Dragon fight or ladle quest.
+
+## 2026-12-29 ? KQ8-REA bug fixes
+
+**Changed and why.** Ported the individual fixes into the current modules.
+The source commits are in [ksavila](https://github.com/ksavila/KQ8-REA)
+and [rpmasse](https://github.com/rpmasse/KQ8-REA). Their main trees matched.
+
+- 99df8ce0 checks current collision flags on movement so the raised Swamp gate lets Connor through.
+- 344464ca lets the pillar's touch script topple it in place without disabling normal box pushes.
+- 0772930c turns Connor in place when a scripted walk would circle its target.
+- 2d97e096 places Connor at fixed-height portal exits before testing nearby floors.
+- df6877a6 starts the tower greeting on dismount. The existing knockback code stays in use. The completed greeting and alarm distance use the saved alarm speech record.
+- 123b66fc clears the tower reaction when the script omits its percentage.
+- 4fc28300 hides characters and removes their collision when a script puts them back underground.
+- 6ce5b592 keeps a moving or standing enemy's current attack timer until a reaction interrupts it.
+- 1d3ee878 distinguishes left and right clicks on empty quest slots.
+- fb9c29a9 passes the instance number separately to the DX12 animation shader.
+- 7326e73c tests building distance from its placed origin while preserving the box centre for shadows.
+- 952ed356 checks Windows fullscreen modes in Enhanced and retries other refresh rates. Original skips the display system.
+
+**Not ported.** bb397cdb drops delayed Fall requests in the fork. KQ8R applies the fall directly in `connor_update.rs` and has no such pending request.
+
+**Verification.** The release build and four viewer tests passed. Both launch
+modes crossed the raised gate, reloaded it open with collision type zero,
+toppled the pillar at (36800, 203632), restored paddle control at update 53,
+greeted on rope exit at 301 and returned control at 320, cleared the stagger,
+ignored empty-slot right clicks and landed on Cave at height 9781. DX12
+finished preparing shaders in Gnome in both modes. The first short runs
+ended during loading. The direct StateChange test command was unsupported,
+so the tower test used the actual rope climb instead. Ice World to Barren
+reached the elevator in Original. Enhanced ran out of frames during loading.
+Real driver refusal, visual accuracy and a full campaign were **not tested**.
+
+**Repeat** with `cargo play --world DeadCity --turbo --no-ai --at 36800,205000,0 --hold 1,0,0,12,49 --frames 105`
+and append `--original` for the second run. Look for
+`getLoc Pillar.SR1: 36800 203632 864` in `kq8-artifacts/logs/doors.log`.
+
+**Tests.** The focused core run passed 42 tests, including save export and import.
+
+## PR #2 one-run camera selection (2026-12-29)
+
+- **Changed** Added `--camera classic|orbit|modern` with Original and Enhanced aliases. The saved selection changes only when the player chooses a camera in the menu.
+- **Why** Try any third-person view without replacing a preference on disk.
+- **Tested how** Ran the three switches and `--original --camera modern` in Daventry, saved a sensitivity change under an override and separately saved an explicit camera change.
+- **Result** Classic selected Original, Orbit selected Enhanced, Modern selected Modern. Changing only sensitivity left Enhanced saved. Explicit selection saved Original. Original mode always stayed Original.
+- **Still broken** Physical input and visual appearance **not tested**.
+- **Next** Compare `.\target\release\kq8r.exe --game .\MASK --world Daventry --camera modern` with the same command plus `--original`.
+
+## PR #2 camera handoff and controls (2026-12-29)
+
+- **Changed** Hand camera control back to scripts and puzzle holds, preserve the last orbit across small changes, smooth shake for drawing, and turn Connor at a limited rate per simulation tick. Skip steering during puzzles, throws, choices and scripted turns. The bar key releases the pointer, right drag looks around, and interface scrolling no longer zooms Modern.
+- **Why** Protect the existing game rules and avoid jumps when control returns.
+- **Tested how** Built release, ran 88 core and 8 viewer tests, and logged Daventry, Dead City and save/load runs under target/pr2-*.
+- **Result** All 96 passed. Controller X opened Sara's door at update 34. Modern resumed after F5, scripted follow and loading camcheck. Dead City found 64 stones and marked D and E right at updates 431 and 533. Original ignored Modern and controller input after loading the same save. The compiler reported the existing unused LightMode::next method.
+- **Still broken** Physical mouse and controller, visual smoothness, scales and rock throwing **not tested**.
+- **Next** Run `.\target\release\kq8r.exe --game .\MASK --world Daventry --camera modern` and try Space, right drag and F5.
+
+## PR #2 crosshair checks (2026-12-29)
+
+- **Changed** Ctrl and explicit interaction now use the same targeting path for preview and click. Recheck the preview when Ctrl changes. Ignore inactive colliders and conversations already in progress.
+- **Why** Avoid showing an attack or interaction that the click would not perform. Retain the Swamp exception and individual river distances.
+- **Tested how** Ran targeted core tests including switched colliders, real door clicks, safe and unsafe tiles, and camera and save rules. Checked viewer test compilation.
+- **Result** 88 core tests passed. The viewer check passed.
+- **Still broken** Physical Ctrl-click during combat **not tested**.
+- **Next** Check controller interaction and camera transitions with the release viewer.
+
 ## Merge main into path-tracing (2026-12-29)
 
 - **Changed** Brought in 13 commits through 31e29b1c to keep the lighting branch current. Resolved conflicts in viewer startup and three documents. Both local rule 8 edits were already in main.

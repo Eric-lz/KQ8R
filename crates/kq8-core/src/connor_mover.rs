@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-use crate::collide::{BallStack, BoxCollider, BuildingCollider, ColliderKind, CylinderCollider, ObjectHit, OBSTACLE_BITS, PUSHABLE, SCRIPTED_PUSH};
+use crate::collide::{pair_collides, BallStack, BoxCollider, BuildingCollider, ColliderKind, CylinderCollider, ObjectHit, CONNOR_MASK, CONNOR_TYPE, OBSTACLE_BITS, PUSHABLE, SCRIPTED_PUSH};
 
 /// The ground under a point: height and unit normal (z > 0), or `None`
 /// where there is no ground (outside the terrain grid). For the terrain
@@ -66,6 +66,18 @@ pub struct Hit {
     /// A character's cylinder foot (its axis), for the push off its top
     /// (`connor-physics.md`, Q131 c; M5 5b-2).
     pub other_at: Option<[f32; 3]>,
+}
+
+/// The objects Connor is tested against now, in `order` (`None` = as
+/// listed). They were chosen by type and mask when the world was built, but
+/// a script can take the bits away later (`KQObject::collisionType`, e.g.
+/// the Swamp's `keepgate` when it opens), so the pair rule is asked again.
+pub fn solid_for_connor(objects: &[BoxCollider], order: Option<&[usize]>) -> Vec<usize> {
+    let solid = |i: &usize| objects.get(*i).is_some_and(|o| pair_collides(CONNOR_TYPE, CONNOR_MASK, o.kind.collision_type, o.kind.collision_mask));
+    match order {
+        Some(order) => order.iter().copied().filter(solid).collect(),
+        None => (0..objects.len()).filter(solid).collect(),
+    }
 }
 
 /// What the mover moves through: the ground, and the solid things a pass
@@ -2253,6 +2265,28 @@ pub(crate) mod tests {
         // An accepted touch is not recorded: the other one is kept.
         let h = scene.sweep_told(&balls, [0.0, 1000.0, 0.0], [0.0, 0.0, 0.0], &mut |h| if h.what == "post" { Told::Pushed } else { Told::Contact });
         assert_eq!(h.map(|h| h.what), Some("second".to_string()));
+    }
+
+    #[test]
+    fn an_object_whose_collision_a_script_took_away_no_longer_stops_connor() {
+        // The Swamp's keepgate: type 8224, then `collisionType -9312`.
+        let mut gate = post([0.0; 3]);
+        gate.kind = ColliderKind { collision_type: 8224, collision_mask: 0, ..Default::default() };
+        let balls = BallStack::from_box(CONNOR_BOX.0, CONNOR_BOX.1);
+        let hit = |gate: &BoxCollider| {
+            let objects = [gate.clone()];
+            let order = solid_for_connor(&objects, Some(&[0]));
+            assert_eq!(order, solid_for_connor(&objects, None));
+            let mut scene = Scene::new(&Flat(0.0), &[], &objects);
+            scene.order = Some(&order);
+            scene.sweep(&balls, [0.0, 1000.0, 0.0], [0.0, 0.0, 0.0]).map(|h| h.what)
+        };
+        assert_eq!(hit(&gate), Some("post".to_string()));
+        gate.kind.collision_type &= !9312;
+        assert_eq!(hit(&gate), None);
+        // Its own mask can still ask for Connor (Daventry's waterfall).
+        gate.kind.collision_mask = 4;
+        assert_eq!(hit(&gate), Some("post".to_string()));
     }
 
     #[test]

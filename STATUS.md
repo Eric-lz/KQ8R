@@ -1,45 +1,10 @@
 # STATUS
 
-## Menu verification (2026-12-29)
-
-The shared release executable includes Enhanced Controls and Graphics.
-26 targeted core tests and 9 viewer tests passed. The menu-changes,
-menu-normal, menu-classic, menu-classicmenu and menu-filters runs under
-target cover menu selection, restart, the original launch and save/load.
-Physical gamepad, visual layout, mouse drags and exclusive fullscreen
-switching **not tested**. See MODLOG.md for reproduction commands.
-
-## Modern controls verification (2026-12-29)
-
-Local branch modern-controls includes ksavila's credited imports, camera and
-controller adaptations b39fd8d1, and the Swamp preview change 4ceb7e16.
-Nothing was pushed. Earlier low-memory failures cleared when Windows
-allocation headroom increased. The shared release executable now builds.
-
-- 87 targeted core and 7 viewer tests passed. The Swamp test covers both
-  types of tile, two distances and an ordinary door.
-- In target/verify-newhud, logs show healing and inventory highlights,
-  then X Open and X Interact. In verify-hudtabs, the D-pad switched tabs.
-- In verify-hudorig and verify-hudorigtabs, Original ignored Modern settings,
-  simulated pad presses and the scripted tab switch.
-- In verify-hudsave, X opened Sara's door at update 34. The game saved and
-  loaded padtest, resumed Modern and accepted another interaction.
-- In verify-hudfps, Modern rendered 180 frames during 15 simulation ticks.
-- Physical controller, visual appearance and full Swamp playthrough **not tested**.
-
-From C:\Games\KQ8R run `.\target\release\kq8r.exe --game .\MASK --world Daventry`.
-Choose Modern in Options > Enhancements, try B and D-pad inventory selection,
-then repeat with `--original` and expect the classic controls and menus.
-
-## Earlier project handoff
-
-Hand-over in case the chat is lost. Updated 2026-12-26 (M6 marked **done**).
-
-M0–M6 are **done**. All 7 script-coverage batches are complete (`136/138` distinct commands, `98.6%`, `16,006/16,008` uses = `100.0%` in `docs/SCRIPT-COVERAGE.md` — only the unused `Swamp/BOILOIL.CS` `beep` typo and Daventry's `offej.cs` easter-egg `KQObject::setGroupsAlways` remain; `10/10` Connor states; `7/7` event kinds), all 46 mandatory checkpoints in `docs/MAIN-QUEST-CHECKLIST.md` are verified (`[x]`/`[~]`), all `Q208`–`Q227` are answered and implemented (`Q227` confirmed exact original behaviour; zero open recent questions in `docs/behaviour/QUESTIONS.md`), first-person mode (`F2` / `setFirstPerson`), Save-State Audit Batches A–C + compile-time exhaustive-field save/load guards, Graphics Brightness slider (`setBrightness`), fresh-install + official 1.03 `<world>/patch/` support, standalone `no-console` packaging, and the final M6 small polish/parity items are all complete. Targeted tests pass for each modified crate/module (full workspace not re-run).
+Hand-over in case the chat is lost. Updated **2026-12-30** (M0–M6 **done**, M7 **in progress**).
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest entries at the top), `README.md`, and `docs/FEATURES.md`.
 
-## Where we are (2026-12-28)
+## Where we are (2026-12-30)
 
 - **Plate trial (2026-12-29).** [Compare plate-only armour](docs/PATH-TRACING.md#plate-scale-trial) with Ctrl+Shift+[. Vulkan matched 239/239 samples and both scripted switches passed. The player saw blue scales. Corrected packed blue decoding and neutralised the steel and sky estimates. Windowless decoder check passed. The player found the softer scales looked like bubbles. Restored painted shading and changed the relief to a shallow tilt. The player preferred the overlap and requested more shine. [Live settings](docs/PATH-TRACING.md#live-plate-settings) use the player-approved defaults of 200 shine, 50 roughness, 100 relief and 10 paint. Reload and invalid edits checked on Vulkan. Performance **not tested**.
 
@@ -84,10 +49,18 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 - **Path-tracing branch only.** The [dynamic hybrid plan](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) replaces the atmosphere work. Daventry surface diagnostics passed scripted Vulkan and DX12 checks. The display GPU also passed 128/128 ray checks on both APIs and Vulkan reload. Static real-time sunlight (`--pt-sun`) passed both APIs, comparison, Vulkan reload and fallback. Traced skylight and one bounce (`--pt-bounce`) now replace uniform ambient. The [dynamic point lights](docs/PATH-TRACING.md#dynamic-point-lights) now include the pub chandelier and entrance lamp. The three [pub flames](docs/PATH-TRACING.md#pub-chandelier-flicker) now flicker independently with extended reach. Try one bounce for speed (11.5 ms versus 26.3 ms for two in the pub). The [pub comparison](docs/PATH-TRACING.md#compare-bounce-counts-in-the-pub) passed all six counts on Vulkan and DX12. At two bounces, [corrected materials](docs/PATH-TRACING.md#compare-bounce-materials) delivered 5.8 times the original incoming wall light. The [offline pub study](docs/PATH-TRACING.md#inferring-lights-from-the-pub-map) found weak evidence for an extra light under the balcony. No automatic placements. [Shadow fill with ambient occlusion](docs/PATH-TRACING.md#shadow-detail-under-the-balcony) defaults to 0.02. Both APIs measured zero ramp samples below 0.005 after fill in the scripted view. Await player feedback on shadow detail. Appearance and sustained performance are **not tested**.
 
 - **Milestones:**
-  - **M0–M6:** done (details in `docs/FEATURES.md` and `MODLOG.md`).
-  - **M7 (in progress):** Step 1 (`--original` mode & Enhanced Options/Graphics/Enhancements menus) implemented 2026-12-26; Step 2 (Enhanced 3rd-Person orbit camera) implemented and confirmed live 2026-12-27; Step 3 (Enhanced 1st-Person FPS camera with zero-latency mouse look, responsive WASD strafing, center crosshair, and right-click cursor toggle) implemented and confirmed live 2026-12-27. Ongoing bug fixing from live playthroughs and improvements over the original (ideas in `docs/M7-IDEAS.md`).
+  - **M0–M6:** done (`136/138` script commands, `100.0%` uses, all 46 mandatory checkpoints in `docs/MAIN-QUEST-CHECKLIST.md` verified, `0` open recent questions in `docs/behaviour/QUESTIONS.md`, fresh-install + official 1.03 `<world>/patch/` support, standalone `no-console` packaging).
+  - **M7 (in progress):**
+    - `--original` launch isolation & Enhanced Options / Graphics / Controls / Enhancements menus (`kq8r.cfg`, display modes, aspect ratio / resolution picker, FPS limit, Off/SMAA/FXAA, Off/4x/8x/16x anisotropic filtering, sensitivity).
+    - Modern camera & Xbox-style gamepad controls (adapted from ksavila's KQ8-REA), Enhanced 3rd-person orbit camera with trailing, and Enhanced 1st-person FPS camera with strafing, centered crosshair, and first-person pushing.
+    - Smooth animations & smooth transitions across characters, doors, moving objects, and shadows.
+    - **Improved Shadows** (`shadow_map.rs`: Off / Medium 2048² / High 4096² sun depth map with smooth poses).
+    - **Enhanced haze, atmosphere & scenery distance** (Steps 1–4 complete: per-pixel fog, smooth curve, camera-height-calibrated ground mist & rooftop separation, per-world profiles keeping enclosed Gnome/temple1–4 at `1.0×` with height fog off, and **Atmospheric Fog / Draw Distance / Height Fog** controls in **Options → Enhancements**).
 
-- **Recent completed work (Nov–Dec 2026):**
+- **Recent completed work (Dec 2026):**
+  - **2026-12-30 (Enhanced haze & scenery distance, Steps 1–4):** Per-pixel fog across terrain/buildings/models, extended outdoor scenery range (`100%`–`200%`, default `130%`) without changing gameplay/collision/AI ranges, smooth curve + camera-height-calibrated ground mist & rooftop separation, `0.96×` outdoor non-scenery model fog end, and live menu controls under **Options → Enhancements** (locked off in `--original`). Confirmed working live by user; DX12, save/load, `--original` runtime, other worlds, and GPU performance **not tested**.
+  - **2026-12-30 (Improved Shadows):** Sun-space depth shadow map (`Off` / `Medium` 2048² / `High` 4096²) with smooth animation poses, replacing overlapping projected triangles in Enhanced mode while preserving classic projections in `--original`. Confirmed live by user; GPU timing **not tested**.
+  - **2026-12-29 (Modern controls, gamepad, Enhanced menus & KQ8-REA fixes):** Integrated ksavila's Modern camera, gamepad mappings, contextual HUD prompts, Keyboard/Gamepad Controls tabs, AA/AF & monitor-aware Graphics menus, and 12 KQ8-REA bug fixes plus playtest follow-ups (Gnome start room, Modern crosshair across world travel, Swamp kettle restore, IceWorld elevator marker). Physical gamepad, exclusive fullscreen switching, and full Swamp playthrough **not tested**.
   - **2026-12-27 (F5 free camera):** Connor's movement controls pause while the free camera is active. Live play **not tested**.
   - **2026-12-27 (F2 during jumps):** The camera keeps its current view until landing and plays `no.aud` when blocked. The Weirdling's script identified the sound (Q228).
   - **2026-12-27 (Third-person return after loading):** Returning from a loaded first-person save starts the follow camera behind Connor. Live play **not tested**.
@@ -152,7 +125,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
   - `crates/kq8-core` (699 tests): game rules without Bevy — Connor movement/physics/collision/water/rope/hammer/`Tile`/`Tile2`/`Tile3`/`Scales`/rock-throw, camera + flights + shake, script runner + events, doors/chests/items/traps/hazers/push-tiles/lava-tiles/swamp-tiles/boulder/emitters/ground-anims, sound rules, speech & conversations, HUD/panels/inventory/potions/help/main-menu/submenus/magic-map, character AI & fighting (incl. tower skeleton, mandragore, dragon, Lucreto), save import/export.
   - `crates/kq8-audio` (5 tests): mixer and `cpal` sound output.
   - `crates/kq8-cli` (1 test): `kq8` CLI (`16` `*-verify` checks, `script-coverage`, `text`, `shape-parts`).
-  - `crates/kq8-viewer` / binary `kq8r` (41 tests): Bevy window, shaders (`ground_haze`, `building_light`, `object_light`, shared 32-byte `HazeBuffer`), portable `paths.rs`, optional `--features no-console` Windows GUI build + `kq8r.ico`, `ffmpeg` sidecar video, debug keys (`F`, `F3`–`F9`, `F12`, `H`, `U`), launch/test options (`docs/FEATURES.md`).
+  - `crates/kq8-viewer` / binary `kq8r`: Bevy window, shaders (`ground_haze`, `building_light`, `object_light`, shared 80-byte `HazeBuffer`), sun shadow map (`shadow_map.rs`), Modern camera/gamepad (`modern_aim.rs`, `gamepad_input.rs`), portable `paths.rs`, optional `--features no-console` Windows GUI build + `kq8r.ico`, `ffmpeg` sidecar video, debug keys (`F3`–`F10`, `F12`), launch/test options (`docs/FEATURES.md`).
   - `.github/workflows/release.yml`: Windows & Linux `.zip` release packaging with LGPL `ffmpeg`.
   - Logs: `kq8-artifacts/logs/` in dev mode (`kq8r/` in standalone mode).
 
@@ -161,12 +134,10 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 - **Path-tracing branch only.** Visual verification of the fullscreen lighting fix and its shadow boundaries is **not tested**. The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
 
 - **Deferred / remaining minor items:**
-  - **Low-priority parity details (non-blocking):** `setState Connor Wait` from jump/push/rope/talk/throw, full-armour arrival movement list (`world-change.md` 5.2), camera far plane following `setHaze`, deleted/far building walls staying solid, point lights on non-visible surfaces of a drawn building, `--smooth` shadows (whole frames) and walk↔run/some-monster smooth joins.
-  - **Intentionally deferred / dropped (per user check 2026-12-26):** Barren lava `ontop` sinking (barely works in original), monster liquid/poison damage (monsters don't die in poison/lava in original), `KQCueEvent 9877` (`orbit4`–`orbit12`) and Daventry `offej.cs` `KQObject::setGroupsAlways` (easter eggs).
+  - **Low-priority parity details (non-blocking):** `setState Connor Wait` from jump/push/rope/talk/throw, full-armour arrival movement list (`world-change.md` 5.2), camera far plane following `setHaze`, deleted/far building walls staying solid, point lights on non-visible surfaces of a drawn building.
+  - **Intentionally deferred / dropped:** Barren lava `ontop` sinking (barely works in original), monster liquid/poison damage (monsters don't die in poison/lava in original), `KQCueEvent 9877` (`orbit4`–`orbit12`) and Daventry `offej.cs` `KQObject::setGroupsAlways` (easter eggs).
 
-- **Known uninvestigated bugs / rough edges:**
-  - Dead City's `rat1` walks off the world's south edge in its first second (noted 2026-10-31).
-  - Walking into Daventry's waterfall leaves Connor `submerged` in its pool where turn/back keys no longer move him (noted 2026-10-31).
+- **Known rough edges:**
   - World-change scene build pauses the window ~0.5–0.9 s after reading.
 
 - **Untested live (unit/log-verified only; needs live playthrough or eye check):**
@@ -186,7 +157,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
   - `6a`/`6b` rope & hammer: rope top trap `On` fires on first move in `taway` instead of mid-climb (`ropeandhook.md` open question 7); hammer (`Q148`) turn-back distance, pointing along flight, requests waiting for catch.
 
 - **Suggested next steps:**
-  - Live playthrough bug fixing (starting with known bugs: Daventry waterfall pool, Dead City `rat1`), or starting M7 improvements (`docs/M7-IDEAS.md`).
+  - M7 improvements from `docs/M7-IDEAS.md` (e.g., stylized water & lava, platforming forgiveness, improved dynamic/point lighting) and ongoing playthrough verification/fixes.
 
 ## Open questions (`docs/behaviour/QUESTIONS.md`)
 

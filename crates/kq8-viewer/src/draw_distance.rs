@@ -21,9 +21,8 @@
 //!   out once, when the object is spawned. Centre turned with the object
 //!   (our choice, the note's "Do not reproduce"). Buildings (rule 40,
 //!   Q76; M1 7h): never `BOUNDS.KQ`; radius = half the diagonal of the
-//!   `.dig` header box, centre = that box's middle turned with the building
-//!   (the note's "Do not reproduce" recommendation; the original centres it
-//!   on the building's position).
+//!   `.dig` header box, centre = the building's placed origin. The box
+//!   middle also keeps rooms with distant origins visible and anchors shadows.
 //! - Items (rule 43, Q71): their type's shape in `BOUNDS.KQ`, else 100;
 //!   `tooFar` 0.83, `groupsAlways` 0x2, near 0x448, **far 0** (not drawn
 //!   when far).
@@ -69,6 +68,10 @@ pub struct DistanceTest {
     pub name: String,
     /// Ball centre in the entity's own (Bevy model) space; radius in game
     /// units.
+    pub building_centre: Option<Vec3>,
+    /// Optional visual bounds (local centre in metres, radius in game units).
+    /// Never used for collision, scripts, animation or lighting.
+    pub scenery: Option<(Vec3, f32)>,
     pub centre: Vec3,
     pub radius: f32,
     pub too_far: f32,
@@ -133,6 +136,16 @@ pub const ITEM_TOO_FAR: f32 = 0.83;
 pub const ITEM_GROUPS: [u32; 3] = [0x2, 0x448, 0];
 
 impl DistanceTest {
+    // Gnome rooms can share an origin tens of metres outside the room.
+    // Keep either sphere in range, including support for the Dragon fight.
+    fn distance(&self, reference: Vec3, transform: &Transform) -> f32 {
+        let d = reference.distance_squared(transform.transform_point(self.centre));
+        let nearest = self.building_centre.map_or(d, |middle| {
+            d.min(reference.distance_squared(transform.transform_point(middle)))
+        });
+        nearest.sqrt() * UNITS_PER_METRE - self.radius
+    }
+
     /// For `placement`, with `ball` = (centre, radius) in game units,
     /// model space, or `None` (radius 100 at the position).
     pub fn new(placement: &Placement, ball: Option<([f32; 3], f32)>, ball_from: &'static str) -> Self {
@@ -144,6 +157,8 @@ impl DistanceTest {
             object: NEXT_OBJECT.fetch_add(1, Ordering::Relaxed),
             name: placement.name.clone(),
             centre,
+            building_centre: None,
+            scenery: None,
             radius,
             too_far: placement.too_far,
             groups: [placement.groups_always, placement.groups_near, placement.groups_far],
@@ -214,10 +229,20 @@ impl ShapeBalls {
     /// (its collision shape: an animated object's current movement's).
     pub fn test_at(&self, placement: &Placement, shape_index: usize) -> DistanceTest {
         match self.shapes.get(shape_index) {
-            Some((_, Some(building))) => DistanceTest { shadow_mask: 0, ..DistanceTest::new(placement, Some(*building), "building .dig box (rule 40)") },
+            Some((_, Some((middle, radius)))) => DistanceTest {
+                shadow_mask: 0,
+                building_centre: Some(Vec3::from(crate::to_bevy(*middle, [0.0; 3]))),
+                ..DistanceTest::new(placement, Some(([0.0; 3], *radius)), "building .dig box (rule 40)")
+            },
             Some((name, None)) => self.test_shape(placement, name),
             None => self.test(placement),
         }
+    }
+
+    /// The `.dig` box middle is used by the shadow receiver's spatial
+    /// bounds, independently of the original draw-distance centre.
+    pub fn building_box_centre(&self, shape_index: usize) -> Option<[f32; 3]> {
+        self.shapes.get(shape_index)?.1.map(|(centre, _)| centre)
     }
 
     /// The test for an object whose collision shape is `shape`.
@@ -343,7 +368,7 @@ pub fn update_activity(
     camera: Query<&Transform, With<Camera3d>>,
     // Every tested entity is a root (no parent), so its own transform is
     // its place in the world, already right on the frame it is spawned.
-    mut tests: Query<(Entity, &DistanceTest, &Transform, Has<Propagate<RenderLayers>>, Option<&mut Visibility>, Has<crate::terrain_view::ShownWithH>)>,
+    mut tests: Query<(Entity, &DistanceTest, &Transform, Option<&Propagate<RenderLayers>>, Option<&mut Visibility>, Has<crate::terrain_view::ShownWithH>)>,
     layered: Query<(), (With<Mesh3d>, With<RenderLayers>)>,
     mut point: ResMut<ActivePoint>,
     mut states: ResMut<ObjectActivity>,
@@ -368,6 +393,9 @@ pub fn update_activity(
     let from_connor = if rules.camera { None } else { connor.iter().next() };
     let Some(reference) = from_connor.or(camera.iter().next()).map(|t| t.translation) else { return };
     let limit = light.haze.visible;
+    let eye = camera.iter().next().map_or(reference, |t| t.translation);
+    let scenery_limit = light.haze_buffer.scenery_limit(&light.haze);
+    let mut extra = 0;
     point.at = light.haze_on.then(|| game(reference));
     point.limit = limit;
     let mut seen = HashSet::new();
@@ -379,9 +407,8 @@ pub fn update_activity(
     // is off and the farthest that is not.
     let mut nearest_off: Option<(f32, f32, String)> = None;
     let mut farthest_on: Option<(f32, f32, String)> = None;
-    for (entity, test, transform, has_layer, visibility, with_h) in &mut tests {
-        let centre = transform.transform_point(test.centre);
-        let d = (reference - centre).length() * UNITS_PER_METRE - test.radius;
+    for (entity, test, transform, layer, visibility, with_h) in &mut tests {
+        let d = test.distance(reference, transform);
         // Rule 36: hidden = off; makeActive = near; else by distance.
         let hidden = sim.as_ref().map_or(test.hidden, |s| s.active.world.hidden_now(&test.name, test.hidden));
         // Hidden by its file and shown by a script (objects.md "Hidden
@@ -419,7 +446,15 @@ pub fn update_activity(
         if let Some(&f) = rules.groups_far.get(&lower_name) {
             far = f;
         }
-        let drawn = is_drawn(hidden, light.haze_on, activity.groups(always, near, far));
+        let normal = is_drawn(hidden, light.haze_on, activity.groups(always, near, far));
+        // Only add visible scenery that lost its drawing group to distance.
+        // Keep activity and all script-controlled group bits unchanged.
+        let drawn = normal || (!hidden && light.haze_on && light.haze_buffer.per_pixel()
+            && activity != Activity::Near && (near | far) & DRAW_BITS != 0
+            && test.scenery.is_some_and(|(centre, radius)| {
+                let reach = (scenery_limit + radius) / UNITS_PER_METRE;
+                eye.distance_squared(transform.transform_point(centre)) < reach * reach
+            }));
         // U-3 (rule 37): animated objects and characters tick only with
         // bit 0x1 (their class adds it to the near set).
         if test.animated {
@@ -431,10 +466,17 @@ pub fn update_activity(
                 changes.push(format!("draw distance: [{}] {activity:?}: {} (object-lighting.md rule 37: the update tick)", test.name, if tick { "updated again" } else { "frozen: drawn, not updated" }));
             }
         }
-        if !drawn && !has_layer {
-            commands.entity(entity).insert(Propagate(RenderLayers::layer(OFF_LAYER)));
-        } else if drawn && has_layer {
-            commands.entity(entity).remove::<Propagate<RenderLayers>>();
+        // Shadow and wall-light systems skip roots with an explicit layer.
+        // Keep that marker on distant scenery but let the camera see layer 0.
+        if normal {
+            if layer.is_some() {
+                commands.entity(entity).remove::<Propagate<RenderLayers>>();
+            }
+        } else {
+            let desired = RenderLayers::layer(if drawn { 0 } else { OFF_LAYER });
+            if layer.is_none_or(|l| l.0 != desired) {
+                commands.entity(entity).insert(Propagate(desired));
+            }
         }
         if !seen.insert(test.object) {
             continue;
@@ -456,6 +498,7 @@ pub fn update_activity(
         *counts.entry(activity).or_default() += 1;
         *sources.entry(test.ball_from).or_default() += 1;
         hidden_objects += usize::from(!drawn);
+        extra += usize::from(drawn && !normal);
         let to_position = (reference - transform.translation).length() * UNITS_PER_METRE;
         let entry = Some((d + test.radius, to_position, test.name.clone()));
         if activity == Activity::Off {
@@ -497,7 +540,7 @@ pub fn update_activity(
         log_state.last = Some(now);
         let r = game(reference);
         log.detail(format!(
-            "draw distance {}: from {} ({:.0}, {:.0}, {:.0}), limit {limit:.0}: of {} objects {} near, {} far, {} off; {hidden_objects} not drawn; {} meshes on the hidden layer; nearest off {}; farthest near/far {}",
+            "draw distance {}: from {} ({:.0}, {:.0}, {:.0}), limit {limit:.0}: of {} objects {} near, {} far, {} off; {hidden_objects} not drawn; {} meshes with explicit layers; {extra} extra scenery objects; nearest off {}; farthest near/far {}",
             if light.haze_on { "on" } else { "off (F8)" },
             if from_connor.is_some() { "Connor" } else { "the camera" },
             r[0],
@@ -642,6 +685,28 @@ fn describe(o: &Option<(f32, f32, String)>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnome_start_room_and_placed_origin_are_both_in_range() {
+        let balls = ShapeBalls::new(None, [("gnome05.dig", [-12800., -68352., -256.], [15360., -31488., 3328.])].into_iter());
+        let p = Placement::from_section(&kq8_data::kq_text::parse(b"[gnome05]\n")[0]);
+        let test = balls.test_at(&p, 0);
+        let start = Vec3::from(crate::to_bevy([3947., -61235., 25.], [0.; 3]));
+        assert!(test.distance(start, &Transform::IDENTITY) < 0.);
+        assert!(test.distance(Vec3::ZERO, &Transform::IDENTITY) < 0.);
+        assert!(test.distance(Vec3::splat(1000.), &Transform::IDENTITY) > 25000.);
+    }
+
+    #[test]
+    fn building_distance_uses_origin_but_keeps_box_middle_for_shadows() {
+        let shape = ShapeBalls::new(None, [("room.dig", [0.0, 0.0, 0.0], [100.0, 200.0, 300.0])].into_iter());
+        let mut placement = Placement::from_section(&kq8_data::kq_text::parse(b"[room]\n")[0]);
+        placement.name = "room".into();
+        let test = shape.test_at(&placement, 0);
+        assert_eq!(test.centre, Vec3::ZERO);
+        assert!((test.radius - 187.08287).abs() < 0.01);
+        assert_eq!(shape.building_box_centre(0), Some([50.0, 100.0, 150.0]));
+    }
 
     #[test]
     fn character_bounds_lookup_uses_three_exact_case_sensitive_steps() {

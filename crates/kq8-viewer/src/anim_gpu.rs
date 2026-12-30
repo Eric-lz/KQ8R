@@ -584,7 +584,7 @@ impl Slots {
                         Mesh3d(gpu.topologies[part.topology as usize].clone()),
                         bevy::mesh::MeshTag::new(tag(part.node_frame, amount, joins[k])),
                         Transform::from_translation(offset),
-                        crate::shadow_view::AnimSlot { source: source.clone(), sequence, node: part.node as usize, material: part.material, offset },
+                        crate::shadow_view::AnimSlot { topology: part.topology, source: source.clone(), sequence, node: part.node as usize, material: part.material, offset },
                     ));
                     if let Some((lo, hi)) = self.aabb {
                         e.insert(bevy::camera::primitives::Aabb::from_min_max(lo - offset, hi - offset));

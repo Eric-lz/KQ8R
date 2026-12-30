@@ -749,19 +749,23 @@ impl EnhancedGraphicsState {
 // 3. Enhancements screen (`MenuScreen::Enhancements`, M7-only)
 // ---------------------------------------------------------------------------
 
-pub const ENH_PAGE_ROW_COUNT: usize = 6;
-pub const ENH_BACK_ROW: usize = 5;
+pub const ENH_PAGE_ROW_COUNT: usize = 10;
+pub const ENH_BACK_ROW: usize = 9;
 
 pub const ENH_PAGE_ROW_RECTS: [[i32; 4]; ENH_PAGE_ROW_COUNT] = [
-    [40, 100, 600, 130], // 0: Smooth Animations
-    [40, 135, 600, 165], // 1: Smooth Join (slider; active when Smooth Animations is on)
-    [40, 180, 600, 210], // 2: Widescreen HUD
-    [40, 230, 600, 260], // 3: 3rd-Person Camera
-    [40, 265, 600, 295], // 4: 1st-Person Camera
-    ENH_BACK_RECT,       // 5: Back to Options Menu
+    [40, 68, 600, 98],   // 0: Smooth Animations
+    [40, 102, 600, 132], // 1: Smooth Join (slider; active when Smooth Animations is on)
+    [40, 144, 600, 174], // 2: Widescreen HUD
+    [40, 186, 600, 216], // 3: 3rd-Person Camera
+    [40, 220, 600, 250], // 4: 1st-Person Camera
+    [40, 262, 600, 292], // 5: Improved Shadows
+    [40, 304, 600, 334], // 6: Atmospheric Fog
+    [40, 338, 600, 368], // 7: Draw Distance (active when Atmospheric Fog is Enhanced)
+    [40, 372, 600, 402], // 8: Height Fog (active when Atmospheric Fog is Enhanced)
+    ENH_BACK_RECT,       // 9: Back to Options Menu
 ];
 
-pub const ENH_JOIN_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 148, ENH_SLIDER_RIGHT, 158];
+pub const ENH_JOIN_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 112, ENH_SLIDER_RIGHT, 122];
 
 /// State machine for the M7 Enhancements screen.
 #[derive(Debug, Clone)]
@@ -782,8 +786,9 @@ impl EnhancementsState {
 
     pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
         match row {
-            0 | 2 | 3 | 4 | ENH_BACK_ROW => true,
+            0 | 2 | 3 | 4 | 5 | 6 | ENH_BACK_ROW => true,
             1 => kq8r.smooth_animations,
+            7 | 8 => kq8r.atmospheric_fog == crate::kq8r_settings::AtmosphericFog::Enhanced,
             _ => false,
         }
     }
@@ -856,6 +861,47 @@ impl EnhancementsState {
         }
     }
 
+    fn step_shadows(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        kq8r.improved_shadows = kq8r.improved_shadows.step(delta);
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            EnhancedAction::Note(format!("enhancements Improved Shadows -> {}", kq8r.improved_shadows.label())),
+        ]
+    }
+
+    fn step_atmospheric_fog(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        kq8r.atmospheric_fog = kq8r.atmospheric_fog.step(delta);
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            EnhancedAction::Note(format!("enhancements Atmospheric Fog -> {}", kq8r.atmospheric_fog.label())),
+        ]
+    }
+
+    fn step_draw_distance(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        if kq8r.atmospheric_fog != crate::kq8r_settings::AtmosphericFog::Enhanced {
+            return Vec::new();
+        }
+        kq8r.draw_distance = kq8r.draw_distance.step(delta);
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            EnhancedAction::Note(format!("enhancements Draw Distance -> {}", kq8r.draw_distance.label())),
+        ]
+    }
+
+    fn toggle_height_fog(&self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        if kq8r.atmospheric_fog != crate::kq8r_settings::AtmosphericFog::Enhanced {
+            return Vec::new();
+        }
+        kq8r.height_fog = !kq8r.height_fog;
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            EnhancedAction::Note(format!(
+                "enhancements Height Fog -> {}",
+                if kq8r.height_fog { "On" } else { "Off" }
+            )),
+        ]
+    }
+
     fn toggle_widescreen_hud(&self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
         kq8r.widescreen_hud = !kq8r.widescreen_hud;
         vec![
@@ -902,6 +948,10 @@ impl EnhancementsState {
             2 => self.toggle_widescreen_hud(kq8r),
             3 => self.step_camera(delta, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
+            5 => self.step_shadows(delta, kq8r),
+            6 => self.step_atmospheric_fog(delta, kq8r),
+            7 => self.step_draw_distance(delta, kq8r),
+            8 => self.toggle_height_fog(kq8r),
             _ => Vec::new(),
         }
     }
@@ -912,6 +962,10 @@ impl EnhancementsState {
             2 => self.toggle_widescreen_hud(kq8r),
             3 => self.step_camera(1, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
+            5 => self.step_shadows(1, kq8r),
+            6 => self.step_atmospheric_fog(1, kq8r),
+            7 => self.step_draw_distance(1, kq8r),
+            8 => self.toggle_height_fog(kq8r),
             ENH_BACK_ROW => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
@@ -969,12 +1023,17 @@ impl EnhancementsState {
                 enabled: Self::is_row_enabled(row, kq8r),
             }
         };
+        let fog_enhanced = kq8r.atmospheric_fog == crate::kq8r_settings::AtmosphericFog::Enhanced;
         let rows = vec![
             value(0, "Smooth Animations", on_off(kq8r.smooth_animations, texts).to_string(), true),
             slider(1, "Smooth Join", smooth_join_to_slider(kq8r.smooth_join_ms), ENH_JOIN_SLIDER_RECT),
             value(2, "Widescreen HUD", on_off(kq8r.widescreen_hud, texts).to_string(), true),
             value(3, "3rd-Person Camera", kq8r.camera_style.to_string(), true),
             value(4, "1st-Person Camera", on_off(kq8r.enhanced_1p_camera, texts).to_string(), true),
+            value(5, "Improved Shadows", kq8r.improved_shadows.label().into(), true),
+            value(6, "Atmospheric Fog", kq8r.atmospheric_fog.label().into(), true),
+            value(7, "Draw Distance", kq8r.draw_distance.label().into(), fog_enhanced),
+            value(8, "Height Fog", on_off(kq8r.height_fog, texts).to_string(), fog_enhanced),
             EnhancedRow {
                 row_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
                 label_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
@@ -1108,11 +1167,27 @@ mod tests {
         st.move_selection(1, &kq8r);
         assert_eq!(st.selected, 4);
         st.move_selection(1, &kq8r);
+        assert_eq!(st.selected, 5);
+        st.move_selection(1, &kq8r);
+        assert_eq!(st.selected, 6);
+        st.move_selection(1, &kq8r);
+        assert_eq!(st.selected, 7);
+        st.move_selection(1, &kq8r);
+        assert_eq!(st.selected, 8);
+        st.move_selection(1, &kq8r);
         assert_eq!(st.selected, ENH_BACK_ROW);
         st.move_selection(1, &kq8r);
         assert_eq!(st.selected, 0);
         st.move_selection(-1, &kq8r);
         assert_eq!(st.selected, ENH_BACK_ROW);
+        st.move_selection(-1, &kq8r);
+        assert_eq!(st.selected, 8);
+        st.move_selection(-1, &kq8r);
+        assert_eq!(st.selected, 7);
+        st.move_selection(-1, &kq8r);
+        assert_eq!(st.selected, 6);
+        st.move_selection(-1, &kq8r);
+        assert_eq!(st.selected, 5);
         st.move_selection(-1, &kq8r);
         assert_eq!(st.selected, 4);
         st.move_selection(-1, &kq8r);
@@ -1121,7 +1196,7 @@ mod tests {
         assert_eq!(st.selected, 2);
 
         // Clicking disabled Smooth Join slider does nothing.
-        assert!(st.click_at([430.0, 153.0], &mut kq8r).0.is_empty());
+        assert!(st.click_at([430.0, 117.0], &mut kq8r).0.is_empty());
         assert_eq!(st.selected, 2);
 
         // Toggle Widescreen HUD & Smooth Animations.
@@ -1191,7 +1266,7 @@ mod tests {
             camera_style: CameraStyle::Enhanced,
             enhanced_1p_camera: true,
         }));
-        let (a_drag, dragging) = st.click_at([430.0, 153.0], &mut kq8r);
+        let (a_drag, dragging) = st.click_at([430.0, 117.0], &mut kq8r);
         assert_eq!(dragging, Some(1));
         assert_eq!(kq8r.smooth_join_ms, 250);
         assert!(a_drag.contains(&EnhancedAction::ApplyKq8rSettings {
@@ -1242,8 +1317,79 @@ mod tests {
         let settings = Kq8rSettings { enhanced_1p_camera: true, ..Default::default() };
         let mut page = EnhancementsState { selected: 4 };
         page.move_selection(1, &settings);
+        assert_eq!(page.selected, 5);
+        page.move_selection(1, &settings);
+        assert_eq!(page.selected, 6);
+        page.move_selection(1, &settings);
+        assert_eq!(page.selected, 7);
+        page.move_selection(1, &settings);
+        assert_eq!(page.selected, 8);
+        page.move_selection(1, &settings);
         assert_eq!(page.selected, ENH_BACK_ROW);
-        assert_eq!(page.view(&SubmenuTexts::default(), &settings).rows.len(), 6);
+        assert_eq!(page.view(&SubmenuTexts::default(), &settings).rows.len(), ENH_PAGE_ROW_COUNT);
+    }
+
+    #[test]
+    fn improved_shadows_cycle_by_click_arrows_and_enter() {
+        use crate::kq8r_settings::ShadowQuality::*;
+        let mut settings = Kq8rSettings::default();
+        let mut page = EnhancementsState::default();
+        let texts = SubmenuTexts::default();
+        assert_eq!(page.view(&texts, &settings).rows[5].label, "Improved Shadows");
+        page.click_at([320., 277.], &mut settings);
+        assert_eq!(settings.improved_shadows, High);
+        assert_eq!(page.view(&texts, &settings).rows[5].kind, EnhancedRowKind::Value { value: "High".into() });
+        page.activate(&mut settings);
+        assert_eq!(settings.improved_shadows, Off);
+        for (delta, expected) in [(-1, High), (-1, Medium), (-1, Off), (1, Medium), (1, High), (1, Off)] {
+            page.adjust_left_right(delta, &mut settings);
+            assert_eq!(settings.improved_shadows, expected);
+        }
+    }
+
+    #[test]
+    fn fog_controls_cycle_disable_when_original_and_persist() {
+        use crate::kq8r_settings::{AtmosphericFog::*, DrawDistance::*};
+        let mut settings = Kq8rSettings::default();
+        let mut page = EnhancementsState::default();
+        let texts = SubmenuTexts::default();
+
+        // Rows 6, 7, 8 are enabled by default in Enhanced mode.
+        let view = page.view(&texts, &settings);
+        assert_eq!(view.rows[6].label, "Atmospheric Fog");
+        assert_eq!(view.rows[7].label, "Draw Distance");
+        assert_eq!(view.rows[8].label, "Height Fog");
+        assert!(view.rows[6].enabled && view.rows[7].enabled && view.rows[8].enabled);
+
+        // Cycle Draw Distance and toggle Height Fog.
+        page.selected = 7;
+        page.activate(&mut settings);
+        assert_eq!(settings.draw_distance, P150);
+        page.adjust_left_right(-1, &mut settings);
+        assert_eq!(settings.draw_distance, P130);
+        page.selected = 8;
+        page.activate(&mut settings);
+        assert!(!settings.height_fog);
+
+        // Switch Atmospheric Fog to Original: rows 7 & 8 grey out and are skipped.
+        page.selected = 6;
+        page.activate(&mut settings);
+        assert_eq!(settings.atmospheric_fog, Original);
+        let view_orig = page.view(&texts, &settings);
+        assert!(!view_orig.rows[7].enabled && !view_orig.rows[8].enabled);
+        page.move_selection(1, &settings);
+        assert_eq!(page.selected, ENH_BACK_ROW);
+        page.move_selection(-1, &settings);
+        assert_eq!(page.selected, 6);
+
+        // Clicking disabled Draw Distance / Height Fog does nothing.
+        assert!(page.click_at([320., 353.], &mut settings).0.is_empty());
+        assert!(page.click_at([320., 387.], &mut settings).0.is_empty());
+        assert_eq!(settings.draw_distance, P130);
+        assert!(!settings.height_fog);
+
+        // Persistence round-trip.
+        assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()), settings);
     }
 
     #[test]

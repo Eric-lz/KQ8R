@@ -76,6 +76,7 @@ mod load;
 mod loading_screen;
 mod log;
 mod memory;
+mod fullscreen_switch;
 mod menu_enhanced;
 mod menu_view;
 mod movie_view;
@@ -87,6 +88,7 @@ mod renderer;
 #[cfg(feature = "path-tracing")]
 mod path_tracing;
 mod scene_lights;
+mod shadow_map;
 mod shadow_view;
 mod smooth_view;
 mod sound_view;
@@ -212,6 +214,7 @@ struct Args {
     no_ai: bool,
     /// `--god`: start with god mode on (F3 flips it).
     god: bool,
+    camera: Option<kq8_core::kq8r_settings::CameraStyle>,
     /// `--special ITEMS,N`: before update N + 1, Connor gets
     /// `KQMonster::setState Connor special ITEMS` as if from a script
     /// (M3 3i-7 test; ITEMS uses `;` between items, e.g.
@@ -299,6 +302,7 @@ fn parse_args() -> Result<Args, String> {
         combat_level: None,
         no_ai: false,
         god: false,
+        camera: None,
         special: None,
         command: Vec::new(),
         console: Vec::new(),
@@ -416,6 +420,11 @@ fn parse_args() -> Result<Args, String> {
             }
             "--no-ai" => a.no_ai = true,
             "--god" => a.god = true,
+            "--camera" => {
+                let name = value()?;
+                a.camera = Some(kq8_core::kq8r_settings::CameraStyle::launch_value(&name)
+                    .ok_or_else(|| format!("--camera expects classic, orbit or modern, got {name}"))?);
+            }
             "--swing" => {
                 let v = value()?;
                 let usage = "--swing needs NAME,UPDATE[,big] e.g. goblin22,60".to_string();
@@ -629,6 +638,7 @@ Usage:
   cargo play --world <world> [OPTIONS]  loads a specific world. 
 
 Showing things:
+  --camera classic|orbit|modern  third-person camera for this run only
   --original                 classic 1998 mode (original menus & options, M7 settings disabled)
   --path-tracing             enhanced Daventry ground lighting (requires path-tracing build, ] compares)
   --pt-surfaces              Daventry surface diagnostics without baking (path-tracing build, ] cycles)
@@ -886,7 +896,8 @@ fn main() -> ExitCode {
     } else {
         kq8r_settings.fps_limit
     };
-    let effective_camera_style = kq8r_settings.camera_style.for_mode(game_mode);
+    let saved_style = kq8r_settings.camera_style;
+    let effective_camera_style = args.camera.unwrap_or(saved_style).for_mode(game_mode);
     let effective_enhanced_1p = if game_mode.is_original() {
         false
     } else {
@@ -1045,7 +1056,14 @@ fn main() -> ExitCode {
             .set(args.renderer.plugin(trace && args.ray_check)),
     )
     .insert_resource(renderer::RendererChoice(args.renderer))
-    .add_systems(Update, renderer::report_renderer);
+    .insert_resource(gui_view::NoOsCursorGrab(
+        args.frames.is_some()
+            || args.turbo
+            || args.audit_file.is_some()
+            || args.audit_watchdog,
+    ))
+    .add_systems(Update, renderer::report_renderer)
+    .add_systems(Last, gui_view::release_cursor_on_exit);
     if args.turbo {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_nanos(66_666_667),
@@ -1066,7 +1084,7 @@ fn main() -> ExitCode {
             opts.haze,
         ),
     });
-    object_light::add(&mut app);
+    object_light::add(&mut app, game_mode);
     building_light::add(&mut app);
     ground_haze::add(&mut app);
     draw_distance::add(&mut app);
@@ -1085,6 +1103,7 @@ fn main() -> ExitCode {
             // and run by `world_build::build_pending` at Startup (or later
             // when a New game is started from the Main Menu, M4 4f-3).
             world_build::add(&mut app);
+            shadow_map::install(&mut app, game_mode, kq8r_settings.improved_shadows);
             #[cfg(feature = "path-tracing")]
             if opts.direct_sun {
                 path_tracing::add_sun(
@@ -1099,7 +1118,7 @@ fn main() -> ExitCode {
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);
-                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync));
+                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync, object_light::sync_fog_settings));
                 app.add_systems(Update, menu_enhanced::sync_display.before(menu_view::menu_step));
             }
             world_build::remember_options(app.world_mut(), &opts);
@@ -1107,18 +1126,26 @@ fn main() -> ExitCode {
                 app.insert_resource(world_build::BeginNow(args.world.clone()));
             }
             if let Ok(game_dir) = GameDir::open(&opts.game) {
-                let menu_res = menu_view::MenuView::load(
+                let mut menu_res = menu_view::MenuView::load(
                     &game_dir,
                     skip_menu,
                     game_mode,
                     kq8r_settings.clone(),
                     &mut shared.log.lock().unwrap(),
                 );
+                if game_mode.is_enhanced() && args.camera.is_some() {
+                    menu_res.style_before_override = Some(saved_style);
+                }
                 let factor = kq8_core::submenus::brightness_factor(menu_res.options.brightness);
                 let (haze, haze_on, haze_buf) = {
+                    let mut haze_res = app.world_mut().resource_mut::<object_light::HazeBuffer>();
+                    haze_res.set_world(&args.world);
+                    haze_res.apply_settings(&menu_res.kq8r_settings);
+                    let haze_buf = haze_res.clone();
                     let mut light = app.world_mut().resource_mut::<object_light::ObjectLight>();
                     light.brightness = factor;
-                    (light.haze, light.haze_on, light.haze_buffer.clone())
+                    light.haze_buffer = haze_buf.clone();
+                    (light.haze, light.haze_on, haze_buf)
                 };
                 object_light::write_haze_buffer(
                     app.world_mut().resource_mut::<Assets<bevy::render::storage::ShaderBuffer>>().as_mut(),
@@ -1197,7 +1224,6 @@ fn main() -> ExitCode {
                 .add_systems(FixedUpdate, audit_view::audit_step.after(anim_view::anim_step).after(gui_view::gui_step).run_if(world_build::running))
                 .add_systems(Update, (audit_view::audit_batch_input_sync, audit_view::audit_advance_step).chain().after(movie_view::movie_step))
                 // Characters' shadows (M4 4d-7b-2), with this frame's poses.
-                .add_systems(PostUpdate, (anim_view::shadow_draw, shadow_view::object_shadow_draw).after(bevy::transform::TransformSystems::Propagate).run_if(world_build::running))
                 .add_systems(Update, gui_view::fit_screen)
                 .add_systems(Update, debug_menu::debug_menu_toggle.before(menu_view::menu_step))
                 .add_systems(Update, (debug_menu::debug_menu_interact, debug_menu::debug_menu_scroll).chain().after(debug_menu::debug_menu_toggle))
@@ -1213,7 +1239,10 @@ fn main() -> ExitCode {
         }
     }
     timeline::add_marks(&mut app);
-    app.run();
+    {
+        let _cursor_clip_guard = gui_view::OsCursorClipGuard;
+        app.run();
+    }
     // The console's typing line gives the terminal back.
     console::close_screen();
 
@@ -1414,6 +1443,7 @@ fn place_camera(orbit: Res<Orbit>, settings: Res<Settings>, mut camera: Single<&
 }
 
 fn frame_stats(
+    mut benchmark: Local<(Option<Instant>, Vec<u128>)>,
     mut settings: ResMut<Settings>,
     shared: Res<Shared>,
     orbit: Option<Res<Orbit>>,
@@ -1422,6 +1452,24 @@ fn frame_stats(
 ) {
     let mut s = shared.stats.lock().unwrap();
     s.frames += 1;
+    // A bounded run can use a simulated clock. Measure real frame intervals
+    // after warm-up separately from the game's delta time.
+    if let Some(limit) = settings.frame_limit {
+        if s.frames > 120 {
+            if let Some(last) = benchmark.0.replace(Instant::now()) {
+                benchmark.1.push(last.elapsed().as_micros());
+            }
+            if s.frames == limit && !benchmark.1.is_empty() {
+                let samples = &mut benchmark.1;
+                samples.sort_unstable();
+                let n = samples.len();
+                shared.log.lock().unwrap().summary(format!(
+                    "wall clock after warm-up: {n} frames, median {} us, p95 {} us",
+                    samples[n / 2], samples[(95 * n).div_ceil(100) - 1]
+                ));
+            }
+        }
+    }
     let ms = time.delta_secs() * 1000.0;
     if s.frames == 1 {
         s.first_frame_after_ms = Some(settings.started.elapsed().as_millis());

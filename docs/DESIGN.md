@@ -2596,9 +2596,9 @@ Improvements already noted (original behaviour we copy until then):
 
 - Pushed barrels go through walls (`pushing.md` rule 4.1, the user's
   check 2026-10-18): make walls stop them, after M7.
-- Character shadows darken the ground twice where parts of the figure
+- In Original mode character shadows darken the ground twice where parts of the figure
   overlap (`characters.md` rule 36, the user's check 2026-10-19): draw
-  each shadow as one even shape, after M7. A way (2026-10-22): a
+  each shadow as one even shape in Enhanced mode (implemented below, 2026-12-30). The initial idea (2026-10-22) was a
   **shadow map** drawn by the graphics card (the characters seen from
   the sun into a hidden depth picture; the ground and buildings check it
   per point), so a spot is darkened once however many parts cover it,
@@ -5102,3 +5102,251 @@ and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
 Keep the lighting experiments and bring in the controls and graphics menus
 from main. Register both sets of systems independently, keep their Enhanced
 mode checks and test both launch modes with path tracing compiled in.
+
+### Modern camera follow-up from ksavila PR #2 (2026-12-29)
+
+1. Keep the three menu choices and add a one-run camera override. Apply the
+   original launch lock last and preserve the saved setting on menu writes.
+2. Make Modern yield to scripted views and special movement. Limit turning
+   per simulation tick and preserve the angle when resuming a nearby view.
+3. Match crosshair previews to weapon and interaction rules. Keep the
+   existing controller actions, river distances and Swamp puzzle protection.
+4. Let the inventory key release the cursor, support right-drag look and
+   keep interface scrolling separate from zoom. Smooth shake only for drawing.
+5. Verify both launch modes, configuration, transitions and save/load.
+   Source: https://github.com/Eric-lz/KQ8R/pull/2 (fe9da1f7).
+
+### 2026-12-29 — Port the KQ8-REA fixes
+
+1. Compare each patch with the current movement, collision and script rules.
+   Port the gate, pillar, pedestal walk, tower and portal corrections separately.
+2. Correct dormant actors and attack timing. Check what survives a save and load.
+3. Correct item clicks, animated DX12 drawing and building distance checks.
+   Protect Enhanced fullscreen selection against refused display modes.
+4. Check whether the fork's delayed fall request exists here before changing it.
+5. Use focused tests and logs in both modes. Keep original game rules shared
+   and leave Enhanced-only display choices disabled in Original.
+
+### Follow-up to the KQ8-REA playtest
+
+1. Keep the building origin test and include the room geometry when its
+   origin is remote. Check Gnome's starting floor with haze enabled.
+2. Keep the Modern aiming overlay alive through world teardown and reload.
+3. Read the saved Swamp kettle flag before the first movement update and
+   restore both clean water materials and the matching ground damage flags.
+4. Exclude the Ice World elevator's script-only destination marker from
+   physical blocking. Check walking and the elevator prompt independently.
+5. Verify both launch modes with isolated runtime logs and targeted tests.
+
+## Enhanced directional shadows (2026-12-30)
+
+Plan before implementation
+
+1. Keep the old projected triangles for Original mode. In Enhanced mode use
+   the same visible model frames, sun direction, masks and script switches.
+2. Draw those triangles once into a shared 2048-square depth image on the
+   graphics card. Follow Connor in whole image pixels over a 30,000-unit
+   span. Keep the map separate from the gameplay camera and activity tests.
+3. Compare ground and building points with that image before haze. Blend
+   neighbouring comparisons for softer edges and fade near the boundary.
+   Keep baked light maps. No new saved state or game files.
+4. Test projection, overlap and range, then check both launch modes in
+   logs, including live shadow switches. Measure preparation time and
+   check shader errors. Keep visual checks for the player.
+
+Implementation
+
+`crates/kq8-viewer/src/shadow_map.rs` checks the launch mode at startup.
+Original registers the projected shadow systems and supplies zero projection
+rows to the shared ground and building shaders. Improved Shadows collects the
+existing model triangles on the CPU, then sends them to the graphics card
+in one draw. The nearest depth along each sun ray wins. The two surfaces
+use the same four neighbouring depth comparisons and fade across the outer
+fifth of the map. Ordinary lighting and haze still apply.
+
+The map spans 30,000 units **across** the sun's view, with Connor in the
+middle. It replaces the old vertical terrain and nearby building cutoffs.
+It does not keep an actor visible beyond the game's draw distance. Only
+eligible models write depth, so a floor between a caster and a lower
+surface cannot block the shadow. With smoothing off the model points
+come from the animation frame cache.
+
+### Improved Shadows switch (2026-12-30)
+
+1. Add an On by default setting under Options > Enhancements and save it
+   in kq8r.cfg. Leave the separate Graphics shadow categories alone.
+2. On resuming play, run just the chosen renderer. Clear the sun projection
+   when switching off and hide cached projected meshes when switching on.
+   Original mode always registers only the projected renderer.
+3. Check mouse and keyboard navigation, persistence, switching both ways,
+   and Original mode with an Enhanced settings file present.
+
+The Enhanced viewer reads `improved_shadows` from the menu when play
+resumes. Switching off clears the projection rows and the triangle list.
+Switching on removes cached classic meshes from the camera's view without
+changing which ones are hidden by gameplay. Switching back restores their
+normal camera layer. The quality selector below replaces the On/Off switch.
+The viewer log records each switch. `shadow-map.log` contains sun map
+counts and `shadows.log` keeps the classic object counts.
+
+### Smooth shadow poses (2026-12-30)
+
+1. Keep the same movement transition weights sent to the model shader
+   and the index of each part's triangles. Read the model's actual frame
+   and blend amount after animation updates.
+2. With Improved Shadows and Smooth Animations both enabled, place each
+   corner between frames and then blend from the previous movement, in
+   the same order as the visible model. Use the existing single depth pass.
+   Leave classic projection and gameplay timing alone.
+3. The player requested visual testing on their side. Only check compilation here.
+
+The sun pass uses the packed animation points already in memory. Each
+model part's mesh tag supplies the same frame and blend fraction the
+graphics card uses. The animation system shares the transition weights
+it just uploaded so the shadow never needs a separate timer.
+
+### Shadow quality (2026-12-30)
+
+1. Replace the Improved Shadows toggle with Off, Medium and High. Map
+   old enabled values to Medium and disabled values to Off. Default to Medium.
+2. Use one depth image sized to the selected quality, with the same
+   coverage, animation poses and distance fade. Update the pixel grid
+   and receiver bindings together. Keep Original on classic projections.
+3. Check settings migration, cycling, projection stability, live changes
+   and both launch modes using focused tests and logs.
+
+Medium uses 2048 × 2048 depth samples (16 MiB) and High uses 4096 × 4096
+(64 MiB). Both cover 30,000 units across. On resume the viewer replaces
+the image for current ground and building materials and remembers the
+new image for future materials and world loads. Off uses a one-pixel
+placeholder like Original, releasing the previous map once unused.
+
+## Enhanced haze and scenery distance (2026-12-30)
+
+**Steps 1–4 implemented.** Enhanced calculates
+fog at each pixel. The shared 80-byte buffer (5 × `vec4<f32>`) holds
+separate fade rates for ordinary models and scenery, the scenery limit,
+the sky colour, and the per-world atmosphere tuning (`curve_power` and
+`height_fog`). Zero rates and `[1.0, 0.0, 0.0, 0.0]` atmosphere select
+the classic calculations. The buffer keeps its launch mode when the world
+or brightness changes. Particles use emitter fog.
+
+**Options → Enhancements** provides three controls right below Improved
+Shadows (persisted in `kq8r.cfg`, ignored in `--original`):
+- **Atmospheric Fog**: `Original` or `Enhanced` (default `Enhanced`).
+- **Draw Distance**: `100%`, `130%`, `150%`, `175%`, or `200%` (default
+  `130%`; enabled only when Atmospheric Fog is Enhanced; scales outdoor
+  scenery limit and fade end while keeping camera far planes updated).
+- **Height Fog**: `Off` or `On` (default `On`; enabled only when
+  Atmospheric Fog is Enhanced).
+
+Buildings, doors, and large static scenery (`radius >= 1,000`) are tagged
+at load time whenever the launch mode is Enhanced so toggling Atmospheric
+Fog live works without reloading the world. In `--original`, all three
+controls stay disabled for the entire session.
+
+In Enhanced mode, the three shaders apply a smooth fog curve
+(`smoothstep(0.0, 1.0, pow(t, curve_power))`) and camera-relative
+height fog calibrated to the normal ~1,800-unit camera height above flat
+ground. Low ground mist starts at 35% of `haze_start` (reaching full
+mist spread near 105% of `haze_start`, `dy` from `-1800` to `-100`)
+while clearing mid-distance rooftops (`dy` from `-400` to `+1400`) and
+keeping exact endpoints (`0` near the camera and `1` at full fog at
+every height). Outdoor worlds also extend non-scenery object fog end to
+`0.96×` of visibility (`25,920` in Daventry instead of `22,950`) so
+smaller props stay aligned with surrounding terrain and buildings while
+still finishing before their `1.0×` cutoff. Per-world `AtmosphereProfile`
+settings keep outdoor worlds at the 1.3× scenery limit (full fog at
+1.25×) with tuned curves and mist (Daventry and CastleD `1.25 / 0.48`,
+Swamp `0.85 / 0.68`, DeadCity `1.0 / 0.42`, Barren `1.10 / 0.38`,
+IceWorld/Snowexit `1.20 / 0.42`). Enclosed worlds (`Gnome`,
+`temple1`–`temple4`) keep their original `1.0×` visibility limit and
+fog end with height fog disabled.
+
+Scenery includes terrain, buildings, doors and static models with a
+bounding radius of at least 1,000 game units. The camera can see these
+out to 130% of the world's current visibility distance. Fog starts at
+the world's usual distance and reaches full strength at 125% of visibility.
+The final 15% of the fade blends the fog colour into the sky. Scripted
+changes to visibility scale both distances together.
+
+For extra scenery, the viewer uses the building or model bounds instead
+of a potentially narrow collision box. Doors use their existing bounds.
+An explicit drawing layer keeps distant scenery visible to the camera
+while excluding it from the extra shadow and wall-light work. Game
+activity, collision, sound and character updates keep their own ranges.
+
+Keep each world's colours and mood. A distant roof should
+emerge as a silhouette, with its details becoming clearer as Connor
+approaches. In Original a wall takes one fog value from its nearest corner.
+Most surfaces disappear at 99% fog, so adjacent walls can vanish at
+different times. Objects use their origin and terrain uses its vertices.
+
+### Implementation order
+
+Keep each step independently reversible. Verify both launch modes after
+each step. With `--original`, use the existing fog and visibility rules
+for the entire session, including after settings changes, hotkeys,
+launch overrides, world travel and loading a save.
+
+1. **Make the fade continuous at the current range.** In
+   `building_light.wesl`, `ground_haze.wesl` and `object_light.wesl`,
+   calculate fog from the camera to the actual point being drawn for
+   each pixel. Share the distance and colour settings via `HazeBuffer`.
+   Blend the lit colour into the haze while preserving material opacity,
+   texture cutouts and hidden objects. Remove the wall-by-wall fog
+   cutoff in Enhanced. Check long walls, roof seams and point-lit surfaces.
+2. **Extend scenery visibility separately from game activity.** In
+   `draw_distance.rs`, give terrain, buildings, trees, bridges and large
+   rocks a camera-based drawing range. Account for the full size of each
+   model and check the camera's far clipping distance. Keep the original
+   activity distances for collision, interaction, enemies and sound.
+   Leave small items, particles and shadow ranges alone initially. Check
+   for missing doors and other parts of distant buildings. Fully obscure
+   scenery before removing it, including when the camera moves away
+   from Connor. Match the distant background where sky and haze differ.
+3. **Tune the atmosphere.** Use a smooth curve that builds slowly and
+   reaches full fog before the drawing limit. Try subtle extra mist near
+   the ground so high rooftops remain visible longer. Keep the final
+   fade complete at every height. Use simple arithmetic in the existing
+   shaders, without volumetric fog or extra rendering passes. Preserve
+   scripted `setHaze` changes, gradual fog zones and their restoration.
+   Start with Daventry's blue-gray palette. Keep Swamp denser, Dead City
+   dark, Barren dusty and Ice World pale. Check enclosed areas in Gnome
+   and the temples before extending their range.
+4. **Add Enhanced Graphics controls.** Offer Atmospheric Fog (Original
+   or Enhanced), Draw Distance (100%, 130%, 150%, 175% or 200%) and
+   Height Fog (Off or On). Proposed defaults are Enhanced, 130% and On,
+   subject to measurements. Height Fog applies only to Enhanced fog.
+   Check each combination for a visible cutoff and verify persistence
+   across restarts, world changes and save/load.
+
+### Daventry tuning targets
+
+All distances are in game units. These are starting values for testing.
+
+| Measure | Original | Enhanced (step 2) |
+| --- | ---: | ---: |
+| Building fog starts | 18,000 | 18,000 |
+| Building fog reaches full strength | 22,950 | 33,750 |
+| Scenery drawing limit | 27,000 | 35,100 |
+
+The current linear fade reaches 50% at 25,875. When tuning the curve
+in step 3, keep nearby details clear and finish the fade before the
+scenery limit in each world.
+
+### Verification and performance
+
+- Record a repeatable approach to a Daventry building and retreat.
+  Log camera position, fog at fixed points across adjacent surfaces,
+  visible object and triangle counts, and when scenery stops drawing.
+  Check that no visible detail remains at the cutoff. Compare Original
+  against the unchanged baseline, including its surface disappearance.
+- Repeat with a scripted fog transition and a save/reload inside a fog
+  zone. Check that gameplay activation and collision distances stay fixed.
+- Compare release builds on the same route, hardware, resolution and
+  shadow settings. After warm-up, log median and 95th-percentile frame
+  times (the latter tracks slower frames). Compare each range against
+  today's Enhanced baseline. Aim for under 5% extra rendering time.
+  If needed, reduce the default range or limit which scenery draws
+  farther. Record results and any remaining player checks in MODLOG.

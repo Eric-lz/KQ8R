@@ -287,8 +287,8 @@ Words used here:
        it moves at `run` whenever it starts moving (rule 27);
     5. if its `likelyToFlee` is **above 0.5**, it **must flee** (rule 37);
     6. the damage (rule 16); if it dies, the rest is skipped;
-    7. if its attack time was "never" (an attack under way), it becomes
-       now + `attackDelay` (rule 11);
+    7. in Wait and Move, reset an ongoing attack to now + `attackDelay`
+       only when the hit causes a flinch (rule 11, KQ8-REA 6ce5b592).
     8. the flinch or the ouch sound (rules 23, 24);
     9. it learns **where Connor is now** (as if it had just seen him);
     10. the **alarm with "run"** spreads (rule 26).
@@ -327,7 +327,7 @@ Words used here:
     `normalReactPercent` (`-1` = back to the default: 0.9, or 0.5 for
     Connor, rule 29); `setSpecialReact <who> <movement> <p>` sets
     `specialReactAnim` and `specialReactPercent`, and the movement words
-    `none` or `null` clear it. Dead City's tower (`towSklTp.cs`) uses them
+    `none` or `null` clear it without a percentage. Dead City's tower (`towSklTp.cs`) uses them
     **on Connor**: 0.21 and `reactback` 0.48 on `On`, `-1` and `none` on
     `Off`, so on the tower he flinches far more often and sometimes
     staggers back. (Do not reproduce: the original checks one argument
@@ -685,7 +685,7 @@ scripted fall, not the ordinary `die`:
 
 - It hears Connor's state changes (`towSklTp.cs` puts it on Connor's
   state-change list with `KQMonster::stateChangeNotify`):
-  - the **first time Connor starts climbing a rope** (and never again:
+  - the **first time Connor gets off the rope** (KQ8-REA df6877a6,
     `bGreetedConnor`, saved): **the greeting** (traced 2026-11-01, Q195
     c): Connor is forced into third person, the controls go off, the
     skeleton plays `Stop`; the camera's place is remembered; the camera

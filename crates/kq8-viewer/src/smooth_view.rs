@@ -154,12 +154,17 @@ fn records_at(now: Instant) -> Vec<(u32, f32)> {
         .collect()
 }
 
+/// Exact transition weights uploaded this frame, for the Enhanced sun pass.
+#[derive(bevy::prelude::Resource, Default)]
+pub struct ShadowJoins(pub Vec<(u32, f32)>);
+
 /// Writes the join records to the graphics card (every frame while any is
 /// in use, and once more after the last ends), as the scene's lights are.
 pub fn write_joins(
     mut buffers: bevy::prelude::ResMut<bevy::prelude::Assets<bevy::render::storage::ShaderBuffer>>,
     anim: Option<bevy::prelude::ResMut<crate::anim_gpu::AnimBuffers>>,
     mut was_active: bevy::prelude::Local<bool>,
+    shadow_joins: Option<bevy::prelude::ResMut<ShadowJoins>>,
 ) {
     let active = records_in_use() > 0;
     if !active && !*was_active {
@@ -171,7 +176,10 @@ pub fn write_joins(
         let records = records_at(Instant::now());
         *b = bevy::render::storage::ShaderBuffer::new(crate::anim_gpu::join_data(&records), bevy::asset::RenderAssetUsages::default());
         #[cfg(feature = "path-tracing")]
-        { anim.into_inner().join_poses = records; }
+        { anim.into_inner().join_poses = records.clone(); }
+        if let Some(mut joins) = shadow_joins {
+            joins.0 = records;
+        }
     }
 }
 

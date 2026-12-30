@@ -4772,6 +4772,18 @@ impl Placer<'_> {
         for problem in [problem_t, problem_m].into_iter().flatten() {
             self.log.summary(format!("collision: {label}[{}]: {problem}", p.name));
         }
+        // The elevator switch opens this portal by script. Its placeholder
+        // rock is inside the car and must not block the walk to the switch.
+        let collider_type = if self.world.name.eq_ignore_ascii_case("IceWorld")
+            && p.name.eq_ignore_ascii_case("teleport")
+            && p.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("KQPortal"))
+            && collider_type == 1 && collider_mask == 0
+        {
+            self.log.detail("IceWorld elevator: teleport is a script destination, no solid rock");
+            0
+        } else {
+            collider_type
+        };
         let text = |k: &str| s.get(k).map(|v| v.split(|c: char| c.is_whitespace() || c == '#').next().unwrap_or("").to_string()).filter(|v| !v.is_empty());
         let number = |k: &str| s.number(k).and_then(Result::ok);
         self.collision.push(CollisionInfo {

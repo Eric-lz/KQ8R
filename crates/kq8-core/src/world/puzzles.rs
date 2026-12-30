@@ -4,7 +4,7 @@ use super::*;
 
 impl Active {
     /// T-4a (`fighting.md` 7a): a `StateChange` to a tower skeleton: the
-    /// greeting the first time Connor goes on a rope (4096), the ranged
+    /// greeting the first time Connor gets off a rope (4096), the ranged
     /// line when a weapon swap (32) ends with a ranged weapon ready.
     /// `false`: not a tower skeleton's.
     pub(super) fn tower_hears(&mut self, e: &Pending, from: &str) -> bool {
@@ -20,7 +20,7 @@ impl Active {
         let mut lines = Vec::new();
         let what = if !word(0).eq_ignore_ascii_case(CONNOR) {
             "not Connor's: nothing".to_string()
-        } else if word(2) == ts::CONNOR_ROPE_STATE && !t.greeted && t.fall.is_none() {
+        } else if word(1) == ts::CONNOR_ROPE_STATE && word(2) != ts::CONNOR_ROPE_STATE && !t.greeted && t.fall.is_none() {
             t.greeted = true;
             t.greeting = true;
             t.camera_back = camera;
@@ -35,7 +35,7 @@ impl Active {
             lines.push(format!("sendEvent 0 {name} KQAnimPlayEvent Stop"));
             lines.push(format!("move KQCamera 0 {:.0} {:.0} {:.0} {tilt:.4} 0 {heading:.4}", cam[0], cam[1], cam[2]));
             lines.push(format!("KQMonster::speak {name} Connor 2000 {n} {v} {c} 1 1"));
-            format!("Connor goes on a rope the first time: the greeting (third person, controls off, 'Stop', the camera cut to ({:.0}, {:.0}, {:.0}) looking at it; the camera's place remembered: {})", cam[0], cam[1], cam[2], camera.map_or("unknown".to_string(), |c| format!("({:.0}, {:.0}, {:.0})", c[0], c[1], c[2])))
+            format!("Connor gets off a rope the first time: the greeting (third person, controls off, 'Stop', the camera cut to ({:.0}, {:.0}, {:.0}) looking at it; the camera's place remembered: {})", cam[0], cam[1], cam[2], camera.map_or("unknown".to_string(), |c| format!("({:.0}, {:.0}, {:.0})", c[0], c[1], c[2])))
         } else if word(1) == ts::CONNOR_SWAP_STATE && ranged && t.fall.is_none() {
             let (n, v, c) = ts::RANGED_LINE;
             lines.push(format!("KQMonster::speak {name} Connor 2000 {n} {v} {c} 1 1"));
@@ -116,6 +116,8 @@ impl Active {
         }
         let real = t.real_alarm;
         let old = c.ai.as_mut().map(|ai| std::mem::replace(&mut ai.settings.alarm_radius, real));
+        // The tower's one-time alarm speech is complete only after the return flight.
+        self.world.alarm_spoken.insert(name.to_ascii_lowercase());
         let mut lines = vec!["KQCamera::follow Connor".to_string(), "handsOff 0".to_string(), "setThirdPerson".to_string()];
         if invisible {
             let (n, v, k) = crate::tower_skeleton::INVISIBLE_LINE;

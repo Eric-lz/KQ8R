@@ -343,14 +343,14 @@ fn read(
     if play {
         let cam = camera.as_deref();
         let orbit =
-            cam.is_some_and(|c| c.following && !c.is_first_person() && c.camera_style() != CameraStyle::Original);
+            cam.is_some_and(|c| c.modern_active() || (c.following && !c.is_first_person() && c.camera_style() == CameraStyle::Enhanced));
         let armed = sim
             .as_deref()
             .is_some_and(|s| s.active.world.weapon_mode != WeaponMode::None);
         if orbit
             && connor
                 .as_deref()
-                .is_some_and(|c| c.walker.mode == kq8_core::connor::Mode::Free)
+                .is_some_and(|c| c.can_steer_by_view())
         {
             walk = gamepad::walk(left, armed, pad.walk);
             if walk.is_some() != pad.walk.is_some() {
@@ -365,7 +365,7 @@ fn read(
         if pad.before.contains(&Button::Lt) {
             virtual_keys.push(KeyCode::ShiftLeft);
         }
-        if modern && cam.is_some_and(|c| c.is_fps_locked()) {
+        if modern {
             for (alias, row) in [
                 (KeyCode::KeyW, gamepad::FORWARD),
                 (KeyCode::KeyS, gamepad::BACK),
@@ -376,6 +376,8 @@ fn read(
                     virtual_keys.extend(row_key(row));
                 }
             }
+        }
+        if modern && cam.is_some_and(|c| c.is_fps_locked()) {
             for (vk, action) in menu.kq8r_settings.modern_keys.into_iter()
                 .zip([Action::Interact, Action::DrawOrSheathe, Action::PutBack]) {
                 let Some(key) = vk_to_keycode(vk) else { continue };

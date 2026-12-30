@@ -250,9 +250,13 @@ pub struct BuildingMaterial {
     /// Shared haze parameters (`HazeBuffer`).
     #[storage(7, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
-    #[texture(8)]
+    #[texture(8, sample_type = "depth")]
+    pub shadow_map: Handle<Image>,
+    #[storage(9, read_only)]
+    pub shadow_rows: Handle<ShaderBuffer>,
+    #[texture(10)]
     pub sun_image: Option<Handle<Image>>,
-    #[texture(9, filterable = false)]
+    #[texture(11, filterable = false)]
     pub sun_geometry: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
@@ -341,7 +345,9 @@ pub fn building_material(
         light: light_image,
         corners,
         factors,
-        haze_params: light.haze_buffer.clone(),
+        haze_params: light.haze_buffer.handle.clone(),
+        shadow_map: light.shadows.image.clone(),
+        shadow_rows: light.shadows.rows.clone(),
         sun_image: light.sun_image.clone(),
         sun_geometry: light.sun_geometry.clone(),
         alpha_mode: AlphaMode::Opaque,
