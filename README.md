@@ -137,7 +137,8 @@ Choose **Options → Enhancements → 3rd-Person Camera** to cycle through Origi
 In **Options → Controls**, adjust sensitivity, press Tab to switch lists, scroll with the wheel or D-pad, and select a keyboard action to rebind it.
 In **Options → Graphics**, choose a screen shape and resolution, anti-aliasing and anisotropic filtering.
 Controller prompts appear beside the crosshair and a gold border marks the selected item.
-Launching with `--original` disables the new camera and controller input.
+Use `--camera classic`, `--camera orbit` or `--camera modern` for one run (Original, Enhanced or Modern).
+Launching with `--original` disables the new camera and controller input, including camera overrides.
 
 | Modern camera | Action |
 | --- | --- |
@@ -146,6 +147,8 @@ Launching with `--original` disables the new camera and controller input.
 | Left click / E | Attack or use an item / interact even with a weapon drawn |
 | F / X | Draw or put away a weapon / return the held item |
 | Z, middle or right click | Switch between aiming and the inventory pointer |
+| Right drag over the world with the pointer free | Look around without locking the pointer |
+| Inventory bar key (Space by default) | Show the bar and free the pointer, or hide it and resume aiming |
 | Home | Center behind Connor |
 
 A gold ring indicates an interaction within reach, gray indicates a distant target and red indicates a combat target.

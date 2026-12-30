@@ -246,6 +246,16 @@ pub enum CameraStyle {
 }
 
 impl CameraStyle {
+    /// Accept both the PR's names and the labels in our camera selector.
+    pub fn launch_value(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "classic" | "original" => Some(Self::Original),
+            "orbit" | "enhanced" => Some(Self::Enhanced),
+            "modern" => Some(Self::Modern),
+            _ => None,
+        }
+    }
+
     pub fn for_mode(self, mode: GameMode) -> Self {
         if mode.is_original() { Self::Original } else { self }
     }
@@ -496,6 +506,17 @@ mod tests {
         assert_eq!(slider_to_smooth_join_ms(0), 0);
         assert_eq!(slider_to_smooth_join_ms(30), 150);
         assert_eq!(slider_to_smooth_join_ms(100), 500);
+    }
+
+    #[test]
+    fn camera_launch_names_still_obey_original() {
+        for (name, style) in [("classic",CameraStyle::Original), ("Original",CameraStyle::Original),
+            ("orbit",CameraStyle::Enhanced), ("enhanced",CameraStyle::Enhanced), ("Modern",CameraStyle::Modern)] {
+            let parsed = CameraStyle::launch_value(name).unwrap();
+            assert_eq!(parsed.for_mode(GameMode::Enhanced),style);
+            assert_eq!(parsed.for_mode(GameMode::Original),CameraStyle::Original);
+        }
+        assert_eq!(CameraStyle::launch_value("unknown"),None);
     }
 
     #[test]

@@ -354,6 +354,7 @@ pub struct MenuView {
     pub game: GameDir,
     pub game_mode: GameMode,
     pub kq8r_settings: Kq8rSettings,
+    pub style_before_override: Option<kq8_core::kq8r_settings::CameraStyle>,
     pub state: MainMenuState,
     pub screen: MenuScreen,
     pub texts: MenuTexts,
@@ -620,6 +621,7 @@ impl MenuView {
             options_state,
             graphics_state: GraphicsState::default(),
             enh_options_state,
+            style_before_override: None,
             enh_graphics_state: EnhancedGraphicsState::default(),
             enhancements_state: EnhancementsState::default(),
             movekeys_state,
@@ -2441,6 +2443,7 @@ pub fn menu_step(
 
     let mut actions = std::mem::take(&mut menu.pending_actions);
     let mut sub_actions: Vec<SubmenuAction> = Vec::new();
+    let style_before_input = menu.kq8r_settings.camera_style;
     let mut enh_actions: Vec<EnhancedAction> = Vec::new();
     let was_open = menu.state.open;
 
@@ -3530,6 +3533,10 @@ pub fn menu_step(
     }
 
     // 4c. Execute emitted EnhancedActions (M7 Enhanced Options / Graphics / Enhancements).
+    // Only a deliberate camera selection replaces a one-run override.
+    if menu.kq8r_settings.camera_style != style_before_input && menu.screen == MenuScreen::Enhancements {
+        menu.style_before_override = None;
+    }
     for action in enh_actions {
         match action {
             EnhancedAction::PlaySound(file) => {
@@ -3702,7 +3709,9 @@ pub fn menu_step(
                     }
                     Err(e) => menu.summary(&shared, format!("failed to write Options.cs: {e}")),
                 }
-                let cfg_text = menu.kq8r_settings.format();
+                let mut saved = menu.kq8r_settings.clone();
+                if let Some(style) = menu.style_before_override { saved.camera_style = style; }
+                let cfg_text = saved.format();
                 match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
                     Ok(path) => {
                         let msg = format!(
@@ -3713,7 +3722,7 @@ pub fn menu_step(
                             menu.kq8r_settings.smooth_animations,
                             menu.kq8r_settings.smooth_join_ms,
                             menu.kq8r_settings.widescreen_hud,
-                            menu.kq8r_settings.camera_style,
+                            saved.camera_style,
                             menu.kq8r_settings.enhanced_1p_camera,
                             menu.kq8r_settings.first_person_sensitivity,
                         );

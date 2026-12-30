@@ -168,6 +168,7 @@ struct Args {
     no_ai: bool,
     /// `--god`: start with god mode on (F3 flips it).
     god: bool,
+    camera: Option<kq8_core::kq8r_settings::CameraStyle>,
     /// `--special ITEMS,N`: before update N + 1, Connor gets
     /// `KQMonster::setState Connor special ITEMS` as if from a script
     /// (M3 3i-7 test; ITEMS uses `;` between items, e.g.
@@ -247,6 +248,7 @@ fn parse_args() -> Result<Args, String> {
         combat_level: None,
         no_ai: false,
         god: false,
+        camera: None,
         special: None,
         command: Vec::new(),
         console: Vec::new(),
@@ -318,6 +320,11 @@ fn parse_args() -> Result<Args, String> {
             }
             "--no-ai" => a.no_ai = true,
             "--god" => a.god = true,
+            "--camera" => {
+                let name = value()?;
+                a.camera = Some(kq8_core::kq8r_settings::CameraStyle::launch_value(&name)
+                    .ok_or_else(|| format!("--camera expects classic, orbit or modern, got {name}"))?);
+            }
             "--swing" => {
                 let v = value()?;
                 let usage = "--swing needs NAME,UPDATE[,big] e.g. goblin22,60".to_string();
@@ -531,6 +538,7 @@ Usage:
   cargo play --world <world> [OPTIONS]  loads a specific world. 
 
 Showing things:
+  --camera classic|orbit|modern  third-person camera for this run only
   --original                 classic 1998 mode (original menus & options, M7 settings disabled)
   --skip-menu, --no-menu     skip the Main Menu and launch straight into the world
   --menu                     start on the Main Menu even when other options are passed
@@ -776,7 +784,8 @@ fn main() -> ExitCode {
     } else {
         kq8r_settings.fps_limit
     };
-    let effective_camera_style = kq8r_settings.camera_style.for_mode(game_mode);
+    let saved_style = kq8r_settings.camera_style;
+    let effective_camera_style = args.camera.unwrap_or(saved_style).for_mode(game_mode);
     let effective_enhanced_1p = if game_mode.is_original() {
         false
     } else {
@@ -972,13 +981,16 @@ fn main() -> ExitCode {
                 app.insert_resource(world_build::BeginNow(args.world.clone()));
             }
             if let Ok(game_dir) = GameDir::open(&opts.game) {
-                let menu_res = menu_view::MenuView::load(
+                let mut menu_res = menu_view::MenuView::load(
                     &game_dir,
                     skip_menu,
                     game_mode,
                     kq8r_settings.clone(),
                     &mut shared.log.lock().unwrap(),
                 );
+                if game_mode.is_enhanced() && args.camera.is_some() {
+                    menu_res.style_before_override = Some(saved_style);
+                }
                 let factor = kq8_core::submenus::brightness_factor(menu_res.options.brightness);
                 let (haze, haze_on, haze_buf) = {
                     let mut light = app.world_mut().resource_mut::<object_light::ObjectLight>();

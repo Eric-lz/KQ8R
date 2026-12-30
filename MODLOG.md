@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## PR #2 one-run camera selection (2026-12-29)
+
+- **Changed** Added `--camera classic|orbit|modern` with Original and Enhanced aliases. The saved selection changes only when the player chooses a camera in the menu.
+- **Why** Try any third-person view without replacing a preference on disk.
+- **Tested how** Ran the three switches and `--original --camera modern` in Daventry, saved a sensitivity change under an override and separately saved an explicit camera change.
+- **Result** Classic selected Original, Orbit selected Enhanced, Modern selected Modern. Changing only sensitivity left Enhanced saved. Explicit selection saved Original. Original mode always stayed Original.
+- **Still broken** Physical input and visual appearance **not tested**.
+- **Next** Compare `.\target\release\kq8r.exe --game .\MASK --world Daventry --camera modern` with the same command plus `--original`.
+
 ## PR #2 camera handoff and controls (2026-12-29)
 
 - **Changed** Hand camera control back to scripts and puzzle holds, preserve the last orbit across small changes, smooth shake for drawing, and turn Connor at a limited rate per simulation tick. Skip steering during puzzles, throws, choices and scripted turns. The bar key releases the pointer, right drag looks around, and interface scrolling no longer zooms Modern.
