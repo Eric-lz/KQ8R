@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Enhanced haze and scenery distance plan
+
+- **Changed and why** - Recorded a four-step plan in `docs/DESIGN.md` to smooth out disappearing building surfaces while preserving world colours and gameplay distances.
+- **Tested how and result** - Reviewed the documentation diff and ran `git diff --check -- docs/DESIGN.md MODLOG.md`. Runtime behaviour and performance **not tested**. No code changed.
+- **Next** - Measure the current Daventry approach in both modes before implementing per-pixel fog at the existing range.
+
 ## 2026-12-30 - Improved Shadows quality selector
 
 - **Changed and why** — Off uses classic shadows, Medium keeps the existing 2048-square map, and High doubles each dimension to 4096 for finer detail over the same distance. Existing On settings load as Medium. Off stays Off.

@@ -4831,3 +4831,80 @@ Medium uses 2048 × 2048 depth samples (16 MiB) and High uses 4096 × 4096
 the image for current ground and building materials and remembers the
 new image for future materials and world loads. Off uses a one-pixel
 placeholder like Original, releasing the previous map once unused.
+
+## Enhanced haze and scenery distance (2026-12-30)
+
+**Plan only.** Keep each world's colours and mood. A distant roof should
+emerge as a silhouette, with its details becoming clearer as Connor
+approaches. Today a wall takes one fog value from its nearest corner.
+Most surfaces disappear at 99% fog, so adjacent walls can vanish at
+different times. Objects use their origin and terrain uses its vertices.
+
+### Implementation order
+
+Keep each step independently reversible. Verify both launch modes after
+each step. With `--original`, use the existing fog and visibility rules
+for the entire session, including after settings changes, hotkeys,
+launch overrides, world travel and loading a save.
+
+1. **Make the fade continuous at the current range.** In
+   `building_light.wesl`, `ground_haze.wesl` and `object_light.wesl`,
+   calculate fog from the camera to the actual point being drawn for
+   each pixel. Share the distance and colour settings via `HazeBuffer`.
+   Blend the lit colour into the haze while preserving material opacity,
+   texture cutouts and hidden objects. Remove the wall-by-wall fog
+   cutoff in Enhanced. Check long walls, roof seams and point-lit surfaces.
+2. **Extend scenery visibility separately from game activity.** In
+   `draw_distance.rs`, give terrain, buildings, trees, bridges and large
+   rocks a camera-based drawing range. Account for the full size of each
+   model and check the camera's far clipping distance. Keep the original
+   activity distances for collision, interaction, enemies and sound.
+   Leave small items, particles and shadow ranges alone initially. Check
+   for missing doors and other parts of distant buildings. Fully obscure
+   scenery before removing it, including when the camera moves away
+   from Connor. Match the distant background where sky and haze differ.
+3. **Tune the atmosphere.** Use a smooth curve that builds slowly and
+   reaches full fog before the drawing limit. Try subtle extra mist near
+   the ground so high rooftops remain visible longer. Keep the final
+   fade complete at every height. Use simple arithmetic in the existing
+   shaders, without volumetric fog or extra rendering passes. Preserve
+   scripted `setHaze` changes, gradual fog zones and their restoration.
+   Start with Daventry's blue-gray palette. Keep Swamp denser, Dead City
+   dark, Barren dusty and Ice World pale. Check enclosed areas in Gnome
+   and the temples before extending their range.
+4. **Add Enhanced Graphics controls.** Offer Atmospheric Fog (Original
+   or Enhanced), Draw Distance (100%, 125%, 150%, 175% or 200%) and
+   Height Fog (Off or On). Proposed defaults are Enhanced, 175% and On,
+   subject to measurements. Height Fog applies only to Enhanced fog.
+   Check each combination for a visible cutoff and verify persistence
+   across restarts, world changes and save/load.
+
+### Daventry tuning targets
+
+All distances are in game units. These are starting values for testing.
+
+| Measure | Original | Enhanced proposal |
+| --- | ---: | ---: |
+| Building fog starts | 18,000 | about 12,000 |
+| Building fog reaches full strength | 22,950 | 45,000 |
+| Scenery drawing limit | 27,000 | 47,250 |
+
+Aim for about 5% fog at 18,000, 25% at 25,000, 45% at 30,000,
+68% at 35,000 and 88% at 40,000. Scale the transition to the chosen
+range and each world's current fog settings. Keep nearby details clear.
+
+### Verification and performance
+
+- Record a repeatable approach to a Daventry building and retreat.
+  Log camera position, fog at fixed points across adjacent surfaces,
+  visible object and triangle counts, and when scenery stops drawing.
+  Check that no visible detail remains at the cutoff. Compare Original
+  against the unchanged baseline, including its surface disappearance.
+- Repeat with a scripted fog transition and a save/reload inside a fog
+  zone. Check that gameplay activation and collision distances stay fixed.
+- Compare release builds on the same route, hardware, resolution and
+  shadow settings. After warm-up, log median and 95th-percentile frame
+  times (the latter tracks slower frames). Compare each range against
+  today's Enhanced baseline. Aim for under 5% extra rendering time.
+  If needed, reduce the default range or limit which scenery draws
+  farther. Record results and any remaining player checks in MODLOG.
