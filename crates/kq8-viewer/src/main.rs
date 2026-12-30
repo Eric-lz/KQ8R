@@ -932,7 +932,14 @@ fn main() -> ExitCode {
             .set(args.renderer.plugin()),
     )
     .insert_resource(renderer::RendererChoice(args.renderer))
-    .add_systems(Update, renderer::report_renderer);
+    .insert_resource(gui_view::NoOsCursorGrab(
+        args.frames.is_some()
+            || args.turbo
+            || args.audit_file.is_some()
+            || args.audit_watchdog,
+    ))
+    .add_systems(Update, renderer::report_renderer)
+    .add_systems(Last, gui_view::release_cursor_on_exit);
     if args.turbo {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_nanos(66_666_667),
@@ -1097,7 +1104,10 @@ fn main() -> ExitCode {
         }
     }
     timeline::add_marks(&mut app);
-    app.run();
+    {
+        let _cursor_clip_guard = gui_view::OsCursorClipGuard;
+        app.run();
+    }
     // The console's typing line gives the terminal back.
     console::close_screen();
 

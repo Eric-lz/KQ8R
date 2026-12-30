@@ -16,6 +16,7 @@
 //! the user's choice); the panels' timers count real time.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -2295,6 +2296,76 @@ pub struct PointerImage {
     handle: Option<Handle<Image>>,
 }
 
+/// When true (automated `--frames`, `--turbo`, or `--audit-*` runs), keep
+/// gameplay cursor-lock state intact for logs/picking without warping or
+/// clipping the user's real OS mouse cursor.
+#[derive(Resource, Default, Clone, Copy)]
+pub struct NoOsCursorGrab(pub bool);
+
+static OS_CURSOR_GRABBED: AtomicBool = AtomicBool::new(false);
+
+/// Explicitly clears Windows `ClipCursor` if this process grabbed the cursor.
+/// Needed because winit skips `ClipCursor(NULL)` when the window is unfocused
+/// or destroyed during shutdown.
+pub fn release_os_cursor_clip() {
+    if !OS_CURSOR_GRABBED.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn ClipCursor(lp_rect: *const std::ffi::c_void) -> i32;
+        }
+        unsafe {
+            ClipCursor(std::ptr::null());
+        }
+    }
+}
+
+/// RAII guard installed around `app.run()` so normal exits and panics always
+/// release any active OS cursor clip.
+pub struct OsCursorClipGuard;
+
+impl Drop for OsCursorClipGuard {
+    fn drop(&mut self) {
+        release_os_cursor_clip();
+    }
+}
+
+fn should_grab_os_cursor(want_fps_lock: bool, allow_os_grab: bool) -> bool {
+    want_fps_lock && allow_os_grab
+}
+
+fn os_cursor_lock_center(physical_size: UVec2) -> Option<(i32, i32)> {
+    (physical_size.x > 0 && physical_size.y > 0)
+        .then(|| ((physical_size.x / 2) as i32, (physical_size.y / 2) as i32))
+}
+
+/// Releases any native cursor grab/clip as soon as `AppExit` is posted, before
+/// winit tears down the event loop.
+pub fn release_cursor_on_exit(
+    mut exit: MessageReader<AppExit>,
+    mut window: Query<(Entity, &mut bevy::window::CursorOptions), With<bevy::window::PrimaryWindow>>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
+) {
+    if exit.is_empty() {
+        return;
+    }
+    exit.clear();
+    if let Ok((entity, mut cursor_options)) = window.single_mut() {
+        cursor_options.grab_mode = bevy::window::CursorGrabMode::None;
+        cursor_options.visible = true;
+        bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+            if let Some(native) = windows.get_window(entity) {
+                let _ = native.set_cursor_grab(winit::window::CursorGrabMode::None);
+                native.set_cursor_visible(true);
+            }
+        });
+    }
+    release_os_cursor_clip();
+}
+
 pub fn pointer_draw(
     gui: Option<ResMut<Gui>>,
     menu: Option<Res<crate::menu_view::MenuView>>,
@@ -2306,16 +2377,18 @@ pub fn pointer_draw(
     frame: Res<ScreenFrame>,
     ui_scale: Res<bevy::ui::UiScale>,
     _main_thread: bevy::ecs::system::NonSendMarker,
-    (mut game_cam, choice, connor, mut crosshair): (
+    (mut game_cam, choice, connor, mut crosshair, no_os_grab): (
         Option<ResMut<crate::game_camera::GameCam>>,
         Option<Res<crate::game_camera::CameraChoice>>,
         Option<Res<crate::connor_view::ConnorSim>>,
         Query<(&mut Visibility, &mut ImageNode, &mut Node), With<FpsCrosshair>>,
+        Option<Res<NoOsCursorGrab>>,
     ),
 ) {
     use bevy::window::{CursorGrabMode, CursorIcon, CustomCursor, CustomCursorImage, SystemCursorIcon};
 
     let Ok((entity, window, mut cursor_options)) = window.single_mut() else { return };
+    let allow_os_grab = !no_os_grab.is_some_and(|n| n.0);
     let menu_open = menu.is_some_and(|m| m.state.open);
     let debug_open = debug_menu.is_some_and(|d| d.open);
     if menu_open || debug_open || gui.is_none() {
@@ -2328,6 +2401,7 @@ pub fn pointer_draw(
         if cursor_options.grab_mode != CursorGrabMode::None {
             cursor_options.grab_mode = CursorGrabMode::None;
         }
+        release_os_cursor_clip();
         if !cursor_options.visible {
             cursor_options.visible = true;
         }
@@ -2344,30 +2418,56 @@ pub fn pointer_draw(
         && connor.as_deref().is_some_and(|c| !c.hands_off)
         && gui.allows_fps_lock();
     let want_fps_lock = can_lock && game_cam.as_deref().is_some_and(|c| !c.fps_free_cursor);
+    let was_locked = game_cam.as_deref().is_some_and(|c| c.fps_locked);
     if let Some(cam) = game_cam.as_deref_mut() {
-        if can_lock && cam.fps_locked && cam.fps_free_cursor && window.focused {
+        if allow_os_grab && can_lock && cam.fps_locked && cam.fps_free_cursor && window.focused {
             // Release before moving the native pointer. Bevy applies its grab
             // change after its cursor-position change when both are queued.
-            let center = window.physical_size() / 2;
-            let result = bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
-                windows.get_window(entity).map(|native| {
-                    native.set_cursor_grab(winit::window::CursorGrabMode::None)?;
-                    native.set_cursor_position(winit::dpi::PhysicalPosition::new(center.x as i32, center.y as i32))
-                })
-            });
-            gui.note(format!("FPS cursor release at ({}, {}) physical pixels: {result:?}", center.x, center.y));
+            if let Some((cx, cy)) = os_cursor_lock_center(window.physical_size()) {
+                let result = bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+                    windows.get_window(entity).map(|native| {
+                        native.set_cursor_grab(winit::window::CursorGrabMode::None)?;
+                        native.set_cursor_position(winit::dpi::PhysicalPosition::new(cx, cy))
+                    })
+                });
+                release_os_cursor_clip();
+                gui.note(format!("FPS cursor release at ({cx}, {cy}) physical pixels: {result:?}"));
+            }
         }
         if cam.fps_locked != want_fps_lock {
             gui.note(format!("FPS cursor locked -> {want_fps_lock}"));
             // Ignore the pointer warp on every recapture, including
             // returning from the map, menus or another application.
-            if modern && want_fps_lock { cam.fps_just_locked = true; }
+            if want_fps_lock { cam.fps_just_locked = true; }
             cam.fps_locked = want_fps_lock;
         }
     }
-    let want_grab = if want_fps_lock { CursorGrabMode::Locked } else { CursorGrabMode::None };
+    let want_os_grab = should_grab_os_cursor(want_fps_lock, allow_os_grab);
+    if want_os_grab && (!was_locked || cursor_options.grab_mode != CursorGrabMode::Locked) {
+        // Move the OS cursor inside the window center before locking. On
+        // Windows, winit's CursorGrabMode::Locked clips to the cursor's
+        // current screen position; if the cursor was outside the window
+        // (e.g. on launch or Alt-Tab in Windowed mode), clicks would land on
+        // whatever window was underneath it and steal focus.
+        if let Some((cx, cy)) = os_cursor_lock_center(window.physical_size()) {
+            let result = bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+                windows.get_window(entity).map(|native| {
+                    let _ = native.set_cursor_position(winit::dpi::PhysicalPosition::new(cx, cy));
+                    native
+                        .set_cursor_grab(winit::window::CursorGrabMode::Locked)
+                        .or_else(|_| native.set_cursor_grab(winit::window::CursorGrabMode::Confined))
+                })
+            });
+            OS_CURSOR_GRABBED.store(true, Ordering::Release);
+            gui.note(format!("FPS cursor lock at ({cx}, {cy}) physical pixels: {result:?}"));
+        }
+    }
+    let want_grab = if want_os_grab { CursorGrabMode::Locked } else { CursorGrabMode::None };
     if cursor_options.grab_mode != want_grab {
         cursor_options.grab_mode = want_grab;
+    }
+    if !want_os_grab {
+        release_os_cursor_clip();
     }
     let want_visible = !gui.hide_pointer && !want_fps_lock;
     if cursor_options.visible != want_visible {
@@ -3077,5 +3177,34 @@ mod tests {
         let [fl43, _, fw43, _] = panels::screen_frame([960.0, 720.0]);
         let k43 = fw43 / sw;
         assert!((apply_corners_left(Some(Panel::Map), open_left, map_w, true, fl43, 960.0, k43) - open_left).abs() < 0.001);
+    }
+
+    #[test]
+    fn os_cursor_lock_helpers_respect_automated_flag_and_window_size() {
+        use super::{
+            os_cursor_lock_center, release_os_cursor_clip, should_grab_os_cursor,
+            OsCursorClipGuard, OS_CURSOR_GRABBED,
+        };
+        use bevy::prelude::UVec2;
+        use std::sync::atomic::Ordering;
+
+        assert!(should_grab_os_cursor(true, true));
+        assert!(!should_grab_os_cursor(true, false));
+        assert!(!should_grab_os_cursor(false, true));
+        assert!(!should_grab_os_cursor(false, false));
+
+        assert_eq!(os_cursor_lock_center(UVec2::ZERO), None);
+        assert_eq!(os_cursor_lock_center(UVec2::new(0, 720)), None);
+        assert_eq!(os_cursor_lock_center(UVec2::new(960, 0)), None);
+        assert_eq!(os_cursor_lock_center(UVec2::new(960, 720)), Some((480, 360)));
+
+        OS_CURSOR_GRABBED.store(true, Ordering::Release);
+        {
+            let _guard = OsCursorClipGuard;
+        }
+        assert!(!OS_CURSOR_GRABBED.load(Ordering::Acquire));
+        // Calling again when not grabbed is a safe no-op.
+        release_os_cursor_clip();
+        assert!(!OS_CURSOR_GRABBED.load(Ordering::Acquire));
     }
 }
