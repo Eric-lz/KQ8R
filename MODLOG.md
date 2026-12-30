@@ -3,6 +3,23 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Playtest follow-up - Gnome, Modern crosshair, Swamp and Ice World
+
+**Changed and why**
+
+- Gnome's start room was hidden by the preceding origin-only change. `draw_distance.rs` now uses the nearer of the placed origin and the actual room bounds for buildings, keeping the Dragon support check.
+- `modern_aim.rs` marks the startup crosshair and prompt as persistent and invalidates the cached target sample after world builds. Original does not install the overlay.
+- `world_build.rs` restores the kettle's clean cycles and damage flags from the existing saved `Swamp::Tower::poisonOff` variable before movement. The existing world variable save and load paths work without a format change.
+- `load.rs` excludes Ice World's teleport marker from solid collision while preserving the elevator script. The playtest log showed Connor hitting that marker at Y 306437.
+
+**Tested** with `cargo test --release --offline -p kq8-viewer -- draw_distance modern_overlay` (5 passed) and isolated runs in Enhanced and Original. Results and repeat checks follow.
+
+- `cargo play --world Gnome` starts with haze on and the floor active. The prior Gnome05 Off entry is gone.
+- `cargo play --world IceWorld --camera modern --console "goworld portal teleport.kq,15"` should keep the centre dot on arrival in Barren. The Enhanced travel and Swamp reload logs both retained two marks and one hint. Original had no overlay.
+- `cargo play --world Swamp --at 165484,29728,3.14 --command "give Ladle 1,1"` lets you use the ladle on the kettle, save and reload. Automated runs used the kettle cues and console save/load. Both restored 10 clean cycles and cleared the swamp flag on 153 squares.
+- `cargo play --world IceWorld --command "move Connor 0 308500 306150 17500 0 0 3.14,10" --hold 1,0,0,18,40` walks past the former wall. The first test with --at started below the platform. Starting at elevator height reached Y 308099 or farther in both modes. Elevator Cue 10 still opened the question.
+- Repeat with `--original`. The user confirmed all four fixes in play. The automated checks did not cover the full Dragon fight or ladle quest.
+
 ## 2026-12-29 ? KQ8-REA bug fixes
 
 **Changed and why.** Ported the individual fixes into the current modules.

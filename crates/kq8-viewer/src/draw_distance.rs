@@ -22,7 +22,7 @@
 //!   (our choice, the note's "Do not reproduce"). Buildings (rule 40,
 //!   Q76; M1 7h): never `BOUNDS.KQ`; radius = half the diagonal of the
 //!   `.dig` header box, centre = the building's placed origin. The box
-//!   middle is retained separately for shadow receiver bounds.
+//!   middle also keeps rooms with distant origins visible and anchors shadows.
 //! - Items (rule 43, Q71): their type's shape in `BOUNDS.KQ`, else 100;
 //!   `tooFar` 0.83, `groupsAlways` 0x2, near 0x448, **far 0** (not drawn
 //!   when far).
@@ -68,6 +68,7 @@ pub struct DistanceTest {
     pub name: String,
     /// Ball centre in the entity's own (Bevy model) space; radius in game
     /// units.
+    pub building_centre: Option<Vec3>,
     pub centre: Vec3,
     pub radius: f32,
     pub too_far: f32,
@@ -132,6 +133,16 @@ pub const ITEM_TOO_FAR: f32 = 0.83;
 pub const ITEM_GROUPS: [u32; 3] = [0x2, 0x448, 0];
 
 impl DistanceTest {
+    // Gnome rooms can share an origin tens of metres outside the room.
+    // Keep either sphere in range, including support for the Dragon fight.
+    fn distance(&self, reference: Vec3, transform: &Transform) -> f32 {
+        let d = reference.distance_squared(transform.transform_point(self.centre));
+        let nearest = self.building_centre.map_or(d, |middle| {
+            d.min(reference.distance_squared(transform.transform_point(middle)))
+        });
+        nearest.sqrt() * UNITS_PER_METRE - self.radius
+    }
+
     /// For `placement`, with `ball` = (centre, radius) in game units,
     /// model space, or `None` (radius 100 at the position).
     pub fn new(placement: &Placement, ball: Option<([f32; 3], f32)>, ball_from: &'static str) -> Self {
@@ -143,6 +154,7 @@ impl DistanceTest {
             object: NEXT_OBJECT.fetch_add(1, Ordering::Relaxed),
             name: placement.name.clone(),
             centre,
+            building_centre: None,
             radius,
             too_far: placement.too_far,
             groups: [placement.groups_always, placement.groups_near, placement.groups_far],
@@ -213,7 +225,11 @@ impl ShapeBalls {
     /// (its collision shape: an animated object's current movement's).
     pub fn test_at(&self, placement: &Placement, shape_index: usize) -> DistanceTest {
         match self.shapes.get(shape_index) {
-            Some((_, Some((_, radius)))) => DistanceTest { shadow_mask: 0, ..DistanceTest::new(placement, Some(([0.0; 3], *radius)), "building .dig box (rule 40)") },
+            Some((_, Some((middle, radius)))) => DistanceTest {
+                shadow_mask: 0,
+                building_centre: Some(Vec3::from(crate::to_bevy(*middle, [0.0; 3]))),
+                ..DistanceTest::new(placement, Some(([0.0; 3], *radius)), "building .dig box (rule 40)")
+            },
             Some((name, None)) => self.test_shape(placement, name),
             None => self.test(placement),
         }
@@ -385,8 +401,7 @@ pub fn update_activity(
     let mut nearest_off: Option<(f32, f32, String)> = None;
     let mut farthest_on: Option<(f32, f32, String)> = None;
     for (entity, test, transform, has_layer, visibility, with_h) in &mut tests {
-        let centre = transform.transform_point(test.centre);
-        let d = (reference - centre).length() * UNITS_PER_METRE - test.radius;
+        let d = test.distance(reference, transform);
         // Rule 36: hidden = off; makeActive = near; else by distance.
         let hidden = sim.as_ref().map_or(test.hidden, |s| s.active.world.hidden_now(&test.name, test.hidden));
         // Hidden by its file and shown by a script (objects.md "Hidden
@@ -647,6 +662,17 @@ fn describe(o: &Option<(f32, f32, String)>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnome_start_room_and_placed_origin_are_both_in_range() {
+        let balls = ShapeBalls::new(None, [("gnome05.dig", [-12800., -68352., -256.], [15360., -31488., 3328.])].into_iter());
+        let p = Placement::from_section(&kq8_data::kq_text::parse(b"[gnome05]\n")[0]);
+        let test = balls.test_at(&p, 0);
+        let start = Vec3::from(crate::to_bevy([3947., -61235., 25.], [0.; 3]));
+        assert!(test.distance(start, &Transform::IDENTITY) < 0.);
+        assert!(test.distance(Vec3::ZERO, &Transform::IDENTITY) < 0.);
+        assert!(test.distance(Vec3::splat(1000.), &Transform::IDENTITY) > 25000.);
+    }
 
     #[test]
     fn building_distance_uses_origin_but_keeps_box_middle_for_shadows() {

@@ -4737,3 +4737,14 @@ and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
 4. Check whether the fork's delayed fall request exists here before changing it.
 5. Use focused tests and logs in both modes. Keep original game rules shared
    and leave Enhanced-only display choices disabled in Original.
+
+### Follow-up to the KQ8-REA playtest
+
+1. Keep the building origin test and include the room geometry when its
+   origin is remote. Check Gnome's starting floor with haze enabled.
+2. Keep the Modern aiming overlay alive through world teardown and reload.
+3. Read the saved Swamp kettle flag before the first movement update and
+   restore both clean water materials and the matching ground damage flags.
+4. Exclude the Ice World elevator's script-only destination marker from
+   physical blocking. Check walking and the elevator prompt independently.
+5. Verify both launch modes with isolated runtime logs and targeted tests.

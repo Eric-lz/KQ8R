@@ -18,7 +18,7 @@ see [CREDITS.md](CREDITS.md).
 
 This branch adds a Modern camera and Xbox-style controller input to Enhanced launches, with hardware testing pending.
 
-Both launch modes include fixes for puzzle interactions, combat and portal arrivals.
+Both launch modes include fixes for puzzle interactions, world transitions and saved terrain changes.
 
 A rough picture of how far the project has come.
 The detailed plans are in [docs/DESIGN.md](docs/DESIGN.md), and

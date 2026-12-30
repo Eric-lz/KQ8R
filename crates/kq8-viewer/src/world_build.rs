@@ -451,7 +451,32 @@ pub fn read_world(game: &GameDir, name: &str, opts: &Options, arrival: Option<lo
     let mut objects = load::load_objects(game, &world, &ground.terrain, log, arrival, progress);
     part("objects", &mut since);
     let animators = std::mem::take(&mut objects.animators);
-    let animation = load::prepare_ground_animation(game, &world, &mut ground, animators, log);
+    let mut animation = load::prepare_ground_animation(game, &world, &mut ground, animators, log);
+    // kettle.cs swaps the ten swamp cycles over several cues. A reload or
+    // return rebuilds the terrain from scratch without replaying those cues.
+    if world.name.eq_ignore_ascii_case("Swamp") && objects.vars.get("Swamp::Tower::poisonOff") == Some("1") {
+        let mut cycles = 0;
+        let mut cleared = 0;
+        for a in &mut animation.animators {
+            if !a.name.to_ascii_lowercase().starts_with("animatedswamp") || a.cycle2.is_empty() {
+                continue;
+            }
+            a.switch(None);
+            cycles += 1;
+            // Set both grids before the first liquid check, even if the next
+            // animation frame is not due yet.
+            let material = a.cycle[0];
+            for &(i, j) in &a.squares {
+                animation.materials.set(i, j, material);
+                if let Some((old, new)) = ground.terrain.set_square_material(i, j, material) {
+                    if old & kq8_data::envinfo::SWAMP != 0 && new & kq8_data::envinfo::SWAMP == 0 {
+                        cleared += 1;
+                    }
+                }
+            }
+        }
+        log.summary(format!("Swamp poisonOff restored: {cycles} clean water cycles, {cleared} squares cleared before movement"));
+    }
     part("ground animation", &mut since);
     // The world whose texts and sounds this one uses (`GAME/Kq/<World>.kq`
     // `parentWorld`; mask.cs: `VolumeText`, `VolumeSound` = the parent's;
