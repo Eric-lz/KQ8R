@@ -62,6 +62,8 @@ mod draw_distance;
 mod effects_view;
 mod game_camera;
 mod gamepad_input;
+mod anti_alias;
+mod anisotropic;
 mod button_hints;
 mod modern_aim;
 mod ground_haze;
@@ -962,6 +964,8 @@ fn main() -> ExitCode {
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);
+                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync));
+                app.add_systems(Update, menu_enhanced::sync_display.before(menu_view::menu_step));
             }
             world_build::remember_options(app.world_mut(), &opts);
             if args.begin && maybe_read.is_some() {

@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Enhanced Graphics and slider values (2026-12-29)
+
+- **Changed** Adapted the rpmasse graphics presets, anti-aliasing, texture filtering and slider labels plus ksavila's linked lists. Saved pixel sizes use the current monitor. Borderless uses desktop size.
+- **Why** Include both forks' display choices in the existing Graphics page.
+- **Tested how** Ran targeted core and viewer tests, saved choices from scripted menu input and restarted in Daventry with both launch modes.
+- **Result** The real window reported 1366x768, SMAA and 8x on 421 surface textures. A second run applied FXAA and 16x filtering and reloaded menucheck. Original ignored the saved choices and opened the classic 960x720 window and menus. No build failures.
+- **Still broken** Visual quality and exclusive fullscreen switching **not tested**.
+- **Next** Verify the Controls page with the same settings.
+
 ## Release verification for modern-controls (2026-12-29)
 
 - **Changed** Updated STATUS.md and corrected the README menu path.

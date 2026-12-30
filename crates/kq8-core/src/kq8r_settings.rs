@@ -16,6 +16,47 @@ pub const DEFAULT_SMOOTH_JOIN_MS: u32 = 150;
 /// Maximum smooth-join duration represented at 100% on the menu slider (`0.50 s`).
 pub const MAX_SMOOTH_JOIN_SLIDER_MS: u32 = 500;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Anisotropic {
+    pub level: u16,
+}
+
+impl Default for Anisotropic {
+    fn default() -> Self { Self { level: 4 } }
+}
+
+impl Anisotropic {
+    // A clamp of 1 is wgpu's ordinary, non-anisotropic sampling mode.
+    pub const CHOICES: [u16; 4] = [1, 4, 8, 16];
+    pub fn valid(self) -> bool { Self::CHOICES.contains(&self.level) }
+    pub fn label(self) -> String {
+        if self.level == 1 { "Off".to_owned() } else { format!("{}x", self.level) }
+    }
+    pub fn step(self, direction: i32) -> Self {
+        let index = Self::CHOICES.iter().position(|&level| level == self.level).unwrap_or(0) as i32;
+        Self { level: Self::CHOICES[(index + direction).rem_euclid(Self::CHOICES.len() as i32) as usize] }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AntiAliasing {
+    #[default]
+    Off,
+    Smaa,
+    Fxaa,
+}
+
+impl AntiAliasing {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Smaa, Self::Fxaa];
+    pub fn label(self) -> &'static str {
+        match self { Self::Off => "Off", Self::Smaa => "SMAA", Self::Fxaa => "FXAA" }
+    }
+    pub fn step(self, direction: i32) -> Self {
+        let index = Self::ALL.iter().position(|&choice| choice == self).unwrap() as i32;
+        Self::ALL[(index + direction).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
+}
+
 pub const DEFAULT_FIRST_PERSON_SENSITIVITY: i32 = 100;
 pub const MIN_FIRST_PERSON_SENSITIVITY: i32 = 30;
 pub const MAX_FIRST_PERSON_SENSITIVITY: i32 = 150;
@@ -238,6 +279,9 @@ impl std::fmt::Display for CameraStyle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
     pub display_mode: DisplayMode,
+    pub resolution: Option<[u32; 2]>,
+    pub anti_aliasing: AntiAliasing,
+    pub anisotropic: Anisotropic,
     pub fps_limit: FpsLimit,
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
@@ -254,6 +298,9 @@ impl Default for Kq8rSettings {
     fn default() -> Self {
         Kq8rSettings {
             display_mode: DisplayMode::Windowed,
+            resolution: None,
+            anti_aliasing: AntiAliasing::Off,
+            anisotropic: Anisotropic::default(),
             fps_limit: FpsLimit::Unlimited,
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
@@ -297,6 +344,22 @@ impl Kq8rSettings {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim();
             match key.as_str() {
+                "anti_aliasing" => {
+                    if let Some(aa) = AntiAliasing::ALL.into_iter().find(|a| a.label().eq_ignore_ascii_case(val)) {
+                        s.anti_aliasing = aa;
+                    }
+                }
+                "anisotropic" => {
+                    if let Ok(level) = val.parse() {
+                        if Anisotropic::CHOICES.contains(&level) { s.anisotropic = Anisotropic { level }; }
+                    }
+                }
+                "resolution" => {
+                    s.resolution = val.split_once('x').and_then(|(w,h)| {
+                        let size = [w.parse().ok()?, h.parse().ok()?];
+                        crate::resolution::valid(size).then_some(size)
+                    });
+                }
                 "display_mode" => {
                     if let Some(m) = DisplayMode::parse_value(val) {
                         s.display_mode = m;
@@ -356,6 +419,9 @@ impl Kq8rSettings {
     pub fn format(&self) -> String {
         format!(
             "# KQ8R M7 settings\r\n\
+             anti_aliasing = {}\r\n\
+             anisotropic = {}\r\n\
+             resolution = {}\r\n\
              display_mode = {}\r\n\
              fps_limit = {}\r\n\
              smooth_animations = {}\r\n\
@@ -364,6 +430,8 @@ impl Kq8rSettings {
              camera_style = {}\r\n\
              enhanced_1p_camera = {}\r\n\
              first_person_sensitivity = {}\r\n",
+            self.anti_aliasing.label(), self.anisotropic.level,
+            self.resolution.map_or_else(|| "default".to_string(), |[w,h]| format!("{w}x{h}")),
             self.display_mode.config_value(),
             self.fps_limit.config_value(),
             self.smooth_animations,
@@ -445,6 +513,9 @@ mod tests {
     fn parse_and_format_round_trip() {
         let original = Kq8rSettings {
             display_mode: DisplayMode::Borderless,
+            resolution: Some([1280, 720]),
+            anti_aliasing: AntiAliasing::Fxaa,
+            anisotropic: Anisotropic { level: 16 },
             fps_limit: FpsLimit::Cap60,
             smooth_animations: true,
             smooth_join_ms: 250,

@@ -23,7 +23,7 @@ use kq8_core::kq8r_menu::{
     EnhancedAction, EnhancedGraphicsState, EnhancedOptionsState, EnhancementsState,
     ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS, ENH_SENSITIVITY_ROW,
 };
-use kq8_core::kq8r_settings::{DisplayMode, GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
+use kq8_core::kq8r_settings::{GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
 use kq8_core::main_menu::{
     self, MainMenuState, MenuAction, MenuItem, MenuPopup, MenuTexts, SaveScan, BG_PICTURE,
@@ -354,7 +354,6 @@ pub struct MenuView {
     pub game: GameDir,
     pub game_mode: GameMode,
     pub kq8r_settings: Kq8rSettings,
-    pub applied_display_mode: DisplayMode,
     pub state: MainMenuState,
     pub screen: MenuScreen,
     pub texts: MenuTexts,
@@ -413,6 +412,7 @@ struct MenuDrawKey {
     options_flags: (bool, u8, bool, u32, i32, bool),
     graphics_selected: usize,
     enh_graphics_selected: usize,
+    display_list: Option<kq8_core::kq8r_menu::DisplayList>,
     enhancements_selected: usize,
     kq8r_settings: Kq8rSettings,
     movekeys_state: (usize, Option<usize>, Option<usize>, Vec<(u32, String)>),
@@ -514,7 +514,6 @@ impl MenuView {
             .unwrap_or_default();
         let options_state = OptionsState::from_options(&options);
         let enh_options_state = EnhancedOptionsState::from_options(&options);
-        let applied_display_mode = kq8r_settings.display_mode;
         let movekeys_file = read_user_or_game(game, "movekeys.kq")
             .map(|b| MoveKeysFile::parse(&b))
             .unwrap_or_default();
@@ -628,7 +627,6 @@ impl MenuView {
             game: game.clone(),
             game_mode,
             kq8r_settings,
-            applied_display_mode,
             state,
             screen: MenuScreen::MainMenu,
             texts,
@@ -955,6 +953,7 @@ impl MenuView {
             ),
             graphics_selected: self.graphics_state.selected,
             enh_graphics_selected: self.enh_graphics_state.selected,
+            display_list: self.enh_graphics_state.list.clone(),
             enhancements_selected: self.enhancements_state.selected,
             kq8r_settings: self.kq8r_settings.clone(),
             movekeys_state: (
@@ -1053,7 +1052,15 @@ impl MenuView {
                 let page = self
                     .enh_graphics_state
                     .view(&self.submenu_texts, &self.options, &self.kq8r_settings);
-                return crate::menu_enhanced::render_enhanced_page(&page, self);
+                let mut canvas = crate::menu_enhanced::render_enhanced_page(&page, self);
+                if let (Some(list), Some(font)) = (&self.enh_graphics_state.list,self.fonts.get(&OPT_FONT.to_ascii_lowercase())) {
+                    for (i,(label,_)) in list.entries.iter().enumerate() {
+                        let rect = list.rect(i);
+                        canvas.fill(rect, if list.cursor == i {[108,82,39]} else {[17,15,13]},1.0);
+                        canvas.text(rect,font,0xC,label,1.0,&self.palette);
+                    }
+                }
+                return canvas;
             }
             MenuScreen::Enhancements => {
                 let page = self
@@ -2246,7 +2253,7 @@ pub fn menu_step(
     mut sim: Option<ResMut<crate::door_view::DoorSim>>,
     mut connor: Option<ResMut<crate::connor_view::ConnorSim>>,
     mut change: ResMut<WorldChange>,
-    (time, mut keys, mut buttons, mut window, frame, mut key_at, mut char_events, mut movie, turbo, mut fps_limiter): (
+    (time, mut keys, mut buttons, window, frame, mut key_at, mut char_events, mut movie, _scroll, mut fps_limiter): (
         Res<Time<Real>>,
         ResMut<ButtonInput<KeyCode>>,
         ResMut<ButtonInput<MouseButton>>,
@@ -2255,7 +2262,7 @@ pub fn menu_step(
         Option<ResMut<KeyAt>>,
         MessageReader<KeyboardInput>,
         Option<ResMut<crate::movie_view::MoviePlayer>>,
-        Option<Res<crate::audit_view::TurboMode>>,
+        Res<bevy::input::mouse::AccumulatedMouseScroll>,
         Option<ResMut<crate::menu_enhanced::FpsLimiter>>,
     ),
     mut root_vis: Query<&mut Visibility, With<MenuRoot>>,
@@ -2676,14 +2683,18 @@ pub fn menu_step(
                             let target = &click[6..];
                             let row_idx = match target {
                                 "display" | "row0" => Some(0),
-                                "fps" | "row1" => Some(1),
-                                "dynamic" | "row2" => Some(2),
-                                "connor_shadow" | "row3" => Some(3),
-                                "monster_shadow" | "row4" => Some(4),
-                                "char_shadow" | "row5" => Some(5),
-                                "obj_shadow" | "row6" => Some(6),
-                                "brightness" | "row7" => Some(7),
-                                "back" | "row8" => Some(8),
+                                "ratio" | "row1" => Some(1),
+                                "resolution" | "row2" => Some(2),
+                                "fps" | "row3" => Some(3),
+                                "aa" | "row4" => Some(4),
+                                "anisotropic" | "row5" => Some(5),
+                                "dynamic" | "row6" => Some(6),
+                                "connor_shadow" | "row7" => Some(7),
+                                "monster_shadow" | "row8" => Some(8),
+                                "char_shadow" | "row9" => Some(9),
+                                "obj_shadow" | "row10" => Some(10),
+                                "brightness" | "row11" => Some(11),
+                                "back" | "row12" => Some(12),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -3581,7 +3592,6 @@ pub fn menu_step(
     }
 
     // 4c. Execute emitted EnhancedActions (M7 Enhanced Options / Graphics / Enhancements).
-    let is_turbo = turbo.as_ref().is_some_and(|t| t.0);
     for action in enh_actions {
         match action {
             EnhancedAction::PlaySound(file) => {
@@ -3626,12 +3636,6 @@ pub fn menu_step(
                 ));
             }
             EnhancedAction::ApplyKq8rSettings { display_mode, fps_limit, smooth_animations, smooth_join_ms, widescreen_hud, camera_style, enhanced_1p_camera } => {
-                if display_mode != menu.applied_display_mode {
-                    if let Ok(mut win) = window.single_mut() {
-                        crate::menu_enhanced::apply_window_mode(&mut win, display_mode, is_turbo);
-                    }
-                    menu.applied_display_mode = display_mode;
-                }
                 if let Some(limiter) = fps_limiter.as_deref_mut() {
                     limiter.set_limit(fps_limit);
                 }

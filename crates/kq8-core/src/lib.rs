@@ -41,6 +41,7 @@ pub mod item;
 pub mod journey;
 pub mod kq8r_menu;
 pub mod kq8r_settings;
+pub mod resolution;
 pub mod lava_tile;
 pub mod lucreto;
 pub mod magic_map;
