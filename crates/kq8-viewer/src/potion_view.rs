@@ -101,7 +101,7 @@ fn metal_response_follows_visible_gear() {
 #[cfg(feature = "path-tracing")]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn plate_pixels(rgba: &[u8]) -> Vec<u8> {
-    crate::path_tracing::gear_pbr::armor_pbr_pixels("con18.bmp", rgba, &Default::default())
+    crate::path_tracing::gear_pbr::armor_pbr_pixels("con18.bmp", 256, 256, rgba, &Default::default())
         .unwrap_or_else(|| vec![0u8; 256 * 256 * 4])
 }
 
@@ -115,6 +115,10 @@ pub struct ConnorLooks {
     /// H-1: the skin list and its armour pictures (lower case).
     skins: kq8_data::characters::SkinList,
     armour: BTreeMap<String, Handle<Image>>,
+    #[cfg(feature = "path-tracing")]
+    enhanced: bool,
+    #[cfg(feature = "path-tracing")]
+    upscaled: BTreeMap<String, Handle<Image>>,
     #[cfg(feature = "path-tracing")]
     pbr_maps: BTreeMap<String, Option<Handle<Image>>>,
     /// The skin list entry drawn for his body skin now (`None`: the body
@@ -154,12 +158,52 @@ impl ConnorLooks {
     }
 
     #[cfg(feature = "path-tracing")]
+    fn upscaled_for(
+        &mut self,
+        name: &str,
+        base: Option<Handle<Image>>,
+        images: &mut Assets<Image>,
+    ) -> Option<Handle<Image>> {
+        if !self.enhanced {
+            return base;
+        }
+        let key = name.to_ascii_lowercase();
+        let is_body = crate::path_tracing::gear_pbr::is_connor_body_texture(&key);
+        if !is_body {
+            // Weapon textures are already upscaled 2× on load in `animation_materials`.
+            return base;
+        }
+        if let Some(cached) = self.upscaled.get(&key) {
+            return Some(cached.clone());
+        }
+        let Some(handle) = base else { return None };
+        let Some(img) = images.get(&handle) else { return Some(handle) };
+        if img.width() > 256 || img.height() > 256 {
+            self.upscaled.insert(key, handle.clone());
+            return Some(handle);
+        }
+        let Some(rgba) = img.data.as_deref() else { return Some(handle) };
+        let (uw, uh, pixels) = crate::path_tracing::gear_pbr::upscale_2x(img.width(), img.height(), rgba);
+        let up = images.add(crate::object_light::texture_image(
+            uw,
+            uh,
+            pixels,
+            bevy::image::ImageAddressMode::Repeat,
+        ));
+        self.upscaled.insert(key, up.clone());
+        Some(up)
+    }
+
+    #[cfg(feature = "path-tracing")]
     fn pbr_map_for(
         &mut self,
         name: &str,
         base: Option<&Handle<Image>>,
         images: &mut Assets<Image>,
     ) -> Option<Handle<Image>> {
+        if !self.enhanced {
+            return None;
+        }
         let key = name.to_ascii_lowercase();
         if let Some(cached) = self.pbr_maps.get(&key) {
             return cached.clone();
@@ -172,7 +216,7 @@ impl ConnorLooks {
             let pixels = if crate::path_tracing::gear_pbr::is_weapon_pbr(&key) {
                 crate::path_tracing::gear_pbr::weapon_pbr_pixels(&key, width, height, rgba)
             } else {
-                crate::path_tracing::gear_pbr::armor_pbr_pixels(&key, rgba, &self.skins)
+                crate::path_tracing::gear_pbr::armor_pbr_pixels(&key, width, height, rgba, &self.skins)
             }?;
             let mut map = crate::object_light::texture_image(
                 width,
@@ -187,7 +231,7 @@ impl ConnorLooks {
         generated
     }
 
-    pub fn new(l: crate::load::PotionLooks, materials: Vec<(Handle<ObjectMaterial>, String, Option<Handle<Image>>)>, images: &mut Assets<Image>) -> Self {
+    pub fn new(l: crate::load::PotionLooks, materials: Vec<(Handle<ObjectMaterial>, String, Option<Handle<Image>>)>, images: &mut Assets<Image>, _enhanced: bool) -> Self {
         let mut image = |look: crate::load::Look| match look {
             crate::load::Look::Texture { width, height, rgba, .. } => Some(images.add(crate::object_light::texture_image(width, height, rgba, bevy::image::ImageAddressMode::Repeat))),
             _ => None,
@@ -204,6 +248,10 @@ impl ConnorLooks {
             iron,
             skins: l.skins,
             armour,
+            #[cfg(feature = "path-tracing")]
+            enhanced: _enhanced,
+            #[cfg(feature = "path-tracing")]
+            upscaled: Default::default(),
             #[cfg(feature = "path-tracing")]
             pbr_maps: Default::default(),
             skin: None,
@@ -439,9 +487,17 @@ pub fn look_step(
             (_, Some(s), _, _) if body && c.looks.armour.contains_key(s) => (s.clone(), c.looks.armour.get(s).cloned()),
             _ => (texture.clone(), own.clone()),
         };
+        #[cfg(feature = "path-tracing")]
+        let shown_base = if !invisible {
+            c.looks.upscaled_for(&name, base.clone(), &mut images)
+        } else {
+            base.clone()
+        };
+        #[cfg(not(feature = "path-tracing"))]
+        let shown_base = base.clone();
         let pic = if !invisible {
             plain += 1;
-            base.clone()
+            shown_base.clone()
         } else if let Some(g) = c.looks.ghosts.get(&name) {
             ghosted += 1;
             Some(g.clone())
@@ -451,7 +507,7 @@ pub fn look_step(
         };
         #[cfg(feature = "path-tracing")]
         let pbr_map = if !invisible {
-            c.looks.pbr_map_for(&name, base.as_ref(), &mut images)
+            c.looks.pbr_map_for(&name, shown_base.as_ref(), &mut images)
         } else {
             None
         };
@@ -460,7 +516,7 @@ pub fn look_step(
             m.settings.cutout = u32::from(invisible);
             #[cfg(feature = "path-tracing")]
             {
-                m.settings.metal = metal_response(&name, &c.looks.skins, invisible);
+                m.settings.metal = if c.looks.enhanced { metal_response(&name, &c.looks.skins, invisible) } else { Vec2::ZERO };
                 if let Some(settings) = &tuning { m.settings.plate_tuning = settings.0; }
                 m.plate_map = pbr_map;
             }

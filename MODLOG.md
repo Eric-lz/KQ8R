@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Runtime 2× edge-directed upscaling for Connor's armour and weapon textures (path-tracing branch)
+
+- **Changed and why** - Added `upscale_2x` (edge-directed Catmull-Rom 2× with 2×2 anti-ringing clamping + ring-free luminance unsharp masking) and made `armor_pbr_pixels` resolution-independent in `crates/kq8-viewer/src/path_tracing/gear_pbr.rs`. In Enhanced mode only (`light.haze_buffer.is_enhanced_launch()`), Connor's 3rd-person body/armour skins (`con*.bmp` 256×256 → 512×512, lazily cached in `ConnorLooks`) and all 12 weapon/shield textures (`64×64` → `128×128`, `128×128` → `256×256` on load in `connor_view.rs`) are upscaled 2× at runtime, and their procedural PBR maps are generated at the same 2× resolution for smoother diagonal edges, finer normal bevels, and cleaner highlights. `--original` skips all upscaling and PBR generation, keeping stock 1× textures.
+- **Tested how and result** - `cargo test --release --offline --locked -p kq8-viewer --features path-tracing -- gear_pbr metal_response plate_settings` (5 passed, including `upscale_2x_doubles_dimensions_and_avoids_ringing`) and stock Daventry checks `daventry_plate_map` + 2× `daventry_all_gear_pbr_maps --ignored --nocapture` (2 passed; all 24 textures upscaled 2× + PBR maps generated in 0.45 s total). Built release `kq8-viewer --features path-tracing` and checked without `--features path-tracing` (0 new warnings after silencing `unused_mut` on non-PT builds). Muted Vulkan Daventry smoke checks with `TempleArmor` + `TempleSword` passed in Enhanced PT (`ENH_EXIT=0`, `connor_packed_samples=254`, `model_valid=254/254`, `save up2x` / `load up2x`, `RESULT: PASS`) and `--original` (`ORIG_EXIT=0`, `RESULT: PASS`, no PT).
+- **Not tested** - Visual appearance of the 2× upscaled textures and PBR maps in play, DX12, and non-Daventry worlds are **not tested**.
+
 ## 2026-12-30 - Extend per-pixel PBR shading to all Connor armour and weapons (path-tracing branch)
 
 - **Changed and why** - Added `crates/kq8-viewer/src/path_tracing/gear_pbr.rs` and wired it into `object_light.wesl`, `potion_view.rs`, `connor_view.rs`, `anim_gpu.rs`, and `path_tracing.rs` so every piece of Connor's armour and every non-flame weapon receives procedural per-pixel PBR maps (`Rgba8Unorm`: tangent-space normal slopes in `RG`, coverage mask in `B`, roughness in `A`) instead of `con18.bmp` PlateMail alone:

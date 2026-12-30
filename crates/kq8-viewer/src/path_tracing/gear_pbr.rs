@@ -7,6 +7,182 @@
 
 use bevy::math::Vec2;
 
+/// Returns true if `name` (case-insensitive) is one of Connor's 3rd-person body/armour
+/// atlases (`con0.bmp`..`con69.bmp`, `coniron.bmp`, `conude.bmp`) eligible for 2× upscaling
+/// in Enhanced mode.
+pub(crate) fn is_connor_body_texture(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("con") && lower.ends_with(".bmp")
+}
+
+/// Edge-directed Catmull-Rom 2× upscaler with anti-ringing neighbourhood clamping and
+/// subtle ring-free luminance unsharp masking.
+///
+/// Designed for 1998 painted 8-bit textures (64×64, 128×128, 256×256):
+/// - Preserves painted shading gradients and metal/leather texture detail.
+/// - Follows diagonal edges (blades, sun rays, shield rims, scale curves) smoothly.
+/// - Clamps bicubic & sharpen output to local min/max so dark outlines never ring or halo.
+pub(crate) fn upscale_2x(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() != w * h * 4 {
+        return (width, height, rgba.to_vec());
+    }
+    let (ow, oh) = (w * 2, h * 2);
+    let mut pass1 = vec![0u8; ow * oh * 4];
+
+    let sample = |x: isize, y: isize| -> [f32; 4] {
+        let cx = x.clamp(0, (w - 1) as isize) as usize;
+        let cy = y.clamp(0, (h - 1) as isize) as usize;
+        let i = (cy * w + cx) * 4;
+        [
+            f32::from(rgba[i]),
+            f32::from(rgba[i + 1]),
+            f32::from(rgba[i + 2]),
+            f32::from(rgba[i + 3]),
+        ]
+    };
+    let luma = |c: [f32; 4]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    let cr_weight = |t: f32| -> f32 {
+        let a = t.abs();
+        if a <= 1.0 {
+            (1.5 * a - 2.5) * a * a + 1.0
+        } else if a < 2.0 {
+            ((-0.5 * a + 2.5) * a - 4.0) * a + 2.0
+        } else {
+            0.0
+        }
+    };
+
+    // Pass 1: Edge-directed Catmull-Rom 2× with 2×2 anti-ringing clamp.
+    for oy in 0..oh {
+        let sy = (oy as f32 + 0.5) * 0.5 - 0.5;
+        let y0 = sy.floor() as isize;
+        let fy = sy - y0 as f32;
+        let wy = [
+            cr_weight(fy + 1.0),
+            cr_weight(fy),
+            cr_weight(fy - 1.0),
+            cr_weight(fy - 2.0),
+        ];
+        for ox in 0..ow {
+            let sx = (ox as f32 + 0.5) * 0.5 - 0.5;
+            let x0 = sx.floor() as isize;
+            let fx = sx - x0 as f32;
+            let wx = [
+                cr_weight(fx + 1.0),
+                cr_weight(fx),
+                cr_weight(fx - 1.0),
+                cr_weight(fx - 2.0),
+            ];
+
+            let mut acc = [0.0f32; 4];
+            for (j, &w_y) in wy.iter().enumerate() {
+                let yy = y0 + j as isize - 1;
+                for (i, &w_x) in wx.iter().enumerate() {
+                    let xx = x0 + i as isize - 1;
+                    let c = sample(xx, yy);
+                    let w_xy = w_x * w_y;
+                    for k in 0..4 {
+                        acc[k] += c[k] * w_xy;
+                    }
+                }
+            }
+
+            // Immediate 2×2 cell for diagonal edge direction & anti-ringing bounds.
+            let c00 = sample(x0, y0);
+            let c10 = sample(x0 + 1, y0);
+            let c01 = sample(x0, y0 + 1);
+            let c11 = sample(x0 + 1, y0 + 1);
+            let d_main = (luma(c00) - luma(c11)).abs();
+            let d_anti = (luma(c10) - luma(c01)).abs();
+            let edge_diff = (d_main - d_anti).abs();
+            if edge_diff > 18.0 {
+                let blend = ((edge_diff - 18.0) / 48.0).clamp(0.0, 0.45);
+                let dir = if d_main < d_anti {
+                    // Interpolate along main diagonal (c00 <-> c11).
+                    let t = (fx + fy) * 0.5;
+                    [
+                        c00[0] * (1.0 - t) + c11[0] * t,
+                        c00[1] * (1.0 - t) + c11[1] * t,
+                        c00[2] * (1.0 - t) + c11[2] * t,
+                    ]
+                } else {
+                    // Interpolate along anti-diagonal (c10 <-> c01).
+                    let t = ((1.0 - fx) + fy) * 0.5;
+                    [
+                        c10[0] * (1.0 - t) + c01[0] * t,
+                        c10[1] * (1.0 - t) + c01[1] * t,
+                        c10[2] * (1.0 - t) + c01[2] * t,
+                    ]
+                };
+                for k in 0..3 {
+                    acc[k] = acc[k] * (1.0 - blend) + dir[k] * blend;
+                }
+            }
+
+            let out_i = (oy * ow + ox) * 4;
+            for k in 0..3 {
+                let lo = c00[k].min(c10[k]).min(c01[k]).min(c11[k]);
+                let hi = c00[k].max(c10[k]).max(c01[k]).max(c11[k]);
+                pass1[out_i + k] = acc[k].clamp(lo, hi).clamp(0.0, 255.0).round() as u8;
+            }
+            // Keep alpha clean without overshoot.
+            let a_bilin = (c00[3] * (1.0 - fx) + c10[3] * fx) * (1.0 - fy)
+                + (c01[3] * (1.0 - fx) + c11[3] * fx) * fy;
+            pass1[out_i + 3] = a_bilin.clamp(0.0, 255.0).round() as u8;
+        }
+    }
+
+    // Pass 2: Subtle ring-free luminance unsharp mask (3×3 Gaussian, clamped to 3×3 min/max).
+    let mut out = pass1.clone();
+    for oy in 0..oh {
+        let ym = oy.saturating_sub(1);
+        let yp = (oy + 1).min(oh - 1);
+        for ox in 0..ow {
+            let xm = ox.saturating_sub(1);
+            let xp = (ox + 1).min(ow - 1);
+            let idx = |x: usize, y: usize| (y * ow + x) * 4;
+            let lum_at = |x: usize, y: usize| {
+                let i = idx(x, y);
+                0.299 * f32::from(pass1[i])
+                    + 0.587 * f32::from(pass1[i + 1])
+                    + 0.114 * f32::from(pass1[i + 2])
+            };
+            let l_c = lum_at(ox, oy);
+            let l_blur = (lum_at(xm, ym)
+                + 2.0 * lum_at(ox, ym)
+                + lum_at(xp, ym)
+                + 2.0 * lum_at(xm, oy)
+                + 4.0 * l_c
+                + 2.0 * lum_at(xp, oy)
+                + lum_at(xm, yp)
+                + 2.0 * lum_at(ox, yp)
+                + lum_at(xp, yp))
+                * (1.0 / 16.0);
+            let delta = (l_c - l_blur) * 0.32;
+            if delta.abs() < 0.25 {
+                continue;
+            }
+            let i = idx(ox, oy);
+            for k in 0..3 {
+                let mut lo = pass1[i + k];
+                let mut hi = pass1[i + k];
+                for yy in [ym, oy, yp] {
+                    for xx in [xm, ox, xp] {
+                        let v = pass1[idx(xx, yy) + k];
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                let v = (f32::from(pass1[i + k]) + delta).clamp(f32::from(lo), f32::from(hi));
+                out[i + k] = v.round() as u8;
+            }
+        }
+    }
+
+    (ow as u32, oh as u32, out)
+}
+
 /// Returns true if `name` (case-insensitive) is one of Connor's 12 weapon/shield
 /// texture sheets that receives a procedural PBR map.
 /// Emissive flame overlays (`fireswrd.bmp`, `f_arrow.bmp`) are intentionally excluded.
@@ -176,17 +352,21 @@ fn write_pbr(
     map[4 * i + 3] = (255.0 * rough.clamp(0.18, 0.94)).round() as u8;
 }
 
-/// Generates a 256×256 linear `Rgba8Unorm` PBR map for any Connor armour skin
+/// Generates a linear `Rgba8Unorm` PBR map for any Connor armour skin
 /// (`con*.bmp` or `coniron.bmp`), composed from the `ConnerSkinList` bitmask.
+/// Supports both stock 256×256 and upscaled (e.g. 512×512) body atlases.
 ///
 /// Returns `None` for plain clothes (`con0.bmp`, `conude.bmp`) or skins with no armour bits.
-/// For `PlateMail`-only (`con18.bmp`), reproduces the exact stock scale-relief map.
+/// For `PlateMail`-only (`con18.bmp`) at 256×256, reproduces the exact stock scale-relief map.
 pub(crate) fn armor_pbr_pixels(
     name: &str,
+    width: u32,
+    height: u32,
     rgba: &[u8],
     skins: &kq8_data::characters::SkinList,
 ) -> Option<Vec<u8>> {
-    if rgba.len() != 256 * 256 * 4 {
+    let (w, h) = (width as usize, height as usize);
+    if w < 256 || h < 256 || rgba.len() != w * h * 4 {
         return None;
     }
     let lower = name.to_ascii_lowercase();
@@ -227,7 +407,7 @@ pub(crate) fn armor_pbr_pixels(
         return None;
     }
 
-    let n = 256 * 256;
+    let n = w * h;
     let mut map = vec![0u8; n * 4];
     let mut coverage = vec![0.0f32; n];
     let mut height_field = vec![0.0f32; n];
@@ -239,6 +419,13 @@ pub(crate) fn armor_pbr_pixels(
         let (_, _, _, hi, _) = rgb_stats(p);
         height_field[i] = hi / 255.0;
     }
+
+    // Map pixel coordinates to canonical 256×256 atlas coordinates.
+    let to_256 = |i: usize| -> (usize, usize) {
+        let x = i % w;
+        let y = i / w;
+        ((x * 256) / w, (y * 256) / h)
+    };
 
     // Region predicates on the standard 256×256 Connor body atlas.
     let in_torso = |x: usize, y: usize| -> bool {
@@ -282,7 +469,7 @@ pub(crate) fn armor_pbr_pixels(
     // 1. Strength / Iron Skin (`coniron.bmp`): chrome-iron limbs, head, gauntlets; matte cloth tabard.
     if is_iron {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             // Exclude the white/gold cloth tabard & red cross on the front/back/side torso.
             let tabard = (36..130).contains(&y)
                 && ((24..77).contains(&x) || (121..157).contains(&x) || (180..233).contains(&x));
@@ -296,14 +483,14 @@ pub(crate) fn armor_pbr_pixels(
                 write_pbr(i, w, rough, hi / 255.0, 14.0, &mut coverage, &mut height_field, &mut strength, &mut map);
             }
         }
-        fill_sobel_normals(256, 256, &height_field, &coverage, &normal_written, &strength, &mut map);
+        fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
         return Some(map);
     }
 
     // 2. Temple Armor (`con65.bmp`): gleaming royal silver-steel + ornate gold sun emblem & trim + helmet.
     if temple_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if in_face_opening(x, y) && is_skin_tone(p) {
                 continue;
             }
@@ -318,14 +505,14 @@ pub(crate) fn armor_pbr_pixels(
                 write_pbr(i, s_w, rough, hi / 255.0, 16.0, &mut coverage, &mut height_field, &mut strength, &mut map);
             }
         }
-        fill_sobel_normals(256, 256, &height_field, &coverage, &normal_written, &strength, &mut map);
+        fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
         return Some(map);
     }
 
     // 3. Full Armor (`con31.bmp`, `con64.bmp`): polished steel plate + dark chainmail joints.
     if full_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let y = i / 256;
+            let (_, y) = to_256(i);
             if y < 36 {
                 continue;
             }
@@ -345,7 +532,7 @@ pub(crate) fn armor_pbr_pixels(
     // 4. Chain Mail Suit (`con30.bmp`, `con63.bmp`): steel chainmail sleeves & legs + gold brooch; matte red surcoat.
     if chain_suit && !full_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             let (_, _, _, hi, _) = rgb_stats(p);
             // Gold sunburst brooch on front chest.
             if (40..60).contains(&x) && (44..66).contains(&y) {
@@ -371,7 +558,7 @@ pub(crate) fn armor_pbr_pixels(
     if plate_mail && !full_armor {
         let mut exposure = vec![0.0f32; n];
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_torso(x, y) {
                 continue;
             }
@@ -389,16 +576,19 @@ pub(crate) fn armor_pbr_pixels(
                 normal_written[i] = true;
             }
         }
-        for y in 36..130 {
-            for x in 0..256 {
-                let i = y * 256 + x;
-                if !in_torso(x, y) {
+        let y_start = (36 * h) / 256;
+        let y_end = ((130 * h) / 256).min(h - 1);
+        for py in y_start.max(1)..y_end {
+            for px in 0..w {
+                let i = py * w + px;
+                let (x256, y256) = to_256(i);
+                if !in_torso(x256, y256) {
                     continue;
                 }
-                let left = i - usize::from(x > 0);
-                let right = i + usize::from(x < 255);
-                let blur = |k: usize| (exposure[k - 256] + 2.0 * exposure[k] + exposure[k + 256]) * 0.25;
-                let edge = (exposure[i] - exposure[i + 256]).max(0.0);
+                let left = i - usize::from(px > 0);
+                let right = i + usize::from(px + 1 < w);
+                let blur = |k: usize| (exposure[k - w] + 2.0 * exposure[k] + exposure[k + w]) * 0.25;
+                let edge = (exposure[i] - exposure[i + w]).max(0.0);
                 map[4 * i] = (128.0 + 20.0 * (blur(left) - blur(right))).round() as u8;
                 map[4 * i + 1] = (128.0 - 16.0 * exposure[i] - 9.0 * edge).round() as u8;
                 normal_written[i] = true;
@@ -409,7 +599,7 @@ pub(crate) fn armor_pbr_pixels(
     // 6. Bronze Plate (`con24.bmp` and combinations): warm burnished bronze cuirass, pauldrons & pteruges.
     if bronze_plate && !full_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_torso(x, y) {
                 continue;
             }
@@ -425,7 +615,7 @@ pub(crate) fn armor_pbr_pixels(
     // 7. Chain Mail Shirt (`con8.bmp` and combinations): chainmail torso + smooth steel pauldrons.
     if chain_shirt && !plate_mail && !bronze_plate && !full_armor && !chain_suit {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             let sleeve_patch = (160..192).contains(&y) && (96..121).contains(&x);
             if !in_torso(x, y) && !sleeve_patch {
                 continue;
@@ -448,7 +638,7 @@ pub(crate) fn armor_pbr_pixels(
     // 8. Leather Armor (`con3.bmp` and combinations): sculpted dielectric brown leather + steel rivets.
     if leather_armor && !chain_shirt && !plate_mail && !bronze_plate && !full_armor && !chain_suit {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_torso(x, y) {
                 continue;
             }
@@ -470,7 +660,7 @@ pub(crate) fn armor_pbr_pixels(
     // 9. Chain Mail Gloves (`con12.bmp` and combinations): steel gauntlets on forearms/hands.
     if chain_gloves && !full_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_gloves(x, y) {
                 continue;
             }
@@ -486,7 +676,7 @@ pub(crate) fn armor_pbr_pixels(
     // 10. Leather Gloves (`con1.bmp` and combinations): dielectric dark leather gauntlets.
     if leather_gloves && !chain_gloves && !full_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_gloves(x, y) {
                 continue;
             }
@@ -502,7 +692,7 @@ pub(crate) fn armor_pbr_pixels(
     // 11. Leather Boots (`con2.bmp` and combinations): dielectric buckled brown leather boots.
     if leather_boots && !full_armor {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_boots(x, y) {
                 continue;
             }
@@ -518,7 +708,7 @@ pub(crate) fn armor_pbr_pixels(
     // 12. Helmet (`con32..69`, `con64.bmp`): steel helmet & visor, excluding Connor's face.
     if helmet {
         for (i, p) in rgba.chunks_exact(4).enumerate() {
-            let (x, y) = (i % 256, i / 256);
+            let (x, y) = to_256(i);
             if !in_helmet(x, y) || (in_face_opening(x, y) && is_skin_tone(p)) {
                 continue;
             }
@@ -531,7 +721,7 @@ pub(crate) fn armor_pbr_pixels(
         }
     }
 
-    fill_sobel_normals(256, 256, &height_field, &coverage, &normal_written, &strength, &mut map);
+    fill_sobel_normals(w, h, &height_field, &coverage, &normal_written, &strength, &mut map);
     Some(map)
 }
 
@@ -794,8 +984,8 @@ mod tests {
     fn plain_clothes_and_flame_weapons_return_none() {
         let skins = test_skins();
         let blank = vec![128u8; 256 * 256 * 4];
-        assert!(armor_pbr_pixels("con0.bmp", &blank, &skins).is_none());
-        assert!(armor_pbr_pixels("conude.bmp", &blank, &skins).is_none());
+        assert!(armor_pbr_pixels("con0.bmp", 256, 256, &blank, &skins).is_none());
+        assert!(armor_pbr_pixels("conude.bmp", 256, 256, &blank, &skins).is_none());
         assert!(weapon_pbr_pixels("fireswrd.bmp", 64, 128, &vec![200u8; 64 * 128 * 4]).is_none());
         assert!(weapon_pbr_pixels("f_arrow.bmp", 32, 64, &vec![200u8; 32 * 64 * 4]).is_none());
         assert!(weapon_pbr_pixels("unknown.bmp", 64, 64, &vec![200u8; 64 * 64 * 4]).is_none());
@@ -809,18 +999,39 @@ mod tests {
         for p in leather_rgba.chunks_exact_mut(4) {
             p.copy_from_slice(&[110, 62, 34, 255]);
         }
-        let lmap = armor_pbr_pixels("con3.bmp", &leather_rgba, &skins).unwrap();
+        let lmap = armor_pbr_pixels("con3.bmp", 256, 256, &leather_rgba, &skins).unwrap();
         let i = 60 * 256 + 50;
         assert!(lmap[4 * i + 2] > 50, "leather torso should have coverage");
         assert!(lmap[4 * i + 3] >= 199, "leather roughness must be dielectric (>=0.78), got {}", lmap[4 * i + 3]);
 
-        // Neutral silver-steel pixel across torso on FullArmor.
-        let mut steel_rgba = vec![0u8; 256 * 256 * 4];
+        // Neutral silver-steel pixel across torso on FullArmor, tested at 2× (512×512).
+        let mut steel_rgba = vec![0u8; 512 * 512 * 4];
         for p in steel_rgba.chunks_exact_mut(4) {
             p.copy_from_slice(&[165, 165, 170, 255]);
         }
-        let smap = armor_pbr_pixels("con31.bmp", &steel_rgba, &skins).unwrap();
-        assert!(smap[4 * i + 2] > 200, "full armor steel should have high coverage");
-        assert!(smap[4 * i + 3] <= 150, "steel roughness must be metallic (<=0.59), got {}", smap[4 * i + 3]);
+        let smap = armor_pbr_pixels("con31.bmp", 512, 512, &steel_rgba, &skins).unwrap();
+        let i2 = 120 * 512 + 100;
+        assert!(smap[4 * i2 + 2] > 200, "full armor steel should have high coverage at 512x512");
+        assert!(smap[4 * i2 + 3] <= 150, "steel roughness must be metallic (<=0.59), got {}", smap[4 * i2 + 3]);
+    }
+
+    #[test]
+    fn upscale_2x_doubles_dimensions_and_avoids_ringing() {
+        // 8×8 high-contrast diagonal step (black 10 vs bright steel 220).
+        let mut src = vec![0u8; 8 * 8 * 4];
+        for y in 0..8 {
+            for x in 0..8 {
+                let v = if x + y >= 7 { 220u8 } else { 10u8 };
+                let i = (y * 8 + x) * 4;
+                src[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let (ow, oh, dst) = upscale_2x(8, 8, &src);
+        assert_eq!((ow, oh), (16, 16));
+        assert_eq!(dst.len(), 16 * 16 * 4);
+        for p in dst.chunks_exact(4) {
+            assert!(p[0] >= 10 && p[0] <= 220, "ringing out of [10,220]: {}", p[0]);
+            assert_eq!(p[3], 255);
+        }
     }
 }

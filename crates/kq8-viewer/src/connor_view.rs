@@ -597,6 +597,8 @@ fn animation_materials(
         .looks
         .into_iter()
         .map(|(m, look, l)| {
+            #[allow(unused_mut)]
+            let mut look = look;
             // The look's name is where it was found (`vol:…/CF0.BMP`).
             let file = |name: &str| name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
             let is_face = matches!(&look, crate::load::Look::Texture { name, .. } if lip_base.is_some_and(|b| b.eq_ignore_ascii_case(&file(name))));
@@ -605,20 +607,38 @@ fn animation_materials(
                 _ => String::new(),
             };
             #[cfg(feature = "path-tracing")]
-            let weapon_pbr = match &look {
-                crate::load::Look::Texture { width, height, rgba, .. } => {
-                    crate::path_tracing::gear_pbr::weapon_pbr_pixels(&texture, *width, *height, rgba).map(|pixels| {
-                        let mut map = crate::object_light::texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
-                        map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-                        images.add(map)
-                    })
+            let enhanced = light.haze_buffer.is_enhanced_launch();
+            #[cfg(feature = "path-tracing")]
+            if enhanced
+                && (crate::path_tracing::gear_pbr::is_weapon_pbr(&texture)
+                    || crate::path_tracing::gear_pbr::is_connor_body_texture(&texture))
+            {
+                if let crate::load::Look::Texture { width, height, rgba, .. } = &mut look {
+                    let (uw, uh, up) = crate::path_tracing::gear_pbr::upscale_2x(*width, *height, rgba);
+                    *width = uw;
+                    *height = uh;
+                    *rgba = up;
                 }
-                _ => None,
+            }
+            #[cfg(feature = "path-tracing")]
+            let weapon_pbr = if enhanced {
+                match &look {
+                    crate::load::Look::Texture { width, height, rgba, .. } => {
+                        crate::path_tracing::gear_pbr::weapon_pbr_pixels(&texture, *width, *height, rgba).map(|pixels| {
+                            let mut map = crate::object_light::texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
+                            map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                            images.add(map)
+                        })
+                    }
+                    _ => None,
+                }
+            } else {
+                None
             };
             let mut material = object_material(look, l, light, images);
             material.model_light = light.model_light.clone();
             #[cfg(feature = "path-tracing")]
-            {
+            if enhanced {
                 // Weapons already loaded before the first equipment change.
                 material.settings.metal = crate::potion_view::metal_response(&texture, &Default::default(), false);
                 if let Some(pbr) = weapon_pbr {
@@ -1322,7 +1342,7 @@ pub fn spawn_connor(
         cut_presses: Vec::new(),
         face,
         lip_images,
-        looks: crate::potion_view::ConnorLooks::new(potion_looks, all_materials, images),
+        looks: crate::potion_view::ConnorLooks::new(potion_looks, all_materials, images, light.haze_buffer.is_enhanced_launch()),
         mouth: 0,
         jump_start_z: None,
         turn_keys: Default::default(),
