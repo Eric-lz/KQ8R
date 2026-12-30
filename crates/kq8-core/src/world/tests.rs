@@ -106,6 +106,15 @@ fn state(a: &Active) -> DoorState {
 }
 
 #[test]
+fn crosshair_reach_respects_collider_switch() {
+    let mut a = active(FRONT, &[("Front::Entered", "0")]);
+    a.switch_collider("ConDoor",false);
+    assert_eq!(a.click_reach("condoor",NEAR,2350.0),None);
+    a.switch_collider("condoor",true);
+    assert_eq!(a.click_reach("ConDoor",NEAR,2350.0),Some(true));
+}
+
+#[test]
 fn crosshair_reach_preview_does_not_activate_the_door() {
     let a = active(FRONT, &[("Front::Entered", "0")]);
     assert_eq!(a.click_reach("condoor", NEAR, 2350.0), Some(true));

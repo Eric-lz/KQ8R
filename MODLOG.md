@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## PR #2 crosshair checks (2026-12-29)
+
+- **Changed** Ctrl and explicit interaction now use the same targeting path for preview and click. Recheck the preview when Ctrl changes. Ignore inactive colliders and conversations already in progress.
+- **Why** Avoid showing an attack or interaction that the click would not perform. Retain the Swamp exception and individual river distances.
+- **Tested how** Ran targeted core tests including switched colliders, real door clicks, safe and unsafe tiles, and camera and save rules. Checked viewer test compilation.
+- **Result** 88 core tests passed. The viewer check passed.
+- **Still broken** Physical Ctrl-click during combat **not tested**.
+- **Next** Check controller interaction and camera transitions with the release viewer.
+
 ## Scrolling Controls and camera sensitivity (2026-12-29)
 
 - **Changed** Adapted the fork's scrolling Keyboard and Gamepad lists. Moved sensitivity from Enhancements to Controls, applied it to enhanced camera look, and made Modern Interact, Draw or Sheathe and Put Item Back rebindable.

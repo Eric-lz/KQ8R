@@ -15,7 +15,7 @@ pub enum CrosshairTarget {
 pub struct Preview {
     pub target: CrosshairTarget,
     pub visible: bool,
-    pub sampled: Option<u64>,
+    pub sampled: Option<(u64, bool)>,
 }
 
 #[derive(Component)]

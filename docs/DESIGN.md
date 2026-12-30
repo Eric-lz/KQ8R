@@ -4713,3 +4713,16 @@ and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
    filtering on 3D surfaces. Apply only in Enhanced, including new worlds.
 6. Use 25-200% sensitivity for enhanced mouse and stick look. Store the
    extra Modern keyboard bindings in kq8r.cfg and keep pad bindings fixed.
+
+### Modern camera follow-up from ksavila PR #2 (2026-12-29)
+
+1. Keep the three menu choices and add a one-run camera override. Apply the
+   original launch lock last and preserve the saved setting on menu writes.
+2. Make Modern yield to scripted views and special movement. Limit turning
+   per simulation tick and preserve the angle when resuming a nearby view.
+3. Match crosshair previews to weapon and interaction rules. Keep the
+   existing controller actions, river distances and Swamp puzzle protection.
+4. Let the inventory key release the cursor, support right-drag look and
+   keep interface scrolling separate from zoom. Smooth shake only for drawing.
+5. Verify both launch modes, configuration, transitions and save/load.
+   Source: https://github.com/Eric-lz/KQ8R/pull/2 (fe9da1f7).

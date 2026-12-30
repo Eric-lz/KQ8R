@@ -88,12 +88,13 @@ impl Active {
         let w = &self.world;
         // Only safe Swamp tiles have a script. A preview would give away
         // the path. Keep actual clicks (including thrown rocks) unchanged.
-        if w.swamp_tiles.contains_key(&name.to_ascii_lowercase()) {
+        if w.is_switched_off(name) || w.conversation.as_ref().is_some_and(|c| c.entered())
+            || w.swamp_tiles.contains_key(&name.to_ascii_lowercase()) {
             return None;
         }
         let known = w.river_control_index(name).is_some() || w.items.index(name).is_some() || w.chest_index(name).is_some() || w.object_index(name).is_some() || w.door_index(name).is_some();
         if !known {
-            let clickable = w.clickables.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+            let clickable = w.live_clickable(name).map(|i| &w.clickables[i])
                 .is_some_and(|c| c.script.is_some() || c.class.eq_ignore_ascii_case("RiverControl"));
             let building = self.building_index(name).is_some_and(|i| w.buildings[i].script.is_some());
             if !clickable && !building { return None; }
