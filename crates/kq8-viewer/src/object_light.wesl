@@ -59,6 +59,7 @@ struct Settings {
     haze_from: vec4<f32>,
     // 1 = texture pixels with alpha below one half are holes (Invisible).
     cutout: u32,
+    scenery: u32,
 };
 
 // Shared world haze buffer (`object_light.rs::HazeBuffer`), updated in O(1)
@@ -69,7 +70,9 @@ struct HazeParams {
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
     // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
+    // z = scenery slope, w = scenery drawing limit.
     brightness: vec4<f32>,
+    sky: vec4<f32>,
 };
 
 // One light of the scene (`scene_lights.rs`): position (world space; w = 1
@@ -347,11 +350,16 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     var lit = vec4<f32>(colour.rgb * screen_to_linear(in.light), colour.a);
     if haze_params.colour_on.w > 0.5 {
         var h = in.haze;
+        var fog_colour = haze_params.colour_on.rgb;
         let per_pixel = haze_params.brightness.y > 0.0 && settings.haze_from.w <= 0.5;
         // Particles still fade together using their emitter position.
         if per_pixel {
             let d = length(in.world_position - view.world_position) * settings.game_units;
-            h = clamp((d - haze_params.distances.x) * haze_params.brightness.y, 0.0, 1.0);
+            let slope = select(haze_params.brightness.y, haze_params.brightness.z, settings.scenery == 1u);
+            h = clamp((d - haze_params.distances.x) * slope, 0.0, 1.0);
+            if settings.scenery == 1u {
+                fog_colour = mix(fog_colour, haze_params.sky.rgb, smoothstep(0.85, 1.0, h));
+            }
         } else {
             if settings.haze_halved == 1u {
                 h = h * 0.5; // rule 20
@@ -370,7 +378,7 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
             }
         } else {
             // Rule 23: plain blend on screen colours (M1 6d).
-            lit = vec4<f32>(haze_blend(lit.rgb, haze_params.colour_on.rgb, h), lit.a);
+            lit = vec4<f32>(haze_blend(lit.rgb, fog_colour, h), lit.a);
         }
     }
     return vec4<f32>(apply_brightness(lit.rgb, haze_params.brightness.x), lit.a);

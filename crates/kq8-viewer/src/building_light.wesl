@@ -40,7 +40,9 @@ struct HazeParams {
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
     // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
+    // z = scenery slope, w = scenery drawing limit.
     brightness: vec4<f32>,
+    sky: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
@@ -192,13 +194,15 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
         // Enhanced uses the lit surface colour, without a separate fog
         // multiplier per wall that would reveal seams at point lights.
         var h = in.haze;
+        var fog_colour = haze_params.colour_on.rgb;
         if haze_params.brightness.y > 0.0 {
             let d = length(in.sun_world - view.world_position) * settings.game_units;
-            h = clamp((d - haze_params.distances.x) * haze_params.brightness.y, 0.0, 1.0);
+            h = clamp((d - haze_params.distances.x) * haze_params.brightness.z, 0.0, 1.0);
+            fog_colour = mix(fog_colour, haze_params.sky.rgb, smoothstep(0.85, 1.0, h));
         } else if h > 1.0 {
             discard; // rule 29: left out
         }
-        lit = haze_blend(lit, haze_params.colour_on.rgb, h);
+        lit = haze_blend(lit, fog_colour, h);
     }
     return vec4<f32>(apply_brightness(lit, haze_params.brightness.x), colour.a);
 }

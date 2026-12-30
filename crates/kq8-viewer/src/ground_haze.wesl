@@ -45,7 +45,9 @@ struct HazeParams {
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
     // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
+    // z = scenery slope, w = scenery drawing limit.
     brightness: vec4<f32>,
+    sky: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
@@ -178,15 +180,17 @@ fn fragment(in: GroundVertex) -> @location(0) vec4<f32> {
     colour = vec4<f32>(colour.rgb * sun_factor(in.sun_world), colour.a);
     if haze_params.colour_on.w > 0.5 {
         var h = in.haze;
+        var fog_colour = haze_params.colour_on.rgb;
         var d = in.distance;
         if haze_params.brightness.y > 0.0 {
             d = length(in.sun_world - view.world_position) * settings.game_units;
-            h = clamp((d - haze_params.distances.x) * haze_params.brightness.y, 0.0, 1.0);
+            h = clamp((d - haze_params.distances.x) * haze_params.brightness.z, 0.0, 1.0);
+            fog_colour = mix(fog_colour, haze_params.sky.rgb, smoothstep(0.85, 1.0, h));
         }
-        if d > haze_params.distances.w {
+        if d > select(haze_params.distances.w, haze_params.brightness.w, haze_params.brightness.y > 0.0) {
             discard; // rule 28
         }
-        colour = vec4<f32>(haze_blend(colour.rgb, haze_params.colour_on.rgb, h), colour.a);
+        colour = vec4<f32>(haze_blend(colour.rgb, fog_colour, h), colour.a);
     }
     return vec4<f32>(apply_brightness(colour.rgb, haze_params.brightness.x), colour.a);
 }

@@ -101,6 +101,7 @@ pub struct Settings {
     /// 1 = texture pixels with alpha below one half are holes (Connor
     /// while Invisible runs, `potions.md` rule 29; M5 5g-6).
     pub cutout: u32,
+    pub scenery: u32,
 }
 
 /// Each corner's model part ball (rule 24): centre in model space (Bevy
@@ -268,7 +269,17 @@ pub fn scale_screen_colour(c: [f32; 3], factor: f32) -> [f32; 3] {
     s
 }
 
-/// Shared 48-byte GPU buffer holding the live haze distances, colour, F8
+/// Only scenery uses this camera range. Keep the live script-controlled
+/// distances intact for activity, sounds, items, characters and effects.
+pub fn scenery_limit(haze: &Haze) -> f32 {
+    haze.visible * 1.30
+}
+
+pub fn scenery_end(haze: &Haze) -> f32 {
+    haze.visible * 1.25
+}
+
+/// Shared 64-byte GPU buffer holding the live haze distances, colour, F8
 /// toggle, and brightness factor (`distances`, `colour_on`, `brightness`) for
 /// every object, ground, and building material so `KQHazer` ramps, `setHaze`,
 /// and the Graphics brightness slider update in O(1).
@@ -291,13 +302,20 @@ fn pixel_slope(haze: &Haze, mode: GameMode) -> f32 {
     if mode.is_enhanced() { 1.0 / (haze.end - haze.start).max(0.001) } else { 0.0 }
 }
 
-/// Packs `[haze.start, haze.end, haze.ground_start(), haze.visible]`,
-/// `[r, g, b, haze_on]`, and `[brightness, pixel_slope(haze, mode), 0.0, 0.0]` for [`HazeBuffer`].
+/// The first two rows retain the original world settings. The third holds
+/// brightness, ordinary slope, scenery slope and scenery limit. The final
+/// row lets the last part of the fade meet a differently coloured sky.
 fn haze_buffer_data(mode: GameMode, haze: &Haze, haze_on: bool, brightness: f32) -> Vec<[f32; 4]> {
+    let (slope, limit) = if mode.is_enhanced() {
+        (1.0 / (scenery_end(haze) - haze.start).max(0.001), scenery_limit(haze))
+    } else {
+        (0.0, 0.0)
+    };
     vec![
         [haze.start, haze.end, haze.ground_start(), haze.visible],
         [haze.colour[0], haze.colour[1], haze.colour[2], if haze_on { 1.0 } else { 0.0 }],
-        [brightness, pixel_slope(haze, mode), 0.0, 0.0],
+        [brightness, pixel_slope(haze, mode), slope, limit],
+        [haze.background[0], haze.background[1], haze.background[2], 0.0],
     ]
 }
 
@@ -421,6 +439,7 @@ impl ObjectLight {
             game_units: UNITS_PER_METRE,
             haze_from: Vec4::ZERO,
             cutout: 0,
+            scenery: 0,
         }
     }
 
@@ -740,12 +759,10 @@ pub fn report_haze(
     let c = cam.translation * UNITS_PER_METRE;
     let cam_game = [c.x, -c.z, c.y];
     if light.haze_buffer.per_pixel() {
-        let slope = pixel_slope(&light.haze, light.haze_buffer.mode);
-        let sample = |d: f32| ((d - light.haze.start) * slope).clamp(0.0, 1.0);
         shared.log.lock().unwrap().detail(format!(
-            "per-pixel haze {}: camera ({:.0}, {:.0}, {:.0}); start {:.0}, full {:.0}, limit {:.0}; predicted blend at 18000/20475/22950: {:.3}/{:.3}/{:.3}",
+            "per-pixel haze {}: camera ({:.0}, {:.0}, {:.0}); start {:.0}, models full {:.0}, scenery full {:.0}, scenery limit {:.0}, activity limit {:.0}",
             if light.haze_on { "on" } else { "off" }, cam_game[0], cam_game[1], cam_game[2],
-            light.haze.start, light.haze.end, light.haze.visible, sample(18000.0), sample(20475.0), sample(22950.0)
+            light.haze.start, light.haze.end, scenery_end(&light.haze), scenery_limit(&light.haze), light.haze.visible
         ));
         return;
     }
@@ -821,7 +838,10 @@ mod tests {
             let original = haze_buffer_data(GameMode::Original, &haze, on, 1.4);
             let enhanced = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4);
             assert_eq!(enhanced[..2], original[..2]);
-            assert_eq!(original[2][1], 0.0);
+            assert_eq!(original[2][1..], [0.0; 3]);
+            assert_eq!(enhanced[2][3], 35_100.0);
+            assert!(((33_750.0 - haze.start) * enhanced[2][2] - 1.0).abs() < 1e-6);
+            assert!(scenery_end(&haze) < enhanced[2][3]);
             let blend = |d: f32| ((d - enhanced[0][0]) * enhanced[2][1]).clamp(0.0, 1.0);
             for (d, expected) in [(0.0, 0.0), (18_000.0, 0.0), (20_475.0, 0.5), (22_950.0, 1.0), (27_000.0, 1.0)] {
                 assert!((blend(d) - expected).abs() < 1e-6);
@@ -838,6 +858,7 @@ mod tests {
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 1.0],
                 [1.0, 0.0, 0.0, 0.0],
+                [0.0; 4],
             ]
         );
         assert_eq!(
@@ -846,6 +867,7 @@ mod tests {
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 0.0],
                 [1.4, 0.0, 0.0, 0.0],
+                [0.0; 4],
             ]
         );
     }

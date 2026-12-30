@@ -4834,14 +4834,24 @@ placeholder like Original, releasing the previous map once unused.
 
 ## Enhanced haze and scenery distance (2026-12-30)
 
-**Step 1 implemented. Steps 2 to 4 planned.** Enhanced uses the current
-object fog interval for terrain, walls and models. The shared 48-byte
-buffer stores the reciprocal of the fade distance in an unused value.
-Each pixel multiplies its distance past the fog start by that value,
-limited to 0 through 1. Zero selects the classic calculations. The
-buffer keeps its launch mode when the world or brightness changes.
-Particle effects still use their emitter's position. See the test
-results and remaining visual checks in MODLOG.md.
+**Steps 1 and 2 implemented. Steps 3 and 4 planned.** Enhanced calculates
+fog at each pixel. The shared 64-byte buffer holds separate fade rates
+for ordinary models and scenery, the scenery limit and the sky colour.
+Zero rates select the classic calculations. The buffer keeps its launch
+mode when the world or brightness changes. Particles use emitter fog.
+
+Scenery includes terrain, buildings, doors and static models with a
+bounding radius of at least 1,000 game units. The camera can see these
+out to 130% of the world's current visibility distance. Fog starts at
+the world's usual distance and reaches full strength at 125% of visibility.
+The final 15% of the fade blends the fog colour into the sky. Scripted
+changes to visibility scale both distances together.
+
+For extra scenery, the viewer uses the building or model bounds instead
+of a potentially narrow collision box. Doors use their existing bounds.
+An explicit drawing layer keeps distant scenery visible to the camera
+while excluding it from the extra shadow and wall-light work. Game
+activity, collision, sound and character updates keep their own ranges.
 
 Keep each world's colours and mood. A distant roof should
 emerge as a silhouette, with its details becoming clearer as Connor
@@ -4882,8 +4892,8 @@ launch overrides, world travel and loading a save.
    dark, Barren dusty and Ice World pale. Check enclosed areas in Gnome
    and the temples before extending their range.
 4. **Add Enhanced Graphics controls.** Offer Atmospheric Fog (Original
-   or Enhanced), Draw Distance (100%, 125%, 150%, 175% or 200%) and
-   Height Fog (Off or On). Proposed defaults are Enhanced, 175% and On,
+   or Enhanced), Draw Distance (100%, 130%, 150%, 175% or 200%) and
+   Height Fog (Off or On). Proposed defaults are Enhanced, 130% and On,
    subject to measurements. Height Fog applies only to Enhanced fog.
    Check each combination for a visible cutoff and verify persistence
    across restarts, world changes and save/load.
@@ -4892,15 +4902,15 @@ launch overrides, world travel and loading a save.
 
 All distances are in game units. These are starting values for testing.
 
-| Measure | Original | Enhanced proposal |
+| Measure | Original | Enhanced (step 2) |
 | --- | ---: | ---: |
-| Building fog starts | 18,000 | about 12,000 |
-| Building fog reaches full strength | 22,950 | 45,000 |
-| Scenery drawing limit | 27,000 | 47,250 |
+| Building fog starts | 18,000 | 18,000 |
+| Building fog reaches full strength | 22,950 | 33,750 |
+| Scenery drawing limit | 27,000 | 35,100 |
 
-Aim for about 5% fog at 18,000, 25% at 25,000, 45% at 30,000,
-68% at 35,000 and 88% at 40,000. Scale the transition to the chosen
-range and each world's current fog settings. Keep nearby details clear.
+The current linear fade reaches 50% at 25,875. When tuning the curve
+in step 3, keep nearby details clear and finish the fade before the
+scenery limit in each world.
 
 ### Verification and performance
 

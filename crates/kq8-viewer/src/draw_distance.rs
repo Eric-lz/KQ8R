@@ -69,6 +69,9 @@ pub struct DistanceTest {
     /// Ball centre in the entity's own (Bevy model) space; radius in game
     /// units.
     pub building_centre: Option<Vec3>,
+    /// Optional visual bounds (local centre in metres, radius in game units).
+    /// Never used for collision, scripts, animation or lighting.
+    pub scenery: Option<(Vec3, f32)>,
     pub centre: Vec3,
     pub radius: f32,
     pub too_far: f32,
@@ -155,6 +158,7 @@ impl DistanceTest {
             name: placement.name.clone(),
             centre,
             building_centre: None,
+            scenery: None,
             radius,
             too_far: placement.too_far,
             groups: [placement.groups_always, placement.groups_near, placement.groups_far],
@@ -364,7 +368,7 @@ pub fn update_activity(
     camera: Query<&Transform, With<Camera3d>>,
     // Every tested entity is a root (no parent), so its own transform is
     // its place in the world, already right on the frame it is spawned.
-    mut tests: Query<(Entity, &DistanceTest, &Transform, Has<Propagate<RenderLayers>>, Option<&mut Visibility>, Has<crate::terrain_view::ShownWithH>)>,
+    mut tests: Query<(Entity, &DistanceTest, &Transform, Option<&Propagate<RenderLayers>>, Option<&mut Visibility>, Has<crate::terrain_view::ShownWithH>)>,
     layered: Query<(), (With<Mesh3d>, With<RenderLayers>)>,
     mut point: ResMut<ActivePoint>,
     mut states: ResMut<ObjectActivity>,
@@ -389,6 +393,9 @@ pub fn update_activity(
     let from_connor = if rules.camera { None } else { connor.iter().next() };
     let Some(reference) = from_connor.or(camera.iter().next()).map(|t| t.translation) else { return };
     let limit = light.haze.visible;
+    let eye = camera.iter().next().map_or(reference, |t| t.translation);
+    let scenery_limit = crate::object_light::scenery_limit(&light.haze);
+    let mut extra = 0;
     point.at = light.haze_on.then(|| game(reference));
     point.limit = limit;
     let mut seen = HashSet::new();
@@ -400,7 +407,7 @@ pub fn update_activity(
     // is off and the farthest that is not.
     let mut nearest_off: Option<(f32, f32, String)> = None;
     let mut farthest_on: Option<(f32, f32, String)> = None;
-    for (entity, test, transform, has_layer, visibility, with_h) in &mut tests {
+    for (entity, test, transform, layer, visibility, with_h) in &mut tests {
         let d = test.distance(reference, transform);
         // Rule 36: hidden = off; makeActive = near; else by distance.
         let hidden = sim.as_ref().map_or(test.hidden, |s| s.active.world.hidden_now(&test.name, test.hidden));
@@ -439,7 +446,15 @@ pub fn update_activity(
         if let Some(&f) = rules.groups_far.get(&lower_name) {
             far = f;
         }
-        let drawn = is_drawn(hidden, light.haze_on, activity.groups(always, near, far));
+        let normal = is_drawn(hidden, light.haze_on, activity.groups(always, near, far));
+        // Only add visible scenery that lost its drawing group to distance.
+        // Keep activity and all script-controlled group bits unchanged.
+        let drawn = normal || (!hidden && light.haze_on && light.haze_buffer.per_pixel()
+            && activity != Activity::Near && (near | far) & DRAW_BITS != 0
+            && test.scenery.is_some_and(|(centre, radius)| {
+                let reach = (scenery_limit + radius) / UNITS_PER_METRE;
+                eye.distance_squared(transform.transform_point(centre)) < reach * reach
+            }));
         // U-3 (rule 37): animated objects and characters tick only with
         // bit 0x1 (their class adds it to the near set).
         if test.animated {
@@ -451,10 +466,17 @@ pub fn update_activity(
                 changes.push(format!("draw distance: [{}] {activity:?}: {} (object-lighting.md rule 37: the update tick)", test.name, if tick { "updated again" } else { "frozen: drawn, not updated" }));
             }
         }
-        if !drawn && !has_layer {
-            commands.entity(entity).insert(Propagate(RenderLayers::layer(OFF_LAYER)));
-        } else if drawn && has_layer {
-            commands.entity(entity).remove::<Propagate<RenderLayers>>();
+        // Shadow and wall-light systems skip roots with an explicit layer.
+        // Keep that marker on distant scenery but let the camera see layer 0.
+        if normal {
+            if layer.is_some() {
+                commands.entity(entity).remove::<Propagate<RenderLayers>>();
+            }
+        } else {
+            let desired = RenderLayers::layer(if drawn { 0 } else { OFF_LAYER });
+            if layer.is_none_or(|l| l.0 != desired) {
+                commands.entity(entity).insert(Propagate(desired));
+            }
         }
         if !seen.insert(test.object) {
             continue;
@@ -476,6 +498,7 @@ pub fn update_activity(
         *counts.entry(activity).or_default() += 1;
         *sources.entry(test.ball_from).or_default() += 1;
         hidden_objects += usize::from(!drawn);
+        extra += usize::from(drawn && !normal);
         let to_position = (reference - transform.translation).length() * UNITS_PER_METRE;
         let entry = Some((d + test.radius, to_position, test.name.clone()));
         if activity == Activity::Off {
@@ -517,7 +540,7 @@ pub fn update_activity(
         log_state.last = Some(now);
         let r = game(reference);
         log.detail(format!(
-            "draw distance {}: from {} ({:.0}, {:.0}, {:.0}), limit {limit:.0}: of {} objects {} near, {} far, {} off; {hidden_objects} not drawn; {} meshes on the hidden layer; nearest off {}; farthest near/far {}",
+            "draw distance {}: from {} ({:.0}, {:.0}, {:.0}), limit {limit:.0}: of {} objects {} near, {} far, {} off; {hidden_objects} not drawn; {} meshes with explicit layers; {extra} extra scenery objects; nearest off {}; farthest near/far {}",
             if light.haze_on { "on" } else { "off (F8)" },
             if from_connor.is_some() { "Connor" } else { "the camera" },
             r[0],

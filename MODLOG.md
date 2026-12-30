@@ -3,6 +3,18 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Reduce Enhanced scenery range to 1.3x
+
+- **Changed and why** - The player preferred a shorter view. Scenery reaches full fog at 125% of the live visibility distance and drops out at 130%. The fog start stays unchanged.
+- **Smoke check** - `cargo play --world Daventry --turbo --no-ai --frames 160` and the same run with `--original` passed using the release executable in isolated folders. Enhanced logged full fog at 33,750 and a 35,100 scenery limit with seven extra scenery objects. Original kept 27,000 and added zero. Both retained the same activity counts.
+- **Player check** - Run `cargo play --world Daventry` to check the shorter fade. Visuals, performance and unit tests **not tested**.
+
+## 2026-12-30 - Extended scenery distance (step 2)
+
+- **Changed and why** - Enhanced draws terrain, buildings, doors and large static scenery to 175% of the current visibility distance. Distant scenery fades into the sky before the cutoff. Gameplay distances stay unchanged.
+- **Smoke check** - Ran the release executable in isolated folders with `--world Daventry --turbo --no-ai --frames 160`, then with `--original`. Both completed with shaders ready. Enhanced logged full scenery fog at 45,000, a 47,250 limit and 18 extra scenery objects. Original kept 27,000 and added zero. Both logged 34 near, 13 far and 378 off for gameplay.
+- **Player check** - Run `cargo play --world Daventry` and compare with `cargo play --world Daventry --original`. Check distant trees, buildings, doors and rooflines. Visuals, performance, other worlds, save/load and unit tests **not tested** for this step.
+
 ## 2026-12-30 - Per-pixel fog at the existing draw distance (step 1)
 
 - **Changed and why** - Enhanced fades walls, ground and models by each pixel's distance from the camera. It skips the nearest-corner cutoff and surface-specific fog multipliers. Transparent models fade continuously, particles keep emitter fog, and Original keeps the classic rules. Daventry still draws to 27,000 units. Terrain now reaches full fog at 22,950 with the buildings. No gameplay ranges changed.

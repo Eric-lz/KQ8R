@@ -506,12 +506,23 @@ fn spawn_body(
     let transform = bevy_transform_from(placement.rotation, placement.position);
     // Its name for `dither` only (Q144; not `ObjectName`, which the plain
     // objects' `move` and hiding use).
+    let scenery = test.scenery.is_some();
     let body = commands.spawn((transform, Visibility::default(), test, crate::potion_view::DitherName(name.to_string()))).id();
     // Step 4c: drawn the new way too.
     let own: Vec<((usize, i32), Handle<ObjectMaterial>)> = animations
         .iter()
         .flat_map(|a| built[*a].materials.iter().map(move |(m, h)| ((*a, *m), h.clone())))
-        .map(|(k, h)| (k, crate::object_light::for_object(materials, &h, 1.0, haze.0, haze.1)))
+        .map(|(k, h)| {
+            let handle = crate::object_light::for_object(materials, &h, 1.0, haze.0, haze.1);
+            if scenery {
+                // Door animations can share their source materials with other props.
+                let mut own = materials.get(&handle).unwrap().clone();
+                own.settings.scenery = 1;
+                (k, materials.add(own))
+            } else {
+                (k, handle)
+            }
+        })
         .collect();
     let texture_names = crate::anim_view::dedup_texture_names(
         animations
@@ -741,8 +752,12 @@ pub fn spawn_doors(
         if let Some(state) = d.initial_door_state {
             door = door.with_state(state);
         }
+        let mut test = balls.test_shape(p, &d.shape);
+        if light.haze_buffer.per_pixel() {
+            test.scenery = Some((test.centre, test.radius));
+        }
         let spawned_door =
-            spawn_body(commands, &door.placement(), &animations, &built, materials, (p.haze_solid, p.haze_multiplier), balls.test_shape(p, &d.shape), &anim_lights, p.turn_off_dyn_lighting, gpu, &p.name);
+            spawn_body(commands, &door.placement(), &animations, &built, materials, (p.haze_solid, p.haze_multiplier), test, &anim_lights, p.turn_off_dyn_lighting, gpu, &p.name);
         let active = ActiveDoor {
             door,
             script: d.script.clone(),
