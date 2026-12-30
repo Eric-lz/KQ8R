@@ -688,8 +688,16 @@ impl WorldState {
             let key = n.to_ascii_lowercase();
             self.alarm_spoken.insert(key.clone());
             if let Some(i) = self.character_index(&key) {
-                if let Some(ai) = self.anims[i].character.as_deref_mut().and_then(|c| c.ai.as_mut()) {
-                    ai.alarm_spoken = true;
+                if let Some(c) = self.anims[i].character.as_deref_mut() {
+                    if let Some(ai) = c.ai.as_mut() {
+                        ai.alarm_spoken = true;
+                        // The tower's alarm speech is the rope greeting. Its
+                        // return flight also enables the fight (Cue 201).
+                        if let Some(t) = c.tower.as_mut() {
+                            t.greeted = true;
+                            ai.settings.alarm_radius = t.real_alarm;
+                        }
+                    }
                 }
             }
         }

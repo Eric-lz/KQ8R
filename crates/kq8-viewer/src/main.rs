@@ -76,6 +76,7 @@ mod load;
 mod loading_screen;
 mod log;
 mod memory;
+mod fullscreen_switch;
 mod menu_enhanced;
 mod menu_view;
 mod movie_view;

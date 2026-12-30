@@ -4726,3 +4726,14 @@ and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
    keep interface scrolling separate from zoom. Smooth shake only for drawing.
 5. Verify both launch modes, configuration, transitions and save/load.
    Source: https://github.com/Eric-lz/KQ8R/pull/2 (fe9da1f7).
+
+### 2026-12-29 — Port the KQ8-REA fixes
+
+1. Compare each patch with the current movement, collision and script rules.
+   Port the gate, pillar, pedestal walk, tower and portal corrections separately.
+2. Correct dormant actors and attack timing. Check what survives a save and load.
+3. Correct item clicks, animated DX12 drawing and building distance checks.
+   Protect Enhanced fullscreen selection against refused display modes.
+4. Check whether the fork's delayed fall request exists here before changing it.
+5. Use focused tests and logs in both modes. Keep original game rules shared
+   and leave Enhanced-only display choices disabled in Original.

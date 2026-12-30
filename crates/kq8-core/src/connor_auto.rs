@@ -16,11 +16,23 @@
 //! turn's first update `Stop`, the second `Left`/`Right` (Move), from the
 //! third `Walk` (`Run`) while the turn finishes; when the turn ends Move
 //! starts afresh and the distance is measured again (M3 3m-3).
+//!
+//! Ours, not traced: a spot inside the circle he walks while turning can
+//! never come in front of him, so he would circle it for ever with the
+//! keys off (Dead City's paddle pedestals, `scary.cs`). He then turns on
+//! the spot, and walks as soon as the circle no longer holds the spot
+//! ([`AutoMove::circles`]).
 
 use crate::connor::Intent;
 
 /// The automatic turn, radians per second (double the key turn).
 pub const AUTO_TURN_RATE: f32 = 3.5;
+
+/// The longest step of `walk` in one update, in any weapon's bank (81.4 in
+/// our logs, `connor.log` `step_forward`), rounded up.
+const LONGEST_WALK_STEP: f32 = 82.0;
+/// The same for `run` (208.2).
+const LONGEST_RUN_STEP: f32 = 209.0;
 
 /// The cue a scripted turn or walk sends when it is done: `KQCueEvent
 /// <c> <d>` to `who`.
@@ -131,6 +143,17 @@ impl AutoMove {
         }
     }
 
+    /// Whether walking on while he turns could only circle the target:
+    /// `distance` away and still `left` radians to the side, it lies inside
+    /// the circle his steps make with the automatic turn. The longest step
+    /// gives the largest circle, so a real walk always gets round to it.
+    fn circles(&self, distance: f32, left: f32, turn: f32) -> bool {
+        let AutoKind::Walk { run } = self.kind else { return false };
+        let step = if run { LONGEST_RUN_STEP } else { LONGEST_WALK_STEP };
+        let across = step / (turn / 2.0).sin();
+        distance < across * left.abs().sin()
+    }
+
     /// A walk or run is under way: after the turn, or during its third
     /// update on (rule 24: he walks the rest of the turn).
     pub fn walking(&self) -> bool {
@@ -171,8 +194,14 @@ impl AutoMove {
                     };
                     return Before::TurnDone { n, intent };
                 }
-                *heading += step * left.signum();
-                Before::Turned { by: step * left.signum(), left: left - step * left.signum(), n, intent: self.intent_for(n, dir, player) }
+                let by = step * left.signum();
+                *heading += by;
+                let left = left - by;
+                let mut intent = self.intent_for(n, dir, player);
+                if self.circles(flat_distance([position[0], position[1]], self.target), left, step) {
+                    intent = Intent { forward: 0, run: false, ..intent };
+                }
+                Before::Turned { by, left, n, intent }
             }
             AutoPhase::Walking { .. } => {
                 let run = matches!(self.kind, AutoKind::Walk { run: true });
@@ -266,6 +295,59 @@ mod tests {
         assert_eq!(a.walk_done([0.0, -2700.0, 0.0]), None);
         // Pushed off the line: the distance from the start counts.
         assert!(a.walk_done([300.0, -2730.0, 0.0]).is_some());
+    }
+
+    /// Plays a whole scripted walk with steps of `step` and returns its
+    /// updates and where he ends; `None` if it never ends.
+    fn play(kind: AutoKind, from: [f32; 2], mut heading: f32, step: f32) -> Option<(u32, [f32; 3])> {
+        let mut a = AutoMove::new(kind, [0.0, 0.0], None);
+        let mut p = [from[0], from[1], 0.0];
+        for n in 1..=200 {
+            let forward = match a.before(p, &mut heading, Intent::default(), false, DT) {
+                Before::Turned { intent, .. } | Before::TurnDone { intent, .. } | Before::Walk(intent) => intent.forward,
+                other => panic!("{other:?}"),
+            };
+            if forward == 1 {
+                p[0] += step * heading.sin();
+                p[1] -= step * heading.cos();
+            }
+            if a.walk_done(p).is_some() {
+                return Some((n, p));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_scripted_walk_to_a_near_spot_never_circles_it() {
+        // Dead City's west pedestal: from (175300, 65100), facing north, to
+        // (175000, 65000) he walked round and round, 335 from the spot.
+        let (n, end) = play(AutoKind::Walk { run: false }, [300.0, 100.0], 3.14, 75.0).expect("he circles the spot");
+        assert!(n < 30 && flat_distance([end[0], end[1]], [0.0; 2]) < 80.0, "{n} updates, {end:?}");
+        // From every side, at every heading, with the shortest to the longest steps.
+        for (run, steps) in [(false, [40.0, 70.0, LONGEST_WALK_STEP]), (true, [120.0, 170.0, LONGEST_RUN_STEP])] {
+            for step in steps {
+                for distance in (10..=2500).step_by(30) {
+                    for h in 0..48 {
+                        let heading = h as f32 * std::f32::consts::TAU / 48.0;
+                        let end = play(AutoKind::Walk { run }, [0.0, distance as f32], heading, step);
+                        let Some((_, p)) = end else { panic!("run {run}, step {step}: circles from {distance} at heading {heading}") };
+                        assert!(flat_distance([p[0], p[1]], [0.0; 2]) <= step + 1.0, "run {run}, step {step}, {distance}, {heading}: {p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_far_spot_is_still_walked_to_while_turning() {
+        // Rule 24 unchanged where the walk gets there: the third update walks.
+        let mut a = AutoMove::new(AutoKind::Walk { run: false }, [0.0, -2740.0], None);
+        let mut h = 2.0f32;
+        for n in 1..=3 {
+            let Before::Turned { intent, .. } = a.before([0.0; 3], &mut h, Intent::default(), false, DT) else { panic!() };
+            assert_eq!(intent, a.turn_intent(n, -1));
+        }
     }
 
     #[test]

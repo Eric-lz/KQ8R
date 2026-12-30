@@ -1451,6 +1451,17 @@ pub fn world_change_step(world: &mut World) {
             }
             if let Some(p) = request.portal {
                 log.lock().unwrap().summary(format!("world change: arriving through {}: ConLoc {:?}, CamLoc {:?}, exitAnim {:?} ({:?}), exitScript {:?} (world-change.md rules 6, 20)", p.portal, p.con_loc, p.cam_loc, p.exit_anim, p.exit_list, p.exit_script));
+                // Rule 20.1: he is loaded at the portal's place. Left at the
+                // world's own start until the first update's move, the
+                // first distance test (draw_distance) took the building
+                // under the portal out of the collision world, and he fell
+                // through its floor before it was back (the castle cave).
+                if p.on_ground().is_none() {
+                    if let Some(mut connor) = world.get_resource_mut::<connor_view::ConnorSim>() {
+                        let [x, y, z, _, _, heading] = p.con_loc;
+                        connor.put([x, y, z], heading);
+                    }
+                }
                 world.insert_resource(crate::portal_view::ArrivalNow::new(*p));
             }
         }

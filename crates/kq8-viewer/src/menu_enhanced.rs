@@ -133,17 +133,24 @@ pub fn sync_display(
     if !simulate {
         let mut next = to_bevy_window_mode(mode);
         if mode == DisplayMode::Fullscreen && requested.is_some() {
-            if let Some(video) = monitor
-                .video_modes
-                .iter()
-                .filter(|m| m.physical_size.to_array() == pixels)
-                .max_by_key(|m| (m.refresh_rate_millihertz, m.bit_depth))
-            {
-                next = WindowMode::Fullscreen(
-                    MonitorSelection::Entity(id),
-                    VideoModeSelection::Specific(*video),
-                );
+            let mut candidates: Vec<_> = monitor.video_modes.iter().copied()
+                .filter(|m| m.physical_size.to_array() == pixels).collect();
+            candidates.sort_by_key(|m| std::cmp::Reverse((m.refresh_rate_millihertz, m.bit_depth)));
+            let name = monitor.name.as_deref().unwrap_or_default();
+            let (accepted, refusals) = crate::fullscreen_switch::first_accepted(&candidates,
+                |video| crate::fullscreen_switch::change(name, video));
+            if accepted.is_none() {
+                host.modes.retain(|size| *size != pixels);
             }
+            for reason in refusals {
+                menu.note(format!("Fullscreen refused {reason}"));
+            }
+            let Some(video) = accepted else {
+                *previous = Some(key);
+                menu.note(format!("No accepted fullscreen mode for {pixels:?}, keeping the current display"));
+                return;
+            };
+            next = WindowMode::Fullscreen(MonitorSelection::Entity(id), VideoModeSelection::Specific(video));
         }
         window.mode = next;
         if mode == DisplayMode::Windowed {

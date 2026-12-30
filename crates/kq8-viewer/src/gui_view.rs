@@ -886,13 +886,16 @@ impl Gui {
     }
 
     /// What item a control shows (for clicks): its name.
-    fn item_at(&self, control: &str) -> Option<String> {
+    fn item_at(&self, control: &str, left: bool) -> Option<String> {
         let strip = self.strip();
         let slot_no = |prefix: &str| control.strip_prefix(prefix).and_then(|k| k.parse::<usize>().ok());
         if let Some(k) = slot_no("IDCTL_INVBAR_QUEST") {
-            // Rule 12: the empty place a held quest item left puts it back.
-            let held_quest = self.hand.clone().filter(|h| self.inv.quest.iter().any(|(n, _)| n == h));
-            return strip.get(self.quest_first + k - 1).map(|(n, _)| n.clone()).or(held_quest);
+            // Rule 12: a left click on the empty place returns the held
+            // quest item. A right click on an empty cell does nothing
+            // (rule 10); it must not describe the item in the pointer.
+            let visible = strip.get(self.quest_first + k.checked_sub(1)?).map(|(n, _)| n.as_str());
+            let held = self.hand.as_deref().filter(|&h| self.inv.quest.iter().any(|(n, _)| n == h));
+            return quest_click(visible, held, left).map(str::to_owned);
         }
         if let Some(k) = slot_no("IDCTL_HEALTHBAR_") {
             return self.inv.slots.get(k.wrapping_sub(1))?.as_ref().filter(|(_, c, _)| *c > 0).map(|(n, ..)| n.clone());
@@ -1570,7 +1573,7 @@ pub fn gui_step(
                 let (button, control) = name.split_once(':').unwrap_or_default();
                 let control = control.to_ascii_uppercase();
                 let left = button.eq_ignore_ascii_case("left");
-                match (control.as_str(), gui.item_at(&control)) {
+                match (control.as_str(), gui.item_at(&control, left)) {
                     ("IDCTL_INVBAR_QUESTL", _) if left => actions.0.push(BarAction::Scroll { by: -1, how }),
                     ("IDCTL_INVBAR_QUESTR", _) if left => actions.0.push(BarAction::Scroll { by: 1, how }),
                     (MINIMAP, _) if left => gui.toggle_map(&how),
@@ -2073,7 +2076,7 @@ pub fn gui_draw(
                     let slot = name.strip_prefix("IDCTL_HEALTHBAR_").and_then(|n| n.parse::<usize>().ok())
                         .filter(|n| (1..=8).contains(n));
                     if slot.is_none() && inventory.is_none() { continue; }
-                    let Some(item) = gui.item_at(&name) else { continue };
+                    let Some(item) = gui.item_at(&name, false) else { continue };
                     let [l,t,r,b] = rect.map(|v| gui_draw::scaled(v, gui.scale) as f32);
                     let bounds = [fl+(left+l)*k, ft+(top+t)*k, fl+(left+r)*k, ft+(top+b)*k];
                     slots.push((item, slot, bounds));
@@ -2178,7 +2181,7 @@ pub fn gui_draw(
                 }
                 continue;
             }
-            match (control.as_str(), gui.item_at(&control)) {
+            match (control.as_str(), gui.item_at(&control, left)) {
                 ("IDCTL_INVBAR_QUESTL", _) if left => actions.0.push(BarAction::Scroll { by: -1, how }),
                 ("IDCTL_INVBAR_QUESTR", _) if left => actions.0.push(BarAction::Scroll { by: 1, how }),
                 (MINIMAP, _) if left => gui.toggle_map(&how),
@@ -3001,11 +3004,24 @@ fn apply_corners_left(
     }
 }
 
+fn quest_click<'a>(visible: Option<&'a str>, held: Option<&'a str>, left: bool) -> Option<&'a str> {
+    visible.or(if left { held } else { None })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{apply_corners_left, interface_pointer, screen_hands_off, GuiCover};
     use bevy::prelude::{Vec2, Window};
     use kq8_core::panels::{self, Panel};
+
+    #[test]
+    fn empty_quest_slot_only_returns_the_held_item_on_left_click() {
+        use super::quest_click;
+        assert_eq!(quest_click(None, Some("Paddle"), false), None);
+        assert_eq!(quest_click(None, Some("Paddle"), true), Some("Paddle"));
+        assert_eq!(quest_click(Some("Key"), Some("Paddle"), false), Some("Key"));
+        assert_eq!(quest_click(None, None, true), None);
+    }
 
     #[test]
     fn locked_cursor_cannot_click_inventory_at_its_old_position() {

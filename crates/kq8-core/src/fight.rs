@@ -1066,11 +1066,6 @@ impl crate::world::WorldState {
             self.character_dies(j, kind, false);
             return;
         }
-        // 22.7: an attack under way: its next is due attackDelay from now.
-        if f.attack_time == NEVER {
-            f.attack_time = now + f64::from(f.settings.attack_delay);
-            notes.push(format!("its attack was under way: next attack due at {:.2} (rule 22.7)", f.attack_time));
-        }
         // 22.8: the flinch (rule 23) or the ouch sound (rule 24).
         let percent = f.settings.normal_react_percent.unwrap_or(REACT_PERCENT);
         let special = f.settings.special_react_anim.clone().filter(|_| f.settings.special_react_percent.is_some_and(|p| dmg.flinch_roll(p)));
@@ -1085,6 +1080,13 @@ impl crate::world::WorldState {
         } else {
             None
         };
+        // Wait and Move only lose the current attack when a reaction interrupts it.
+        let ordinary = matches!(c.state, crate::character::State::Wait | crate::character::State::Move);
+        // 22.7: an attack under way: its next is due attackDelay from now.
+        if f.attack_time == NEVER && (!ordinary || why_not.is_none()) {
+            f.attack_time = now + f64::from(f.settings.attack_delay);
+            notes.push(format!("its attack was under way: next attack due at {:.2} (rule 22.7)", f.attack_time));
+        }
         match why_not {
             None => {
                 let m = special.unwrap_or_else(|| "React".to_string());

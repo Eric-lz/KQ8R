@@ -6,6 +6,13 @@ decompiled code; it reads data from the player's own copy of
 trademarks of their respective owners; this project is not affiliated with
 or endorsed by them.
 
+## KQ8-REA contributions
+
+Gameplay, inventory and renderer fixes were adapted from
+[rpmasse](https://github.com/rpmasse/KQ8-REA) and
+[ksavila](https://github.com/ksavila/KQ8-REA).
+The 2026-12-29 MODLOG entry lists the individual commits.
+
 ## Built on
 
 | Project | Author(s) | Licence | Version we used | What we use |
@@ -17,6 +24,7 @@ or endorsed by them.
 | [`explode`](https://github.com/agrif/explode) crate | Aaron Griffith | MIT | 0.1.2 | PKWARE DCL decompression |
 | `arraydeque` crate (used by `explode`) | | MIT / Apache-2.0 | 0.4.5 | |
 | [`png`](https://github.com/image-rs/image-png) crate | image-rs contributors | MIT OR Apache-2.0 | 0.18.1 | Writing PNG files for checking |
+| `windows-sys` | Microsoft | MIT OR Apache-2.0 | 0.61.2 | Windows fullscreen mode checks |
 | [Bevy](https://bevy.org) | Bevy contributors | MIT OR Apache-2.0 | 0.20.0 | Window, 3D drawing, input (`kq8-viewer` only). Its many dependencies are listed in `Cargo.lock`; check their licences before any binary release |
 | [`crossterm`](https://github.com/crossterm-rs/crossterm) crate | crossterm contributors | MIT | 0.29.0 | The viewer's console: single keys, terminal size, raw mode |
 | Used by `png`: `adler2`, `bitflags`, `cfg-if`, `crc32fast`, `fdeflate`, `flate2`, `miniz_oxide`, `simd-adler32`, `zlib-rs` | | MIT, Apache-2.0, Zlib or 0BSD (each permissive) | see `Cargo.lock` | |

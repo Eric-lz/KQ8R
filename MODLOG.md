@@ -3,6 +3,44 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-29 ? KQ8-REA bug fixes
+
+**Changed and why.** Ported the individual fixes into the current modules.
+The source commits are in [ksavila](https://github.com/ksavila/KQ8-REA)
+and [rpmasse](https://github.com/rpmasse/KQ8-REA). Their main trees matched.
+
+- 99df8ce0 checks current collision flags on movement so the raised Swamp gate lets Connor through.
+- 344464ca lets the pillar's touch script topple it in place without disabling normal box pushes.
+- 0772930c turns Connor in place when a scripted walk would circle its target.
+- 2d97e096 places Connor at fixed-height portal exits before testing nearby floors.
+- df6877a6 starts the tower greeting on dismount. The existing knockback code stays in use. The completed greeting and alarm distance use the saved alarm speech record.
+- 123b66fc clears the tower reaction when the script omits its percentage.
+- 4fc28300 hides characters and removes their collision when a script puts them back underground.
+- 6ce5b592 keeps a moving or standing enemy's current attack timer until a reaction interrupts it.
+- 1d3ee878 distinguishes left and right clicks on empty quest slots.
+- fb9c29a9 passes the instance number separately to the DX12 animation shader.
+- 7326e73c tests building distance from its placed origin while preserving the box centre for shadows.
+- 952ed356 checks Windows fullscreen modes in Enhanced and retries other refresh rates. Original skips the display system.
+
+**Not ported.** bb397cdb drops delayed Fall requests in the fork. KQ8R applies the fall directly in `connor_update.rs` and has no such pending request.
+
+**Verification.** The release build and four viewer tests passed. Both launch
+modes crossed the raised gate, reloaded it open with collision type zero,
+toppled the pillar at (36800, 203632), restored paddle control at update 53,
+greeted on rope exit at 301 and returned control at 320, cleared the stagger,
+ignored empty-slot right clicks and landed on Cave at height 9781. DX12
+finished preparing shaders in Gnome in both modes. The first short runs
+ended during loading. The direct StateChange test command was unsupported,
+so the tower test used the actual rope climb instead. Ice World to Barren
+reached the elevator in Original. Enhanced ran out of frames during loading.
+Real driver refusal, visual accuracy and a full campaign were **not tested**.
+
+**Repeat** with `cargo play --world DeadCity --turbo --no-ai --at 36800,205000,0 --hold 1,0,0,12,49 --frames 105`
+and append `--original` for the second run. Look for
+`getLoc Pillar.SR1: 36800 203632 864` in `kq8-artifacts/logs/doors.log`.
+
+**Tests.** The focused core run passed 42 tests, including save export and import.
+
 ## PR #2 one-run camera selection (2026-12-29)
 
 - **Changed** Added `--camera classic|orbit|modern` with Original and Enhanced aliases. The saved selection changes only when the player chooses a camera in the menu.

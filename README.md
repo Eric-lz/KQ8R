@@ -18,6 +18,8 @@ see [CREDITS.md](CREDITS.md).
 
 This branch adds a Modern camera and Xbox-style controller input to Enhanced launches, with hardware testing pending.
 
+Both launch modes include fixes for puzzle interactions, combat and portal arrivals.
+
 A rough picture of how far the project has come.
 The detailed plans are in [docs/DESIGN.md](docs/DESIGN.md), and
 the full list of what works is in [docs/FEATURES.md](docs/FEATURES.md).
@@ -170,7 +172,7 @@ A gold ring indicates an interaction within reach, gray indicates a distant targ
 | D-pad or left stick, A, B in menus | Navigate or point, confirm, go back |
 
 The camera, controller and menu changes build on [ksavila's fork](https://github.com/ksavila/KQ8-REA) and the graphics work in [rpmasse's fork](https://github.com/rpmasse/KQ8-REA).
-The new modules are `resolution.rs` in core and `controls_page.rs`, `anti_alias.rs` and `anisotropic.rs` in the viewer.
+The new modules are `resolution.rs` in core and `controls_page.rs`, `anti_alias.rs`, `anisotropic.rs` and `fullscreen_switch.rs` in the viewer.
 
 | Debug key | What it does |
 | --- | --- |

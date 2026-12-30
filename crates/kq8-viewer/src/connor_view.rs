@@ -3000,6 +3000,7 @@ pub fn connor_step(
     lookup: Option<Res<GroundLookup>>,
     buildings: Option<Res<Buildings>>,
     objects: Option<Res<ObjectColliders>>,
+    doors: Option<Res<crate::door_view::DoorSim>>,
     order: Option<Res<crate::terrain_view::ColliderOrder>>,
     footsounds: Option<Res<FootSounds>>,
     shared: Res<Shared>,
@@ -3014,7 +3015,18 @@ pub fn connor_step(
         objects.as_ref().map_or(&[][..], |o| &o.0),
     );
     scene.not_pushable = sim.not_pushable.clone();
-    scene.order = order.as_ref().map(|o| &o.0[..]);
+    // A script can remove collision while a gate is still in the active list.
+    let solid_order = kq8_core::connor_mover::solid_for_connor(scene.objects, order.as_ref().map(|o| &o.0[..]));
+    scene.order = Some(&solid_order);
+    if let Some(doors) = doors {
+        // A touch script owns the cracked pillar's motion. Scripted pushes
+        // and ordinary movable boxes still follow their usual paths.
+        use kq8_core::collide::{PUSHABLE, SCRIPTED_PUSH};
+        scene.not_pushable.extend(solid_order.iter().map(|&i| &scene.objects[i])
+            .filter(|o| o.kind.collision_type & (PUSHABLE | SCRIPTED_PUSH) == PUSHABLE
+                && doors.active.world.con_collision.contains(&o.name.to_ascii_lowercase()))
+            .map(|o| o.name.clone()));
+    }
     // M4 4d-12-3: the characters solid for him now.
     let solid = characters.list.clone();
     let solid_boxes = characters.boxes.clone();
