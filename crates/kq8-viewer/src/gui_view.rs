@@ -494,6 +494,10 @@ impl Gui {
         Some(selected)
     }
 
+    pub(crate) fn bar_key_pressed(&self, keys: &ButtonInput<KeyCode>) -> bool {
+        self.space_key.is_some_and(|k| keys.just_pressed(k))
+    }
+
     pub(crate) fn allows_fps_lock(&self) -> bool {
         self.popup.is_none() && !self.panels.shown(Panel::Map)
     }
@@ -1938,7 +1942,7 @@ pub fn gui_draw(
     }
     let Some(mut gui) = gui else { return };
     let gui = &mut *gui;
-    if gui.space_key.is_some_and(|k| keys.just_pressed(k)) {
+    if gui.bar_key_pressed(&keys) {
         gui.panels.toggle_bottom("Space key");
     }
     // magic-map.md rule 30 (M6 6d-3): the map key, also in handsOff.
@@ -2352,6 +2356,9 @@ pub fn pointer_draw(
         }
         if cam.fps_locked != want_fps_lock {
             gui.note(format!("FPS cursor locked -> {want_fps_lock}"));
+            // Ignore the pointer warp on every recapture, including
+            // returning from the map, menus or another application.
+            if modern && want_fps_lock { cam.fps_just_locked = true; }
             cam.fps_locked = want_fps_lock;
         }
     }

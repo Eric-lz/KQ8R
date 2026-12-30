@@ -1400,7 +1400,6 @@ pub fn spawn_connor(
 /// Keys: Connor's movement keys (held order) and the test keys G and B.
 #[allow(clippy::too_many_arguments)]
 pub fn connor_keys(
-    pad: Option<Res<crate::gamepad_input::Pad>>,
     keys: Res<ButtonInput<KeyCode>>,
     sim: Option<ResMut<ConnorSim>>,
     shared: Res<Shared>,
@@ -1629,23 +1628,6 @@ pub fn connor_keys(
         sim.log.detail(line);
     }
     sim.intent.turn = sim.turn_keys.turn;
-    // Use the same heading conventions for the stick and Modern movement keys.
-    if let Some(cam) = game_cam.as_deref().filter(|cam| cam.following && !cam.is_first_person()) {
-        let yaw = cam.angles()[2];
-        let stick = pad.as_deref().and_then(|p| p.walk);
-        if !sim.hands_off && sim.walker.mode == Mode::Free && (cam.modern_active() || stick.is_some()) {
-            let c = &sim.controls;
-            let direction = match stick {
-                Some(w) => Some(kq8_core::orbit_camera::steer_to(yaw, w.angle, w.back)),
-                None => kq8_core::orbit_camera::steer(yaw, forward, c.axis(c.left, c.right)),
-            };
-            sim.intent.turn = 0;
-            if let Some((heading, amount)) = direction {
-                sim.walker.heading = heading;
-                sim.intent.forward = amount;
-            }
-        }
-    }
     if run_pressed && sim.hands_off {
         let line = format!("connor update {}: run key pressed: ignored (handsOff)", sim.updates);
         sim.log.detail(line);
@@ -2780,6 +2762,12 @@ impl ConnorSim {
         line
     }
 
+    pub(crate) fn can_steer_by_view(&self) -> bool {
+        !self.hands_off && self.walker.mode == Mode::Free && !self.choosing()
+            && self.tile.is_none() && self.tile2.is_none() && self.tile3.is_none()
+            && self.scales.is_none() && self.rock.is_none()
+    }
+
     /// He is in the Choice state and it is his own state now (not a weapon
     /// swap under way, rule 11).
     pub fn choosing(&self) -> bool {
@@ -3006,6 +2994,8 @@ fn watch_walk_end(sim: &mut ConnorSim, ended: bool) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn connor_step(
+    pad: Option<Res<crate::gamepad_input::Pad>>,
+    choice: Res<crate::game_camera::CameraChoice>,
     sim: Option<ResMut<ConnorSim>>,
     lookup: Option<Res<GroundLookup>>,
     buildings: Option<Res<Buildings>>,
@@ -3082,6 +3072,27 @@ pub fn connor_step(
         let l = format!("connor update {}: {l}", sim.updates);
         shared.log.lock().unwrap().detail(&l);
         sim.log.detail(l);
+    }
+    // PR #2: steer once per simulation tick, after puzzle and choice input.
+    // Preserve raw key intent so several ticks per drawn frame agree.
+    if let Some(cam) = game_cam.as_deref().filter(|cam| choice.game && cam.following
+        && !cam.is_first_person() && sim.can_steer_by_view()) {
+        let stick = pad.as_deref().and_then(|p| p.walk);
+        let modern = cam.modern_active();
+        if modern || (cam.camera_style() == kq8_core::kq8r_settings::CameraStyle::Enhanced && stick.is_some()) {
+            let yaw = cam.angles()[2];
+            let direction = match stick {
+                Some(w) => Some(kq8_core::orbit_camera::steer_to(yaw, w.angle, w.back)),
+                None => kq8_core::orbit_camera::steer(yaw, intent.forward, sim.turn_keys.held_last().unwrap_or(0)),
+            };
+            intent.turn = 0;
+            if let Some((heading, amount)) = direction {
+                if sim.walker.auto.is_none() {
+                    sim.walker.heading = if modern { modern_turn(sim.walker.heading, heading) } else { heading };
+                }
+                intent.forward = amount;
+            }
+        }
     }
     let z_before = sim.mover.position[2];
     let fps_mode = !sim.hands_off && game_cam.as_deref().is_some_and(|c| c.is_enhanced_1p_active());
@@ -3492,5 +3503,24 @@ pub fn connor_draw(
             }
             None => slots.hide(&mut visibility),
         }
+    }
+}
+
+/// Nine radians per second at 15 ticks/s. Keep the result unwrapped for
+/// interpolation across the +/- pi boundary.
+fn modern_turn(from: f32, target: f32) -> f32 {
+    const LIMIT: f32 = 9.0 / 15.0;
+    from + kq8_core::connor_auto::wrap(target - from).clamp(-LIMIT, LIMIT)
+}
+
+#[cfg(test)]
+mod modern_tests {
+    use super::modern_turn;
+
+    #[test]
+    fn modern_turn_limits_both_directions_and_crosses_wrap() {
+        assert_eq!(modern_turn(0.0, 2.0), 0.6);
+        assert_eq!(modern_turn(0.0, -2.0), -0.6);
+        assert!((modern_turn(3.1, -3.1) - (std::f32::consts::TAU - 3.1)).abs() < 1e-5);
     }
 }

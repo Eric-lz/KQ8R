@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## PR #2 camera handoff and controls (2026-12-29)
+
+- **Changed** Hand camera control back to scripts and puzzle holds, preserve the last orbit across small changes, smooth shake for drawing, and turn Connor at a limited rate per simulation tick. Skip steering during puzzles, throws, choices and scripted turns. The bar key releases the pointer, right drag looks around, and interface scrolling no longer zooms Modern.
+- **Why** Protect the existing game rules and avoid jumps when control returns.
+- **Tested how** Built release, ran 88 core and 8 viewer tests, and logged Daventry, Dead City and save/load runs under target/pr2-*.
+- **Result** All 96 passed. Controller X opened Sara's door at update 34. Modern resumed after F5, scripted follow and loading camcheck. Dead City found 64 stones and marked D and E right at updates 431 and 533. Original ignored Modern and controller input after loading the same save. The compiler reported the existing unused LightMode::next method.
+- **Still broken** Physical mouse and controller, visual smoothness, scales and rock throwing **not tested**.
+- **Next** Run `.\target\release\kq8r.exe --game .\MASK --world Daventry --camera modern` and try Space, right drag and F5.
+
 ## PR #2 crosshair checks (2026-12-29)
 
 - **Changed** Ctrl and explicit interaction now use the same targeting path for preview and click. Recheck the preview when Ctrl changes. Ignore inactive colliders and conversations already in progress.

@@ -148,7 +148,9 @@ impl GameCam {
     }
 
     pub fn modern_active(&self) -> bool {
-        self.following && !self.is_first_person() && self.camera_style() == CameraStyle::Modern
+        self.camera_style() == CameraStyle::Modern && self.following && self.places && self.aims
+            && !self.cam.hold && self.flight.is_none() && self.around.is_none()
+            && !self.is_first_person() && !self.pending.contains(&"start (stand-in)")
     }
 
     pub fn pick_start(&self) -> f32 {
@@ -324,7 +326,9 @@ impl GameCam {
             Mode::Normal
         };
         self.cam.set_first_person_flag(s.first_person);
-        self.cam.reset_enhanced_sync();
+        self.cam.reset_loaded_view();
+        self.frame_camera = None;
+        self.blend_from = None;
         self.last_fp_log = None;
         self.cam.placed();
         self.current = (s.position, s.view_tilt, self.cam.heading);
@@ -386,6 +390,8 @@ pub struct GameCam {
     pub fps_free_cursor: bool,
     /// Discards one frame of `motion.delta` immediately after locking the cursor.
     pub fps_just_locked: bool,
+    /// Movement since a right press over the world with the pointer free.
+    right_press: Option<f32>,
     /// True while enhanced 1P FPS cursor lock & mouse-look are active (M7 Step 3).
     pub fps_locked: bool,
     /// The button was held at the last tick (its press and release are
@@ -920,6 +926,7 @@ pub fn make(
         first_person_sensitivity: kq8_core::kq8r_settings::DEFAULT_FIRST_PERSON_SENSITIVITY,
         fps_free_cursor: false,
         fps_just_locked: false,
+        right_press: None,
         fps_locked: false,
         mouse_was_held: false,
         pressed_mode: false,
@@ -1005,18 +1012,40 @@ pub fn camera_input(
     let modern = game.modern_active();
     let sensitivity = game.first_person_sensitivity as f32 / 100.0;
     let look = pad.as_deref().map_or(Vec2::ZERO, |p| p.look) * sensitivity;
+    if !modern || !game.fps_free_cursor || !windows.single().is_ok_and(|w| w.focused)
+        || !gui.as_deref().is_some_and(|g| g.allows_fps_lock()) {
+        game.right_press = None;
+    }
     let enhanced_1p_live = (game.is_enhanced_1p_active() || modern)
         && !debug_menu.open
         && map_drag.0.is_none()
         && sim.as_deref().is_some_and(|s| !s.hands_off);
     if enhanced_1p_live {
+        // The bar has already consumed its key this frame. A controller
+        // toggling the bar keeps its crosshair and virtual pointer.
+        if modern && !pad.as_deref().is_some_and(|p| p.active) {
+            if let Some(g) = gui.as_deref().filter(|g| g.bar_key_pressed(&keys)) {
+                game.fps_free_cursor = g.panels.bottom_shown();
+            }
+        }
+        let panel = windows.single().ok().and_then(|w| cover.panel_at(w, game.fps_locked));
+        let right = MouseButton::Right;
+        // Preserve right-click toggling. A drag with the free pointer
+        // turns the view without grabbing it on release.
         let toggle = if modern {
+            if buttons.just_pressed(right) && game.fps_free_cursor && panel.is_none() {
+                game.right_press = Some(0.0);
+            }
+            if let Some(distance) = &mut game.right_press {
+                *distance += motion.delta.length();
+            }
+            let tap = buttons.just_released(right) && game.right_press.take().is_some_and(|d| d < 3.0);
             keys.just_pressed(KeyCode::KeyZ) || buttons.just_pressed(MouseButton::Middle)
-                || buttons.just_pressed(MouseButton::Right)
-        } else { buttons.just_pressed(MouseButton::Right) };
+                || tap || (!game.fps_free_cursor && buttons.just_pressed(right))
+        } else { buttons.just_pressed(right) };
         if toggle && gui.as_deref().is_some_and(|g| g.allows_fps_lock()) {
-            let panel = windows.single().ok().and_then(|w| cover.panel_at(w, game.fps_locked));
-            if let Some(panel) = panel {
+            game.right_press = None;
+            if let Some(panel) = panel.filter(|_| !modern || buttons.just_released(right)) {
                 game.log.detail(format!("FPS cursor stays free: right click on {panel}"));
             } else {
                 game.fps_free_cursor = !game.fps_free_cursor;
@@ -1049,6 +1078,13 @@ pub fn camera_input(
                     }
                 }
             }
+        } else if modern && game.fps_free_cursor && game.right_press.is_some_and(|d| d >= 3.0) && buttons.pressed(right)
+            && gui.as_deref().is_some_and(|g| g.allows_fps_lock()) {
+            if let Ok(w) = windows.single() {
+                if w.focused && panel.is_none() {
+                    game.mouse += motion.delta * sensitivity / w.height().max(1.0);
+                }
+            }
         } else if let Some(s) = sim.as_deref() {
             game.fps_yaw = wrap(s.walker.heading);
             game.fps_pitch = game.cam.fp_tilt();
@@ -1072,7 +1108,13 @@ pub fn camera_input(
             MouseScrollUnit::Pixel => scroll.delta.y / 48.0,
         };
         if dy != 0.0 {
-            game.scroll_zoom += dy;
+            if game.camera_style() != CameraStyle::Modern {
+                game.scroll_zoom += dy;
+            } else if modern && gui.as_deref().is_some_and(|g| g.allows_fps_lock())
+                && !pad.as_deref().is_some_and(|p| p.inventory.is_some())
+                && windows.single().is_ok_and(|w| w.focused && cover.panel_at(w, game.fps_locked).is_none()) {
+                game.scroll_zoom += dy.clamp(-5.0, 5.0);
+            }
         }
     }
     if look != Vec2::ZERO && game.is_first_person() && !game.is_enhanced_1p_active() {
@@ -1215,6 +1257,7 @@ pub fn camera_step(
         reset_tilt: g.pressed_reset,
         change_mode: g.pressed_mode,
         suspend_orbit_trailing: !choice.game || sim.hands_off || !script_moves.is_empty()
+            || (g.camera_style() == CameraStyle::Modern && !g.modern_active())
             || (g.camera_style() == CameraStyle::Enhanced && pad.as_deref().is_some_and(|p| p.walk.is_some())),
     };
     g.mouse = Vec2::ZERO;
@@ -1408,9 +1451,13 @@ pub fn camera_draw(
     }
     let Ok(mut t) = camera.single_mut() else { return };
     let a = fixed.overstep_fraction();
-    let modern = game.modern_active() && !game.cam.hold && game.around.is_none()
+    let modern = game.modern_active()
         && sim.as_deref().is_some_and(|s| !s.hands_off) && lookup.is_some();
     let previous = game.frame_camera.replace(modern);
+    if game.camera_style() == CameraStyle::Modern && previous != Some(modern) {
+        game.log.detail(format!("Modern driving={modern} tick={} hold={} following={} hands_off={}",
+            game.updates, game.cam.hold, game.following, sim.as_deref().is_some_and(|s| s.hands_off)));
+    }
     if modern {
         // Adapted from ksavila/KQ8-REA 03bd0512. Start a world directly at
         // its saved view, but glide back from a different active camera.
@@ -1429,7 +1476,10 @@ pub fn camera_draw(
         let dt = time.delta_secs();
         game.cam.modern_frame(followed, false, &input, terrain, Some(&view), dt);
         game.current = (game.cam.position, game.cam.view_tilt, game.cam.heading);
-        let dir = view_direction(game.cam.view_tilt, game.cam.heading);
+        game.view.tilt = game.cam.view_tilt;
+        game.view.heading = game.cam.heading;
+        let (tilt, heading) = game.cam.modern_draw_angles();
+        let dir = view_direction(tilt, heading);
         let eye = Vec3::from(to_bevy(game.cam.position, [0.0; 3]));
         let mut now = Transform::from_translation(eye).looking_to(Vec3::from(to_bevy(dir, [0.0; 3])), Vec3::Y);
         if let Some((from, elapsed)) = game.blend_from.take() {
