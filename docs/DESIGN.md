@@ -4758,10 +4758,10 @@ verify same-plane rejection and recovery. The player will check appearance.
   - **Original (`--original`):** Launches in a 4:3 windowed `960×720` window capped at **15 FPS**, runs the untouched 1998 Options and Graphics menus (`DirectDraw`/`Direct3D`/`3Dfx`, `640×480`/`800×600`), uses its own isolated config folder (`<user_dir>/original/` for `Options.cs` and `movekeys.kq`, starting from stock `MASK/` defaults while sharing `<user_dir>/save/`), never reads `kq8r.cfg`, and locks all M7 enhancements off (`--smooth`, `--corners`, and `F6` disabled).
 - **Two config files (never touching `MASK/`):**
   - `Options.cs` stays in the exact original 10-line format for shared classic settings (volumes, subtitles, starting help, dynamic lighting, shadows, brightness).
-  - `kq8r.cfg` (plain-text `key = value` in `kq8r/` or `kq8-artifacts/user/`) stores M7-only settings (`display_mode`, `fps_limit`, `smooth_animations`, `smooth_join_ms`, `widescreen_hud`, and future camera flags `enhanced_3p_camera`, `enhanced_1p_camera`).
+  - `kq8r.cfg` in `kq8r/` or `kq8-artifacts/user/` stores Enhanced display, filtering, camera, animation, HUD and extra key preferences. Original mode ignores it.
 - **Sub-pages under Enhanced Options:**
-  - **Enhanced Graphics:** `Display Mode` (`Windowed` / `Borderless` / `Fullscreen`), `FPS Limit` (`Unlimited` / `15` / `30` / `60` / `120` / `144`), `Dynamic Lighting`, the four shadow toggles, `Brightness`, `Back to Options Menu`. Outdated renderer and `640×480`/`800×600` rows are removed.
-  - **Enhancements:** `Smooth Animations` (`On`/`Off`), `Smooth Join` slider (`0..500 ms`, default `150 ms`; enabled when `Smooth Animations` is on), `Widescreen HUD` (`On`/`Off`), and greyed-out `"Coming Soon"` rows for `3rd-Person Camera` and `1st-Person Camera`.
+  - **Enhanced Graphics** keeps the existing display modes, frame cap, lighting, shadows and brightness. Aspect Ratio filters the Resolution list. Borderless uses the desktop size. Fullscreen lists only monitor modes. The 3D camera supports Off, SMAA or FXAA. Anisotropic filtering applies to surface textures only.
+  - **Enhancements** retains Smooth Animations, Smooth Join, Widescreen HUD and the third- and first-person camera choices.
 - **Steps:**
   - **M7-1a — Done:** `crates/kq8-core/src/kq8r_settings.rs` and `--original` CLI flag / startup config loading in `main.rs`.
   - **M7-1b — Done:** `crates/kq8-core/src/kq8r_menu.rs` reusable row/page state machine (`EnhancedOptionsState`, `EnhancedGraphicsState`, `EnhancementsState`) and `MenuScreen::Enhancements = 9`.
@@ -4805,7 +4805,7 @@ Optional modern FPS first-person camera attached to **Options → Enhancements �
   - **M7-3c — Done:** Wire zero-latency FPS mouse look, responsive WASD strafing, centered crosshair, right-click cursor unlock/re-lock toggle, center-screen clicking, and config persistence in `kq8-viewer`.
   - **M7-3d — Done:** Targeted tests, release build, doc updates, and confirmed live by user (2026-12-27).
   - **Cursor polish — Implemented:** The aim marker and the free pointer share an image. Right-click releases the native grab before moving the pointer, and `gui.log` records the center coordinates and the result. Live play **not tested**.
-  - **Camera sensitivity — Implemented:** The slider directly below the first-person toggle adjusts horizontal and vertical mouse look from 30% to 150%. The midpoint keeps the original enhanced camera speed. The preference is stored in `kq8r.cfg` and reapplied when a world is built, including when loading a save.
+  - **Camera sensitivity** lives on the scrolling Controls page. It adjusts enhanced mouse and stick look from 25% to 200% in five-point steps. The existing `first_person_sensitivity` key keeps old configurations readable.
   - **First-person input fixes — Implemented:** The camera reads the same panel positions as the interface before deciding whether to re-lock. The inventory ignores the hidden pointer during mouse look, and the mini-map slot uses the carried map's remark.
   - **First-person pushing — Implemented:** Enhanced first person stays active during ordinary `Push` and uses `Connerfp.anm` and `fp_push.kqs` from the install. The animation keeps its cadence and its movement is scaled to the third-person push speed. The classic push camera follows [first-person.md](behaviour/first-person.md) section 5.2, and Temple 3 uses its own push animations from [pushing.md](behaviour/pushing.md) rule 13c.
   - **Third-person return after load — Implemented:** A loaded first-person save uses a fallback behind Connor on the return to third person. The starting zoom is 2,500 units, limited by the camera's range. The first drawn frame uses the follow update with obstacle checking even while Connor stands still. Ordinary switches still use the remembered third-person pose described in [first-person.md](behaviour/first-person.md) section 1.5.
@@ -5028,3 +5028,77 @@ Optional modern FPS first-person camera attached to **Options → Enhancements �
    mode. Preserve the last valid values during incomplete edits.
 3. Apply tuning to existing and newly equipped plate materials only.
    Test settings reload without opening the game. No save fields change.
+
+### Modern controls integration plan (2026-12-29)
+
+1. Bring over ksavila's camera and controller work from KQ8-REA in small,
+   credited steps. Keep our existing menus, save format and M7 camera.
+2. Offer Original, Enhanced and Modern in the Enhanced camera selector.
+   Read old camera preferences and keep first-person settings independent.
+3. Connect controller movement, looking, actions, menus and inventory to
+   the compatible cameras. Keep the original launch isolated from all new input.
+4. Check both launch modes with targeted tests and logs, including reload.
+
+### Modern controls input and targeting (2026-12-29)
+
+1. Reuse the existing cursor lock and click handling. Use one center ray
+   for target feedback and actions, keeping conversation and combat distinct.
+2. Read ksavila's controller mappings only in Enhanced launches. Route input
+   through existing movement, camera, menu, inventory and world actions.
+   Release input on focus loss, disconnect, menu transitions and cutscenes.
+3. Show contextual hints, check simulated pad and camera behavior, and check
+   the existing save/load paths. Controller state is transient.
+
+The viewer installs `gamepad_input.rs` and `modern_aim.rs` only on an
+Enhanced launch. The Original camera choice inside that launch still
+allows a controller. The separate `--original` launch never installs
+either input or targeting system.
+
+`gamepad_input.rs` reads the controller and asks `gamepad.rs` what each
+button does in the current screen. Movement and menu buttons use the
+player's key bindings for one frame. Real keys stay down until the player
+releases them. The inventory selector uses the existing item actions,
+including the checks for held items. It displays a list one item at a time.
+The map uses the usual saved map view. The selected inventory index,
+controller prompts and button history are temporary. `pad_help.rs` and
+`modern_help.rs` supply the relevant control tips.
+
+`door_view.rs` traces a line through the center of the view for both
+the target preview and the actual click. It checks the preview once per
+world update and checks again on each click. Only a click queues an action.
+The Modern camera starts the line near Connor so scenery behind his
+shoulder does not catch it. `modern_aim.rs` draws the dot, range ring
+and input hints. A scripted `--key pad:x,37` simulates X at frame 37.
+
+### Modern controls follow-up (2026-12-29)
+
+1. Draw the Modern camera every frame, blending back after changes of view.
+   Keep saved poses and interaction in sync with the displayed view.
+2. Use ksavila's contextual controller hints, inventory outline and healing
+   selection on the existing HUD.
+3. Offer Keyboard and Gamepad tabs on the Enhanced Controls page while
+   retaining the three camera choices. Verify both launch modes and reload.
+4. Finally, suppress the crosshair preview for every Swamp puzzle tile.
+   Leave actual clicks and puzzle scripts alone.
+
+### Enhanced menu integration (2026-12-29)
+
+1. Adapt the forks' slider percentages to the existing menu renderer.
+2. Add monitor-aware size selection to Graphics. Keep the existing display
+   modes and the current default size until a player makes a selection.
+3. Move sensitivity into the scrolling Keyboard and Gamepad Controls page.
+   Preserve the remaining Enhancements rows and the existing settings file.
+4. Check keyboard, mouse and pad navigation, saved preferences and the
+   original launch with targeted tests and logs. The original menus and
+   display path stay independent of these additions.
+
+5. Include the fork's Off/SMAA/FXAA choice and Off/4x/8x/16x anisotropic
+   filtering on 3D surfaces. Apply only in Enhanced, including new worlds.
+6. Use 25-200% sensitivity for enhanced mouse and stick look. Store the
+   extra Modern keyboard bindings in kq8r.cfg and keep pad bindings fixed.
+
+### Path-tracing branch sync (2026-12-29)
+
+Keep the lighting experiments and bring in the controls and graphics menus
+from main. Register both sets of systems independently, keep their Enhanced
+mode checks and test both launch modes with path tracing compiled in.

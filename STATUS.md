@@ -1,5 +1,38 @@
 # STATUS
 
+## Menu verification (2026-12-29)
+
+The shared release executable includes Enhanced Controls and Graphics.
+26 targeted core tests and 9 viewer tests passed. The menu-changes,
+menu-normal, menu-classic, menu-classicmenu and menu-filters runs under
+target cover menu selection, restart, the original launch and save/load.
+Physical gamepad, visual layout, mouse drags and exclusive fullscreen
+switching **not tested**. See MODLOG.md for reproduction commands.
+
+## Modern controls verification (2026-12-29)
+
+Local branch modern-controls includes ksavila's credited imports, camera and
+controller adaptations b39fd8d1, and the Swamp preview change 4ceb7e16.
+Nothing was pushed. Earlier low-memory failures cleared when Windows
+allocation headroom increased. The shared release executable now builds.
+
+- 87 targeted core and 7 viewer tests passed. The Swamp test covers both
+  types of tile, two distances and an ordinary door.
+- In target/verify-newhud, logs show healing and inventory highlights,
+  then X Open and X Interact. In verify-hudtabs, the D-pad switched tabs.
+- In verify-hudorig and verify-hudorigtabs, Original ignored Modern settings,
+  simulated pad presses and the scripted tab switch.
+- In verify-hudsave, X opened Sara's door at update 34. The game saved and
+  loaded padtest, resumed Modern and accepted another interaction.
+- In verify-hudfps, Modern rendered 180 frames during 15 simulation ticks.
+- Physical controller, visual appearance and full Swamp playthrough **not tested**.
+
+From C:\Games\KQ8R run `.\target\release\kq8r.exe --game .\MASK --world Daventry`.
+Choose Modern in Options > Enhancements, try B and D-pad inventory selection,
+then repeat with `--original` and expect the classic controls and menus.
+
+## Earlier project handoff
+
 Hand-over in case the chat is lost. Updated 2026-12-26 (M6 marked **done**).
 
 M0–M6 are **done**. All 7 script-coverage batches are complete (`136/138` distinct commands, `98.6%`, `16,006/16,008` uses = `100.0%` in `docs/SCRIPT-COVERAGE.md` — only the unused `Swamp/BOILOIL.CS` `beep` typo and Daventry's `offej.cs` easter-egg `KQObject::setGroupsAlways` remain; `10/10` Connor states; `7/7` event kinds), all 46 mandatory checkpoints in `docs/MAIN-QUEST-CHECKLIST.md` are verified (`[x]`/`[~]`), all `Q208`–`Q227` are answered and implemented (`Q227` confirmed exact original behaviour; zero open recent questions in `docs/behaviour/QUESTIONS.md`), first-person mode (`F2` / `setFirstPerson`), Save-State Audit Batches A–C + compile-time exhaustive-field save/load guards, Graphics Brightness slider (`setBrightness`), fresh-install + official 1.03 `<world>/patch/` support, standalone `no-console` packaging, and the final M6 small polish/parity items are all complete. Targeted tests pass for each modified crate/module (full workspace not re-run).

@@ -16,30 +16,58 @@ pub const DEFAULT_SMOOTH_JOIN_MS: u32 = 150;
 /// Maximum smooth-join duration represented at 100% on the menu slider (`0.50 s`).
 pub const MAX_SMOOTH_JOIN_SLIDER_MS: u32 = 500;
 
-pub const DEFAULT_FIRST_PERSON_SENSITIVITY: i32 = 100;
-pub const MIN_FIRST_PERSON_SENSITIVITY: i32 = 30;
-pub const MAX_FIRST_PERSON_SENSITIVITY: i32 = 150;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Anisotropic {
+    pub level: u16,
+}
 
-/// Positions 0, 50 and 100 represent the minimum, default and maximum speed.
+impl Default for Anisotropic {
+    fn default() -> Self { Self { level: 4 } }
+}
+
+impl Anisotropic {
+    // A clamp of 1 is wgpu's ordinary, non-anisotropic sampling mode.
+    pub const CHOICES: [u16; 4] = [1, 4, 8, 16];
+    pub fn valid(self) -> bool { Self::CHOICES.contains(&self.level) }
+    pub fn label(self) -> String {
+        if self.level == 1 { "Off".to_owned() } else { format!("{}x", self.level) }
+    }
+    pub fn step(self, direction: i32) -> Self {
+        let index = Self::CHOICES.iter().position(|&level| level == self.level).unwrap_or(0) as i32;
+        Self { level: Self::CHOICES[(index + direction).rem_euclid(Self::CHOICES.len() as i32) as usize] }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AntiAliasing {
+    #[default]
+    Off,
+    Smaa,
+    Fxaa,
+}
+
+impl AntiAliasing {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Smaa, Self::Fxaa];
+    pub fn label(self) -> &'static str {
+        match self { Self::Off => "Off", Self::Smaa => "SMAA", Self::Fxaa => "FXAA" }
+    }
+    pub fn step(self, direction: i32) -> Self {
+        let index = Self::ALL.iter().position(|&choice| choice == self).unwrap() as i32;
+        Self::ALL[(index + direction).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
+}
+
+pub const DEFAULT_FIRST_PERSON_SENSITIVITY: i32 = 100;
+pub const MIN_FIRST_PERSON_SENSITIVITY: i32 = 25;
+pub const MAX_FIRST_PERSON_SENSITIVITY: i32 = 200;
+
+// Keep the old config key so existing players retain their sensitivity.
 pub fn first_person_sensitivity_from_slider(position: i32) -> i32 {
-    let position = position.clamp(0, 100);
-    let (start, end, offset) = if position <= 50 {
-        (MIN_FIRST_PERSON_SENSITIVITY, DEFAULT_FIRST_PERSON_SENSITIVITY, position)
-    } else {
-        (DEFAULT_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY, position - 50)
-    };
-    start + ((end - start) * offset + 25) / 50
+    25 + ((position.clamp(0, 100) * 35 + 50) / 100) * 5
 }
 
 pub fn first_person_sensitivity_to_slider(percent: i32) -> i32 {
-    let percent = percent.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY);
-    let (start, end, offset) = if percent <= DEFAULT_FIRST_PERSON_SENSITIVITY {
-        (MIN_FIRST_PERSON_SENSITIVITY, DEFAULT_FIRST_PERSON_SENSITIVITY, 0)
-    } else {
-        (DEFAULT_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY, 50)
-    };
-    let span = end - start;
-    offset + ((percent - start) * 50 + span / 2) / span
+    ((percent.clamp(25,200) - 25) * 100 + 87) / 175
 }
 
 /// Converts a smooth-join duration (`0..=500 ms`) to a `0..=100` slider position.
@@ -209,16 +237,46 @@ impl FpsLimit {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CameraStyle {
+    #[default]
+    Original,
+    Enhanced,
+    Modern,
+}
+
+impl CameraStyle {
+    pub fn for_mode(self, mode: GameMode) -> Self {
+        if mode.is_original() { Self::Original } else { self }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let styles = [Self::Original, Self::Enhanced, Self::Modern];
+        styles[(self as i32 + delta.signum()).rem_euclid(3) as usize]
+    }
+}
+
+impl std::fmt::Display for CameraStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
     pub display_mode: DisplayMode,
+    pub resolution: Option<[u32; 2]>,
+    pub anti_aliasing: AntiAliasing,
+    pub anisotropic: Anisotropic,
+    /// Interact, draw/sheathe and return item (virtual key codes).
+    pub modern_keys: [u32; 3],
     pub fps_limit: FpsLimit,
     pub smooth_animations: bool,
     pub smooth_join_ms: u32,
     pub widescreen_hud: bool,
-    /// Whether the M7 enhanced 3rd-person camera is enabled.
-    pub enhanced_3p_camera: bool,
+    /// Third-person camera preference in Enhanced mode.
+    pub camera_style: CameraStyle,
     /// Whether the M7 enhanced 1st-person camera is enabled.
     pub enhanced_1p_camera: bool,
     /// Mouse look speed as a percentage of the default.
@@ -229,11 +287,15 @@ impl Default for Kq8rSettings {
     fn default() -> Self {
         Kq8rSettings {
             display_mode: DisplayMode::Windowed,
+            resolution: None,
+            anti_aliasing: AntiAliasing::Off,
+            anisotropic: Anisotropic::default(),
+            modern_keys: [69, 70, 88],
             fps_limit: FpsLimit::Unlimited,
             smooth_animations: false,
             smooth_join_ms: DEFAULT_SMOOTH_JOIN_MS,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
             first_person_sensitivity: DEFAULT_FIRST_PERSON_SENSITIVITY,
         }
@@ -272,6 +334,30 @@ impl Kq8rSettings {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim();
             match key.as_str() {
+                "anti_aliasing" => {
+                    if let Some(aa) = AntiAliasing::ALL.into_iter().find(|a| a.label().eq_ignore_ascii_case(val)) {
+                        s.anti_aliasing = aa;
+                    }
+                }
+                "anisotropic" => {
+                    if let Ok(level) = val.parse() {
+                        if Anisotropic::CHOICES.contains(&level) { s.anisotropic = Anisotropic { level }; }
+                    }
+                }
+                "modern_keys" => {
+                    let keys: Vec<_> = val.split(',').map(|v| v.trim().parse::<u32>()).collect::<Result<_,_>>().unwrap_or_default();
+                    if let [a,b,c] = keys[..] {
+                        if a != b && a != c && b != c && keys.iter().all(|&k| crate::submenus::bindable_key_info(k).is_some()) {
+                            s.modern_keys = [a,b,c];
+                        }
+                    }
+                }
+                "resolution" => {
+                    s.resolution = val.split_once('x').and_then(|(w,h)| {
+                        let size = [w.parse().ok()?, h.parse().ok()?];
+                        crate::resolution::valid(size).then_some(size)
+                    });
+                }
                 "display_mode" => {
                     if let Some(m) = DisplayMode::parse_value(val) {
                         s.display_mode = m;
@@ -297,9 +383,17 @@ impl Kq8rSettings {
                         s.widescreen_hud = b;
                     }
                 }
+                "camera_style" => {
+                    s.camera_style = match val.to_ascii_lowercase().as_str() {
+                        "original" => CameraStyle::Original,
+                        "enhanced" => CameraStyle::Enhanced,
+                        "modern" => CameraStyle::Modern,
+                        _ => s.camera_style,
+                    };
+                }
                 "enhanced_3p_camera" => {
                     if let Some(b) = parse_bool(val) {
-                        s.enhanced_3p_camera = b;
+                        s.camera_style = if b { CameraStyle::Enhanced } else { CameraStyle::Original };
                     }
                 }
                 "enhanced_1p_camera" => {
@@ -323,20 +417,27 @@ impl Kq8rSettings {
     pub fn format(&self) -> String {
         format!(
             "# KQ8R M7 settings\r\n\
+             anti_aliasing = {}\r\n\
+             anisotropic = {}\r\n\
+             modern_keys = {},{},{}\r\n\
+             resolution = {}\r\n\
              display_mode = {}\r\n\
              fps_limit = {}\r\n\
              smooth_animations = {}\r\n\
              smooth_join_ms = {}\r\n\
              widescreen_hud = {}\r\n\
-             enhanced_3p_camera = {}\r\n\
+             camera_style = {}\r\n\
              enhanced_1p_camera = {}\r\n\
              first_person_sensitivity = {}\r\n",
+            self.anti_aliasing.label(), self.anisotropic.level,
+            self.modern_keys[0], self.modern_keys[1], self.modern_keys[2],
+            self.resolution.map_or_else(|| "default".to_string(), |[w,h]| format!("{w}x{h}")),
             self.display_mode.config_value(),
             self.fps_limit.config_value(),
             self.smooth_animations,
             self.smooth_join_ms.min(2000),
             self.widescreen_hud,
-            self.enhanced_3p_camera,
+            self.camera_style,
             self.enhanced_1p_camera,
             self.first_person_sensitivity.clamp(MIN_FIRST_PERSON_SENSITIVITY, MAX_FIRST_PERSON_SENSITIVITY),
         )
@@ -355,7 +456,7 @@ mod tests {
         assert!(!s.smooth_animations);
         assert_eq!(s.smooth_join_ms, DEFAULT_SMOOTH_JOIN_MS);
         assert!(!s.widescreen_hud);
-        assert!(!s.enhanced_3p_camera);
+        assert_eq!(s.camera_style, CameraStyle::Original);
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
         assert_eq!(DEFAULT_WINDOW_WIDTH * 3, DEFAULT_WINDOW_HEIGHT * 4);
@@ -398,14 +499,29 @@ mod tests {
     }
 
     #[test]
+    fn camera_styles_round_trip_and_original_launch_overrides_every_style() {
+        for style in [CameraStyle::Original, CameraStyle::Enhanced, CameraStyle::Modern] {
+            let settings = Kq8rSettings { camera_style: style, ..Default::default() };
+            let loaded = Kq8rSettings::parse(settings.format().as_bytes());
+            assert_eq!(loaded.camera_style.for_mode(GameMode::Enhanced), style);
+            assert_eq!(loaded.camera_style.for_mode(GameMode::Original), CameraStyle::Original);
+            assert_eq!(style.step(1).step(-1), style);
+        }
+    }
+
+    #[test]
     fn parse_and_format_round_trip() {
         let original = Kq8rSettings {
             display_mode: DisplayMode::Borderless,
+            resolution: Some([1280, 720]),
+            anti_aliasing: AntiAliasing::Fxaa,
+            anisotropic: Anisotropic { level: 16 },
+            modern_keys: [74,75,76],
             fps_limit: FpsLimit::Cap60,
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: true,
             first_person_sensitivity: 135,
         };
@@ -430,26 +546,23 @@ no_equals_line
         assert_eq!(parsed.display_mode, DisplayMode::Fullscreen);
         assert!(parsed.smooth_animations);
         assert!(!parsed.widescreen_hud);
-        assert!(parsed.enhanced_3p_camera);
+        assert_eq!(parsed.camera_style, CameraStyle::Enhanced);
         assert!(!parsed.enhanced_1p_camera);
         assert_eq!(parsed.first_person_sensitivity, 100);
     }
 
     #[test]
     fn first_person_sensitivity_keeps_config_values_in_slider_range() {
-        for (input, expected) in [("invalid", 100), ("-1", 30), ("200", 150)] {
+        for (input, expected) in [("invalid", 100), ("-1", 25), ("201", 200)] {
             let config = format!("first_person_sensitivity = {input}");
             assert_eq!(Kq8rSettings::parse(config.as_bytes()).first_person_sensitivity, expected);
         }
     }
 
     #[test]
-    fn sensitivity_slider_keeps_midpoint_and_round_trips_every_position() {
-        assert_eq!(first_person_sensitivity_from_slider(0), 30);
-        assert_eq!(first_person_sensitivity_from_slider(50), 100);
-        assert_eq!(first_person_sensitivity_from_slider(100), 150);
-        for position in 0..=100 {
-            assert_eq!(first_person_sensitivity_to_slider(first_person_sensitivity_from_slider(position)), position);
+    fn sensitivity_slider_round_trips_every_step() {
+        for value in (25..=200).step_by(5) {
+            assert_eq!(first_person_sensitivity_from_slider(first_person_sensitivity_to_slider(value)), value);
         }
     }
 }

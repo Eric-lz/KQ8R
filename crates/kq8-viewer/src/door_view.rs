@@ -2362,6 +2362,43 @@ pub struct CharacterColliders {
     pub hits: Vec<String>,
 }
 
+use crate::modern_aim::CrosshairTarget;
+
+// Adapted from ksavila/KQ8-REA 03bd0512. Preview the same ray as the click.
+impl DoorSim {
+    pub fn crosshair_target(&self, origin: [f32; 3], dir: [f32; 3], connor: &ConnorSim,
+        objects: &[kq8_core::collide::BoxCollider], buildings: &[kq8_core::collide::BuildingCollider]) -> CrosshairTarget {
+        use kq8_core::weapons::{WeaponMode, AIM_PICK, PLAIN_CLICK_BIT, SWING_PICK, TALK_PICK, ICEWATER};
+        let w = &self.active.world;
+        if connor.hands_off || connor.rock.is_some() { return CrosshairTarget::Nothing; }
+        let fights = match w.weapon_mode {
+            _ if w.hand.is_some() => None,
+            WeaponMode::Hand => Some((SWING_PICK, SWING_PICK)),
+            WeaponMode::Ranged => Some((TALK_PICK, AIM_PICK)),
+            WeaponMode::None => None,
+        };
+        if let Some((talk, aim)) = fights {
+            let friend = w.mask_pick(origin, dir, talk, objects, buildings)
+                .is_some_and(|h| (h.character.is_some() && h.collision_type & PLAIN_CLICK_BIT != 0) || h.name.eq_ignore_ascii_case(ICEWATER));
+            if !friend {
+                if let Some(h) = w.mask_pick(origin, dir, aim, objects, buildings).filter(|h| h.character.is_some()) {
+                    return CrosshairTarget::Enemy(h.name);
+                }
+            }
+        }
+        let walls = ClickBuildings { buildings, active: &self.active };
+        let name = match self.active.pick_line(origin, dir, &walls) {
+            Pick::Seen { name, .. } | Pick::Building { name, .. } => name,
+            Pick::Nothing => return CrosshairTarget::Nothing,
+        };
+        match self.active.click_reach(&name, connor.mover.position, self.attack_dist) {
+            Some(true) => CrosshairTarget::InReach(name),
+            Some(false) => CrosshairTarget::TooFar(name),
+            None => CrosshairTarget::Nothing,
+        }
+    }
+}
+
 /// Left click: the click line from the camera through the mouse picks the
 /// nearest clickable box or clickable building (clicking.md rules 1-8;
 /// the ground is not tested), handled at the next update. `--aim NAME,N`
@@ -2369,6 +2406,8 @@ pub struct CharacterColliders {
 /// NAME's box (a test option; `--click` skips the line).
 #[allow(clippy::too_many_arguments)]
 pub fn door_click_input(
+    pad: Option<Res<crate::gamepad_input::Pad>>,
+    mut preview: Option<ResMut<crate::modern_aim::Preview>>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
@@ -2388,15 +2427,29 @@ pub fn door_click_input(
     let Some(mut sim) = sim else { return };
     let updates = sim.active.world.updates;
     let due = aim.0.iter().position(|(_, n)| updates >= *n).map(|i| aim.0.remove(i).0);
-    if due.is_none() && !buttons.just_pressed(MouseButton::Left) {
-        return;
+    let interact = pad.as_deref().is_some_and(|p| p.interact);
+    let pad_click = interact || pad.as_deref().is_some_and(|p| p.attack);
+    let center = pad_click || game_cam.as_deref().is_some_and(|cam| cam.is_fps_locked());
+    let show = game_cam.as_deref().is_some_and(|cam| cam.following && (
+        (cam.modern_active() && cam.is_fps_locked()) || pad.as_deref().is_some_and(|p| p.active && p.inventory.is_none())
+    )) && connor.as_deref().is_some_and(|c| !c.hands_off);
+    let clicked = due.is_some() || pad_click || buttons.just_pressed(MouseButton::Left);
+    if !show {
+        if let Some(p) = preview.as_deref_mut() { p.sampled = None; }
+        if !clicked { return; }
+    } else if !clicked {
+        // The world changes at 15 Hz. Always resample immediately on a click.
+        if let Some(p) = preview.as_deref_mut().filter(|p| p.sampled == Some(updates)) {
+            p.visible = true;
+            return;
+        }
     }
     // handsOff = 1: real mouse clicks are disabled during cutscenes (`anim-scripts.md` rule 21).
     if due.is_none() && connor.as_deref().is_some_and(|c| c.hands_off) {
         sim.log.detail(format!("update {updates}: mouse click ignored (handsOff = 1)"));
         return;
     }
-    let fps_locked = game_cam.as_deref().is_some_and(|c| c.is_fps_locked());
+    let fps_locked = center || (show && !clicked);
     // M4 4c-2: a click on a shown panel is the interface's, not the world's.
     if due.is_none() {
         let on_panel = window.single().ok().and_then(|w| cover.panel_at(w, fps_locked));
@@ -2406,7 +2459,9 @@ pub fn door_click_input(
         }
     }
     // talking.md rule 16: any click in the world counts, picked or not.
-    sim.world_clicks.push(if due.is_some() { "test --aim click".to_string() } else { "mouse click".to_string() });
+    if clicked {
+        sim.world_clicks.push(if due.is_some() { "test --aim click".into() } else { "player click".into() });
+    }
     let Ok((camera, at)) = camera.single() else { return };
     // Bevy (x, y, z) = game (x, z, -y) / 100, so back: (x, -z, y) x 100.
     let to_game = |v: Vec3| [v.x, -v.z, v.y];
@@ -2436,13 +2491,30 @@ pub fn door_click_input(
         None => {
             let Ok(window) = window.single() else { return };
             let cursor = if fps_locked {
-                Vec2::new(window.width() * 0.5, window.height() * 0.5)
+                camera.logical_viewport_rect().map_or(window.size() * 0.5, |rect| rect.center())
             } else {
                 let Some(c) = window.cursor_position() else { return };
                 c
             };
             let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
-            (to_game(ray.origin * UNITS_PER_METRE), to_game(*ray.direction), format!("mouse click at ({:.0}, {:.0}) px", cursor.x, cursor.y))
+            let skip = if fps_locked { game_cam.as_deref().map_or(0.0, |cam| cam.pick_start()) } else { 0.0 };
+            let origin = to_game(ray.origin * UNITS_PER_METRE + *ray.direction * skip);
+            let dir = to_game(*ray.direction);
+            if show && fps_locked {
+                if let (Some(p), Some(c)) = (preview.as_deref_mut(), connor.as_deref()) {
+                    let target = sim.crosshair_target(origin, dir, c,
+                        objects.as_deref().map_or(&[], |o| o.0.as_slice()),
+                        buildings.as_deref().map_or(&[], |b| b.0.as_slice()));
+                    if p.target != target {
+                        sim.log.detail(format!("update {updates}: crosshair -> {target:?}"));
+                        p.target = target;
+                    }
+                    p.sampled = Some(updates);
+                    p.visible = true;
+                }
+            }
+            if !clicked { return; }
+            (origin, dir, format!("player click at ({:.0}, {:.0}) px", cursor.x, cursor.y))
         }
     };
     let walls = ClickBuildings { buildings: buildings.as_deref().map_or(&[][..], |b| &b.0[..]), active: &sim.active };
@@ -2464,7 +2536,7 @@ pub fn door_click_input(
     // fighting.md rule 39 (M5 5c-5; the input side is a stand-in from the
     // manual): with a hand weapon ready a left click swings toward the
     // click (Shift: the big swing); Ctrl held gives the plain click.
-    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let ctrl = interact || keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     // ranged-weapons.md rule 13 (M5 5f-5): an item on the pointer wins:
     // the click uses it, whatever is ready.
     let held = sim.active.world.hand.is_some();

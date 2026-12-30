@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use kq8_core::gui_draw::{self, Piece};
 use kq8_core::kq8r_menu::{EnhancedPageView, EnhancedRowKind, ENH_TITLE_RECT};
-use kq8_core::kq8r_settings::{DisplayMode, FpsLimit, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH};
+use kq8_core::kq8r_settings::{DisplayMode, FpsLimit};
 use kq8_core::main_menu::{ITEM_FONT, TITLE_FONT};
 
 use crate::menu_view::{MenuView, OPT_FONT, SUBMENU_BG_PICTURE};
@@ -25,7 +25,10 @@ pub struct FpsLimiter {
 
 impl FpsLimiter {
     pub fn new(limit: FpsLimit) -> Self {
-        FpsLimiter { limit, next_frame: None }
+        FpsLimiter {
+            limit,
+            next_frame: None,
+        }
     }
 
     pub fn set_limit(&mut self, limit: FpsLimit) {
@@ -83,17 +86,105 @@ pub fn to_bevy_window_mode(mode: DisplayMode) -> bevy::window::WindowMode {
     }
 }
 
-/// Applies `mode` to the primary game window. Skipped in `--turbo` headless
-/// runs so automated tests never hijack the monitor or exit compact mode.
-pub fn apply_window_mode(window: &mut Window, mode: DisplayMode, turbo: bool) {
-    if turbo {
+/// Resolve saved preferences against the actual monitor once Bevy has
+/// enumerated it. Never switch video modes during a scripted turbo run.
+pub fn sync_display(
+    menu: Option<ResMut<MenuView>>,
+    mut windows: Query<
+        (&mut Window, Option<&bevy::window::OnMonitor>),
+        With<bevy::window::PrimaryWindow>,
+    >,
+    monitors: Query<(
+        Entity,
+        &bevy::window::Monitor,
+        Has<bevy::window::PrimaryMonitor>,
+    )>,
+    turbo: Option<Res<crate::audit_view::TurboMode>>,
+    mut previous: Local<Option<(Entity, DisplayMode, Option<[u32; 2]>)>>,
+) {
+    use bevy::window::{MonitorSelection, VideoModeSelection, WindowMode};
+    let Some(mut menu) = menu else { return };
+    let Ok((mut window, current)) = windows.single_mut() else {
+        return;
+    };
+    let Some((id, monitor, _)) = current
+        .and_then(|m| monitors.get(m.0).ok())
+        .or_else(|| monitors.iter().find(|(_, _, primary)| *primary))
+    else {
+        return;
+    };
+    let mode = menu.kq8r_settings.display_mode;
+    let requested = menu.kq8r_settings.resolution;
+    let key = (id, mode, requested);
+    if *previous == Some(key) {
         return;
     }
-    window.mode = to_bevy_window_mode(mode);
-    if mode == DisplayMode::Windowed {
-        window
-            .resolution
-            .set(DEFAULT_WINDOW_WIDTH as f32, DEFAULT_WINDOW_HEIGHT as f32);
+    let host = &mut menu.enh_graphics_state.host;
+    if previous.as_ref().map(|p| p.0) != Some(id) {
+        host.native = [monitor.physical_width, monitor.physical_height];
+        host.modes = monitor
+            .video_modes
+            .iter()
+            .map(|m| m.physical_size.to_array())
+            .collect();
+    }
+    let pixels = host.effective(mode, requested);
+    let simulate = turbo.as_ref().is_some_and(|t| t.0);
+    if !simulate {
+        let mut next = to_bevy_window_mode(mode);
+        if mode == DisplayMode::Fullscreen && requested.is_some() {
+            if let Some(video) = monitor
+                .video_modes
+                .iter()
+                .filter(|m| m.physical_size.to_array() == pixels)
+                .max_by_key(|m| (m.refresh_rate_millihertz, m.bit_depth))
+            {
+                next = WindowMode::Fullscreen(
+                    MonitorSelection::Entity(id),
+                    VideoModeSelection::Specific(*video),
+                );
+            }
+        }
+        window.mode = next;
+        if mode == DisplayMode::Windowed {
+            window
+                .resolution
+                .set_physical_resolution(pixels[0], pixels[1]);
+        }
+    }
+    *previous = Some(key);
+    menu.note(format!(
+        "Graphics {mode:?} requested {requested:?}, effective {pixels:?}, simulated={simulate}"
+    ));
+}
+
+/// Use the same value column for all Enhanced sliders, including Controls.
+/// The percentage can differ from the thumb position (camera sensitivity).
+pub fn slider_percent<'a>(
+    view: &'a MenuView,
+    pieces: &mut Vec<Piece<'a>>,
+    row: [i32; 4],
+    percent: i32,
+    enabled: bool,
+) {
+    if let Some(font) = view.fonts.get(&OPT_FONT.to_ascii_lowercase()) {
+        let rect = [535, row[1], 600, row[3]];
+        let text = format!("{percent}%");
+        pieces.push(if enabled {
+            Piece::Text {
+                rect,
+                font,
+                justification: 0x9,
+                text,
+            }
+        } else {
+            Piece::TextDithered {
+                rect,
+                font,
+                justification: 0x9,
+                text,
+            }
+        });
     }
 }
 
@@ -142,6 +233,7 @@ pub fn render_enhanced_page(page: &EnhancedPageView, view: &MenuView) -> gui_dra
         match &row.kind {
             EnhancedRowKind::Slider { value, track_rect } => {
                 view.push_slider(&mut pieces, *track_rect, *value);
+                slider_percent(view, &mut pieces, row.row_rect, *value, row.enabled);
             }
             EnhancedRowKind::Value { value } => {
                 if let (Some(font), Some(rect)) = (font20, row.value_rect) {

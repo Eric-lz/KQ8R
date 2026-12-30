@@ -3,6 +3,83 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## Merge main into path-tracing (2026-12-29)
+
+- **Changed** Brought in 13 commits through 31e29b1c to keep the lighting branch current. Resolved conflicts in viewer startup and three documents. Both local rule 8 edits were already in main.
+- **Tested how** Built the release viewer test binary with path tracing enabled. Checked controller input, scrolling, shadow restoration, separate settings folders and camera selection.
+- **Result** Eight viewer tests and one core test passed. Enhanced kept each camera choice and Original forced the classic camera.
+- **Still broken** Live gameplay in both modes **not tested**.
+- **Next** Run 'git rev-list --count path-tracing..main' after the merge. Expect zero.
+
+## Scrolling Controls and camera sensitivity (2026-12-29)
+
+- **Changed** Adapted the fork's scrolling Keyboard and Gamepad lists. Moved sensitivity from Enhancements to Controls, applied it to enhanced camera look, and made Modern Interact, Draw or Sheathe and Put Item Back rebindable.
+- **Why** Keep the existing camera choices while putting input preferences together.
+- **Tested how** Ran release checks, 26 core and 9 viewer tests, scripted tab and scroll navigation, rebinding, settings restart and Daventry save/load. Repeated menu and world runs with `--original`.
+- **Result** All 35 tests passed. Logs in target/menu-changes recorded the last gamepad rows and Interact assigned to J. The config saved 105% sensitivity, which returned after loading menucheck. Original used 100% and classic menus. The release build reported an existing unused method in light_view.rs.
+- **Still broken** Physical controller, mouse dragging and visual layout **not tested**.
+- **Next** From C:\Games\KQ8R run `.\target\release\kq8r.exe --game .\MASK --menu` and try Controls and Graphics. Append `--original` to check the classic pages.
+
+## Enhanced Graphics and slider values (2026-12-29)
+
+- **Changed** Adapted the rpmasse graphics presets, anti-aliasing, texture filtering and slider labels plus ksavila's linked lists. Saved pixel sizes use the current monitor. Borderless uses desktop size.
+- **Why** Include both forks' display choices in the existing Graphics page.
+- **Tested how** Ran targeted core and viewer tests, saved choices from scripted menu input and restarted in Daventry with both launch modes.
+- **Result** The real window reported 1366x768, SMAA and 8x on 421 surface textures. A second run applied FXAA and 16x filtering and reloaded menucheck. Original ignored the saved choices and opened the classic 960x720 window and menus. No build failures.
+- **Still broken** Visual quality and exclusive fullscreen switching **not tested**.
+- **Next** Verify the Controls page with the same settings.
+
+## Release verification for modern-controls (2026-12-29)
+
+- **Changed** Updated STATUS.md and corrected the README menu path.
+- **Why** Record the completed retry after Windows allocation failures.
+- **Tested how** Built the release viewer with one job. Ran 87 targeted core tests, 7 viewer tests, scripted Daventry and menu runs in both modes, a 3300-frame save/load run and a real-time camera check.
+- **Result** All 94 passed. Logs confirmed contextual prompts, moving selection, both tabs, Sara's door opening, Modern after reload, and 180 frames over 15 ticks. Original ignored the controller and stayed on the classic camera and menu.
+- **Still broken** Physical gamepad, visuals and full Swamp playthrough **not tested**.
+- **Next** Try the release build with a controller using the steps in STATUS.md.
+
+## Swamp puzzle crosshair (2026-12-29)
+
+- **Changed** Adapted ksavila's ed2ce19b so every registered Swamp tile suppresses the targeting preview.
+- **Why** Only safe tiles have a script, which previously revealed the solution.
+- **Tested how** Ran targeted core tests including safe and unsafe tile previews at two distances, a normal door, Swamp damage, camera timing, save/load and the Original override.
+- **Result** 87 passed. The preview returned no hint for either tile and still identified the nearby door.
+- **Still broken** Full playthrough of the puzzle **not tested**.
+- **Next** Verify the release viewer in both modes.
+
+## Modern camera, buttons and Controls tabs (2026-12-29)
+
+- **Changed** Adapted ksavila's per-frame camera and return blend, controller icons, inventory and healing highlights, and Enhanced Controls tabs. The selected slot follows the moving bars. The Gamepad tab lists fixed bindings.
+- **Why** Bring the default launch closer to the fork while keeping all three camera options.
+- **Tested how** Checked the core tests and viewer with Cargo and ran the camera, settings and controller modules in isolation against the local data library.
+- **Result** 73 tests passed including the Original override and frame timing. Windows allocation failures interrupted the first viewer check and an expanded standalone run. The viewer check passed after memory became available.
+- **Still broken** Physical controller and visuals **not tested**.
+- **Next** Check both launches and save/load with the release executable.
+
+## Modern targeting and controller integration (2026-12-29)
+
+- **Changed** Imported ksavila's controller reader and help text with author credit. Connected the camera, world interaction, inventory, map and menus in the modern-controls working tree. Documented the controls and differences in README.md and STATUS.md.
+- **Tested** 82 targeted core tests and the final viewer check passed. Seven viewer tests and a release build passed before the final help and map changes. Logged simulations opened Sara's door, restored the camera after save/load, used a potion, navigated menus and sent map page actions. The original launch ignored simulated pad input.
+- **Blocked** The final release rebuild and lower-memory retry both logged allocation failures. Final executable, physical controller and visuals **not tested**. See STATUS.md for commands and outstanding differences.
+
+## Modern camera verification retry (2026-12-29)
+
+- **Changed** Fixed the camera log that still expected an on/off switch and the outdated menu assertion. Added a test covering all three styles in both directions, including settings reload and independent first-person selection.
+- **Results** The retry passed the earlier Windows memory failure, then exposed a compiler type error and one failed assertion among 76 tests. After the fixes, the single-job viewer check passed with an unrelated unused method warning and all 79 selected tests passed. See STATUS.md for commands.
+- **Still pending** Live play, gamepad input and in-game reload are **not tested**.
+
+## Modern camera and controller groundwork (2026-12-29)
+
+- **Changed** Imported ksavila's orbit_camera.rs and gamepad.rs in 6462282f and adapted the action list in controls.rs. Added a three-way third-person preference, legacy setting support and initial camera placement in a separate change.
+- **Why** Keep the M7 camera and original launch available alongside the new option.
+- **Tested** Before viewer integration, `cargo test --release --offline -p kq8-core --lib -- orbit_camera:: gamepad::` passed all 16 selected tests.
+- **Blocked** Both viewer checks exhausted Windows virtual memory, including a single-job retry. Final camera settings, gameplay and reload **not tested**. Controller input is pending. See STATUS.md for resumption steps.
+
+## Original mode rule for future enhancements (2026-12-29)
+
+- **Changed** AGENTS.md to require every session to keep enhancements off under `--original` and verify both launch modes.
+- **Checked** rule 8 against README.md and the M7 design. Game behavior **not tested**. Only documentation changed.
+
 ## Player-selected plate defaults (2026-12-29, path-tracing branch)
 
 - The player approved the proof of concept after tuning the plate. Use shine 200, roughness 50, relief 100 and paint 10 for fresh configurations. Preserve existing local files.

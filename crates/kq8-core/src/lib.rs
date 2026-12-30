@@ -6,6 +6,12 @@
 
 pub mod anim;
 pub mod camera;
+pub mod orbit_camera;
+pub mod controls;
+pub mod gamepad;
+pub mod hints;
+pub mod pad_help;
+pub mod modern_help;
 pub mod camera_flight;
 pub mod caption;
 pub mod character;
@@ -35,6 +41,7 @@ pub mod item;
 pub mod journey;
 pub mod kq8r_menu;
 pub mod kq8r_settings;
+pub mod resolution;
 pub mod lava_tile;
 pub mod lucreto;
 pub mod magic_map;

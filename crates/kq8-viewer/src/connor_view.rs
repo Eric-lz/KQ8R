@@ -431,6 +431,10 @@ impl ConnorSim {
         }
     }
 
+    pub fn drawn_position(&self, a: f32) -> [f32; 3] {
+        std::array::from_fn(|i| self.previous.0[i] + (self.current.0[i] - self.previous.0[i]) * a)
+    }
+
     /// Sets Connor's live yaw immediately for zero-latency enhanced 1P FPS mouse look.
     pub fn set_fps_heading(&mut self, yaw: f32) {
         self.walker.heading = yaw;
@@ -1403,6 +1407,7 @@ pub fn spawn_connor(
 /// Keys: Connor's movement keys (held order) and the test keys G and B.
 #[allow(clippy::too_many_arguments)]
 pub fn connor_keys(
+    pad: Option<Res<crate::gamepad_input::Pad>>,
     keys: Res<ButtonInput<KeyCode>>,
     sim: Option<ResMut<ConnorSim>>,
     shared: Res<Shared>,
@@ -1631,6 +1636,23 @@ pub fn connor_keys(
         sim.log.detail(line);
     }
     sim.intent.turn = sim.turn_keys.turn;
+    // Use the same heading conventions for the stick and Modern movement keys.
+    if let Some(cam) = game_cam.as_deref().filter(|cam| cam.following && !cam.is_first_person()) {
+        let yaw = cam.angles()[2];
+        let stick = pad.as_deref().and_then(|p| p.walk);
+        if !sim.hands_off && sim.walker.mode == Mode::Free && (cam.modern_active() || stick.is_some()) {
+            let c = &sim.controls;
+            let direction = match stick {
+                Some(w) => Some(kq8_core::orbit_camera::steer_to(yaw, w.angle, w.back)),
+                None => kq8_core::orbit_camera::steer(yaw, forward, c.axis(c.left, c.right)),
+            };
+            sim.intent.turn = 0;
+            if let Some((heading, amount)) = direction {
+                sim.walker.heading = heading;
+                sim.intent.forward = amount;
+            }
+        }
+    }
     if run_pressed && sim.hands_off {
         let line = format!("connor update {}: run key pressed: ignored (handsOff)", sim.updates);
         sim.log.detail(line);
@@ -3397,9 +3419,9 @@ pub fn connor_draw(
 ) {
     let Some(mut sim) = sim else { return };
     let a = fixed.overstep_fraction();
-    let (p0, h0, phase0, b0) = sim.previous;
-    let (p1, h1, phase, b1) = sim.current;
-    let p: [f32; 3] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * a);
+    let (_, h0, phase0, b0) = sim.previous;
+    let (_, h1, phase, b1) = sim.current;
+    let p = sim.drawn_position(a);
     let heading = h0 + (h1 - h0) * a;
     let bank = if sim.first_person { 0.0 } else { b0 + (b1 - b0) * a };
     let mut placement = sim.placement.clone();

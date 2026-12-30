@@ -51,29 +51,67 @@ impl Active {
     /// The middle of a clickable object's box in the world (for the
     /// viewer's `--aim` test option).
     pub fn target_point(&self, name: &str) -> Option<[f32; 3]> {
-        let mid = |p: &Placement, (min, max): ([f32; 3], [f32; 3])| p.to_world(std::array::from_fn(|k| 0.5 * (min[k] + max[k])));
+        self.target_box(name).map(|(p, (min, max))| p.to_world(std::array::from_fn(|k| 0.5 * (min[k] + max[k]))))
+    }
+
+    /// A clickable object's placement and box.
+    fn target_box(&self, name: &str) -> Option<(Placement, ([f32; 3], [f32; 3]))> {
         let w = &self.world;
         if let Some(i) = w.door_index(name) {
-            return w.doors[i].bounds.map(|b| mid(&w.doors[i].door.placement(), b));
+            return w.doors[i].bounds.map(|b| (w.doors[i].door.placement(), b));
         }
         // A character's box (M5 5c fix 4: `--aim` at a creature).
         if let Some(j) = w.character_index(name) {
-            return w.anims[j].character.as_ref()?.bounds.map(|b| mid(&w.anims[j].player.placement(), b));
+            return w.anims[j].character.as_ref()?.bounds.map(|b| (w.anims[j].player.placement(), b));
         }
         if let Some(i) = w.chest_index(name) {
-            return w.chests[i].bounds.map(|b| mid(&w.chests[i].chest.placement(), b));
+            return w.chests[i].bounds.map(|b| (w.chests[i].chest.placement(), b));
         }
         if let Some(i) = w.object_index(name) {
-            return w.objects[i].bounds.map(|b| mid(&w.objects[i].player.placement(), b));
+            return w.objects[i].bounds.map(|b| (w.objects[i].player.placement(), b));
         }
         if let Some(o) = w.items.get(name) {
-            return Some(mid(&o.placement()?, w.items.click_box(o)?));
+            return Some((o.placement()?, w.items.click_box(o)?));
         }
         if let Some(i) = w.river_control_index(name).filter(|&i| !w.river_controls[i].gone) {
             let r = &w.river_controls[i];
-            return Some(mid(&r.placement, (r.min, r.max)));
+            return Some((r.placement, (r.min, r.max)));
         }
-        w.live_clickable(name).map(|i| &w.clickables[i]).map(|c| mid(&c.placement, (c.min, c.max)))
+        w.live_clickable(name).map(|i| &w.clickables[i]).map(|c| (c.placement, (c.min, c.max)))
+    }
+
+    /// Adapted from ksavila/KQ8-REA 03bd0512 for the Modern crosshair: whether a click on `name`
+    /// from `feet` would be in reach, by the click's own rules (a
+    /// conversation partner's areas, the river's stretch distance, else the box).
+    /// `None`: a click there does nothing (no script). Changes nothing.
+    pub fn click_reach(&self, name: &str, feet: [f32; 3], attack_dist: f32) -> Option<bool> {
+        let w = &self.world;
+        // Only safe Swamp tiles have a script. A preview would give away
+        // the path. Keep actual clicks (including thrown rocks) unchanged.
+        if w.swamp_tiles.contains_key(&name.to_ascii_lowercase()) {
+            return None;
+        }
+        let known = w.river_control_index(name).is_some() || w.items.index(name).is_some() || w.chest_index(name).is_some() || w.object_index(name).is_some() || w.door_index(name).is_some();
+        if !known {
+            let clickable = w.clickables.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+                .is_some_and(|c| c.script.is_some() || c.class.eq_ignore_ascii_case("RiverControl"));
+            let building = self.building_index(name).is_some_and(|i| w.buildings[i].script.is_some());
+            if !clickable && !building { return None; }
+        }
+        Some(self.in_click_reach(name, feet, attack_dist))
+    }
+
+    fn in_click_reach(&self, name: &str, feet: [f32; 3], attack_dist: f32) -> bool {
+        if let Some(info) = self.world.conv_infos.iter().find(|f| f.partner().eq_ignore_ascii_case(name)) {
+            let p = [feet[0], feet[1]];
+            return info.special_area(p).is_some() || info.in_area(0, p);
+        }
+        let reach = self.world.river_control_index(name)
+            .map_or(2.0 * attack_dist, |i| self.world.river_controls[i].stretch_dist);
+        let target = self.target_box(name).or_else(|| {
+            self.building_index(name).map(|i| &self.world.buildings[i]).map(|b| (b.placement, b.bounds))
+        });
+        target.is_some_and(|(p, (min, max))| distance_to_box(feet, &p, min, max) < reach)
     }
 
     /// The click line from `origin` (the camera's eye) along `dir` (length

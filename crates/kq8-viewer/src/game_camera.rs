@@ -10,6 +10,7 @@
 //! width sideways, one window height forward/back; camera.md "Swinging and
 //! zooming" rule 1, M3 3o-3).
 
+use kq8_core::kq8r_settings::CameraStyle;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use kq8_core::camera::{connor_moved, follow_switch, ground_line_hit, view_angles, view_direction, wrap, Camera, Followed, Input, Mode, ViewBlockers, DEFAULT_TILT, FOLLOW_TURN_FROM};
@@ -146,9 +147,16 @@ impl GameCam {
         self.cam.is_first_person()
     }
 
-    /// Whether the M7 enhanced 3rd-person orbit camera is enabled.
-    pub fn is_enhanced_3p(&self) -> bool {
-        self.cam.is_enhanced_3p()
+    pub fn modern_active(&self) -> bool {
+        self.following && !self.is_first_person() && self.camera_style() == CameraStyle::Modern
+    }
+
+    pub fn pick_start(&self) -> f32 {
+        if self.modern_active() { self.cam.modern_pick_start } else { 0.0 }
+    }
+
+    pub fn camera_style(&self) -> CameraStyle {
+        self.cam.camera_style()
     }
 
     /// Whether the M7 enhanced 1st-person FPS camera is enabled.
@@ -177,7 +185,7 @@ impl GameCam {
     pub fn set_first_person_sensitivity(&mut self, percent: i32) {
         if self.first_person_sensitivity != percent {
             self.first_person_sensitivity = percent;
-            self.log.detail(format!("first-person mouse sensitivity -> {percent}%"));
+            self.log.detail(format!("camera sensitivity -> {percent}%"));
         }
     }
 
@@ -191,18 +199,19 @@ impl GameCam {
         self.cam.is_enhanced_1p() && self.cam.is_first_person() && self.following
     }
 
-    /// Enables or disables the M7 enhanced 3rd-person orbit camera without
-    /// snapping from the current pose.
-    pub fn set_enhanced_3p(&mut self, on: bool) {
-        if self.cam.is_enhanced_3p() == on {
+    /// Switches the third-person camera style from the current pose.
+    pub fn set_camera_style(&mut self, style: CameraStyle) {
+        if self.cam.camera_style() == style {
             return;
         }
-        self.cam.set_enhanced_3p(on);
-        self.pending.push("enhanced_3p");
+        self.cam.set_camera_style(style);
+        self.fps_free_cursor = false;
+        self.fps_just_locked = true;
+        self.mouse = Vec2::ZERO;
+        self.pending.push("camera_style");
         self.log.detail(format!(
-            "camera update {}: enhanced 3rd-person camera -> {} (M7 Step 2)",
-            self.updates,
-            onoff(on)
+            "camera update {}: third-person camera -> {style}",
+            self.updates
         ));
     }
 
@@ -361,6 +370,11 @@ pub struct GameCam {
     keys: Keys,
     /// Mouse movement (pixels) and presses gathered between updates.
     mouse: Vec2,
+    stick_look: bool,
+    frame_camera: Option<bool>,
+    blend_from: Option<(Transform, f32)>,
+    frame_count: u32,
+    frame_log_time: f32,
     /// Accumulated mouse wheel scroll notches between updates (M7 Step 2).
     scroll_zoom: f32,
     /// Live per-frame FPS yaw (Connor heading) and pitch (zero-latency mouse look, M7 Step 3).
@@ -895,6 +909,11 @@ pub fn make(
         cam,
         keys,
         mouse: Vec2::ZERO,
+        stick_look: false,
+        frame_camera: None,
+        blend_from: None,
+        frame_count: 0,
+        frame_log_time: 0.0,
         scroll_zoom: 0.0,
         fps_yaw: heading,
         fps_pitch: kq8_core::camera::FP_ENTRY_TILT,
@@ -956,7 +975,7 @@ pub fn camera_input(
     gui: Option<Res<crate::gui_view::Gui>>,
     mut key_at: ResMut<crate::gui_view::KeyAt>,
     debug_menu: Res<crate::debug_menu::DebugMenu>,
-    mut sim: Option<ResMut<ConnorSim>>,
+    (mut sim, pad): (Option<ResMut<ConnorSim>>, Option<Res<crate::gamepad_input::Pad>>),
 ) {
     let Some(mut game) = game else { return };
     let test_f5 = sim.as_deref().and_then(|c| {
@@ -983,12 +1002,19 @@ pub fn camera_input(
     if !choice.game {
         return;
     }
-    let enhanced_1p_live = game.is_enhanced_1p_active()
+    let modern = game.modern_active();
+    let sensitivity = game.first_person_sensitivity as f32 / 100.0;
+    let look = pad.as_deref().map_or(Vec2::ZERO, |p| p.look) * sensitivity;
+    let enhanced_1p_live = (game.is_enhanced_1p_active() || modern)
         && !debug_menu.open
         && map_drag.0.is_none()
         && sim.as_deref().is_some_and(|s| !s.hands_off);
     if enhanced_1p_live {
-        if buttons.just_pressed(MouseButton::Right) && gui.as_deref().is_some_and(|g| g.allows_fps_lock()) {
+        let toggle = if modern {
+            keys.just_pressed(KeyCode::KeyZ) || buttons.just_pressed(MouseButton::Middle)
+                || buttons.just_pressed(MouseButton::Right)
+        } else { buttons.just_pressed(MouseButton::Right) };
+        if toggle && gui.as_deref().is_some_and(|g| g.allows_fps_lock()) {
             let panel = windows.single().ok().and_then(|w| cover.panel_at(w, game.fps_locked));
             if let Some(panel) = panel {
                 game.log.detail(format!("FPS cursor stays free: right click on {panel}"));
@@ -1005,11 +1031,15 @@ pub fn camera_input(
         if game.fps_locked && !game.fps_free_cursor {
             if std::mem::take(&mut game.fps_just_locked) {
                 // Skip one frame of motion delta after re-locking to prevent any jump.
-            } else if motion.delta != Vec2::ZERO {
+            } else if modern {
+                if let Ok(w) = windows.single() {
+                    game.mouse += motion.delta * sensitivity / w.height().max(1.0);
+                }
+            } else if motion.delta != Vec2::ZERO || look != Vec2::ZERO {
                 let sens = kq8_core::camera::ENHANCED_FP_MOUSE_SENS
                     * (game.first_person_sensitivity as f32 / 100.0);
-                game.fps_yaw = wrap(game.fps_yaw - motion.delta.x * sens);
-                game.fps_pitch = (game.fps_pitch - motion.delta.y * sens)
+                game.fps_yaw = wrap(game.fps_yaw - motion.delta.x * sens - look.x);
+                game.fps_pitch = (game.fps_pitch - motion.delta.y * sens - look.y)
                     .clamp(kq8_core::camera::ENHANCED_FP_PITCH_MIN, kq8_core::camera::ENHANCED_FP_PITCH_MAX);
                 let pitch = game.fps_pitch;
                 game.cam.set_fp_tilt(pitch);
@@ -1030,10 +1060,11 @@ pub fn camera_input(
     // The mouse's own movement (not the cursor's place, so a drag doesn't
     // stop at the window's edge: our method) as a share of the window.
     // M6 6d-4: not while a drag that started on the magic map runs.
-    if !debug_menu.open && map_drag.0.is_none() && !enhanced_1p_live {
-        if let (true, Ok(w)) = (game.keys.mouse.is_some_and(|b| buttons.pressed(b)), windows.single()) {
+    if !debug_menu.open && map_drag.0.is_none() && (!enhanced_1p_live || modern) {
+        if let (true, Ok(w)) = (!modern && game.keys.mouse.is_some_and(|b| buttons.pressed(b)), windows.single()) {
             if w.width() > 0.0 && w.height() > 0.0 {
-                game.mouse += motion.delta / Vec2::new(w.width(), w.height());
+                let gain = if game.camera_style() == CameraStyle::Enhanced { sensitivity } else { 1.0 };
+                game.mouse += motion.delta * gain / Vec2::new(w.width(), w.height());
             }
         }
         let dy = match scroll.unit {
@@ -1043,6 +1074,21 @@ pub fn camera_input(
         if dy != 0.0 {
             game.scroll_zoom += dy;
         }
+    }
+    if look != Vec2::ZERO && game.is_first_person() && !game.is_enhanced_1p_active() {
+        if let Some(s) = sim.as_deref_mut().filter(|s| s.walker.mode == kq8_core::connor::Mode::Free) {
+            s.set_fps_heading(wrap(s.walker.heading - look.x));
+            let tilt = game.cam.fp_tilt() - look.y;
+            game.cam.set_fp_tilt(tilt.clamp(kq8_core::camera::FP_TILT_MIN, kq8_core::camera::FP_TILT_MAX));
+        }
+    } else if look != Vec2::ZERO && !game.is_first_person() {
+        game.stick_look = true;
+        use kq8_core::camera::{ENHANCED_YAW_PER_UNIT, ENHANCED_PITCH_PER_UNIT};
+        game.mouse += if modern {
+            look / kq8_core::orbit_camera::LOOK_PER_WINDOW
+        } else {
+            look / Vec2::new(ENHANCED_YAW_PER_UNIT, ENHANCED_PITCH_PER_UNIT)
+        };
     }
     if game.keys.change_mode.is_some_and(|k| keys.just_pressed(k)) {
         game.pressed_mode = true;
@@ -1074,6 +1120,7 @@ pub fn camera_flight_step(game: Option<ResMut<GameCam>>, lookup: Option<Res<Grou
 /// One camera update, right after Connor's (fixed 15 per second).
 #[allow(clippy::too_many_arguments)]
 pub fn camera_step(
+    pad: Option<Res<crate::gamepad_input::Pad>>,
     game: Option<ResMut<GameCam>>,
     sim: Option<Res<ConnorSim>>,
     lookup: Option<Res<GroundLookup>>,
@@ -1154,7 +1201,8 @@ pub fn camera_step(
     // handsOff (anim-scripts.md rule 21): the mouse-look button does
     // nothing; the camera's own keys still work.
     let input = Input {
-        mouse_held: choice.game && !sim.hands_off && g.keys.mouse.is_some_and(|b| buttons.pressed(b)),
+        mouse_held: choice.game && !sim.hands_off && (g.stick_look || (g.modern_active() && g.mouse != Vec2::ZERO)
+            || (!g.modern_active() && g.keys.mouse.is_some_and(|b| buttons.pressed(b)))),
         // Directions checked by eye by the user against the original
         // (2026-10-11): mouse left swings the camera left, mouse down
         // (towards you; screen y grows downwards) zooms in.
@@ -1166,9 +1214,11 @@ pub fn camera_step(
         tilt_keys: i8::from(held(g.keys.tilt_up)) - i8::from(held(g.keys.tilt_down)),
         reset_tilt: g.pressed_reset,
         change_mode: g.pressed_mode,
-        suspend_orbit_trailing: !choice.game || sim.hands_off || !script_moves.is_empty(),
+        suspend_orbit_trailing: !choice.game || sim.hands_off || !script_moves.is_empty()
+            || (g.camera_style() == CameraStyle::Enhanced && pad.as_deref().is_some_and(|p| p.walk.is_some())),
     };
     g.mouse = Vec2::ZERO;
+    g.stick_look = false;
     g.pressed_mode = false;
     g.pressed_reset = false;
     // FP-4 (first-person.md 1, 2, 4): eye placement, slope tilt, FP controls.
@@ -1338,17 +1388,72 @@ pub fn camera_step(
 /// Draws the view from the game camera, blended between its last two
 /// updates: from its position, along its view heading and tilt.
 pub fn camera_draw(
-    game: Option<Res<GameCam>>,
+    game: Option<ResMut<GameCam>>,
+    sim: Option<Res<ConnorSim>>,
+    lookup: Option<Res<GroundLookup>>,
+    buildings: Option<Res<Buildings>>,
+    blockers: Option<Res<ViewBlockerSet>>,
+    doors: Option<Res<DoorSim>>,
+    time: Res<Time>,
     choice: Res<CameraChoice>,
     fixed: Res<Time<Fixed>>,
     mut camera: Query<&mut Transform, With<Camera3d>>,
 ) {
-    let Some(game) = game else { return };
+    let Some(mut game) = game else { return };
+    let game = &mut *game;
     if !choice.game {
+        game.frame_camera = Some(false);
+        game.blend_from = None;
         return;
     }
     let Ok(mut t) = camera.single_mut() else { return };
     let a = fixed.overstep_fraction();
+    let modern = game.modern_active() && !game.cam.hold && game.around.is_none()
+        && sim.as_deref().is_some_and(|s| !s.hands_off) && lookup.is_some();
+    let previous = game.frame_camera.replace(modern);
+    if modern {
+        // Adapted from ksavila/KQ8-REA 03bd0512. Start a world directly at
+        // its saved view, but glide back from a different active camera.
+        if previous == Some(false) { game.blend_from = Some((*t, 0.0)); }
+        let sim = sim.as_deref().unwrap();
+        let terrain = &lookup.as_deref().unwrap().0;
+        let view = view_blockers(terrain, buildings.as_deref(), blockers.as_deref(), doors.as_deref());
+        let input = Input {
+            mouse_held: true, mouse_x: -game.mouse.x, mouse_forward: game.mouse.y,
+            mouse_scroll: std::mem::take(&mut game.scroll_zoom),
+            reset_tilt: std::mem::take(&mut game.pressed_reset), ..Default::default()
+        };
+        game.mouse = Vec2::ZERO;
+        game.stick_look = false;
+        let followed = Followed { base: sim.drawn_position(a), facing: sim.walker.heading };
+        let dt = time.delta_secs();
+        game.cam.modern_frame(followed, false, &input, terrain, Some(&view), dt);
+        game.current = (game.cam.position, game.cam.view_tilt, game.cam.heading);
+        let dir = view_direction(game.cam.view_tilt, game.cam.heading);
+        let eye = Vec3::from(to_bevy(game.cam.position, [0.0; 3]));
+        let mut now = Transform::from_translation(eye).looking_to(Vec3::from(to_bevy(dir, [0.0; 3])), Vec3::Y);
+        if let Some((from, elapsed)) = game.blend_from.take() {
+            let spent = elapsed + dt;
+            if spent < 0.35 {
+                let x = spent / 0.35;
+                let x = x * x * (3.0 - 2.0 * x);
+                now.translation = from.translation.lerp(now.translation, x);
+                now.rotation = from.rotation.slerp(now.rotation, x);
+                game.blend_from = Some((from, spent));
+            }
+        }
+        *t = now;
+        game.frame_count += 1;
+        game.frame_log_time += dt;
+        if game.frame_log_time >= 1.0 {
+            game.log.detail(format!("Modern camera: {} frames in {:.3}s at tick {}, heading {:.3}",
+                game.frame_count, game.frame_log_time, game.updates, game.cam.heading));
+            game.frame_count = 0;
+            game.frame_log_time = 0.0;
+        }
+        return;
+    }
+    game.blend_from = None;
     let (p0, t0, h0) = game.previous;
     let (p1, t1, h1) = game.current;
     let p: [f32; 3] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * a);

@@ -16,6 +16,12 @@
 //! positive (the user's check of the original).
 
 use crate::connor_mover::GroundLookup;
+use crate::kq8r_settings::CameraStyle;
+
+struct ClearView;
+impl ViewBlockers for ClearView {
+    fn first_block(&self, _: [f32; 3], _: [f32; 3]) -> Option<([f32; 3], String)> { None }
+}
 
 /// The camera aims this far above the followed object's base (camera.md
 /// "What the camera looks at" rule 2; the 800 hand-set before M3 3o-2
@@ -590,7 +596,9 @@ pub struct Camera {
     /// Check obstacles on the first follow update after positioning a missing third-person pose.
     check_return_clearance: bool,
     /// Enhanced 3rd-person orbit camera state (M7 Step 2).
-    enhanced_3p: bool,
+    style: CameraStyle,
+    modern: crate::orbit_camera::Rig,
+    pub modern_pick_start: f32,
     /// Enhanced 1st-person FPS camera flag (M7 Step 3).
     enhanced_1p: bool,
     orbit_yaw: f32,
@@ -844,7 +852,9 @@ impl Camera {
             fp_off_ground: 0,
             saved_3p: None,
             check_return_clearance: false,
-            enhanced_3p: false,
+            style: CameraStyle::Original,
+            modern: Default::default(),
+            modern_pick_start: 0.0,
             enhanced_1p: false,
             orbit_yaw: 0.0,
             orbit_pitch: ENHANCED_DEFAULT_PITCH,
@@ -859,8 +869,8 @@ impl Camera {
         self.first_person
     }
 
-    pub fn is_enhanced_3p(&self) -> bool {
-        self.enhanced_3p
+    pub fn camera_style(&self) -> CameraStyle {
+        self.style
     }
 
     pub fn is_enhanced_1p(&self) -> bool {
@@ -874,8 +884,13 @@ impl Camera {
 
     /// Enables or disables the M7 enhanced 3rd-person orbit camera.
     pub fn set_enhanced_3p(&mut self, on: bool) {
-        self.enhanced_3p = on;
-        if on {
+        self.set_camera_style(if on { CameraStyle::Enhanced } else { CameraStyle::Original });
+    }
+
+    pub fn set_camera_style(&mut self, style: CameraStyle) {
+        self.style = style;
+        self.modern_pick_start = 0.0;
+        if style != CameraStyle::Original {
             self.orbit_synced = false;
         } else {
             self.tilt = DEFAULT_TILT;
@@ -922,7 +937,7 @@ impl Camera {
     /// True while the enhanced 3P camera needs an update (initial sync or
     /// easing back out after wall pull-in / zoom).
     pub fn enhanced_3p_needs_update(&self) -> bool {
-        self.enhanced_3p && (!self.orbit_synced || (self.actual_distance - self.orbit_distance).abs() > 1.0)
+        self.style == CameraStyle::Modern || self.style == CameraStyle::Enhanced && (!self.orbit_synced || (self.actual_distance - self.orbit_distance).abs() > 1.0)
     }
 
     pub fn fp_tilt(&self) -> f32 {
@@ -995,7 +1010,7 @@ impl Camera {
         // camera before it uses that position to infer its angle or zoom.
         let aim = self.aim_point(connor_pos);
         let heading = wrap(connor_yaw + FP_YAW_OFFSET);
-        let (min, max, pitch) = if self.enhanced_3p {
+        let (min, max, pitch) = if self.style != CameraStyle::Original {
             let (min, max) = self.enhanced_distance_bounds();
             (min, max, ENHANCED_DEFAULT_PITCH)
         } else {
@@ -1184,12 +1199,47 @@ impl Camera {
         self.prev_aim = Some(self.aim_point(base));
     }
 
+    /// Update the shoulder view from Connor's interpolated position.
+    pub fn modern_frame(&mut self, followed: Followed, moved: bool, input: &Input,
+        ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>, dt: f32) -> Report {
+        if !self.orbit_synced {
+            self.modern.take_over(self.heading, self.view_tilt);
+            self.orbit_synced = true;
+        }
+        if input.mouse_held {
+            self.modern.look(-input.mouse_x, input.mouse_forward);
+        }
+        self.modern.zoom_by(input.mouse_scroll);
+        if input.reset_tilt { self.modern.centre_behind(followed.facing); }
+        let pose = self.modern.place(followed.base, self.range.1, dt, view.unwrap_or(&ClearView));
+        self.modern_pick_start = pose.pick_start;
+        self.position = pose.eye;
+        let floor = ground.ground(pose.eye[0], pose.eye[1]).map(|g| g.0);
+        if let Some(z) = floor {
+            self.position[2] = self.position[2].max(z + ENHANCED_GROUND_CLEARANCE);
+        }
+        self.heading = wrap(pose.heading + self.shake_yaw);
+        self.view_tilt = pose.tilt + if self.shaking { self.tilt - DEFAULT_TILT } else { 0.0 };
+        self.last_base = Some(followed.base);
+        self.last_facing = Some(followed.facing);
+        let aim = self.aim_point(followed.base);
+        self.prev_aim = Some(aim);
+        self.prev_offset = Some(sub(self.position, aim));
+        Report { aim, distance: pose.distance, moving: moved, terrain_below: floor, ..Default::default() }
+    }
+
     /// One camera update, with the obstacle rules (camera.md "Obstacles",
     /// steps 6–9) when `view` is given. `moved`: a "Connor moved" message is
     /// among this update's causes.
     pub fn update_with(&mut self, followed: Followed, moved: bool, input: &Input, ground: &dyn GroundLookup, view: Option<&dyn ViewBlockers>) -> Report {
         let check_return_clearance = std::mem::take(&mut self.check_return_clearance);
-        if self.enhanced_3p {
+        if self.style == CameraStyle::Modern && !input.suspend_orbit_trailing {
+            // Frame drawing advances the easing clock. A fixed update only
+            // synchronizes gameplay, so it cannot apply that time twice.
+            return self.modern_frame(followed, moved, input, ground, view, 0.0);
+        }
+        if self.style == CameraStyle::Modern { self.orbit_synced = false; }
+        if self.style == CameraStyle::Enhanced {
             return self.update_enhanced_3p(followed, moved, input, ground, view);
         }
         let base = followed.base;
@@ -2673,6 +2723,23 @@ mod tests {
             c.update_with(Followed { base, facing: 0.0 }, false, &Input::default(), &Flat(-5000.0), None);
         }
         assert!((length(sub(c.position, Camera::aim_for(base))) - DEFAULT_RANGE.1).abs() < 2.0);
+    }
+
+    #[test]
+    fn modern_recentering_advances_on_frames_without_double_counting_ticks() {
+        let mut cam = Camera::new([3000.0, 0.0, AIM_HEIGHT + 1200.0]);
+        cam.set_camera_style(CameraStyle::Modern);
+        let target = Followed { base: [0.0; 3], facing: cam.heading - std::f32::consts::FRAC_PI_2 };
+        let flat = Flat(-5000.0);
+        cam.update_with(target, false, &Input { reset_tilt: true, ..Default::default() }, &flat, None);
+        let before = cam.heading;
+        cam.update_with(target, false, &Input::default(), &flat, None);
+        assert_eq!(before, cam.heading);
+        cam.modern_frame(target, false, &Input::default(), &flat, None, 1.0 / 60.0);
+        assert!(wrap(cam.heading - before) > 0.0);
+        let after = cam.heading;
+        cam.update_with(target, false, &Input::default(), &flat, None);
+        assert_eq!(after, cam.heading);
     }
 
     #[test]

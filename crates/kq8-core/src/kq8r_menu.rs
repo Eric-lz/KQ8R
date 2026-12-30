@@ -7,8 +7,8 @@
 //! renderer (`menu_enhanced.rs`) draws them with KQ8's native fonts, palette,
 //! background, sliders, and mask cursors on the `640×480` layout.
 
+use crate::kq8r_settings::CameraStyle;
 use crate::kq8r_settings::{
-    first_person_sensitivity_from_slider, first_person_sensitivity_to_slider,
     slider_to_smooth_join_ms, smooth_join_to_slider, DisplayMode, FpsLimit, Kq8rSettings,
 };
 use crate::submenus::{
@@ -73,7 +73,7 @@ pub enum EnhancedAction {
     PlaySound(&'static str),
     UpdateVolumes { music: f32, sfx: f32, speech: f32 },
     ApplyGraphics { dynamic_lighting: bool, shadow_mask: u32, brightness: i32 },
-    ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool, enhanced_3p_camera: bool, enhanced_1p_camera: bool },
+    ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool, camera_style: CameraStyle, enhanced_1p_camera: bool },
     SetFirstPersonSensitivity(i32),
     SwitchScreen(MenuScreen),
     SaveAndReturnToMain,
@@ -87,7 +87,7 @@ fn apply_kq8r_action(kq8r: &Kq8rSettings) -> EnhancedAction {
         smooth_animations: kq8r.smooth_animations,
         smooth_join_ms: kq8r.smooth_join_ms,
         widescreen_hud: kq8r.widescreen_hud,
-        enhanced_3p_camera: kq8r.enhanced_3p_camera,
+        camera_style: kq8r.camera_style,
         enhanced_1p_camera: kq8r.enhanced_1p_camera,
     }
 }
@@ -397,7 +397,7 @@ impl EnhancedOptionsState {
         let rows = vec![
             link(0, texts.opt_rows[0].clone()),
             link(1, "Enhancements".into()),
-            link(2, texts.opt_rows[1].clone()),
+            link(2, "Controls".to_owned()),
             slider(3, texts.opt_rows[2].clone(), self.music_slider),
             slider(4, texts.opt_rows[3].clone(), self.sfx_slider),
             slider(5, texts.opt_rows[4].clone(), self.speech_slider),
@@ -430,55 +430,94 @@ impl EnhancedOptionsState {
 // 2. Enhanced Graphics screen (`MenuScreen::Graphics` in Enhanced mode)
 // ---------------------------------------------------------------------------
 
-pub const ENH_GRA_ROW_COUNT: usize = 9;
+pub const ENH_GRA_ROW_COUNT: usize = 13;
+pub const ENH_GRA_ROW_RECTS: [[i32; 4]; ENH_GRA_ROW_COUNT] = {
+    let mut rows = [ENH_BACK_RECT; ENH_GRA_ROW_COUNT];
+    let mut n = 0;
+    while n < ENH_GRA_ROW_COUNT-1 {
+        let top = 60 + 30*n as i32;
+        rows[n] = [40,top,600,top+28];
+        n += 1;
+    }
+    rows
+};
 
-pub const ENH_GRA_ROW_RECTS: [[i32; 4]; ENH_GRA_ROW_COUNT] = [
-    [40, 70, 600, 100],  // 0: Display Mode
-    [40, 105, 600, 135], // 1: FPS Limit
-    [40, 150, 600, 180], // 2: Dynamic Lighting
-    [40, 185, 600, 215], // 3: Connor Shadows
-    [40, 220, 600, 250], // 4: Monster Shadows
-    [40, 255, 600, 285], // 5: Character Shadows
-    [40, 290, 600, 320], // 6: Object Shadows
-    [40, 340, 600, 370], // 7: Brightness
-    ENH_BACK_RECT,       // 8: Back to Options Menu
-];
+pub const ENH_GRA_BRIGHTNESS_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 399, ENH_SLIDER_RIGHT, 409];
+const ENH_GRA_SHADOW_BITS: [(usize, u32); 4] = [(7,1),(8,2),(9,4),(10,8)];
 
-pub const ENH_GRA_BRIGHTNESS_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 353, ENH_SLIDER_RIGHT, 363];
-
-const ENH_GRA_SHADOW_BITS: [(usize, u32); 4] = [
-    (3, 0x01), // Connor
-    (4, 0x02), // Monster
-    (5, 0x04), // Character
-    (6, 0x08), // Object
-];
-
-/// State machine for the M7 Enhanced Graphics screen.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct EnhancedGraphicsState {
     pub selected: usize,
+    pub host: crate::resolution::Host,
+    pub list: Option<DisplayList>,
 }
 
-impl Default for EnhancedGraphicsState {
-    fn default() -> Self {
-        EnhancedGraphicsState { selected: 0 }
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplayList {
+    pub entries: Vec<(String,[u32;2])>,
+    pub cursor: usize,
+}
+
+impl DisplayList {
+    pub fn rect(&self, index: usize) -> [i32;4] {
+        let y = 96 + index as i32 * 24;
+        [325,y,596,y+24]
+    }
+    fn step(&mut self, delta: i32) {
+        self.cursor = (self.cursor as i32 + delta).rem_euclid(self.entries.len() as i32) as usize;
     }
 }
 
 impl EnhancedGraphicsState {
     pub fn reset_on_open(&mut self) {
         self.selected = 0;
+        self.list = None;
+    }
+
+    fn sizes(&self, settings: &Kq8rSettings) -> DisplayList {
+        use crate::resolution::{choices,Ratio};
+        let mode = settings.display_mode;
+        let current = self.host.effective(mode,settings.resolution);
+        let ratio = Ratio::nearest(current);
+        let mut entries = Vec::new();
+        let mut cursor = 0;
+        if mode != DisplayMode::Borderless {
+            for family in Ratio::ALL {
+                let mut sizes = choices(self.host.native,&self.host.modes,mode,family);
+                if family == ratio && !sizes.contains(&current) {
+                    sizes.push(current);
+                    sizes.sort_unstable();
+                }
+                if self.selected == 1 {
+                    if let Some(&size) = sizes.iter().min_by_key(|p| p[1].abs_diff(current[1])) {
+                        if ratio == family { cursor = entries.len(); }
+                        entries.push((family.label().to_string(),size));
+                    }
+                } else if family == ratio {
+                    for size in sizes {
+                        if size == current { cursor = entries.len(); }
+                        entries.push((format!("{} x {}",size[0],size[1]),size));
+                    }
+                }
+            }
+        }
+        DisplayList { entries,cursor }
     }
 
     pub fn move_selection(&mut self, delta: i32) -> Vec<EnhancedAction> {
-        let Some(cand) = step_enabled(self.selected, ENH_GRA_ROW_COUNT, delta, |_| true) else {
-            return Vec::new();
-        };
-        self.selected = cand;
-        vec![
-            EnhancedAction::PlaySound("click.aud"),
-            EnhancedAction::Note(format!("enhanced graphics cursor -> row {cand}")),
-        ]
+        if let Some(list) = &mut self.list {
+            list.step(delta);
+        } else if let Some(next) = step_enabled(self.selected, ENH_GRA_ROW_COUNT, delta, |_| true) {
+            self.selected = next;
+        }
+        vec![EnhancedAction::PlaySound("click.aud")]
+    }
+
+    fn choose(&mut self, settings: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        let Some(list) = self.list.take() else { return vec![] };
+        let (label, pixels) = &list.entries[list.cursor];
+        settings.resolution = Some(*pixels);
+        vec![EnhancedAction::Note(format!("Graphics chose {label} {pixels:?}"))]
     }
 
     fn step_display_mode(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
@@ -542,12 +581,31 @@ impl EnhancedGraphicsState {
         if delta == 0 {
             return Vec::new();
         }
+        if let Some(list) = &mut self.list {
+            list.step(delta);
+            return vec![];
+        }
         match self.selected {
             0 => self.step_display_mode(delta, kq8r),
-            1 => self.step_fps_limit(delta, kq8r),
-            2 => self.toggle_dynamic_lights(opts),
-            3..=6 => self.toggle_shadow_row(self.selected, opts),
-            7 => {
+            1 | 2 => {
+                let mut list = self.sizes(kq8r);
+                if list.entries.is_empty() { return vec![]; }
+                list.step(delta);
+                self.list = Some(list);
+                self.choose(kq8r)
+            }
+            4 => {
+                kq8r.anti_aliasing = kq8r.anti_aliasing.step(delta);
+                vec![EnhancedAction::Note(format!("Anti-aliasing {}",kq8r.anti_aliasing.label()))]
+            }
+            5 => {
+                kq8r.anisotropic = kq8r.anisotropic.step(delta);
+                vec![EnhancedAction::Note(format!("Anisotropic {}",kq8r.anisotropic.label()))]
+            }
+            3 => self.step_fps_limit(delta, kq8r),
+            6 => self.toggle_dynamic_lights(opts),
+            7..=10 => self.toggle_shadow_row(self.selected, opts),
+            11 => {
                 opts.brightness = step_slider_5(opts.brightness, delta);
                 vec![
                     apply_graphics_action(opts),
@@ -563,7 +621,7 @@ impl EnhancedGraphicsState {
     }
 
     pub fn set_brightness_from_x(&mut self, x: f32, opts: &mut UserOptions) -> Vec<EnhancedAction> {
-        self.selected = 7;
+        self.selected = 11;
         let val = slider_from_x(x);
         if opts.brightness == val {
             return Vec::new();
@@ -580,12 +638,17 @@ impl EnhancedGraphicsState {
     }
 
     pub fn activate(&mut self, opts: &mut UserOptions, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        if self.list.is_some() { return self.choose(kq8r); }
         match self.selected {
-            0 => self.step_display_mode(1, kq8r),
-            1 => self.step_fps_limit(1, kq8r),
-            2 => self.toggle_dynamic_lights(opts),
-            3..=6 => self.toggle_shadow_row(self.selected, opts),
-            8 => vec![
+            1 | 2 => {
+                let list = self.sizes(kq8r);
+                if list.entries.is_empty() { return vec![]; }
+                let count = list.entries.len();
+                self.list = Some(list);
+                vec![EnhancedAction::Note(format!("Graphics list row {}, {count} options",self.selected))]
+            }
+            0 | 3..=10 => self.adjust_left_right(1,opts,kq8r),
+            12 => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
             ],
@@ -594,6 +657,7 @@ impl EnhancedGraphicsState {
     }
 
     pub fn press_escape(&mut self) -> Vec<EnhancedAction> {
+        if self.list.take().is_some() { return vec![]; }
         vec![EnhancedAction::SwitchScreen(MenuScreen::Options)]
     }
 
@@ -604,6 +668,14 @@ impl EnhancedGraphicsState {
         opts: &mut UserOptions,
         kq8r: &mut Kq8rSettings,
     ) -> (Vec<EnhancedAction>, bool) {
+        if let Some(list) = &mut self.list {
+            if let Some(index) = (0..list.entries.len()).find(|&i| point_in_rect(pos,list.rect(i))) {
+                list.cursor = index;
+                return (self.choose(kq8r),false);
+            }
+            self.list = None;
+            return (vec![],false);
+        }
         if point_in_rect(pos, ENH_GRA_BRIGHTNESS_SLIDER_RECT) {
             return (self.set_brightness_from_x(pos[0], opts), true);
         }
@@ -628,16 +700,21 @@ impl EnhancedGraphicsState {
                 enabled: true,
             }
         };
-        let rows = vec![
+        let pixels = self.host.effective(kq8r.display_mode,kq8r.resolution);
+        let mut rows = vec![
             value(0, "Display Mode".into(), kq8r.display_mode.label().to_string()),
-            value(1, "FPS Limit".into(), kq8r.fps_limit.label().to_string()),
-            value(2, texts.gra_rows[5].clone(), on_off(opts.dynamic_lighting, texts).to_string()),
-            value(3, texts.gra_rows[6].clone(), on_off(opts.shadow_mask & 0x01 != 0, texts).to_string()),
-            value(4, texts.gra_rows[7].clone(), on_off(opts.shadow_mask & 0x02 != 0, texts).to_string()),
-            value(5, texts.gra_rows[8].clone(), on_off(opts.shadow_mask & 0x04 != 0, texts).to_string()),
-            value(6, texts.gra_rows[9].clone(), on_off(opts.shadow_mask & 0x08 != 0, texts).to_string()),
+            value(1, "Aspect Ratio".into(), crate::resolution::Ratio::nearest(pixels).label().into()),
+            value(2, "Resolution".into(), format!("{} x {}",pixels[0],pixels[1])),
+            value(3, "FPS Limit".into(), kq8r.fps_limit.label().to_string()),
+            value(4, "Anti-Aliasing".into(), kq8r.anti_aliasing.label().into()),
+            value(5, "Anisotropic Filtering".into(), kq8r.anisotropic.label()),
+            value(6, texts.gra_rows[5].clone(), on_off(opts.dynamic_lighting, texts).to_string()),
+            value(7, texts.gra_rows[6].clone(), on_off(opts.shadow_mask & 0x01 != 0, texts).to_string()),
+            value(8, texts.gra_rows[7].clone(), on_off(opts.shadow_mask & 0x02 != 0, texts).to_string()),
+            value(9, texts.gra_rows[8].clone(), on_off(opts.shadow_mask & 0x04 != 0, texts).to_string()),
+            value(10, texts.gra_rows[9].clone(), on_off(opts.shadow_mask & 0x08 != 0, texts).to_string()),
             {
-                let r = ENH_GRA_ROW_RECTS[7];
+                let r = ENH_GRA_ROW_RECTS[11];
                 EnhancedRow {
                     row_rect: r,
                     label_rect: [40, r[1], 310, r[3]],
@@ -651,14 +728,15 @@ impl EnhancedGraphicsState {
                 }
             },
             EnhancedRow {
-                row_rect: ENH_GRA_ROW_RECTS[8],
-                label_rect: ENH_GRA_ROW_RECTS[8],
+                row_rect: ENH_GRA_ROW_RECTS[12],
+                label_rect: ENH_GRA_ROW_RECTS[12],
                 value_rect: None,
                 label: texts.gra_rows[11].clone(),
                 kind: EnhancedRowKind::Back,
                 enabled: true,
             },
         ];
+        if kq8r.display_mode == DisplayMode::Borderless { rows[1].enabled=false; rows[2].enabled=false; }
         EnhancedPageView {
             title: texts.graphics_title.clone(),
             rows,
@@ -671,9 +749,8 @@ impl EnhancedGraphicsState {
 // 3. Enhancements screen (`MenuScreen::Enhancements`, M7-only)
 // ---------------------------------------------------------------------------
 
-pub const ENH_PAGE_ROW_COUNT: usize = 7;
-pub const ENH_SENSITIVITY_ROW: usize = 5;
-pub const ENH_BACK_ROW: usize = 6;
+pub const ENH_PAGE_ROW_COUNT: usize = 6;
+pub const ENH_BACK_ROW: usize = 5;
 
 pub const ENH_PAGE_ROW_RECTS: [[i32; 4]; ENH_PAGE_ROW_COUNT] = [
     [40, 100, 600, 130], // 0: Smooth Animations
@@ -681,12 +758,10 @@ pub const ENH_PAGE_ROW_RECTS: [[i32; 4]; ENH_PAGE_ROW_COUNT] = [
     [40, 180, 600, 210], // 2: Widescreen HUD
     [40, 230, 600, 260], // 3: 3rd-Person Camera
     [40, 265, 600, 295], // 4: 1st-Person Camera
-    [40, 300, 600, 330], // 5: Camera Sensitivity
-    ENH_BACK_RECT,       // 6: Back to Options Menu
+    ENH_BACK_RECT,       // 5: Back to Options Menu
 ];
 
 pub const ENH_JOIN_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 148, ENH_SLIDER_RIGHT, 158];
-const ENH_SENSITIVITY_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 310, ENH_SLIDER_RIGHT, 320];
 
 /// State machine for the M7 Enhancements screen.
 #[derive(Debug, Clone)]
@@ -709,7 +784,6 @@ impl EnhancementsState {
         match row {
             0 | 2 | 3 | 4 | ENH_BACK_ROW => true,
             1 => kq8r.smooth_animations,
-            ENH_SENSITIVITY_ROW => kq8r.enhanced_1p_camera,
             _ => false,
         }
     }
@@ -771,15 +845,6 @@ impl EnhancementsState {
         ]
     }
 
-    fn set_sensitivity(slider: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        let percent = first_person_sensitivity_from_slider(slider);
-        if kq8r.first_person_sensitivity == percent {
-            return Vec::new();
-        }
-        kq8r.first_person_sensitivity = percent;
-        vec![EnhancedAction::SetFirstPersonSensitivity(percent)]
-    }
-
     pub fn set_slider_from_x(&mut self, row: usize, x: f32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
         if !Self::is_row_enabled(row, kq8r) {
             return Vec::new();
@@ -787,7 +852,6 @@ impl EnhancementsState {
         self.selected = row;
         match row {
             1 => Self::set_join_from_x(x, kq8r),
-            ENH_SENSITIVITY_ROW => Self::set_sensitivity(slider_from_x(x), kq8r),
             _ => Vec::new(),
         }
     }
@@ -804,14 +868,14 @@ impl EnhancementsState {
         ]
     }
 
-    fn toggle_enhanced_3p_camera(&self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        kq8r.enhanced_3p_camera = !kq8r.enhanced_3p_camera;
+    fn step_camera(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        kq8r.camera_style = kq8r.camera_style.step(delta);
         vec![
             EnhancedAction::PlaySound("intrface.aud"),
             apply_kq8r_action(kq8r),
             EnhancedAction::Note(format!(
                 "enhancements 3rd-Person Camera -> {}",
-                if kq8r.enhanced_3p_camera { "On" } else { "Off" }
+                kq8r.camera_style
             )),
         ]
     }
@@ -836,12 +900,8 @@ impl EnhancementsState {
             0 => self.toggle_smooth(kq8r),
             1 => self.step_join(delta, kq8r),
             2 => self.toggle_widescreen_hud(kq8r),
-            3 => self.toggle_enhanced_3p_camera(kq8r),
+            3 => self.step_camera(delta, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
-            ENH_SENSITIVITY_ROW if kq8r.enhanced_1p_camera => {
-                let slider = first_person_sensitivity_to_slider(kq8r.first_person_sensitivity);
-                Self::set_sensitivity(step_slider_5(slider, delta), kq8r)
-            }
             _ => Vec::new(),
         }
     }
@@ -850,7 +910,7 @@ impl EnhancementsState {
         match self.selected {
             0 => self.toggle_smooth(kq8r),
             2 => self.toggle_widescreen_hud(kq8r),
-            3 => self.toggle_enhanced_3p_camera(kq8r),
+            3 => self.step_camera(1, kq8r),
             4 => self.toggle_enhanced_1p_camera(kq8r),
             ENH_BACK_ROW => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
@@ -866,7 +926,7 @@ impl EnhancementsState {
 
     /// Returns the actions and the row whose slider was grabbed, if any.
     pub fn click_at(&mut self, pos: [f32; 2], kq8r: &mut Kq8rSettings) -> (Vec<EnhancedAction>, Option<usize>) {
-        for (row, track) in [(1, ENH_JOIN_SLIDER_RECT), (ENH_SENSITIVITY_ROW, ENH_SENSITIVITY_SLIDER_RECT)] {
+        for (row, track) in [(1, ENH_JOIN_SLIDER_RECT)] {
             if point_in_rect(pos, track) {
                 if !Self::is_row_enabled(row, kq8r) {
                     return (Vec::new(), None);
@@ -913,9 +973,8 @@ impl EnhancementsState {
             value(0, "Smooth Animations", on_off(kq8r.smooth_animations, texts).to_string(), true),
             slider(1, "Smooth Join", smooth_join_to_slider(kq8r.smooth_join_ms), ENH_JOIN_SLIDER_RECT),
             value(2, "Widescreen HUD", on_off(kq8r.widescreen_hud, texts).to_string(), true),
-            value(3, "3rd-Person Camera", on_off(kq8r.enhanced_3p_camera, texts).to_string(), true),
+            value(3, "3rd-Person Camera", kq8r.camera_style.to_string(), true),
             value(4, "1st-Person Camera", on_off(kq8r.enhanced_1p_camera, texts).to_string(), true),
-            slider(ENH_SENSITIVITY_ROW, "Camera Sensitivity", first_person_sensitivity_to_slider(kq8r.first_person_sensitivity), ENH_SENSITIVITY_SLIDER_RECT),
             EnhancedRow {
                 row_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
                 label_rect: ENH_PAGE_ROW_RECTS[ENH_BACK_ROW],
@@ -984,7 +1043,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
         }));
         st.adjust_left_right(1, &mut opts, &mut kq8r);
@@ -995,7 +1054,7 @@ mod tests {
         assert_eq!(kq8r.display_mode, DisplayMode::Fullscreen);
 
         // Cycle FPS Limit forward/backward.
-        st.selected = 1;
+        st.selected = 3;
         let af = st.activate(&mut opts, &mut kq8r);
         assert_eq!(kq8r.fps_limit, FpsLimit::Cap15);
         assert!(af.contains(&EnhancedAction::ApplyKq8rSettings {
@@ -1004,7 +1063,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: false,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
         }));
         st.adjust_left_right(1, &mut opts, &mut kq8r);
@@ -1013,18 +1072,18 @@ mod tests {
         assert_eq!(kq8r.fps_limit, FpsLimit::Cap15);
 
         // Dynamic Lighting & Connor Shadows toggle.
-        st.selected = 2;
+        st.selected = 6;
         st.activate(&mut opts, &mut kq8r);
         assert!(!opts.dynamic_lighting);
-        st.selected = 3;
+        st.selected = 7;
         st.activate(&mut opts, &mut kq8r);
         assert_eq!(opts.shadow_mask & 0x01, 0);
 
         // Brightness slider drag.
-        let (drag_acts, dragging) = st.click_at([430.0, 358.0], &mut opts, &mut kq8r);
+        let (drag_acts, dragging) = st.click_at([430.0, 404.0], &mut opts, &mut kq8r);
         assert!(dragging);
         assert!(drag_acts.is_empty(), "50% -> 50% produces no redundant action");
-        let (_, dragging) = st.click_at([529.0, 358.0], &mut opts, &mut kq8r);
+        let (_, dragging) = st.click_at([529.0, 404.0], &mut opts, &mut kq8r);
         assert!(dragging);
         assert_eq!(opts.brightness, 100);
 
@@ -1033,15 +1092,15 @@ mod tests {
         let view = st.view(&SubmenuTexts::default(), &opts, &kq8r);
         assert_eq!(view.rows.len(), ENH_GRA_ROW_COUNT);
         assert_eq!(view.rows[0].label, "Display Mode");
-        assert_eq!(view.rows[1].label, "FPS Limit");
+        assert_eq!(view.rows[3].label, "FPS Limit");
     }
 
     #[test]
-    fn enhancements_skips_coming_soon_cameras_and_toggles_smooth_and_hud() {
+    fn enhancements_apply_camera_smoothing_and_hud_settings() {
         let mut kq8r = Kq8rSettings::default();
         let mut st = EnhancementsState::default();
 
-        // Both sliders are skipped while their options are off.
+        // Smooth Join is skipped while smoothing is off.
         st.move_selection(1, &kq8r);
         assert_eq!(st.selected, 2);
         st.move_selection(1, &kq8r);
@@ -1075,21 +1134,21 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: false,
+            camera_style: CameraStyle::Original,
             enhanced_1p_camera: false,
         }));
 
         // Toggle 3rd-Person Camera and 1st-Person Camera on.
         st.selected = 3;
         let a_3p = st.activate(&mut kq8r);
-        assert!(kq8r.enhanced_3p_camera);
+        assert_eq!(kq8r.camera_style, CameraStyle::Enhanced);
         assert!(a_3p.contains(&EnhancedAction::ApplyKq8rSettings {
             display_mode: DisplayMode::Windowed,
             fps_limit: FpsLimit::Unlimited,
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            camera_style: CameraStyle::Enhanced,
             enhanced_1p_camera: false,
         }));
         st.selected = 4;
@@ -1101,7 +1160,7 @@ mod tests {
             smooth_animations: false,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            camera_style: CameraStyle::Enhanced,
             enhanced_1p_camera: true,
         }));
 
@@ -1114,7 +1173,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 150,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            camera_style: CameraStyle::Enhanced,
             enhanced_1p_camera: true,
         }));
 
@@ -1129,7 +1188,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 175,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            camera_style: CameraStyle::Enhanced,
             enhanced_1p_camera: true,
         }));
         let (a_drag, dragging) = st.click_at([430.0, 153.0], &mut kq8r);
@@ -1141,7 +1200,7 @@ mod tests {
             smooth_animations: true,
             smooth_join_ms: 250,
             widescreen_hud: true,
-            enhanced_3p_camera: true,
+            camera_style: CameraStyle::Enhanced,
             enhanced_1p_camera: true,
         }));
 
@@ -1156,37 +1215,70 @@ mod tests {
             }
         );
         assert!(view.rows[3].enabled);
-        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "On".into() });
+        assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: "Enhanced".into() });
         assert!(view.rows[4].enabled);
         assert_eq!(view.rows[4].kind, EnhancedRowKind::Value { value: "On".into() });
     }
 
     #[test]
-    fn first_person_sensitivity_supports_keyboard_and_drag_when_camera_is_enabled() {
-        let mut kq8r = Kq8rSettings::default();
-        let mut st = EnhancementsState { selected: 4 };
-        assert_eq!(st.click_at([430.0, 315.0], &mut kq8r), (vec![], None));
-        st.activate(&mut kq8r);
-        st.move_selection(1, &kq8r);
-        assert_eq!(st.selected, ENH_SENSITIVITY_ROW);
-        let view = st.view(&SubmenuTexts::default(), &kq8r);
-        assert_eq!(
-            view.rows[ENH_SENSITIVITY_ROW].kind,
-            EnhancedRowKind::Slider { value: 50, track_rect: ENH_SENSITIVITY_SLIDER_RECT }
-        );
-        assert_eq!(
-            st.adjust_left_right(-1, &mut kq8r),
-            vec![EnhancedAction::SetFirstPersonSensitivity(93)]
-        );
-        let (actions, drag) = st.click_at([529.5, 315.0], &mut kq8r);
-        assert_eq!(actions, vec![EnhancedAction::SetFirstPersonSensitivity(150)]);
-        assert_eq!(drag, Some(ENH_SENSITIVITY_ROW));
-        assert!(st.adjust_left_right(1, &mut kq8r).is_empty());
-        assert_eq!(
-            st.set_slider_from_x(ENH_SENSITIVITY_ROW, 250.0, &mut kq8r),
-            vec![EnhancedAction::SetFirstPersonSensitivity(30)]
-        );
-        assert_eq!(kq8r.first_person_sensitivity, 30);
-        assert_eq!(kq8r.smooth_join_ms, 150);
+    fn third_person_selector_cycles_both_ways_without_changing_first_person() {
+        use CameraStyle::{Enhanced, Modern, Original};
+        let mut settings = Kq8rSettings { enhanced_1p_camera: true, ..Default::default() };
+        let mut menu = EnhancementsState { selected: 3 };
+        for (delta, expected) in [(1, Enhanced), (1, Modern), (1, Original),
+                                  (-1, Modern), (-1, Enhanced), (-1, Original)] {
+            let actions = menu.adjust_left_right(delta, &mut settings);
+            assert!(actions.iter().any(|a| matches!(a, EnhancedAction::ApplyKq8rSettings {
+                camera_style, enhanced_1p_camera: true, ..
+            } if *camera_style == expected)));
+            let view = menu.view(&SubmenuTexts::default(), &settings);
+            assert_eq!(view.rows[3].kind, EnhancedRowKind::Value { value: expected.to_string() });
+            assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()), settings);
+        }
+    }
+
+    #[test]
+    fn sensitivity_is_no_longer_on_enhancements() {
+        let settings = Kq8rSettings { enhanced_1p_camera: true, ..Default::default() };
+        let mut page = EnhancementsState { selected: 4 };
+        page.move_selection(1, &settings);
+        assert_eq!(page.selected, ENH_BACK_ROW);
+        assert_eq!(page.view(&SubmenuTexts::default(), &settings).rows.len(), 6);
+    }
+
+    #[test]
+    fn graphics_drop_downs_filter_sizes_cancel_and_persist() {
+        let mut page = EnhancedGraphicsState::default();
+        page.host.native = [1920,1080];
+        page.host.modes = vec![[1280,720],[1920,1080]];
+        let mut settings = Kq8rSettings::default();
+        let mut opts = UserOptions::default();
+        page.click_at([370.,100.], &mut opts,&mut settings);
+        let list = page.list.as_ref().unwrap();
+        let i = list.entries.iter().position(|(label,_)| label == "16:9").unwrap();
+        let rect = list.rect(i);
+        page.click_at([350.,rect[1] as f32 + 5.], &mut opts,&mut settings);
+        assert_eq!(settings.resolution, Some([1280,720]));
+        page.selected = 2;
+        page.activate(&mut opts,&mut settings);
+        page.move_selection(1);
+        assert!(page.press_escape().is_empty());
+        assert_eq!(settings.resolution,Some([1280,720]));
+        settings.display_mode = DisplayMode::Fullscreen;
+        page.activate(&mut opts,&mut settings);
+        assert_eq!(page.list.as_ref().unwrap().entries.len(),2);
+        page.move_selection(1);
+        page.activate(&mut opts,&mut settings);
+        assert_eq!(settings.resolution,Some([1920,1080]));
+        settings.display_mode = DisplayMode::Borderless;
+        page.activate(&mut opts,&mut settings);
+        assert!(page.list.is_none());
+        page.selected = 4;
+        page.activate(&mut opts,&mut settings);
+        assert_eq!(settings.anti_aliasing.label(),"SMAA");
+        page.selected = 5;
+        page.adjust_left_right(-1,&mut opts,&mut settings);
+        assert_eq!(settings.anisotropic.level,1);
+        assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()),settings);
     }
 }
