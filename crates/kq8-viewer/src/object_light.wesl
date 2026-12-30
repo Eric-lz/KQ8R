@@ -68,7 +68,7 @@ struct HazeParams {
     distances: vec4<f32>,
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
-    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), yzw unused.
+    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
     brightness: vec4<f32>,
 };
 
@@ -201,6 +201,7 @@ struct LitVertex {
     @location(1) light: vec3<f32>,
     // The object's haze before the material's halving (rule 19).
     @location(2) @interpolate(flat) haze: f32,
+    @location(3) world_position: vec3<f32>,
 };
 
 // Rule 24: how much of a point light reaches a corner at distance d
@@ -275,16 +276,18 @@ fn vertex(v: ObjectIn) -> LitVertex {
         light = vec3<f32>(1.0);
     }
 
-    // Rule 19: distance from the camera to the object's position, in game
-    // units; 0.01 closer than the start, capped at 1. Particles: from their
-    // emitter's location (rule 30).
-    let at = select(world_from_local[3].xyz, settings.haze_from.xyz, settings.haze_from.w > 0.5);
-    let distance = length(at - view.world_position) * settings.game_units;
-    let haze_start = haze_params.distances.x;
-    let haze_end = haze_params.distances.y;
     var haze = 0.01;
-    if distance >= haze_start {
-        haze = min((distance - haze_start) / max(haze_end - haze_start, 0.001), 1.0);
+    if haze_params.brightness.y == 0.0 || settings.haze_from.w > 0.5 {
+        // Rule 19: distance from the camera to the object's position, in game
+        // units; 0.01 closer than the start, capped at 1. Particles: from their
+        // emitter's location (rule 30).
+        let at = select(world_from_local[3].xyz, settings.haze_from.xyz, settings.haze_from.w > 0.5);
+        let distance = length(at - view.world_position) * settings.game_units;
+        let haze_start = haze_params.distances.x;
+        let haze_end = haze_params.distances.y;
+        if distance >= haze_start {
+            haze = min((distance - haze_start) / max(haze_end - haze_start, 0.001), 1.0);
+        }
     }
 
     var out: LitVertex;
@@ -292,6 +295,7 @@ fn vertex(v: ObjectIn) -> LitVertex {
     out.uv = v.uv;
     out.light = light;
     out.haze = haze;
+    out.world_position = world_position.xyz;
     return out;
 }
 
@@ -343,16 +347,25 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     var lit = vec4<f32>(colour.rgb * screen_to_linear(in.light), colour.a);
     if haze_params.colour_on.w > 0.5 {
         var h = in.haze;
-        if settings.haze_halved == 1u {
-            h = h * 0.5; // rule 20
+        let per_pixel = haze_params.brightness.y > 0.0 && settings.haze_from.w <= 0.5;
+        // Particles still fade together using their emitter position.
+        if per_pixel {
+            let d = length(in.world_position - view.world_position) * settings.game_units;
+            h = clamp((d - haze_params.distances.x) * haze_params.brightness.y, 0.0, 1.0);
+        } else {
+            if settings.haze_halved == 1u {
+                h = h * 0.5; // rule 20
+            }
+            if h >= 1.0 && settings.haze_solid == 0u {
+                discard; // rule 21
+            }
+            h = clamp(h * settings.haze_multiplier, 0.0, 1.0); // rule 22
         }
-        if h >= 1.0 && settings.haze_solid == 0u {
-            discard; // rule 21
-        }
-        h = clamp(h * settings.haze_multiplier, 0.0, 1.0); // rule 22
         if settings.base_colour.a < 1.0 {
             // See-through: no haze colour, a fade (rule 23).
-            if h >= 0.5 {
+            if per_pixel {
+                lit.a = lit.a * (1.0 - h);
+            } else if h >= 0.5 {
                 lit.a = lit.a * max(1.2 - h, 0.0);
             }
         } else {

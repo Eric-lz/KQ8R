@@ -3,6 +3,14 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Per-pixel fog at the existing draw distance (step 1)
+
+- **Changed and why** - Enhanced fades walls, ground and models by each pixel's distance from the camera. It skips the nearest-corner cutoff and surface-specific fog multipliers. Transparent models fade continuously, particles keep emitter fog, and Original keeps the classic rules. Daventry still draws to 27,000 units. Terrain now reaches full fog at 22,950 with the buildings. No gameplay ranges changed.
+- **Tested how** - `cargo test --release -p kq8-viewer haze -- --include-ignored` passed all five tests. Repeat the approach and retreat with `cargo play --world Daventry --turbo --no-ai --frames 720 --at 264000,197000,3.14159 --hold 1,0,0,150,240 --hold -1,0,0,285,440`, then append `--original`. Enhanced logs per-pixel haze at 18,000 to 22,950. Original logs classic wall counts and ground rule 27. Both Vulkan runs completed with shaders ready.
+- **Save/load** - In separate test directories under `target/fog1`, both modes ran with `--world Daventry --turbo --no-ai --frames 2200 --command "setHaze 5000,75" --console "save test,140" --command "setHaze 18000,190" --console "load test,270"`. Both restored 5,000 with a 7,500 limit and retained their fog mode.
+- **Timing** - Bounded runs now report real frame intervals after 120 warm-up frames. On an RTX 4060 Ti at turbo's 320 x 240, the DirectX 12 Enhanced route (add `--renderer dx12`) went from 4.064 to 3.967 ms median and 6.127 to 5.487 ms at the 95th percentile. Vulkan medians varied from 2.952 to 16.662 ms in Enhanced and 4.451 to 16.652 ms in Original. These timings include presentation. The 5% target remains unconfirmed.
+- **Issues and next** - Fixed a missing argument in the first build. The initial route hit a wall and the 620-frame reload ended during loading. The longer checks above completed. Visual seams, point-lit walls, other worlds and full-resolution GPU cost **not tested**. Check the fade in motion before extending scenery range.
+
 ## 2026-12-30 - Enhanced haze and scenery distance plan
 
 - **Changed and why** - Recorded a four-step plan in `docs/DESIGN.md` to smooth out disappearing building surfaces while preserving world colours and gameplay distances.

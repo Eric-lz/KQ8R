@@ -39,7 +39,7 @@ struct HazeParams {
     distances: vec4<f32>,
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
-    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), yzw unused.
+    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
     brightness: vec4<f32>,
 };
 
@@ -78,28 +78,30 @@ struct WallVertex {
 fn vertex(vertex_in: WallIn) -> WallVertex {
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     let world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex_in.position, 1.0));
-    // Rule 29: the surface's nearest corner to the camera.
-    var nearest = 1.0e30;
-    for (var i: u32 = 0u; i < vertex_in.surface.y; i++) {
-        let corner = mesh_functions::mesh_position_local_to_world(world_from_local, corners[vertex_in.surface.x + i]);
-        nearest = min(nearest, length(corner.xyz - view.world_position));
-    }
-    let distance = nearest * settings.game_units;
-    let haze_start = haze_params.distances.x;
-    let haze_end = haze_params.distances.y;
     var haze = 0.01;
-    if distance >= haze_start {
-        haze = (distance - haze_start) / max(haze_end - haze_start, 0.001);
-    }
-    // Rule 29: past 1 the haze is 0.99. Rule 16: then x 0.04 per point
-    // light, before the 0.99 test.
-    if haze > 1.0 {
-        haze = 0.99;
-    }
-    haze = haze * factors[vertex_in.surface.z];
-    if haze >= 0.99 {
-        // Left out, unless b_hazeSolid: then drawn at 0.99.
-        haze = select(2.0, 0.99, settings.haze_solid == 1u);
+    if haze_params.brightness.y == 0.0 {
+        // Rule 29: the surface's nearest corner to the camera.
+        var nearest = 1.0e30;
+        for (var i: u32 = 0u; i < vertex_in.surface.y; i++) {
+            let corner = mesh_functions::mesh_position_local_to_world(world_from_local, corners[vertex_in.surface.x + i]);
+            nearest = min(nearest, length(corner.xyz - view.world_position));
+        }
+        let distance = nearest * settings.game_units;
+        let haze_start = haze_params.distances.x;
+        let haze_end = haze_params.distances.y;
+        if distance >= haze_start {
+            haze = (distance - haze_start) / max(haze_end - haze_start, 0.001);
+        }
+        // Rule 29: past 1 the haze is 0.99. Rule 16: then x 0.04 per point
+        // light, before the 0.99 test.
+        if haze > 1.0 {
+            haze = 0.99;
+        }
+        haze = haze * factors[vertex_in.surface.z];
+        if haze >= 0.99 {
+            // Left out, unless b_hazeSolid: then drawn at 0.99.
+            haze = select(2.0, 0.99, settings.haze_solid == 1u);
+        }
     }
     var out: WallVertex;
     out.sun_world = world_position.xyz;
@@ -187,10 +189,16 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     // the colour as shown on screen.
     var lit = colour.rgb * screen_to_linear(light) * sun_factor(in.sun_world);
     if haze_params.colour_on.w > 0.5 {
-        if in.haze > 1.0 {
+        // Enhanced uses the lit surface colour, without a separate fog
+        // multiplier per wall that would reveal seams at point lights.
+        var h = in.haze;
+        if haze_params.brightness.y > 0.0 {
+            let d = length(in.sun_world - view.world_position) * settings.game_units;
+            h = clamp((d - haze_params.distances.x) * haze_params.brightness.y, 0.0, 1.0);
+        } else if h > 1.0 {
             discard; // rule 29: left out
         }
-        lit = haze_blend(lit, haze_params.colour_on.rgb, in.haze);
+        lit = haze_blend(lit, haze_params.colour_on.rgb, h);
     }
     return vec4<f32>(apply_brightness(lit, haze_params.brightness.x), colour.a);
 }

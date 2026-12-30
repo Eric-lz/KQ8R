@@ -4834,9 +4834,18 @@ placeholder like Original, releasing the previous map once unused.
 
 ## Enhanced haze and scenery distance (2026-12-30)
 
-**Plan only.** Keep each world's colours and mood. A distant roof should
+**Step 1 implemented. Steps 2 to 4 planned.** Enhanced uses the current
+object fog interval for terrain, walls and models. The shared 48-byte
+buffer stores the reciprocal of the fade distance in an unused value.
+Each pixel multiplies its distance past the fog start by that value,
+limited to 0 through 1. Zero selects the classic calculations. The
+buffer keeps its launch mode when the world or brightness changes.
+Particle effects still use their emitter's position. See the test
+results and remaining visual checks in MODLOG.md.
+
+Keep each world's colours and mood. A distant roof should
 emerge as a silhouette, with its details becoming clearer as Connor
-approaches. Today a wall takes one fog value from its nearest corner.
+approaches. In Original a wall takes one fog value from its nearest corner.
 Most surfaces disappear at 99% fog, so adjacent walls can vanish at
 different times. Objects use their origin and terrain uses its vertices.
 

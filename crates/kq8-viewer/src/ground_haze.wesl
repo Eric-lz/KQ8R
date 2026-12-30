@@ -44,7 +44,7 @@ struct HazeParams {
     distances: vec4<f32>,
     // rgb = haze screen colour (0..1, rule 23), w > 0.5 = haze_on (F8).
     colour_on: vec4<f32>,
-    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), yzw unused.
+    // x = brightness factor (0.3..1.7, default 1.0; object-lighting.md rule 17), y = per-pixel fog slope (0 for Original).
     brightness: vec4<f32>,
 };
 
@@ -71,14 +71,17 @@ fn vertex(vertex_in: Vertex) -> GroundVertex {
     let v = decompress_vertex(vertex_in, vertex_in.instance_index);
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     let world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(v.position, 1.0));
-    let distance = length(world_position.xyz - view.world_position) * settings.game_units;
-    let haze_start = haze_params.distances.z;
-    let visible_distance = haze_params.distances.w;
-    // Rule 27: 0.01 + (d - start) / (1.02 x (visible - start)), capped 0.99.
+    var distance = 0.0;
     var haze = 0.01;
-    if distance >= haze_start {
-        let span = 1.02 * max(visible_distance - haze_start, 0.001);
-        haze = min(0.01 + (distance - haze_start) / span, 0.99);
+    if haze_params.brightness.y == 0.0 {
+        distance = length(world_position.xyz - view.world_position) * settings.game_units;
+        let haze_start = haze_params.distances.z;
+        let visible_distance = haze_params.distances.w;
+        // Rule 27: 0.01 + (d - start) / (1.02 x (visible - start)), capped 0.99.
+        if distance >= haze_start {
+            let span = 1.02 * max(visible_distance - haze_start, 0.001);
+            haze = min(0.01 + (distance - haze_start) / span, 0.99);
+        }
     }
     var out: GroundVertex;
     out.sun_world = world_position.xyz;
@@ -174,10 +177,16 @@ fn fragment(in: GroundVertex) -> @location(0) vec4<f32> {
     }
     colour = vec4<f32>(colour.rgb * sun_factor(in.sun_world), colour.a);
     if haze_params.colour_on.w > 0.5 {
-        if in.distance > haze_params.distances.w {
+        var h = in.haze;
+        var d = in.distance;
+        if haze_params.brightness.y > 0.0 {
+            d = length(in.sun_world - view.world_position) * settings.game_units;
+            h = clamp((d - haze_params.distances.x) * haze_params.brightness.y, 0.0, 1.0);
+        }
+        if d > haze_params.distances.w {
             discard; // rule 28
         }
-        colour = vec4<f32>(haze_blend(colour.rgb, haze_params.colour_on.rgb, in.haze), colour.a);
+        colour = vec4<f32>(haze_blend(colour.rgb, haze_params.colour_on.rgb, h), colour.a);
     }
     return vec4<f32>(apply_brightness(colour.rgb, haze_params.brightness.x), colour.a);
 }

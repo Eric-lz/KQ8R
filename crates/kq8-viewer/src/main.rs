@@ -953,7 +953,7 @@ fn main() -> ExitCode {
             opts.haze,
         ),
     });
-    object_light::add(&mut app);
+    object_light::add(&mut app, game_mode);
     building_light::add(&mut app);
     ground_haze::add(&mut app);
     draw_distance::add(&mut app);
@@ -1293,6 +1293,7 @@ fn place_camera(orbit: Res<Orbit>, settings: Res<Settings>, mut camera: Single<&
 }
 
 fn frame_stats(
+    mut benchmark: Local<(Option<Instant>, Vec<u128>)>,
     mut settings: ResMut<Settings>,
     shared: Res<Shared>,
     orbit: Option<Res<Orbit>>,
@@ -1301,6 +1302,24 @@ fn frame_stats(
 ) {
     let mut s = shared.stats.lock().unwrap();
     s.frames += 1;
+    // A bounded run can use a simulated clock. Measure real frame intervals
+    // after warm-up separately from the game's delta time.
+    if let Some(limit) = settings.frame_limit {
+        if s.frames > 120 {
+            if let Some(last) = benchmark.0.replace(Instant::now()) {
+                benchmark.1.push(last.elapsed().as_micros());
+            }
+            if s.frames == limit && !benchmark.1.is_empty() {
+                let samples = &mut benchmark.1;
+                samples.sort_unstable();
+                let n = samples.len();
+                shared.log.lock().unwrap().summary(format!(
+                    "wall clock after warm-up: {n} frames, median {} us, p95 {} us",
+                    samples[n / 2], samples[(95 * n).div_ceil(100) - 1]
+                ));
+            }
+        }
+    }
     let ms = time.delta_secs() * 1000.0;
     if s.frames == 1 {
         s.first_frame_after_ms = Some(settings.started.elapsed().as_millis());

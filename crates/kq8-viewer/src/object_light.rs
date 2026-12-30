@@ -54,6 +54,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use std::time::Instant;
 
+use kq8_core::kq8r_settings::GameMode;
 use kq8_data::haze::{Haze, Hazed};
 use kq8_data::lights::Lights;
 use kq8_data::Lighting;
@@ -271,34 +272,50 @@ pub fn scale_screen_colour(c: [f32; 3], factor: f32) -> [f32; 3] {
 /// toggle, and brightness factor (`distances`, `colour_on`, `brightness`) for
 /// every object, ground, and building material so `KQHazer` ramps, `setHaze`,
 /// and the Graphics brightness slider update in O(1).
-#[derive(Resource, Clone)]
-pub struct HazeBuffer(pub Handle<ShaderBuffer>);
+#[derive(Resource, Clone, Default)]
+pub struct HazeBuffer {
+    pub handle: Handle<ShaderBuffer>,
+    // Travel, reloads, brightness changes and scripted haze reuse this launch mode.
+    mode: GameMode,
+}
+
+impl HazeBuffer {
+    pub fn per_pixel(&self) -> bool {
+        self.mode.is_enhanced()
+    }
+}
+
+/// All three materials share the object fog interval in Enhanced. Zero
+/// selects the original material-specific calculations in the shaders.
+fn pixel_slope(haze: &Haze, mode: GameMode) -> f32 {
+    if mode.is_enhanced() { 1.0 / (haze.end - haze.start).max(0.001) } else { 0.0 }
+}
 
 /// Packs `[haze.start, haze.end, haze.ground_start(), haze.visible]`,
-/// `[r, g, b, haze_on]`, and `[brightness, 0.0, 0.0, 0.0]` for [`HazeBuffer`].
-pub fn haze_buffer_data(haze: &Haze, haze_on: bool, brightness: f32) -> Vec<[f32; 4]> {
+/// `[r, g, b, haze_on]`, and `[brightness, pixel_slope(haze, mode), 0.0, 0.0]` for [`HazeBuffer`].
+fn haze_buffer_data(mode: GameMode, haze: &Haze, haze_on: bool, brightness: f32) -> Vec<[f32; 4]> {
     vec![
         [haze.start, haze.end, haze.ground_start(), haze.visible],
         [haze.colour[0], haze.colour[1], haze.colour[2], if haze_on { 1.0 } else { 0.0 }],
-        [brightness, 0.0, 0.0, 0.0],
+        [brightness, pixel_slope(haze, mode), 0.0, 0.0],
     ]
 }
 
 /// Builds a [`ShaderBuffer`] from the current haze and brightness state.
-pub fn haze_buffer(haze: &Haze, haze_on: bool, brightness: f32) -> ShaderBuffer {
-    ShaderBuffer::new(haze_buffer_data(haze, haze_on, brightness), RenderAssetUsages::default())
+fn haze_buffer(mode: GameMode, haze: &Haze, haze_on: bool, brightness: f32) -> ShaderBuffer {
+    ShaderBuffer::new(haze_buffer_data(mode, haze, haze_on, brightness), RenderAssetUsages::default())
 }
 
 /// Rewrites the shared GPU [`HazeBuffer`] in O(1) without touching materials.
-pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, handle: &Handle<ShaderBuffer>, haze: &Haze, haze_on: bool, brightness: f32) {
-    if let Some(mut b) = buffers.get_mut(handle) {
-        *b = haze_buffer(haze, haze_on, brightness);
+pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, buffer: &HazeBuffer, haze: &Haze, haze_on: bool, brightness: f32) {
+    if let Some(mut b) = buffers.get_mut(&buffer.handle) {
+        *b = haze_buffer(buffer.mode, haze, haze_on, brightness);
     }
 }
 
 /// Registers the shader and the material, and the scene's light list
 /// (M1 7c) plus shared haze buffer (`HazeBuffer`) that materials share.
-pub fn add(app: &mut App) {
+pub fn add(app: &mut App, mode: GameMode) {
     embedded_asset!(app, "object_light.wesl");
     app.add_plugins(MaterialPlugin::<ObjectMaterial>::default());
     let (haze, haze_on, brightness) = {
@@ -307,7 +324,7 @@ pub fn add(app: &mut App) {
     };
     let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
     let buffer = buffers.add(crate::scene_lights::empty_buffer());
-    let haze_buf = buffers.add(haze_buffer(&haze, haze_on, brightness));
+    let haze_buf = HazeBuffer { handle: buffers.add(haze_buffer(mode, &haze, haze_on, brightness)), mode };
     let anim = crate::anim_gpu::AnimBuffers::new(&mut buffers);
     {
         let mut light = app.world_mut().resource_mut::<ObjectLight>();
@@ -315,7 +332,7 @@ pub fn add(app: &mut App) {
         light.haze_buffer = haze_buf.clone();
         light.anim = Some(anim.clone());
     }
-    app.insert_resource(HazeBuffer(haze_buf));
+    app.insert_resource(haze_buf);
     app.insert_resource(anim);
     app.insert_resource(crate::scene_lights::SceneLights::new(buffer))
         .init_resource::<crate::scene_lights::LightsGroup>()
@@ -358,7 +375,7 @@ pub struct ObjectLight {
     /// Shared sun depth image and projection for ground and buildings.
     pub shadows: crate::shadow_map::Bindings,
     /// Shared GPU haze parameters (`HazeBuffer`), set by `add`.
-    pub haze_buffer: Handle<ShaderBuffer>,
+    pub haze_buffer: HazeBuffer,
     /// The animation buffers (step 4), set by `add`.
     pub anim: Option<crate::anim_gpu::AnimBuffers>,
     /// One image per texture (name and size) for this world's object
@@ -376,7 +393,7 @@ impl ObjectLight {
             brightness: 1.0,
             scene_lights: Handle::default(),
             shadows: default(),
-            haze_buffer: Handle::default(),
+            haze_buffer: HazeBuffer::default(),
             anim: None,
             images: Default::default(),
         }
@@ -486,7 +503,7 @@ pub fn object_material(look: Look, shading: Shading, light: &ObjectLight, images
         anim_normals: anim(|a| &a.normals),
         anim_nodes: anim(|a| &a.nodes),
         anim_joins: anim(|a| &a.joins),
-        haze_params: light.haze_buffer.clone(),
+        haze_params: light.haze_buffer.handle.clone(),
         animated: false,
     }
 }
@@ -557,7 +574,7 @@ pub fn report_lights(light: Res<ObjectLight>, materials: Res<Assets<ObjectMateri
     ));
     let h = &light.haze;
     log.summary(format!(
-        "haze: {} at start (F8); starts at {:.0}, full at {:.0} game units from the camera; objects off at {:.0} (visibleDistance) from Connor; colour ({:.0}, {:.0}, {:.0}) of 255; {} materials halve it, {} solid, {} with a multiplier",
+        "haze: {} at start (F8); starts at {:.0}, full at {:.0} game units from the camera; objects off at {:.0} (visibleDistance) from Connor; colour ({:.0}, {:.0}, {:.0}) of 255; {} materials flagged for half haze, {} solid, {} with a multiplier (classic rules)",
         if light.haze_on { "on" } else { "off" },
         h.start,
         h.end,
@@ -703,7 +720,7 @@ pub fn sync_background(light: Res<ObjectLight>, mut clear: ResMut<ClearColor>, s
     }
 }
 
-/// Every second (`viewer.log`, detail): how many placed objects are at
+/// Enhanced logs the shared per-pixel curve. Original reports how many objects are at
 /// full haze from the camera (left out unless `b_hazeSolid`), and the
 /// nearest such distance (the note's "How to check": 22,950 in Daventry).
 /// Material halving (0x10000) is not counted here. Also how many wall
@@ -722,6 +739,16 @@ pub fn report_haze(
     let Some(cam) = camera.iter().next() else { return };
     let c = cam.translation * UNITS_PER_METRE;
     let cam_game = [c.x, -c.z, c.y];
+    if light.haze_buffer.per_pixel() {
+        let slope = pixel_slope(&light.haze, light.haze_buffer.mode);
+        let sample = |d: f32| ((d - light.haze.start) * slope).clamp(0.0, 1.0);
+        shared.log.lock().unwrap().detail(format!(
+            "per-pixel haze {}: camera ({:.0}, {:.0}, {:.0}); start {:.0}, full {:.0}, limit {:.0}; predicted blend at 18000/20475/22950: {:.3}/{:.3}/{:.3}",
+            if light.haze_on { "on" } else { "off" }, cam_game[0], cam_game[1], cam_game[2],
+            light.haze.start, light.haze.end, light.haze.visible, sample(18000.0), sample(20475.0), sample(22950.0)
+        ));
+        return;
+    }
     let (mut gone, mut nearest_gone, mut fading) = (0, f32::MAX, 0);
     for (_, p, solid) in &check.objects {
         let d = ((p[0] - cam_game[0]).powi(2) + (p[1] - cam_game[1]).powi(2) + (p[2] - cam_game[2]).powi(2)).sqrt();
@@ -788,10 +815,25 @@ mod tests {
     }
 
     #[test]
+    fn enhanced_haze_uses_one_continuous_interval_without_changing_visibility() {
+        let haze = Haze::new(18_000.0, 27_000.0, [0.0; 3]);
+        for on in [true, false] {
+            let original = haze_buffer_data(GameMode::Original, &haze, on, 1.4);
+            let enhanced = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4);
+            assert_eq!(enhanced[..2], original[..2]);
+            assert_eq!(original[2][1], 0.0);
+            let blend = |d: f32| ((d - enhanced[0][0]) * enhanced[2][1]).clamp(0.0, 1.0);
+            for (d, expected) in [(0.0, 0.0), (18_000.0, 0.0), (20_475.0, 0.5), (22_950.0, 1.0), (27_000.0, 1.0)] {
+                assert!((blend(d) - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
     fn haze_buffer_packs_distances_colour_and_flag() {
         let haze = Haze::new(18_000.0, 27_000.0, [0.1, 0.2, 0.3]);
         assert_eq!(
-            haze_buffer_data(&haze, true, 1.0),
+            haze_buffer_data(GameMode::Original, &haze, true, 1.0),
             vec![
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 1.0],
@@ -799,7 +841,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            haze_buffer_data(&haze, false, 1.4),
+            haze_buffer_data(GameMode::Original, &haze, false, 1.4),
             vec![
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 0.0],

@@ -1234,7 +1234,7 @@ pub fn world_change_step(world: &mut World) {
             light.brightness = prev_brightness;
             light.scene_lights = world.resource::<crate::scene_lights::SceneLights>().buffer.clone();
             light.anim = world.get_resource::<crate::anim_gpu::AnimBuffers>().cloned();
-            let haze_buf = world.resource::<object_light::HazeBuffer>().0.clone();
+            let haze_buf = world.resource::<object_light::HazeBuffer>().clone();
             light.haze_buffer = haze_buf.clone();
             light.shadows = world.resource::<crate::shadow_map::Bindings>().clone();
             let (new_haze, new_haze_on) = (light.haze, light.haze_on);

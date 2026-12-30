@@ -338,7 +338,7 @@ pub fn building_material(
         light: light_image,
         corners,
         factors,
-        haze_params: light.haze_buffer.clone(),
+        haze_params: light.haze_buffer.handle.clone(),
         shadow_map: light.shadows.image.clone(),
         shadow_rows: light.shadows.rows.clone(),
         alpha_mode: AlphaMode::Opaque,

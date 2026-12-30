@@ -116,7 +116,7 @@ pub fn ground_material(
         },
         texture,
         light_map,
-        haze_params: light.haze_buffer.clone(),
+        haze_params: light.haze_buffer.handle.clone(),
         shadow_map: light.shadows.image.clone(),
         shadow_rows: light.shadows.rows.clone(),
         alpha_mode: AlphaMode::Opaque,
@@ -142,6 +142,13 @@ pub fn tinted(material: &GroundMaterial, tint: Color) -> GroundMaterial {
 /// distances).
 pub fn report_ground_haze(light: Res<ObjectLight>, materials: Res<Assets<GroundMaterial>>, shared: Res<Shared>) {
     let h = &light.haze;
+    if light.haze_buffer.per_pixel() {
+        shared.log.lock().unwrap().summary(format!(
+            "per-pixel haze (ground, walls, models): start {:.0}, full {:.0}, draw limit {:.0}",
+            h.start, h.end, h.visible
+        ));
+        return;
+    }
     let at = |d: f32| format!("{d:.0}: {:.3}", h.ground_amount(d));
     shared.log.lock().unwrap().summary(format!(
         "ground haze (rule 27): starts at {:.0}, 0.99 at {:.0} (visibleDistance), nothing drawn beyond it; haze at {}, {}, {}, {}; {} ground materials",
