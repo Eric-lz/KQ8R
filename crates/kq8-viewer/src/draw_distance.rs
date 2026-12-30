@@ -394,7 +394,7 @@ pub fn update_activity(
     let Some(reference) = from_connor.or(camera.iter().next()).map(|t| t.translation) else { return };
     let limit = light.haze.visible;
     let eye = camera.iter().next().map_or(reference, |t| t.translation);
-    let scenery_limit = crate::object_light::scenery_limit(&light.haze);
+    let scenery_limit = light.haze_buffer.scenery_limit(&light.haze);
     let mut extra = 0;
     point.at = light.haze_on.then(|| game(reference));
     point.limit = limit;

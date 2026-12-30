@@ -272,8 +272,8 @@ pub fn setup_ground(
     let start = [cx, cy, below + 4000.0];
     let extent = nx.max(ny) as f32 * size / UNITS_PER_METRE;
     let mut far = extent * 2.0;
-    if haze.haze_buffer.per_pixel() {
-        far = far.max(crate::object_light::scenery_limit(&haze.haze) / UNITS_PER_METRE + 1.0);
+    if haze.haze_buffer.is_enhanced_launch() {
+        far = far.max(haze.haze_buffer.scenery_limit(&haze.haze) / UNITS_PER_METRE + 1.0);
     }
     log.summary(format!(
         "spawned ground: {triangles} triangles; camera starts at game ({:.0}, {:.0}, {:.0}), {:.0} units above the ground",
@@ -460,7 +460,7 @@ pub fn setup_objects(
         let min = Vec3::from(model.min);
         let max = Vec3::from(model.max);
         let radius = min.distance(max) * 0.5;
-        let scenery = light.haze_buffer.per_pixel() && (model.light_atlas.is_some() || radius >= 1_000.0);
+        let scenery = light.haze_buffer.is_enhanced_launch() && (model.light_atlas.is_some() || radius >= 1_000.0);
         let centre = Vec3::from(to_bevy(((min + max) * 0.5).to_array(), [0.0; 3]));
         scenery_bounds.push(scenery.then_some((centre, radius)));
         let is_dragon_corpse = shape_name

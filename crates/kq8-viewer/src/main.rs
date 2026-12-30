@@ -976,7 +976,7 @@ fn main() -> ExitCode {
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);
-                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync));
+                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync, object_light::sync_fog_settings));
                 app.add_systems(Update, menu_enhanced::sync_display.before(menu_view::menu_step));
             }
             world_build::remember_options(app.world_mut(), &opts);
@@ -996,9 +996,14 @@ fn main() -> ExitCode {
                 }
                 let factor = kq8_core::submenus::brightness_factor(menu_res.options.brightness);
                 let (haze, haze_on, haze_buf) = {
+                    let mut haze_res = app.world_mut().resource_mut::<object_light::HazeBuffer>();
+                    haze_res.set_world(&args.world);
+                    haze_res.apply_settings(&menu_res.kq8r_settings);
+                    let haze_buf = haze_res.clone();
                     let mut light = app.world_mut().resource_mut::<object_light::ObjectLight>();
                     light.brightness = factor;
-                    (light.haze, light.haze_on, light.haze_buffer.clone())
+                    light.haze_buffer = haze_buf.clone();
+                    (light.haze, light.haze_on, haze_buf)
                 };
                 object_light::write_haze_buffer(
                     app.world_mut().resource_mut::<Assets<bevy::render::storage::ShaderBuffer>>().as_mut(),

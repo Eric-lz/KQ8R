@@ -753,7 +753,7 @@ pub fn spawn_doors(
             door = door.with_state(state);
         }
         let mut test = balls.test_shape(p, &d.shape);
-        if light.haze_buffer.per_pixel() {
+        if light.haze_buffer.is_enhanced_launch() {
             test.scenery = Some((test.centre, test.radius));
         }
         let spawned_door =

@@ -145,7 +145,7 @@ pub fn report_ground_haze(light: Res<ObjectLight>, materials: Res<Assets<GroundM
     if light.haze_buffer.per_pixel() {
         shared.log.lock().unwrap().summary(format!(
             "per-pixel haze: start {:.0}, scenery full {:.0}, scenery limit {:.0}, activity limit {:.0}",
-            h.start, crate::object_light::scenery_end(h), crate::object_light::scenery_limit(h), h.visible
+            h.start, light.haze_buffer.scenery_end(h), light.haze_buffer.scenery_limit(h), h.visible
         ));
         return;
     }

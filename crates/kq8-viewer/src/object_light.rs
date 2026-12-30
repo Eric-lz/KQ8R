@@ -54,7 +54,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use std::time::Instant;
 
-use kq8_core::kq8r_settings::GameMode;
+use kq8_core::kq8r_settings::{AtmosphericFog, DrawDistance, GameMode, Kq8rSettings};
 use kq8_data::haze::{Haze, Hazed};
 use kq8_data::lights::Lights;
 use kq8_data::Lighting;
@@ -269,18 +269,138 @@ pub fn scale_screen_colour(c: [f32; 3], factor: f32) -> [f32; 3] {
     s
 }
 
+/// Per-world atmospheric fog tuning for Enhanced mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AtmosphereProfile {
+    pub curve_power: f32,
+    pub height_fog: f32,
+    pub scenery_end_scale: f32,
+    pub scenery_limit_scale: f32,
+}
+
+impl Default for AtmosphereProfile {
+    fn default() -> Self {
+        Self::DAVENTRY
+    }
+}
+
+impl AtmosphereProfile {
+    const DAVENTRY: Self = Self {
+        curve_power: 1.25,
+        height_fog: 0.48,
+        scenery_end_scale: 1.25,
+        scenery_limit_scale: 1.30,
+    };
+
+    pub fn for_world(world_name: &str) -> Self {
+        match world_name.to_ascii_lowercase().as_str() {
+            "daventry" | "castled" => Self::DAVENTRY,
+            "swamp" => Self {
+                curve_power: 0.85,
+                height_fog: 0.68,
+                scenery_end_scale: 1.25,
+                scenery_limit_scale: 1.30,
+            },
+            "deadcity" => Self {
+                curve_power: 1.0,
+                height_fog: 0.42,
+                scenery_end_scale: 1.25,
+                scenery_limit_scale: 1.30,
+            },
+            "barren" => Self {
+                curve_power: 1.10,
+                height_fog: 0.38,
+                scenery_end_scale: 1.25,
+                scenery_limit_scale: 1.30,
+            },
+            "iceworld" | "snowexit" => Self {
+                curve_power: 1.20,
+                height_fog: 0.42,
+                scenery_end_scale: 1.25,
+                scenery_limit_scale: 1.30,
+            },
+            "gnome" | "temple1" | "temple2" | "temple3" | "temple4" => Self {
+                curve_power: 1.0,
+                height_fog: 0.0,
+                scenery_end_scale: 0.85,
+                scenery_limit_scale: 1.0,
+            },
+            _ => Self::DAVENTRY,
+        }
+    }
+}
+
 /// Only scenery uses this camera range. Keep the live script-controlled
 /// distances intact for activity, sounds, items, characters and effects.
-pub fn scenery_limit(haze: &Haze) -> f32 {
-    haze.visible * 1.30
+pub fn scenery_limit_for(haze: &Haze, profile: AtmosphereProfile, fog: FogOptions) -> f32 {
+    if fog.atmospheric_fog != AtmosphericFog::Enhanced || profile.scenery_limit_scale <= 1.0 {
+        haze.visible
+    } else {
+        haze.visible * fog.draw_distance.limit_scale()
+    }
 }
 
-pub fn scenery_end(haze: &Haze) -> f32 {
-    haze.visible * 1.25
+pub fn model_end_for(haze: &Haze, profile: AtmosphereProfile, fog: FogOptions) -> f32 {
+    if fog.atmospheric_fog != AtmosphericFog::Enhanced || profile.scenery_limit_scale <= 1.0 {
+        haze.end
+    } else {
+        (haze.visible * 0.96).max(haze.end)
+    }
 }
 
-/// Shared 64-byte GPU buffer holding the live haze distances, colour, F8
-/// toggle, and brightness factor (`distances`, `colour_on`, `brightness`) for
+pub fn scenery_end_for(haze: &Haze, profile: AtmosphereProfile, fog: FogOptions) -> f32 {
+    if fog.atmospheric_fog != AtmosphericFog::Enhanced || profile.scenery_limit_scale <= 1.0 {
+        haze.end
+    } else {
+        (haze.visible * fog.draw_distance.end_scale()).max(haze.end)
+    }
+}
+
+/// Live Enhanced fog preferences stored on [`HazeBuffer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FogOptions {
+    pub atmospheric_fog: AtmosphericFog,
+    pub draw_distance: DrawDistance,
+    pub height_fog: bool,
+}
+
+impl Default for FogOptions {
+    fn default() -> Self {
+        Self {
+            atmospheric_fog: AtmosphericFog::Enhanced,
+            draw_distance: DrawDistance::P130,
+            height_fog: true,
+        }
+    }
+}
+
+#[cfg(test)]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+fn atmospheric_haze_amount(d: f32, haze_start: f32, haze_end: f32, dy: f32, profile: AtmosphereProfile) -> f32 {
+    let slope = 1.0 / (haze_end - haze_start).max(0.001);
+    let t = ((d - haze_start) * slope).clamp(0.0, 1.0);
+    let curve = profile.curve_power.max(0.01);
+    let p = if t > 0.0 { t.powf(curve) } else { 0.0 };
+    let base_h = smoothstep(0.0, 1.0, p);
+    let hf = profile.height_fog;
+    let mist_start = haze_start * 0.35;
+    let mist_end = (haze_start * 1.05).max(mist_start + 1.0);
+    let mist_dist = smoothstep(mist_start, mist_end, d);
+    let ground_mask = 1.0 - smoothstep(-1800.0, -100.0, dy);
+    let roof_mask = smoothstep(-400.0, 1400.0, dy);
+    let mid_bell = base_h * (1.0 - base_h) * 4.0;
+    let h_cleared = (base_h - roof_mask * (hf * 0.65) * mid_bell).clamp(0.0, 1.0);
+    let early_mist = mist_dist * ground_mask * (hf * 0.55).min(0.50);
+    (h_cleared + early_mist * (1.0 - h_cleared)).clamp(0.0, 1.0)
+}
+
+/// Shared 80-byte GPU buffer holding the live haze distances, colour, F8
+/// toggle, brightness factor, sky colour, and per-world atmosphere tuning for
 /// every object, ground, and building material so `KQHazer` ramps, `setHaze`,
 /// and the Graphics brightness slider update in O(1).
 #[derive(Resource, Clone, Default)]
@@ -288,47 +408,172 @@ pub struct HazeBuffer {
     pub handle: Handle<ShaderBuffer>,
     // Travel, reloads, brightness changes and scripted haze reuse this launch mode.
     mode: GameMode,
+    atmosphere: AtmosphereProfile,
+    fog: FogOptions,
 }
 
 impl HazeBuffer {
-    pub fn per_pixel(&self) -> bool {
+    pub fn is_enhanced_launch(&self) -> bool {
         self.mode.is_enhanced()
+    }
+
+    pub fn per_pixel(&self) -> bool {
+        self.mode.is_enhanced() && self.fog.atmospheric_fog == AtmosphericFog::Enhanced
+    }
+
+    pub fn atmosphere(&self) -> AtmosphereProfile {
+        self.atmosphere
+    }
+
+    pub fn fog_options(&self) -> FogOptions {
+        self.fog
+    }
+
+    pub fn set_world(&mut self, world_name: &str) {
+        self.atmosphere = AtmosphereProfile::for_world(world_name);
+    }
+
+    /// Applies the user's Enhanced fog settings. In Original mode all three
+    /// controls stay disabled for the entire session and this returns `false`.
+    pub fn apply_settings(&mut self, settings: &Kq8rSettings) -> bool {
+        if !self.mode.is_enhanced() {
+            self.fog = FogOptions {
+                atmospheric_fog: AtmosphericFog::Original,
+                draw_distance: DrawDistance::P100,
+                height_fog: false,
+            };
+            return false;
+        }
+        let next = FogOptions {
+            atmospheric_fog: settings.atmospheric_fog,
+            draw_distance: settings.draw_distance,
+            height_fog: settings.height_fog,
+        };
+        if self.fog == next {
+            return false;
+        }
+        self.fog = next;
+        true
+    }
+
+    pub fn scenery_limit(&self, haze: &Haze) -> f32 {
+        scenery_limit_for(haze, self.atmosphere, self.fog)
+    }
+
+    pub fn model_end(&self, haze: &Haze) -> f32 {
+        model_end_for(haze, self.atmosphere, self.fog)
+    }
+
+    pub fn scenery_end(&self, haze: &Haze) -> f32 {
+        scenery_end_for(haze, self.atmosphere, self.fog)
     }
 }
 
-/// All three materials share the object fog interval in Enhanced. Zero
-/// selects the original material-specific calculations in the shaders.
-fn pixel_slope(haze: &Haze, mode: GameMode) -> f32 {
-    if mode.is_enhanced() { 1.0 / (haze.end - haze.start).max(0.001) } else { 0.0 }
+/// All three materials share the object fog interval in Enhanced. Outdoor
+/// worlds extend non-scenery objects toward the visibility limit (`0.96 * visible`)
+/// so small props do not turn hazy far earlier than surrounding terrain and buildings.
+/// Zero selects the original material-specific calculations in the shaders.
+fn pixel_slope(haze: &Haze, active: bool, profile: AtmosphereProfile, fog: FogOptions) -> f32 {
+    if active {
+        1.0 / (model_end_for(haze, profile, fog) - haze.start).max(0.001)
+    } else {
+        0.0
+    }
 }
 
 /// The first two rows retain the original world settings. The third holds
-/// brightness, ordinary slope, scenery slope and scenery limit. The final
-/// row lets the last part of the fade meet a differently coloured sky.
-fn haze_buffer_data(mode: GameMode, haze: &Haze, haze_on: bool, brightness: f32) -> Vec<[f32; 4]> {
-    let (slope, limit) = if mode.is_enhanced() {
-        (1.0 / (scenery_end(haze) - haze.start).max(0.001), scenery_limit(haze))
+/// brightness, ordinary slope, scenery slope and scenery limit. The fourth
+/// row lets the last part of the fade meet a differently coloured sky. The
+/// fifth row carries the Enhanced curve power and subtle height-fog strength.
+fn haze_buffer_data(
+    mode: GameMode,
+    haze: &Haze,
+    haze_on: bool,
+    brightness: f32,
+    profile: AtmosphereProfile,
+    fog: FogOptions,
+) -> Vec<[f32; 4]> {
+    let active = mode.is_enhanced() && fog.atmospheric_fog == AtmosphericFog::Enhanced;
+    let (slope, limit, atmosphere) = if active {
+        let hf = if fog.height_fog { profile.height_fog } else { 0.0 };
+        (
+            1.0 / (scenery_end_for(haze, profile, fog) - haze.start).max(0.001),
+            scenery_limit_for(haze, profile, fog),
+            [profile.curve_power, hf, 0.0, 0.0],
+        )
     } else {
-        (0.0, 0.0)
+        (0.0, 0.0, [1.0, 0.0, 0.0, 0.0])
     };
     vec![
         [haze.start, haze.end, haze.ground_start(), haze.visible],
         [haze.colour[0], haze.colour[1], haze.colour[2], if haze_on { 1.0 } else { 0.0 }],
-        [brightness, pixel_slope(haze, mode), slope, limit],
+        [brightness, pixel_slope(haze, active, profile, fog), slope, limit],
         [haze.background[0], haze.background[1], haze.background[2], 0.0],
+        atmosphere,
     ]
 }
 
-/// Builds a [`ShaderBuffer`] from the current haze and brightness state.
-fn haze_buffer(mode: GameMode, haze: &Haze, haze_on: bool, brightness: f32) -> ShaderBuffer {
-    ShaderBuffer::new(haze_buffer_data(mode, haze, haze_on, brightness), RenderAssetUsages::default())
+/// Builds a [`ShaderBuffer`] from the current haze, brightness, and atmosphere state.
+fn haze_buffer(
+    mode: GameMode,
+    haze: &Haze,
+    haze_on: bool,
+    brightness: f32,
+    profile: AtmosphereProfile,
+    fog: FogOptions,
+) -> ShaderBuffer {
+    ShaderBuffer::new(
+        haze_buffer_data(mode, haze, haze_on, brightness, profile, fog),
+        RenderAssetUsages::default(),
+    )
 }
 
 /// Rewrites the shared GPU [`HazeBuffer`] in O(1) without touching materials.
 pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, buffer: &HazeBuffer, haze: &Haze, haze_on: bool, brightness: f32) {
     if let Some(mut b) = buffers.get_mut(&buffer.handle) {
-        *b = haze_buffer(buffer.mode, haze, haze_on, brightness);
+        *b = haze_buffer(buffer.mode, haze, haze_on, brightness, buffer.atmosphere, buffer.fog);
     }
+}
+
+/// Live-syncs the Enhancements fog controls (`atmospheric_fog`, `draw_distance`,
+/// `height_fog`) into `HazeBuffer`, `ObjectLight`, and each 3D camera's far plane.
+/// No-op in `--original` mode.
+pub fn sync_fog_settings(
+    menu: Option<Res<crate::menu_view::MenuView>>,
+    mut haze_res: ResMut<HazeBuffer>,
+    light: Option<ResMut<ObjectLight>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut cameras: Query<&mut Projection, With<Camera3d>>,
+    shared: Res<Shared>,
+) {
+    if !haze_res.is_enhanced_launch() {
+        return;
+    }
+    let Some(menu) = menu else { return };
+    if !haze_res.apply_settings(&menu.kq8r_settings) {
+        return;
+    }
+    let haze_buf = haze_res.clone();
+    let Some(mut light) = light else { return };
+    light.haze_buffer = haze_buf.clone();
+    write_haze_buffer(&mut buffers, &haze_buf, &light.haze, light.haze_on, light.brightness);
+    let min_far = haze_buf.scenery_limit(&light.haze) / UNITS_PER_METRE + 1.0;
+    for mut proj in &mut cameras {
+        if let Projection::Perspective(p) = proj.as_mut() {
+            if p.far < min_far {
+                p.far = min_far;
+            }
+        }
+    }
+    let fog = haze_buf.fog_options();
+    shared.log.lock().unwrap().summary(format!(
+        "fog settings: mode={}, draw_distance={}, height_fog={}, scenery full {:.0}, scenery limit {:.0}",
+        fog.atmospheric_fog.label(),
+        fog.draw_distance.label(),
+        if fog.height_fog { "On" } else { "Off" },
+        haze_buf.scenery_end(&light.haze),
+        haze_buf.scenery_limit(&light.haze),
+    ));
 }
 
 /// Registers the shader and the material, and the scene's light list
@@ -342,7 +587,22 @@ pub fn add(app: &mut App, mode: GameMode) {
     };
     let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
     let buffer = buffers.add(crate::scene_lights::empty_buffer());
-    let haze_buf = HazeBuffer { handle: buffers.add(haze_buffer(mode, &haze, haze_on, brightness)), mode };
+    let atmosphere = AtmosphereProfile::default();
+    let fog = if mode.is_enhanced() {
+        FogOptions::default()
+    } else {
+        FogOptions {
+            atmospheric_fog: AtmosphericFog::Original,
+            draw_distance: DrawDistance::P100,
+            height_fog: false,
+        }
+    };
+    let haze_buf = HazeBuffer {
+        handle: buffers.add(haze_buffer(mode, &haze, haze_on, brightness, atmosphere, fog)),
+        mode,
+        atmosphere,
+        fog,
+    };
     let anim = crate::anim_gpu::AnimBuffers::new(&mut buffers);
     {
         let mut light = app.world_mut().resource_mut::<ObjectLight>();
@@ -759,10 +1019,21 @@ pub fn report_haze(
     let c = cam.translation * UNITS_PER_METRE;
     let cam_game = [c.x, -c.z, c.y];
     if light.haze_buffer.per_pixel() {
+        let profile = light.haze_buffer.atmosphere();
+        let hf = if light.haze_buffer.fog_options().height_fog { profile.height_fog } else { 0.0 };
         shared.log.lock().unwrap().detail(format!(
-            "per-pixel haze {}: camera ({:.0}, {:.0}, {:.0}); start {:.0}, models full {:.0}, scenery full {:.0}, scenery limit {:.0}, activity limit {:.0}",
-            if light.haze_on { "on" } else { "off" }, cam_game[0], cam_game[1], cam_game[2],
-            light.haze.start, light.haze.end, scenery_end(&light.haze), scenery_limit(&light.haze), light.haze.visible
+            "per-pixel haze {}: camera ({:.0}, {:.0}, {:.0}); start {:.0}, models full {:.0}, scenery full {:.0}, scenery limit {:.0}, activity limit {:.0}, curve {:.2}, height_fog {:.2}",
+            if light.haze_on { "on" } else { "off" },
+            cam_game[0],
+            cam_game[1],
+            cam_game[2],
+            light.haze.start,
+            light.haze_buffer.model_end(&light.haze),
+            light.haze_buffer.scenery_end(&light.haze),
+            light.haze_buffer.scenery_limit(&light.haze),
+            light.haze.visible,
+            profile.curve_power,
+            hf
         ));
         return;
     }
@@ -834,17 +1105,39 @@ mod tests {
     #[test]
     fn enhanced_haze_uses_one_continuous_interval_without_changing_visibility() {
         let haze = Haze::new(18_000.0, 27_000.0, [0.0; 3]);
+        let daventry = AtmosphereProfile::for_world("Daventry");
+        let gnome = AtmosphereProfile::for_world("Gnome");
+        let fog = FogOptions::default();
+        let fog_off = FogOptions { atmospheric_fog: AtmosphericFog::Original, ..fog };
+        let fog_no_hf = FogOptions { height_fog: false, ..fog };
+        let fog_200 = FogOptions { draw_distance: DrawDistance::P200, ..fog };
+        let expected_model_end = 25_920.0; // 0.96 * 27_000
         for on in [true, false] {
-            let original = haze_buffer_data(GameMode::Original, &haze, on, 1.4);
-            let enhanced = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4);
+            let original = haze_buffer_data(GameMode::Original, &haze, on, 1.4, daventry, fog);
+            let enhanced = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog);
+            let switched_off = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_off);
+            let no_hf = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_no_hf);
+            let far_200 = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_200);
+            let enclosed = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, gnome, fog_200);
+            assert_eq!(original.len(), 5);
+            assert_eq!(enhanced.len(), 5);
             assert_eq!(enhanced[..2], original[..2]);
             assert_eq!(original[2][1..], [0.0; 3]);
+            assert_eq!(original[4], [1.0, 0.0, 0.0, 0.0]);
+            assert_eq!(switched_off, original);
+            assert_eq!(no_hf[4], [daventry.curve_power, 0.0, 0.0, 0.0]);
+            assert_eq!(model_end_for(&haze, daventry, fog), expected_model_end);
+            assert_eq!(model_end_for(&haze, gnome, fog), haze.end);
             assert_eq!(enhanced[2][3], 35_100.0);
+            assert_eq!(far_200[2][3], 54_000.0);
+            assert_eq!(enclosed[2][3], haze.visible);
+            assert_eq!(enhanced[4], [daventry.curve_power, daventry.height_fog, 0.0, 0.0]);
             assert!(((33_750.0 - haze.start) * enhanced[2][2] - 1.0).abs() < 1e-6);
-            assert!(scenery_end(&haze) < enhanced[2][3]);
-            let blend = |d: f32| ((d - enhanced[0][0]) * enhanced[2][1]).clamp(0.0, 1.0);
-            for (d, expected) in [(0.0, 0.0), (18_000.0, 0.0), (20_475.0, 0.5), (22_950.0, 1.0), (27_000.0, 1.0)] {
-                assert!((blend(d) - expected).abs() < 1e-6);
+            assert!(((haze.end - haze.start) * enclosed[2][1] - 1.0).abs() < 1e-6);
+            assert!(scenery_end_for(&haze, daventry, fog) < enhanced[2][3]);
+            let t = |d: f32| ((d - enhanced[0][0]) * enhanced[2][1]).clamp(0.0, 1.0);
+            for (d, expected) in [(0.0, 0.0), (18_000.0, 0.0), (21_960.0, 0.5), (expected_model_end, 1.0), (27_000.0, 1.0)] {
+                assert!((t(d) - expected).abs() < 1e-6);
             }
         }
     }
@@ -852,24 +1145,121 @@ mod tests {
     #[test]
     fn haze_buffer_packs_distances_colour_and_flag() {
         let haze = Haze::new(18_000.0, 27_000.0, [0.1, 0.2, 0.3]);
+        let profile = AtmosphereProfile::for_world("Daventry");
+        let fog = FogOptions::default();
         assert_eq!(
-            haze_buffer_data(GameMode::Original, &haze, true, 1.0),
+            haze_buffer_data(GameMode::Original, &haze, true, 1.0, profile, fog),
             vec![
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 1.0],
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0; 4],
+                [1.0, 0.0, 0.0, 0.0],
             ]
         );
         assert_eq!(
-            haze_buffer_data(GameMode::Original, &haze, false, 1.4),
+            haze_buffer_data(GameMode::Original, &haze, false, 1.4, profile, fog),
             vec![
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 0.0],
                 [1.4, 0.0, 0.0, 0.0],
                 [0.0; 4],
+                [1.0, 0.0, 0.0, 0.0],
             ]
         );
+    }
+
+    #[test]
+    fn original_mode_ignores_fog_settings_updates() {
+        let mut buf = HazeBuffer { mode: GameMode::Original, ..Default::default() };
+        let settings = Kq8rSettings {
+            atmospheric_fog: AtmosphericFog::Enhanced,
+            draw_distance: DrawDistance::P200,
+            height_fog: true,
+            ..Default::default()
+        };
+        assert!(!buf.apply_settings(&settings));
+        assert!(!buf.is_enhanced_launch());
+        assert!(!buf.per_pixel());
+        assert_eq!(buf.fog_options().atmospheric_fog, AtmosphericFog::Original);
+        assert_eq!(buf.fog_options().draw_distance, DrawDistance::P100);
+        assert!(!buf.fog_options().height_fog);
+    }
+
+    #[test]
+    fn per_world_atmosphere_profiles_match_design() {
+        let haze = Haze::new(18_000.0, 27_000.0, [0.1, 0.2, 0.3]);
+        let fog = FogOptions::default();
+        let daventry = AtmosphereProfile::for_world("Daventry");
+        let swamp = AtmosphereProfile::for_world("SWAMP");
+        let deadcity = AtmosphereProfile::for_world("deadcity");
+        let barren = AtmosphereProfile::for_world("Barren");
+        let ice = AtmosphereProfile::for_world("IceWorld");
+        let snowexit = AtmosphereProfile::for_world("Snowexit");
+        let fallback = AtmosphereProfile::for_world("UnknownWorld");
+
+        assert_eq!(daventry, AtmosphereProfile::for_world("CastleD"));
+        assert_eq!(fallback, daventry);
+        assert_eq!(ice, snowexit);
+        assert!(swamp.curve_power < daventry.curve_power);
+        assert!(swamp.height_fog > daventry.height_fog);
+        assert_eq!((deadcity.curve_power, deadcity.height_fog), (1.0, 0.42));
+        assert_eq!((barren.curve_power, barren.height_fog), (1.10, 0.38));
+        assert_eq!((ice.curve_power, ice.height_fog), (1.20, 0.42));
+        assert_eq!((daventry.curve_power, daventry.height_fog), (1.25, 0.48));
+        assert_eq!((swamp.curve_power, swamp.height_fog), (0.85, 0.68));
+        assert_eq!(scenery_end_for(&haze, daventry, fog), 33_750.0);
+        assert_eq!(scenery_limit_for(&haze, daventry, fog), 35_100.0);
+
+        for enclosed in ["Gnome", "temple1", "temple2", "temple3", "temple4"] {
+            let p = AtmosphereProfile::for_world(enclosed);
+            assert_eq!(p.height_fog, 0.0, "{enclosed} should disable ground mist");
+            assert_eq!(p.scenery_limit_scale, 1.0, "{enclosed} should not extend scenery limit");
+            assert_eq!(scenery_end_for(&haze, p, fog), haze.end, "{enclosed} should keep classic haze end");
+            assert_eq!(scenery_limit_for(&haze, p, fog), haze.visible, "{enclosed} should keep classic visible limit");
+        }
+    }
+
+    #[test]
+    fn fog_curve_and_height_fog_behave_as_designed() {
+        let daventry = AtmosphereProfile::for_world("Daventry");
+        let swamp = AtmosphereProfile::for_world("Swamp");
+        let gnome = AtmosphereProfile::for_world("Gnome");
+        let (start, end) = (18_000.0, 33_750.0);
+        let at_t = |t: f32| start + t * (end - start);
+
+        // Near Connor (d <= mist_start = 6,300) fog is zero, and at full fog (d == end) fog is 1.0 at every height.
+        for profile in [daventry, swamp, gnome] {
+            for dy in [-3_000.0, -1_800.0, 0.0, 1_400.0, 4_000.0] {
+                assert_eq!(atmospheric_haze_amount(0.0, start, end, dy, profile), 0.0);
+                assert_eq!(atmospheric_haze_amount(start * 0.35, start, end, dy, profile), 0.0);
+                assert_eq!(atmospheric_haze_amount(end, start, end, dy, profile), 1.0);
+            }
+        }
+
+        // Before haze_start (e.g. 14,000), ground mist at flat ground (dy = -1,800) is visible while roofs stay clear.
+        let early_ground = atmospheric_haze_amount(14_000.0, start, end, -1_800.0, daventry);
+        let early_roof = atmospheric_haze_amount(14_000.0, start, end, 1_400.0, daventry);
+        assert!(early_ground > 0.10, "expected visible early ground mist, got {early_ground}");
+        assert_eq!(early_roof, 0.0, "expected roofs clear before haze_start, got {early_roof}");
+
+        // At mid-distance (t = 0.5), flat ground mist is noticeably denser than cleared rooftops.
+        let mid_ground = atmospheric_haze_amount(at_t(0.5), start, end, -1_800.0, daventry);
+        let mid_roof = atmospheric_haze_amount(at_t(0.5), start, end, 1_400.0, daventry);
+        assert!(
+            mid_ground - mid_roof > 0.35,
+            "expected clear ground-vs-roof separation at mid-distance: ground {mid_ground}, roof {mid_roof}"
+        );
+
+        // When height_fog == 0.0 (enclosed worlds), height has no effect and h equals base_h.
+        let gnome_ground = atmospheric_haze_amount(at_t(0.5), start, end, -1_800.0, gnome);
+        let gnome_roof = atmospheric_haze_amount(at_t(0.5), start, end, 1_400.0, gnome);
+        assert_eq!(gnome_ground, gnome_roof);
+        assert!((gnome_ground - 0.5).abs() < 1e-6);
+
+        // Swamp mist is even denser than Daventry at flat ground height.
+        let swamp_ground = atmospheric_haze_amount(14_000.0, start, end, -1_800.0, swamp);
+        assert!(swamp_ground > early_ground, "expected swamp ({swamp_ground}) > daventry ({early_ground})");
     }
 
     #[test]

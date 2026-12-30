@@ -73,6 +73,8 @@ struct HazeParams {
     // z = scenery slope, w = scenery drawing limit.
     brightness: vec4<f32>,
     sky: vec4<f32>,
+    // x = curve power (1.0 linear), y = height fog strength (0.0 off), z/w unused.
+    atmosphere: vec4<f32>,
 };
 
 // One light of the scene (`scene_lights.rs`): position (world space; w = 1
@@ -356,7 +358,20 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
         if per_pixel {
             let d = length(in.world_position - view.world_position) * settings.game_units;
             let slope = select(haze_params.brightness.y, haze_params.brightness.z, settings.scenery == 1u);
-            h = clamp((d - haze_params.distances.x) * slope, 0.0, 1.0);
+            let t = clamp((d - haze_params.distances.x) * slope, 0.0, 1.0);
+            let curve = max(haze_params.atmosphere.x, 0.01);
+            let base_h = smoothstep(0.0, 1.0, select(0.0, pow(t, curve), t > 0.0));
+            let dy = (in.world_position.y - view.world_position.y) * settings.game_units;
+            let hf = haze_params.atmosphere.y;
+            let mist_start = haze_params.distances.x * 0.35;
+            let mist_end = max(haze_params.distances.x * 1.05, mist_start + 1.0);
+            let mist_dist = smoothstep(mist_start, mist_end, d);
+            let ground_mask = 1.0 - smoothstep(-1800.0, -100.0, dy);
+            let roof_mask = smoothstep(-400.0, 1400.0, dy);
+            let mid_bell = base_h * (1.0 - base_h) * 4.0;
+            let h_cleared = clamp(base_h - roof_mask * (hf * 0.65) * mid_bell, 0.0, 1.0);
+            let early_mist = mist_dist * ground_mask * min(hf * 0.55, 0.50);
+            h = clamp(h_cleared + early_mist * (1.0 - h_cleared), 0.0, 1.0);
             if settings.scenery == 1u {
                 fog_colour = mix(fog_colour, haze_params.sky.rgb, smoothstep(0.85, 1.0, h));
             }

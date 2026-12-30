@@ -4834,11 +4834,45 @@ placeholder like Original, releasing the previous map once unused.
 
 ## Enhanced haze and scenery distance (2026-12-30)
 
-**Steps 1 and 2 implemented. Steps 3 and 4 planned.** Enhanced calculates
-fog at each pixel. The shared 64-byte buffer holds separate fade rates
-for ordinary models and scenery, the scenery limit and the sky colour.
-Zero rates select the classic calculations. The buffer keeps its launch
-mode when the world or brightness changes. Particles use emitter fog.
+**Steps 1–4 implemented.** Enhanced calculates
+fog at each pixel. The shared 80-byte buffer (5 × `vec4<f32>`) holds
+separate fade rates for ordinary models and scenery, the scenery limit,
+the sky colour, and the per-world atmosphere tuning (`curve_power` and
+`height_fog`). Zero rates and `[1.0, 0.0, 0.0, 0.0]` atmosphere select
+the classic calculations. The buffer keeps its launch mode when the world
+or brightness changes. Particles use emitter fog.
+
+**Options → Enhancements** provides three controls right below Improved
+Shadows (persisted in `kq8r.cfg`, ignored in `--original`):
+- **Atmospheric Fog**: `Original` or `Enhanced` (default `Enhanced`).
+- **Draw Distance**: `100%`, `130%`, `150%`, `175%`, or `200%` (default
+  `130%`; enabled only when Atmospheric Fog is Enhanced; scales outdoor
+  scenery limit and fade end while keeping camera far planes updated).
+- **Height Fog**: `Off` or `On` (default `On`; enabled only when
+  Atmospheric Fog is Enhanced).
+
+Buildings, doors, and large static scenery (`radius >= 1,000`) are tagged
+at load time whenever the launch mode is Enhanced so toggling Atmospheric
+Fog live works without reloading the world. In `--original`, all three
+controls stay disabled for the entire session.
+
+In Enhanced mode, the three shaders apply a smooth fog curve
+(`smoothstep(0.0, 1.0, pow(t, curve_power))`) and camera-relative
+height fog calibrated to the normal ~1,800-unit camera height above flat
+ground. Low ground mist starts at 35% of `haze_start` (reaching full
+mist spread near 105% of `haze_start`, `dy` from `-1800` to `-100`)
+while clearing mid-distance rooftops (`dy` from `-400` to `+1400`) and
+keeping exact endpoints (`0` near the camera and `1` at full fog at
+every height). Outdoor worlds also extend non-scenery object fog end to
+`0.96×` of visibility (`25,920` in Daventry instead of `22,950`) so
+smaller props stay aligned with surrounding terrain and buildings while
+still finishing before their `1.0×` cutoff. Per-world `AtmosphereProfile`
+settings keep outdoor worlds at the 1.3× scenery limit (full fog at
+1.25×) with tuned curves and mist (Daventry and CastleD `1.25 / 0.48`,
+Swamp `0.85 / 0.68`, DeadCity `1.0 / 0.42`, Barren `1.10 / 0.38`,
+IceWorld/Snowexit `1.20 / 0.42`). Enclosed worlds (`Gnome`,
+`temple1`–`temple4`) keep their original `1.0×` visibility limit and
+fog end with height fog disabled.
 
 Scenery includes terrain, buildings, doors and static models with a
 bounding radius of at least 1,000 game units. The camera can see these

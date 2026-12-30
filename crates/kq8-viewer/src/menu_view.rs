@@ -2700,7 +2700,10 @@ pub fn menu_step(
                                 "cam3p" | "row3" => Some(3),
                                 "cam1p" | "row4" => Some(4),
                                 "improved_shadows" | "row5" => Some(5),
-                                "back" | "row6" => Some(ENH_BACK_ROW),
+                                "atmospheric_fog" | "row6" => Some(6),
+                                "draw_distance" | "row7" => Some(7),
+                                "height_fog" | "row8" => Some(8),
+                                "back" | "row9" => Some(ENH_BACK_ROW),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
