@@ -430,7 +430,7 @@ impl EnhancedOptionsState {
 // 2. Enhanced Graphics screen (`MenuScreen::Graphics` in Enhanced mode)
 // ---------------------------------------------------------------------------
 
-pub const ENH_GRA_ROW_COUNT: usize = 13;
+pub const ENH_GRA_ROW_COUNT: usize = 10;
 pub const ENH_GRA_ROW_RECTS: [[i32; 4]; ENH_GRA_ROW_COUNT] = {
     let mut rows = [ENH_BACK_RECT; ENH_GRA_ROW_COUNT];
     let mut n = 0;
@@ -442,8 +442,8 @@ pub const ENH_GRA_ROW_RECTS: [[i32; 4]; ENH_GRA_ROW_COUNT] = {
     rows
 };
 
-pub const ENH_GRA_BRIGHTNESS_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 399, ENH_SLIDER_RIGHT, 409];
-const ENH_GRA_SHADOW_BITS: [(usize, u32); 4] = [(7,1),(8,2),(9,4),(10,8)];
+pub const ENH_GRA_BRIGHTNESS_SLIDER_RECT: [i32; 4] = [ENH_SLIDER_LEFT, 309, ENH_SLIDER_RIGHT, 319];
+const ENH_GRA_ALL_SHADOWS_MASK: u32 = 0x0F;
 
 #[derive(Debug, Clone, Default)]
 pub struct EnhancedGraphicsState {
@@ -556,17 +556,15 @@ impl EnhancedGraphicsState {
         ]
     }
 
-    fn toggle_shadow_row(&self, row: usize, opts: &mut UserOptions) -> Vec<EnhancedAction> {
-        let Some(&(_, bit)) = ENH_GRA_SHADOW_BITS.iter().find(|&&(r, _)| r == row) else {
-            return Vec::new();
-        };
-        opts.shadow_mask ^= bit;
-        let on = opts.shadow_mask & bit != 0;
+    fn toggle_shadows(&self, opts: &mut UserOptions) -> Vec<EnhancedAction> {
+        let on = opts.shadow_mask & ENH_GRA_ALL_SHADOWS_MASK == 0;
+        opts.shadow_mask = if on { ENH_GRA_ALL_SHADOWS_MASK } else { 0 };
         vec![
             EnhancedAction::PlaySound("intrface.aud"),
             apply_graphics_action(opts),
             EnhancedAction::Note(format!(
-                "enhanced graphics shadow bit {bit:#x} (row {row}) -> {on} (mask={})",
+                "enhanced graphics Shadows -> {} (mask={})",
+                if on { "On" } else { "Off" },
                 opts.shadow_mask
             )),
         ]
@@ -604,8 +602,8 @@ impl EnhancedGraphicsState {
             }
             3 => self.step_fps_limit(delta, kq8r),
             6 => self.toggle_dynamic_lights(opts),
-            7..=10 => self.toggle_shadow_row(self.selected, opts),
-            11 => {
+            7 => self.toggle_shadows(opts),
+            8 => {
                 opts.brightness = step_slider_5(opts.brightness, delta);
                 vec![
                     apply_graphics_action(opts),
@@ -621,7 +619,7 @@ impl EnhancedGraphicsState {
     }
 
     pub fn set_brightness_from_x(&mut self, x: f32, opts: &mut UserOptions) -> Vec<EnhancedAction> {
-        self.selected = 11;
+        self.selected = 8;
         let val = slider_from_x(x);
         if opts.brightness == val {
             return Vec::new();
@@ -647,8 +645,8 @@ impl EnhancedGraphicsState {
                 self.list = Some(list);
                 vec![EnhancedAction::Note(format!("Graphics list row {}, {count} options",self.selected))]
             }
-            0 | 3..=10 => self.adjust_left_right(1,opts,kq8r),
-            12 => vec![
+            0 | 3..=7 => self.adjust_left_right(1,opts,kq8r),
+            9 => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
             ],
@@ -709,12 +707,9 @@ impl EnhancedGraphicsState {
             value(4, "Anti-Aliasing".into(), kq8r.anti_aliasing.label().into()),
             value(5, "Anisotropic Filtering".into(), kq8r.anisotropic.label()),
             value(6, texts.gra_rows[5].clone(), on_off(opts.dynamic_lighting, texts).to_string()),
-            value(7, texts.gra_rows[6].clone(), on_off(opts.shadow_mask & 0x01 != 0, texts).to_string()),
-            value(8, texts.gra_rows[7].clone(), on_off(opts.shadow_mask & 0x02 != 0, texts).to_string()),
-            value(9, texts.gra_rows[8].clone(), on_off(opts.shadow_mask & 0x04 != 0, texts).to_string()),
-            value(10, texts.gra_rows[9].clone(), on_off(opts.shadow_mask & 0x08 != 0, texts).to_string()),
+            value(7, "Shadows".into(), on_off(opts.shadow_mask & ENH_GRA_ALL_SHADOWS_MASK != 0, texts).to_string()),
             {
-                let r = ENH_GRA_ROW_RECTS[11];
+                let r = ENH_GRA_ROW_RECTS[8];
                 EnhancedRow {
                     row_rect: r,
                     label_rect: [40, r[1], 310, r[3]],
@@ -728,8 +723,8 @@ impl EnhancedGraphicsState {
                 }
             },
             EnhancedRow {
-                row_rect: ENH_GRA_ROW_RECTS[12],
-                label_rect: ENH_GRA_ROW_RECTS[12],
+                row_rect: ENH_GRA_ROW_RECTS[9],
+                label_rect: ENH_GRA_ROW_RECTS[9],
                 value_rect: None,
                 label: texts.gra_rows[11].clone(),
                 kind: EnhancedRowKind::Back,
@@ -1130,19 +1125,29 @@ mod tests {
         st.adjust_left_right(-1, &mut opts, &mut kq8r);
         assert_eq!(kq8r.fps_limit, FpsLimit::Cap15);
 
-        // Dynamic Lighting & Connor Shadows toggle.
+        // Dynamic Lighting & global Shadows toggle (controls all 4 shadow bits together).
         st.selected = 6;
         st.activate(&mut opts, &mut kq8r);
         assert!(!opts.dynamic_lighting);
         st.selected = 7;
         st.activate(&mut opts, &mut kq8r);
-        assert_eq!(opts.shadow_mask & 0x01, 0);
+        assert_eq!(opts.shadow_mask, 0);
+        st.activate(&mut opts, &mut kq8r);
+        assert_eq!(opts.shadow_mask, 0x0F);
+        // Partial legacy mask shows On and toggles cleanly to 0, then 0x0F.
+        opts.shadow_mask = 0x05;
+        assert_eq!(
+            st.view(&SubmenuTexts::default(), &opts, &kq8r).rows[7].kind,
+            EnhancedRowKind::Value { value: "On".into() }
+        );
+        st.adjust_left_right(-1, &mut opts, &mut kq8r);
+        assert_eq!(opts.shadow_mask, 0);
 
         // Brightness slider drag.
-        let (drag_acts, dragging) = st.click_at([430.0, 404.0], &mut opts, &mut kq8r);
+        let (drag_acts, dragging) = st.click_at([430.0, 314.0], &mut opts, &mut kq8r);
         assert!(dragging);
         assert!(drag_acts.is_empty(), "50% -> 50% produces no redundant action");
-        let (_, dragging) = st.click_at([529.0, 404.0], &mut opts, &mut kq8r);
+        let (_, dragging) = st.click_at([529.0, 314.0], &mut opts, &mut kq8r);
         assert!(dragging);
         assert_eq!(opts.brightness, 100);
 
@@ -1152,6 +1157,7 @@ mod tests {
         assert_eq!(view.rows.len(), ENH_GRA_ROW_COUNT);
         assert_eq!(view.rows[0].label, "Display Mode");
         assert_eq!(view.rows[3].label, "FPS Limit");
+        assert_eq!(view.rows[7].label, "Shadows");
     }
 
     #[test]

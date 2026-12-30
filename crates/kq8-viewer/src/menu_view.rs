@@ -2652,12 +2652,9 @@ pub fn menu_step(
                                 "aa" | "row4" => Some(4),
                                 "anisotropic" | "row5" => Some(5),
                                 "dynamic" | "row6" => Some(6),
-                                "connor_shadow" | "row7" => Some(7),
-                                "monster_shadow" | "row8" => Some(8),
-                                "char_shadow" | "row9" => Some(9),
-                                "obj_shadow" | "row10" => Some(10),
-                                "brightness" | "row11" => Some(11),
-                                "back" | "row12" => Some(12),
+                                "shadows" | "connor_shadow" | "row7" => Some(7),
+                                "brightness" | "row8" => Some(8),
+                                "back" | "row9" => Some(9),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {

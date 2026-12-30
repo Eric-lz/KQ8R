@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Combine Enhanced Graphics shadow toggles into one Shadows option
+
+- **Changed and why** - Replaced the four separate shadow toggles (`Connor Shadows`, `Monster Shadows`, `Character Shadows`, `Object Shadows`) on the Enhanced Graphics screen (`crates/kq8-core/src/kq8r_menu.rs`, `ENH_GRA_ROW_COUNT` 13 → 10) with a single **Shadows** toggle at row 7 that flips all four shadow bits together (`0x0F` ↔ `0x00`), shifting Brightness to row 8 and Back to row 9. Updated scripted click targets in `crates/kq8-viewer/src/menu_view.rs`. Original mode (`--original`) keeps the classic 4-row `GraphicsState` in `submenus.rs` untouched.
+- **Tested how and result** - `cargo test --release --offline --locked -p kq8-core kq8r_menu::` (8 passed, including full `0x0F` ↔ `0x00` and partial legacy mask `0x05` → `0x00` checks) and `submenus::tests::graphics` (1 passed). Built release `kq8-viewer` (0 new warnings). Ran muted Daventry menu smoke checks: Enhanced toggled `Shadows -> Off (mask=0)` and `Shadows -> On (mask=15)` (`ENH_EXIT=0`); `--original` opened classic Graphics (`ORIG_EXIT=0`).
+- **Not tested** - Visual menu layout, live shadow toggle during play, save/reload with shadows off, and merging into `path-tracing` (pending commits on `main` and `path-tracing`) are **not tested**.
+
 ## Merge main into path-tracing (2026-12-30)
 
 - **Changed** Brought in 19 commits from `main` through `a39a9777` (Modern camera polish, KQ8-REA fixes, Improved Shadows, Enhanced atmospheric fog & draw distance, and Windowed cursor-lock fix) into the `path-tracing` worktree (`--no-commit --no-ff`). Reconciled bind group slots, vertex outputs, Enhanced fog, Improved Shadows, and path-tracing reconstruction/plate shading across `building_light`, `ground_haze`, `object_light`, `smooth_view`, and `main.rs`, plus `MODLOG.md`, `STATUS.md`, and `docs/DESIGN.md`.
