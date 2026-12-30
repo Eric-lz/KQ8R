@@ -170,6 +170,8 @@ type Points = Arc<Vec<[f32; 3]>>;
 /// as `model_mesh` wrote them).
 #[derive(Component, Clone)]
 pub struct AnimSlot {
+    /// Index into the same packed corners used by the animated mesh.
+    pub topology: u32,
     pub source: Option<crate::load::FrameShape>,
     pub sequence: usize,
     pub node: usize,

@@ -73,6 +73,7 @@ pub fn install(app: &mut App, mode: GameMode) {
         return;
     }
     app.insert_resource(Frame { image, ..default() })
+        .init_resource::<crate::smooth_view::ShadowJoins>()
         .add_plugins(ExtractResourcePlugin::<Frame>::default())
         .add_systems(
             PostUpdate,
@@ -157,6 +158,54 @@ fn projection(center: Vec3, dir: Vec3) -> [[f32; 4]; 3] {
     ]
 }
 
+/// Match object_light.wesl model_corner. The tag holds the current node,
+/// six bits of progress toward its successor and a one-based join index.
+fn smooth_part(
+    pack: &kq8_data::anim_pack::Pack,
+    tag: u32,
+    topology: u32,
+    at: &GlobalTransform,
+    joins: &[(u32, f32)],
+    out: &mut Vec<Triangle>,
+) {
+    use kq8_data::anim_pack::{place, NodeFrame};
+    let node = &pack.node_frames[(tag & 0x3_ffff) as usize];
+    let amount = ((tag >> 18) & 63) as f32 / 63.0;
+    let next = &pack.node_frames[node.next as usize];
+    let join = (tag >> 24)
+        .checked_sub(1)
+        .and_then(|index| joins.get(index as usize))
+        .filter(|(_, weight)| *weight < 1.)
+        .and_then(|&(old, weight)| Some((pack.node_frames.get(old as usize)?, weight)));
+    let mesh = &pack.topologies[topology as usize];
+    let center = [node.ball[0], node.ball[1], node.ball[2]];
+    let corners: Vec<_> = mesh
+        .corners
+        .iter()
+        .map(|corner| {
+            let point = |n: &NodeFrame| {
+                Vec3::from(place(n, pack.points[(n.points + corner.point) as usize]))
+            };
+            let mut p = point(node);
+            if amount > 0. {
+                p = p.lerp(point(next), amount);
+            }
+            if let Some((old, weight)) = join {
+                p = point(old).lerp(p, weight);
+            }
+            let world = at.transform_point(Vec3::from(crate::to_bevy(p.to_array(), center)));
+            (Vec3::new(world.x, -world.z, world.y) * crate::UNITS_PER_METRE).to_array()
+        })
+        .collect();
+    out.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| {
+        [
+            corners[t[0] as usize],
+            corners[t[2] as usize],
+            corners[t[1] as usize],
+        ]
+    }));
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn collect(
     mut frame: ResMut<Frame>,
@@ -178,7 +227,12 @@ fn collect(
     visibility: Query<&Visibility>,
     meshes: Res<Assets<Mesh>>,
     sources: Option<Res<shadow_view::FrameSources>>,
-    mut stats: Local<Stats>,
+    (mut stats, gpu, tags, joins): (
+        Local<Stats>,
+        Option<Res<crate::anim_gpu::AnimGpu>>,
+        Query<&bevy::mesh::MeshTag>,
+        Res<crate::smooth_view::ShadowJoins>,
+    ),
 ) {
     let start = std::time::Instant::now();
     let dir = Vec3::from(shadow::direction(light.lights.suns.first().map(|s| s.aim)));
@@ -192,6 +246,16 @@ fn collect(
     let mut triangles = Vec::new();
     let mut animated = 0;
     if world.allow {
+        let smooth = gpu.as_deref().filter(|_| crate::smooth_view::on());
+        let add_part = |part, out: &mut Vec<Triangle>| {
+            if let Some(gpu) = smooth {
+                if let (Ok((at, _, Some(slot))), Ok(tag)) = (parts.get(part), tags.get(part)) {
+                    smooth_part(&gpu.pack, tag.value, slot.topology, at, &joins.0, out);
+                    return;
+                }
+            }
+            shadow_view::mesh_triangles(part, &parts, &meshes, sources, out);
+        };
         anim_view::shadow_frames(
             sim.as_deref(),
             doors.as_deref(),
@@ -200,9 +264,11 @@ fn collect(
             world.mask,
             &visibility,
             |root| {
-                triangles.extend(shadow_view::frame_triangles(
-                    root, &children, &parts, &meshes, sources,
-                ));
+                if let Ok(parts) = children.get(root) {
+                    for part in parts.iter() {
+                        add_part(part, &mut triangles);
+                    }
+                }
             },
         );
         animated = triangles.len();
@@ -217,7 +283,7 @@ fn collect(
             shown.clear();
             shadow_view::shown_meshes(root, &children, &visibility, &parts, &mut shown);
             for &part in &shown {
-                shadow_view::mesh_triangles(part, &parts, &meshes, sources, &mut triangles);
+                add_part(part, &mut triangles);
             }
         }
     }
@@ -236,8 +302,8 @@ fn collect(
     if stats.allow != Some(world.allow) || stats.frames.is_multiple_of(60) {
         stats.allow = Some(world.allow);
         let line = format!(
-            "Enhanced {SIDE}x{SIDE} span {SPAN} frame {} allowShadows {} animated triangles {animated}, object triangles {}, average CPU preparation {:.3} ms",
-            stats.frames, world.allow as u8, frame.vertices.len() - animated, stats.ms / stats.frames as f64,
+            "Enhanced {SIDE}x{SIDE} span {SPAN} frame {} allowShadows {} smooth={} animated triangles {animated}, object triangles {}, average CPU preparation {:.3} ms",
+            stats.frames, world.allow as u8, crate::smooth_view::on(), frame.vertices.len() - animated, stats.ms / stats.frames as f64,
         );
         if stats.log.is_none() {
             stats.log = crate::log::Log::create("shadow-map").ok();

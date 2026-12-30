@@ -3,6 +3,12 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-30 - Smooth animation poses for improved shadows
+
+- **Changed and why** — When both enhancements are on, animated shadow casters use the model's frame blend and movement transition weights to avoid stepping at 15 updates per second. Classic projections are unchanged.
+- **Build** — The first compile found a mesh tag field mismatch. Updated it to use `value` and `cargo check --offline -p kq8-viewer` passed with the existing unused method warning.
+- **Testing** — Runtime and unit tests **not tested** at the player's request. Use `cargo play --world Daventry --smooth` with Improved Shadows on and compare Connor's shadow while walking, stopping and turning. Compare with Smooth Animations off and with `cargo play --world Daventry --original`.
+
 ## 2026-12-30 - Improved Shadows menu switch
 
 **Changed and why**

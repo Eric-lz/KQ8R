@@ -4779,8 +4779,8 @@ The map spans 30,000 units **across** the sun's view, with Connor in the
 middle. It replaces the old vertical terrain and nearby building cutoffs.
 It does not keep an actor visible beyond the game's draw distance. Only
 eligible models write depth, so a floor between a caster and a lower
-surface cannot block the shadow. The model points still come from the
-animation frame cache, without interpolation between frames.
+surface cannot block the shadow. With smoothing off the model points
+come from the animation frame cache.
 
 ### Improved Shadows switch (2026-12-30)
 
@@ -4799,3 +4799,19 @@ changing which ones are hidden by gameplay. Switching back restores their
 normal camera layer. The depth image stays allocated for quick switching.
 The viewer log records each switch. `shadow-map.log` contains sun map
 counts and `shadows.log` keeps the classic object counts.
+
+### Smooth shadow poses (2026-12-30)
+
+1. Keep the same movement transition weights sent to the model shader
+   and the index of each part's triangles. Read the model's actual frame
+   and blend amount after animation updates.
+2. With Improved Shadows and Smooth Animations both enabled, place each
+   corner between frames and then blend from the previous movement, in
+   the same order as the visible model. Use the existing single depth pass.
+   Leave classic projection and gameplay timing alone.
+3. The player requested visual testing on their side. Only check compilation here.
+
+The sun pass uses the packed animation points already in memory. Each
+model part's mesh tag supplies the same frame and blend fraction the
+graphics card uses. The animation system shares the transition weights
+it just uploaded so the shadow never needs a separate timer.
