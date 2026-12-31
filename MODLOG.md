@@ -3,6 +3,32 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-31 - Daventry volumetric fog foundation
+
+- **Changed and why** - Saved the seven-step [plan](docs/VOLUMETRIC-FOG.md). Added an opt-in ambient grid before the distance blend on opaque surfaces. It replaces early camera-relative mist while active. No gameplay or save format changes.
+- **Tested how** - Run from this worktree in PowerShell.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- object_light::tests::
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog::tests::visibility --ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--sound','off','--no-ai','--turbo','--pt-bounces','1')
+$cycle = @('--key','pt,30','--key','pt,60','--key','pt,90','--frames','850')
+& $exe @view @cycle
+& $exe @view @cycle --pt-fog
+& $exe @view --pt-fog --original --frames 110
+Push-Location (New-Item -ItemType Directory -Force target/fog-step1-reload).FullName
+try {
+    & $exe @view --pt-fog --command 'setHaze 5000,10' --console 'save fogstep,20' --command 'setHaze 18000,30' --console 'load fogstep,40' --frames 1250
+} finally { Pop-Location }
+```
+
+- **Result** - 11 lighting tests and the GPU test passed. Across 32 rays, transmission at 18,000 units was 83.69-84.67%. On Vulkan RTX 4060 Ti, 320 x 240 final frame mean RGB changed from 19.591 to 22.165 in sunlight and 24.478 to 26.469 in bounce. Original-map comparison stayed 17.722. Forced `--original` logged only the PT bypass. Haze off and DeadCity skipped fog dispatch. Reload restored 5,000 and rebuilt the grid. Logs under `target/fog-step1-*/`.
+- **Issues** - Initial compile used the wrong GPU image size field. Corrected to the texture descriptor. Both build checks passed with the existing unused LightMode::next warning. Appearance, DX12 and isolated fog GPU time are **not tested**.
+- **Next** - Step 2 terrain, wind and indoor exclusion.
+
 ## 2026-12-31 - Enhanced door panel lighting
 
 - **Changed and why** - Three of Girldoor's four front corners are inside the frame shadow. The new `path_tracing/door_grid.rs` uses the current pose to find large rectangular door panels. The viewer and `sunlight.wesl` trace a 17 by 17 grid per panel. `object_light.wesl` blends the nearest four samples per pixel. The door keeps its original shape and continues casting shadows. Irregular panels and rows with insufficient space keep corner lighting.

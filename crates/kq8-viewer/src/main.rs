@@ -177,6 +177,7 @@ struct Args {
     surface_views: bool,
     ray_check: bool,
     direct_sun: bool,
+    pt_fog: bool,
     bounce: bool,
     bounce_count: u32,
     bounces_explicit: bool,
@@ -289,6 +290,7 @@ fn parse_args() -> Result<Args, String> {
         surface_views: false,
         ray_check: false,
         direct_sun: false,
+        pt_fog: false,
         bounce: false,
         bounce_count: 1,
         bounces_explicit: false,
@@ -350,6 +352,7 @@ fn parse_args() -> Result<Args, String> {
             "--original" => a.original = true,
             "--path-tracing" => a.path_tracing = true,
             "--pt-surfaces" => a.surface_views = true,
+            "--pt-fog" => a.pt_fog = true,
             "--pt-rays" => a.ray_check = true,
             "--pt-sun" => { a.direct_sun = true; a.ray_check = true; }
             "--pt-ambient" => {
@@ -661,6 +664,7 @@ Showing things:
   --path-tracing             enhanced Daventry ground lighting (requires path-tracing build, ] compares)
   --pt-surfaces              Daventry surface diagnostics without baking (path-tracing build, ] cycles)
   --pt-rays                  check Daventry ray hits on the display GPU without baking (path-tracing build)
+  --pt-fog                   opt into Daventry volumetric mist with live tracing and Enhanced height fog
   --pt-sun                   Daventry real-time sunlight and shadows (path-tracing build, ] compares)
   --pt-bounce                Daventry bounce mode ([ steps depth, Shift+[ reverses, ] compares)
   --pt-ambient MODE          bounce shadow fill off, flat or ao (default). Backslash cycles
@@ -944,7 +948,7 @@ fn main() -> ExitCode {
     };
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
-    let requested = args.path_tracing || args.surface_views || args.ray_check;
+    let requested = args.path_tracing || args.surface_views || args.ray_check || args.pt_fog;
     // In Enhanced path-tracing builds (outside model/bake/surface diagnostics),
     // prepare the display ray-tracing pass so the Options -> Graphics -> Ray Tracing
     // submenu can toggle Ray Tracing live without restarting (zero tracing cost while Off).
@@ -1173,6 +1177,9 @@ fn main() -> ExitCode {
             shadow_map::install(&mut app, game_mode, kq8r_settings.improved_shadows);
             #[cfg(feature = "path-tracing")]
             if opts.direct_sun {
+                if args.pt_fog {
+                    app.insert_resource(path_tracing::FogRequested);
+                }
                 let mut rt_lights = args.pt_lights.clone();
                 if !args.ambient_explicit {
                     rt_lights.fill_mode = match kq8r_settings.rt_shadow_fill {

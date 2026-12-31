@@ -237,6 +237,7 @@ mod tests {
             haze_params: Handle::default(),
             model_light: None,
             plate_map: None,
+            fog_volume: None,
             animated: false,
         }
     }

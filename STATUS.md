@@ -6,6 +6,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2026-12-31)
 
+- Daventry [volumetric fog step 1](docs/VOLUMETRIC-FOG.md) passed GPU readback, Vulkan, save/load and Original bypass checks.
+
 - Enhanced tracing samples large rectangular doors across the panel. Girldoor retained its frame shadows and lit upper interior through an open/close cycle and save/reload on Vulkan.
 - Enhanced path tracing now lets enclosed fixtures light their surroundings. Verified both Daventry lanterns and a save/reload on Vulkan. See the 2026-12-31 fixture entry in MODLOG.
 
@@ -133,6 +135,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
   - Logs: `kq8-artifacts/logs/` in dev mode (`kq8r/` in standalone mode).
 
 ## What doesn't work yet / Untested / Known issues
+
+- Volumetric mist still extends indoors. Step 2 adds terrain, wind and interior masks. Visual tuning and fog GPU cost are not tested.
 
 - **Path-tracing branch only.** Visual verification of the fullscreen lighting fix and its shadow boundaries is **not tested**. The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
 

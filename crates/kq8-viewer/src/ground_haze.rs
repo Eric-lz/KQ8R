@@ -59,6 +59,9 @@ pub struct GroundMaterial {
     pub sun_image: Option<Handle<Image>>,
     #[texture(7, filterable = false)]
     pub sun_geometry: Option<Handle<Image>>,
+    #[texture(10, dimension = "3d")]
+    #[sampler(11)]
+    pub fog_volume: Option<Handle<Image>>,
     #[texture(8, dimension = "2d_array", sample_type = "depth")]
     pub shadow_map: Handle<Image>,
     #[storage(9, read_only)]
@@ -125,6 +128,7 @@ pub fn ground_material(
         haze_params: light.haze_buffer.handle.clone(),
         sun_image: light.sun_image.clone(),
         sun_geometry: light.sun_geometry.clone(),
+        fog_volume: light.fog_volume.clone(),
         shadow_map: light.shadows.image.clone(),
         shadow_rows: light.shadows.rows.clone(),
         alpha_mode: AlphaMode::Opaque,

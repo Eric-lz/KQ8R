@@ -258,6 +258,9 @@ pub struct BuildingMaterial {
     pub sun_image: Option<Handle<Image>>,
     #[texture(11, filterable = false)]
     pub sun_geometry: Option<Handle<Image>>,
+    #[texture(12, dimension = "3d")]
+    #[sampler(13)]
+    pub fog_volume: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -304,7 +307,6 @@ impl Material for BuildingMaterial {
 
 /// Registers the shader and the material.
 pub fn add(app: &mut App) {
-    bevy::shader::load_shader_library!(app, "pt_reconstruction.wesl");
     embedded_asset!(app, "building_light.wesl");
     app.add_plugins(MaterialPlugin::<BuildingMaterial>::default());
 }
@@ -351,6 +353,7 @@ pub fn building_material(
         shadow_rows: light.shadows.rows.clone(),
         sun_image: light.sun_image.clone(),
         sun_geometry: light.sun_geometry.clone(),
+        fog_volume: light.fog_volume.clone(),
         alpha_mode: AlphaMode::Opaque,
     }
 }

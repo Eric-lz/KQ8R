@@ -126,3 +126,39 @@ fn reconstruction_tag(image: texture_2d<f32>, position: vec4f, eye_relative: vec
     return vec3f(f32(41u + 19u * category), select(197.0, 241.0, brighter_map),
                  f32(24u + 13u * decisions)) / 255.0;
 }
+
+
+// RGB is linear light arriving through the mist. W is the remaining
+// visibility. Distance haze still reaches the scripted colour at its end.
+struct FoggedSurface {
+    rgb: vec3f,
+    haze: f32,
+}
+
+fn surface_fog(volume: texture_3d<f32>, volume_sampler: sampler, position: vec4f, viewport: vec4f,
+               lit: vec3f, d: f32, dy: f32, start: f32, base_h: f32, atmosphere: vec4f,
+               opaque: bool) -> FoggedSurface {
+    let hf = atmosphere.y;
+    let roof_mask = smoothstep(-400.0, 1400.0, dy);
+    let mid_bell = base_h * (1.0 - base_h) * 4.0;
+    let h_cleared = clamp(base_h - roof_mask * (hf * 0.65) * mid_bell, 0.0, 1.0);
+    // The shared buffer enables this only in traced view 4. Bevy binds a
+    // single texel for a missing volume, so retain ordinary mist there.
+    if atmosphere.z > 0.5 && opaque && all(textureDimensions(volume, 0) > vec3u(1u)) {
+        let uv = (position.xy - viewport.xy) / viewport.zw;
+        let slices = f32(textureDimensions(volume, 0).z);
+        // Each slice stores the integral through its far boundary. Interpolate
+        // the first interval from clear air and clamp past the final slice.
+        let slice_end = clamp(d / 18000.0, 0.0, 1.0) * slices;
+        let depth = (max(slice_end, 1.0) - 0.5) / slices;
+        let sample = textureSampleLevel(volume, volume_sampler, vec3f(uv, depth), 0.0);
+        let fog = mix(vec4f(0.0, 0.0, 0.0, 1.0), sample, min(slice_end, 1.0));
+        return FoggedSurface(lit * fog.a + fog.rgb, h_cleared);
+    }
+    let mist_start = start * 0.35;
+    let mist_end = max(start * 1.05, mist_start + 1.0);
+    let mist_dist = smoothstep(mist_start, mist_end, d);
+    let ground_mask = 1.0 - smoothstep(-1800.0, -100.0, dy);
+    let early_mist = mist_dist * ground_mask * min(hf * 0.55, 0.50);
+    return FoggedSurface(lit, clamp(h_cleared + early_mist * (1.0 - h_cleared), 0.0, 1.0));
+}

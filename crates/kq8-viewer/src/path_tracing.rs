@@ -6,6 +6,12 @@ use kq8_data::{lightmap::LightMap, lights::Lights};
 use kq8_pt_lab::scene::Vertex;
 use std::time::Instant;
 
+mod fog;
+
+/// Installed only in an Enhanced session with the live lighting pass.
+#[derive(Resource)]
+pub(crate) struct FogRequested;
+
 fn paint(look: &load::Look) -> Option<[f32; 4]> {
     let rgb = match look {
         load::Look::Color(c) => c.map(f32::from),
@@ -251,6 +257,7 @@ use std::sync::Arc;
 #[derive(Resource, Clone)]
 struct SunFrame {
     pass: Arc<Sunlight>,
+    volume: Option<(Arc<fog::Fog>, Handle<Image>)>,
     // None keeps the two-way --pt-sun comparison.
     bounce: Option<bool>,
     filtered: bool,
@@ -312,7 +319,11 @@ fn setup_sun(
             TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT | usage;
         image
     };
+    let fog_pass = world.contains_resource::<FogRequested>().then(|| {
+        Arc::new(fog::Fog::new(world.resource::<RenderDevice>().wgpu_device()))
+    });
     let mut images = world.resource_mut::<Assets<Image>>();
+    let volume = fog_pass.map(|pass| (pass, images.add(fog::Fog::image())));
     let mut usage = TextureUsages::COPY_SRC;
     if pass.supports_filter() { usage |= TextureUsages::STORAGE_BINDING; }
     let target = images.add(trace_image(TextureFormat::Rgba16Float, usage));
@@ -329,6 +340,7 @@ fn setup_sun(
         .unwrap_or(kq8_core::kq8r_settings::RayTracingMode::Bounce);
     let mut light = world.resource_mut::<crate::object_light::ObjectLight>();
     light.model_light = Some(model_light.clone());
+    light.fog_volume = volume.as_ref().map(|(_, image)| image.clone());
     light.sun_image = Some(target.clone());
     light.sun_geometry = Some(geometry.clone());
     light.surface_view = Some(if initial_mode == kq8_core::kq8r_settings::RayTracingMode::Off {
@@ -370,6 +382,7 @@ fn setup_sun(
         filtered: pass.supports_filter(),
         water: false,
         pass: Arc::new(pass),
+        volume,
         bounce: bounce.then_some(initial_bounce),
         depth: 1,
         material: BounceMaterial::Original,
@@ -566,7 +579,7 @@ pub fn add_sun(
                 .after(toggle)
                 .run_if(crate::world_build::running),
         )
-        .add_systems(PostUpdate, sync_menu_settings);
+        .add_systems(PostUpdate, sync_menu_settings.before(crate::object_light::sync_fog_settings));
     }
     app.add_systems(PostUpdate, pack_props.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
     app.sub_app_mut(RenderApp)
@@ -1026,6 +1039,12 @@ fn extract_sun(
         if let Some(frame) = scene.as_ref().and_then(|s| s.sunlight.as_ref()) {
             let mut current = frame.clone();
             current.diagnostic = lights.as_ref().is_some_and(|l| l.surface_view == Some(5));
+            if !lights.as_ref().is_some_and(|l| {
+                l.surface_view == Some(4) && l.haze_on && l.haze_buffer.per_pixel()
+                    && l.haze_buffer.fog_options().height_fog
+            }) {
+                current.volume = None;
+            }
             if let Some(control) = control.as_ref() {
                 current.water = control.water;
                 current.filtered = control.filtered && current.pass.supports_filter();
@@ -1226,6 +1245,7 @@ fn draw_sun(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut previous_model: Local<Option<AssetId<Image>>>,
+    mut last_volume: Local<Option<AssetId<Image>>>,
     mut progress: Local<(
         Option<AssetId<Image>>,
         Option<(u32, BounceMaterial, bool, [f32; 2], bool)>,
@@ -1235,6 +1255,7 @@ fn draw_sun(
 ) {
     let Some(frame) = frame else {
         progress.0 = None;
+        *last_volume = None;
         if let Some(row) = previous_model.take().and_then(|id| images.get(id)) {
             kq8_pt_lab::sunlight::clear_model_light(&queue, &row.texture);
         }
@@ -1250,6 +1271,20 @@ fn draw_sun(
     let clip = view
         .clip_from_world
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
+    let volume = frame.volume.as_ref().and_then(|(pass, handle)| {
+        let grid = images.get(handle)?;
+        pass.draw(device.wgpu_device(), &queue, &grid.texture_view,
+            clip.inverse(), view.world_from_view.translation().into());
+        Some((handle.id(), grid.texture_descriptor.size))
+    });
+    let active = volume.map(|(id, _)| id);
+    if active != *last_volume {
+        let state = volume.map_or_else(|| "off".to_owned(), |(_, size)| {
+            format!("active grid={}x{}x{} ambient", size.width, size.height, size.depth_or_array_layers)
+        });
+        frame.shared.log.lock().unwrap().summary(format!("PT: fog {state}"));
+        *last_volume = active;
+    }
     let mut params: SunParams = [[0.; 4]; 9 + 3 * MAX_LIGHTS];
     params[..4].copy_from_slice(&clip.to_cols_array_2d());
     // eye.w selects the measurement, reconstruction or material comparison draw.

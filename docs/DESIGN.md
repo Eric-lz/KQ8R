@@ -5448,3 +5448,9 @@ Make every path-tracing setting work directly from **Options → Graphics → Ra
 1. The stock survey casts 256 rays around each model point light in every frame, including shared shapes from `GAME/Common`.
 2. Enhanced bounce lighting gathers active points once before packing static and animated props. For each matching owner, test 128 directions from each point against its opaque faces. Stop at the first escape. When one point is completely blocked, omit that prop from the shared shadow geometry for this frame. It still receives light. This also removes its shadow from sunlight and other lights, and a very small opening can fall between samples.
 3. Verified open and closed fixtures, spawn and Pub diagnostics, save/reload and original-mode isolation. See MODLOG for measurements.
+
+### Volumetric fog experiment (2026-12-31, path-tracing only)
+
+Plan in [VOLUMETRIC-FOG.md](VOLUMETRIC-FOG.md). Step 1 adds an opt-in Daventry camera grid before surface rendering. Compute accumulated ambient light and visibility per depth slice on the GPU. Sample it in the three material shaders before the existing haze blend. Keep distance endpoints, scripts, saves and gameplay unchanged. Only active Enhanced tracing may run this pass. Check numeric visibility, fallback and --original isolation before terrain or light work.
+
+**Step 1 implemented.** The live Daventry lighting pass builds a 240 x 135 x 96 volume when requested. Each cell holds accumulated blue-gray light and remaining visibility out to 18,000 game units. A shared haze flag selects this in place of early ground mist for opaque surfaces while tracing, haze and Enhanced height fog are on. The volume is rebuilt each frame and never enters a save.

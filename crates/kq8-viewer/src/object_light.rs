@@ -149,6 +149,9 @@ pub struct ObjectMaterial {
     pub model_light: Option<Handle<Image>>,
     #[texture(10)]
     pub plate_map: Option<Handle<Image>>,
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub fog_volume: Option<Handle<Image>>,
     /// Drawn from the animation buffers (a topology mesh and a `MeshTag`)
     /// instead of a finished mesh.
     pub animated: bool,
@@ -457,6 +460,7 @@ pub struct HazeBuffer {
     mode: GameMode,
     atmosphere: AtmosphereProfile,
     fog: FogOptions,
+    volume_active: bool,
 }
 
 impl HazeBuffer {
@@ -531,7 +535,7 @@ fn pixel_slope(haze: &Haze, active: bool, profile: AtmosphereProfile, fog: FogOp
 /// The first two rows retain the original world settings. The third holds
 /// brightness, ordinary slope, scenery slope and scenery limit. The fourth
 /// row lets the last part of the fade meet a differently coloured sky. The
-/// fifth row carries the Enhanced curve power and subtle height-fog strength.
+/// fifth row carries the Enhanced curve power, height-fog strength and live volume flag.
 fn haze_buffer_data(
     mode: GameMode,
     haze: &Haze,
@@ -539,14 +543,16 @@ fn haze_buffer_data(
     brightness: f32,
     profile: AtmosphereProfile,
     fog: FogOptions,
+    volume_active: bool,
 ) -> Vec<[f32; 4]> {
     let active = mode.is_enhanced() && fog.atmospheric_fog == AtmosphericFog::Enhanced;
     let (slope, limit, atmosphere) = if active {
         let hf = if fog.height_fog { profile.height_fog } else { 0.0 };
+        let volume = if volume_active && haze_on && hf > 0.0 { 1.0 } else { 0.0 };
         (
             1.0 / (scenery_end_for(haze, profile, fog) - haze.start).max(0.001),
             scenery_limit_for(haze, profile, fog),
-            [profile.curve_power, hf, 0.0, 0.0],
+            [profile.curve_power, hf, volume, 0.0],
         )
     } else {
         (0.0, 0.0, [1.0, 0.0, 0.0, 0.0])
@@ -562,15 +568,13 @@ fn haze_buffer_data(
 
 /// Builds a [`ShaderBuffer`] from the current haze, brightness, and atmosphere state.
 fn haze_buffer(
-    mode: GameMode,
+    buffer: &HazeBuffer,
     haze: &Haze,
     haze_on: bool,
     brightness: f32,
-    profile: AtmosphereProfile,
-    fog: FogOptions,
 ) -> ShaderBuffer {
     ShaderBuffer::new(
-        haze_buffer_data(mode, haze, haze_on, brightness, profile, fog),
+        haze_buffer_data(buffer.mode, haze, haze_on, brightness, buffer.atmosphere, buffer.fog, buffer.volume_active),
         RenderAssetUsages::default(),
     )
 }
@@ -578,7 +582,7 @@ fn haze_buffer(
 /// Rewrites the shared GPU [`HazeBuffer`] in O(1) without touching materials.
 pub fn write_haze_buffer(buffers: &mut Assets<ShaderBuffer>, buffer: &HazeBuffer, haze: &Haze, haze_on: bool, brightness: f32) {
     if let Some(mut b) = buffers.get_mut(&buffer.handle) {
-        *b = haze_buffer(buffer.mode, haze, haze_on, brightness, buffer.atmosphere, buffer.fog);
+        *b = haze_buffer(buffer, haze, haze_on, brightness);
     }
 }
 
@@ -596,14 +600,19 @@ pub fn sync_fog_settings(
     if !haze_res.is_enhanced_launch() {
         return;
     }
-    let Some(menu) = menu else { return };
-    if !haze_res.apply_settings(&menu.kq8r_settings) {
+    let Some(mut light) = light else { return };
+    let settings_changed = menu.is_some_and(|menu| haze_res.apply_settings(&menu.kq8r_settings));
+    let volume_active = light.surface_view == Some(4) && light.fog_volume.is_some();
+    if !settings_changed && haze_res.volume_active == volume_active {
         return;
     }
+    haze_res.volume_active = volume_active;
     let haze_buf = haze_res.clone();
-    let Some(mut light) = light else { return };
     light.haze_buffer = haze_buf.clone();
     write_haze_buffer(&mut buffers, &haze_buf, &light.haze, light.haze_on, light.brightness);
+    if !settings_changed {
+        return;
+    }
     let min_far = haze_buf.scenery_limit(&light.haze) / UNITS_PER_METRE + 1.0;
     for mut proj in &mut cameras {
         if let Projection::Perspective(p) = proj.as_mut() {
@@ -626,6 +635,7 @@ pub fn sync_fog_settings(
 /// Registers the shader and the material, and the scene's light list
 /// (M1 7c) plus shared haze buffer (`HazeBuffer`) that materials share.
 pub fn add(app: &mut App, mode: GameMode) {
+    bevy::shader::load_shader_library!(app, "pt_reconstruction.wesl");
     embedded_asset!(app, "object_light.wesl");
     app.add_plugins(MaterialPlugin::<ObjectMaterial>::default());
     let (haze, haze_on, brightness) = {
@@ -644,12 +654,14 @@ pub fn add(app: &mut App, mode: GameMode) {
             height_fog: false,
         }
     };
-    let haze_buf = HazeBuffer {
-        handle: buffers.add(haze_buffer(mode, &haze, haze_on, brightness, atmosphere, fog)),
+    let mut haze_buf = HazeBuffer {
+        handle: Handle::default(),
         mode,
         atmosphere,
         fog,
+        volume_active: false,
     };
+    haze_buf.handle = buffers.add(haze_buffer(&haze_buf, &haze, haze_on, brightness));
     let anim = crate::anim_gpu::AnimBuffers::new(&mut buffers);
     {
         let mut light = app.world_mut().resource_mut::<ObjectLight>();
@@ -699,6 +711,7 @@ pub struct ObjectLight {
     pub surface_view: Option<u32>,
     pub sun_image: Option<Handle<Image>>,
     pub sun_geometry: Option<Handle<Image>>,
+    pub fog_volume: Option<Handle<Image>>,
     pub model_light: Option<Handle<Image>>,
     /// The scene's light list (M1 7c), set by `add`.
     pub scene_lights: Handle<ShaderBuffer>,
@@ -724,6 +737,7 @@ impl ObjectLight {
             surface_view: None,
             sun_image: None,
             sun_geometry: None,
+            fog_volume: None,
             model_light: None,
             scene_lights: Handle::default(),
             shadows: default(),
@@ -1093,6 +1107,7 @@ pub fn object_material(look: Look, shading: Shading, light: &ObjectLight, images
         haze_params: light.haze_buffer.handle.clone(),
         model_light: None,
         plate_map: None,
+        fog_volume: light.fog_volume.clone(),
         animated: false,
     }
 }
@@ -1423,12 +1438,17 @@ mod tests {
         let fog_200 = FogOptions { draw_distance: DrawDistance::P200, ..fog };
         let expected_model_end = 25_920.0; // 0.96 * 27_000
         for on in [true, false] {
-            let original = haze_buffer_data(GameMode::Original, &haze, on, 1.4, daventry, fog);
-            let enhanced = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog);
-            let switched_off = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_off);
-            let no_hf = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_no_hf);
-            let far_200 = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_200);
-            let enclosed = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, gnome, fog_200);
+            let original = haze_buffer_data(GameMode::Original, &haze, on, 1.4, daventry, fog, false);
+            let enhanced = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog, false);
+            let switched_off = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_off, false);
+            let no_hf = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_no_hf, false);
+            let far_200 = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_200, false);
+            let enclosed = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, gnome, fog_200, false);
+            let volume = haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog, true);
+            assert_eq!(volume[4][2], if on { 1.0 } else { 0.0 });
+            assert_eq!(haze_buffer_data(GameMode::Original, &haze, on, 1.4, daventry, fog, true), original);
+            assert_eq!(haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_off, true), switched_off);
+            assert_eq!(haze_buffer_data(GameMode::Enhanced, &haze, on, 1.4, daventry, fog_no_hf, true), no_hf);
             assert_eq!(original.len(), 5);
             assert_eq!(enhanced.len(), 5);
             assert_eq!(enhanced[..2], original[..2]);
@@ -1458,7 +1478,7 @@ mod tests {
         let profile = AtmosphereProfile::for_world("Daventry");
         let fog = FogOptions::default();
         assert_eq!(
-            haze_buffer_data(GameMode::Original, &haze, true, 1.0, profile, fog),
+            haze_buffer_data(GameMode::Original, &haze, true, 1.0, profile, fog, false),
             vec![
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 1.0],
@@ -1468,7 +1488,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            haze_buffer_data(GameMode::Original, &haze, false, 1.4, profile, fog),
+            haze_buffer_data(GameMode::Original, &haze, false, 1.4, profile, fog, false),
             vec![
                 [18_000.0, 22_950.0, haze.ground_start(), 27_000.0],
                 [0.1, 0.2, 0.3, 0.0],
@@ -1690,6 +1710,7 @@ mod tests {
             haze_params: Handle::default(),
             model_light: None,
             plate_map: None,
+            fog_volume: None,
             animated: false,
         };
         let mut cache = None;

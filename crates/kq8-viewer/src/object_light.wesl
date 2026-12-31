@@ -26,6 +26,7 @@
 // multiplier, and a blend towards the haze colour (solid) or a fade
 // (see-through).
 
+import package::pt_reconstruction::surface_fog;
 import bevy_pbr::render::{
     mesh_functions,
     view_transformations::position_world_to_clip,
@@ -76,7 +77,7 @@ struct HazeParams {
     // z = scenery slope, w = scenery drawing limit.
     brightness: vec4<f32>,
     sky: vec4<f32>,
-    // x = curve power (1.0 linear), y = height fog strength (0.0 off), z/w unused.
+    // x = curve power (1.0 linear), y = height fog strength (0.0 off), z = traced volume enabled.
     atmosphere: vec4<f32>,
 };
 
@@ -95,6 +96,8 @@ struct SceneLights {
     lights: array<SceneLight>,
 };
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var fog_volume: texture_3d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(12) var fog_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> settings: Settings;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var colour_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var colour_sampler: sampler;
@@ -602,16 +605,11 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
             let curve = max(haze_params.atmosphere.x, 0.01);
             let base_h = smoothstep(0.0, 1.0, select(0.0, pow(t, curve), t > 0.0));
             let dy = (in.world_position.y - view.world_position.y) * settings.game_units;
-            let hf = haze_params.atmosphere.y;
-            let mist_start = haze_params.distances.x * 0.35;
-            let mist_end = max(haze_params.distances.x * 1.05, mist_start + 1.0);
-            let mist_dist = smoothstep(mist_start, mist_end, d);
-            let ground_mask = 1.0 - smoothstep(-1800.0, -100.0, dy);
-            let roof_mask = smoothstep(-400.0, 1400.0, dy);
-            let mid_bell = base_h * (1.0 - base_h) * 4.0;
-            let h_cleared = clamp(base_h - roof_mask * (hf * 0.65) * mid_bell, 0.0, 1.0);
-            let early_mist = mist_dist * ground_mask * min(hf * 0.55, 0.50);
-            h = clamp(h_cleared + early_mist * (1.0 - h_cleared), 0.0, 1.0);
+            let fog = surface_fog(fog_volume, fog_sampler, in.position, view.viewport,
+                lit.rgb, d, dy, haze_params.distances.x, base_h, haze_params.atmosphere,
+                settings.base_colour.a >= 1.0);
+            lit = vec4f(fog.rgb, lit.a);
+            h = fog.haze;
             if settings.scenery == 1u {
                 fog_colour = mix(fog_colour, haze_params.sky.rgb, smoothstep(0.85, 1.0, h));
             }

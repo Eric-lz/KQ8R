@@ -5084,6 +5084,7 @@ rules 7 and 10. Direction and position displays are our additions.
 | Daventry prototype | Basis |
 | --- | --- |
 | Viewer `main.rs`, `world_build.rs` and `gui_view.rs` | User request for an in-game comparison, existing M7 mode selection and scripted key handling. These switches are KQ8R additions. |
+| Viewer `path_tracing/fog.rs`, `fog.wesl` and `surface_fog` in `pt_reconstruction.wesl` | New Enhanced rendering experiment from [the volume plan](../VOLUMETRIC-FOG.md). The existing distance blend, palette and scripted haze follow [object lighting](../behaviour/object-lighting.md) rules 19-23 and 27-33a. |
 | Viewer `path_tracing.rs` | [Terrain](../behaviour/terrain.md), [objects](../behaviour/objects.md) and [object lighting](../behaviour/object-lighting.md) rules 1–3. Reuses the viewer's decoded surface triangles, building placements, materials and sun directions. |
 | `kq8-pt-lab/src/lib.rs`, `scene.rs`, `gpu.rs` and `sun.wesl` | Original enhancement. The GPU helper builds a triangle tree, then samples open sky, sunlight and one diffuse bounce. Sampling, colour estimates and brightness are our choices. |
 | Viewer `light_view.rs` | [Terrain lighting](../behaviour/terrain-lighting.md) rules 2, 7, 10 and 11 and [object lighting](../behaviour/object-lighting.md) rule 26 for the existing map swaps, sampling and point light restoration. The comparison map is temporary and never enters a save. |
