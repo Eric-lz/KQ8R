@@ -3,6 +3,24 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-31 - Fix v0.7.0 release CI debug-profile test panics (`texture_image` & SMAA shader patch test)
+
+- **Changed and why**
+  - **Root cause of `v0.7.0` GitHub Actions failure:** Both `build-windows` and `build-linux` failed in `cargo test --workspace` (which runs in Cargo's default **debug** profile without `--include-ignored`), whereas the local tests in commit `ce48747a` had been run with `--release` and `--include-ignored --test-threads=1`:
+    1. **`crates/kq8-viewer/src/object_light.rs` (`texture_image`):** `texture_image` built a multi-level RGBA8 sRGB mipmap buffer (`mip_level_count > 1`) and passed it to `bevy::image::Image::new(...)` *before* setting `image.texture_descriptor.mip_level_count = mip_level_count`. `Image::new` runs `debug_assert_eq!(pixel_count(size) * pixel_size, data.len())` assuming a single mip level, which is stripped in `--release` but panicked in debug builds across 5 `anisotropic` / `object_light` unit tests (and on debug `cargo run` world loads). Switched `texture_image` to `Image::new_uninit(...)`, set `mip_level_count` and `data` directly, and added a `debug_assert_eq!` against the full mip-chain byte count.
+    2. **`crates/kq8-viewer/src/anti_alias.rs` (`tests::smaa_shader_patch_applies_cleanly_to_bevy_embedded_asset`):** The test added `AssetPlugin::default()` without `TaskPoolPlugin::default()`. When run after `--include-ignored` GPU tests in the same process, `DefaultPlugins` had already initialized `IoTaskPool`; when run under `cargo test --workspace` (which skips `#[ignore]` tests), `AssetPlugin` panicked with `The IoTaskPool has not been initialized yet`. Added `TaskPoolPlugin::default()` before `AssetPlugin::default()`.
+- **Tested how and result**
+  - `cargo test --workspace` (debug profile, full workspace suite) → **all 1,095 tests passed; 0 failed** (`kq8-audio`: 5, `kq8-cli`: 6, `kq8-core`: 822, `kq8-data`: 169, `kq8-viewer`: 93 passed / 4 ignored).
+  - `cargo test -p kq8-viewer --bin kq8r -- anti_alias::tests::smaa_shader_patch_applies_cleanly_to_bevy_embedded_asset --exact` (isolated single-test process, debug) → `1 passed; 0 failed`.
+  - `cargo test -p kq8-viewer --bin kq8r -- --ignored --test-threads=1` (all 4 GPU readback tests, debug profile) → `4 passed; 0 failed`.
+  - `cargo build --release -p kq8-viewer --features no-console` (matches Windows release CI step) → exited 0, 0 new warnings.
+  - Bounded headless Daventry smoke checks in **both** profiles and **both** launch modes (`--game .\MASK --world Daventry --turbo --no-ai`):
+    - Release Enhanced (`--frames 60`): `RESULT: PASS`, exit 0.
+    - Release Original (`--original --frames 60`): `RESULT: PASS`, exit 0 (`37` classic pipelines, no Enhanced AA/anisotropic systems).
+    - Debug Enhanced (`--frames 30`): `RESULT: PASS`, exit 0 (`anti-aliasing` SMAA Ultra patch + `anisotropic` 16x live rebind active, no `debug_assert` panic).
+    - Debug Original (`--original --frames 30`): `RESULT: PASS`, exit 0 (no Enhanced AA/anisotropic lines).
+- **Not tested** - Linux runner (`ubuntu-latest`) execution on GitHub Actions will be verified once `v0.7.0` is re-tagged and pushed.
+
 ## 2026-12-31 - Fix Bevy 0.20 SMAA edge detection on dim sRGB ViewTarget scenes
 
 - **Changed and why**

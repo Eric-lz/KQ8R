@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn smaa_shader_patch_applies_cleanly_to_bevy_embedded_asset() {
         let mut app = App::new();
-        app.add_plugins(AssetPlugin::default());
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()));
         app.init_asset::<Image>();
         app.add_plugins(bevy::anti_alias::smaa::SmaaPlugin);
         patch_embedded_smaa_shader(&mut app).expect("embedded smaa.wesl should patch cleanly");

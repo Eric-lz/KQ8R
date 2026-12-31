@@ -878,14 +878,27 @@ fn generate_rgba8_srgb_mipmaps(width: u32, height: u32, mut data: Vec<u8>) -> (V
 /// unchanged. `anisotropic::sync` (Enhanced only) lifts the clamp for 4x/8x/16x.
 pub fn texture_image(width: u32, height: u32, rgba: Vec<u8>, address: ImageAddressMode) -> Image {
     let (data, mip_level_count) = generate_rgba8_srgb_mipmaps(width, height, rgba);
-    let mut image = Image::new(
+    let expected_bytes: usize = mip_chain_dimensions(width, height)
+        .into_iter()
+        .take(mip_level_count as usize)
+        .map(|(w, h)| (w as usize) * (h as usize) * 4)
+        .sum();
+    debug_assert_eq!(
+        data.len(),
+        expected_bytes,
+        "Mipmapped RGBA8 pixel data length must match full mip chain byte count"
+    );
+    // Use `Image::new_uninit` rather than `Image::new`: Bevy's `Image::new`
+    // debug-asserts single-mip byte length (`width * height * 4 == data.len()`)
+    // before `mip_level_count` can be set, which panics in debug builds/tests.
+    let mut image = Image::new_uninit(
         Extent3d { width, height, depth_or_array_layers: 1 },
         TextureDimension::D2,
-        data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
     image.texture_descriptor.mip_level_count = mip_level_count;
+    image.data = Some(data);
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: address,
         address_mode_v: address,
