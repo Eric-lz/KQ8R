@@ -5215,10 +5215,22 @@ it just uploaded so the shadow never needs a separate timer.
 3. Check settings migration, cycling, projection stability, live changes
    and both launch modes using focused tests and logs.
 
-Medium uses 2048 × 2048 depth samples (16 MiB) and High uses 4096 × 4096
-(64 MiB). Both cover 30,000 units across. On resume the viewer replaces
+Medium uses 2048 × 2048 depth samples and High uses 4096 × 4096, stored
+as a 6-layer `Depth16Unorm` `2d_array` (`shadow_map.rs`: 48 MiB at Medium,
+192 MiB at High; ~0.92 game-unit depth resolution across the 60,000-unit
+depth range). Layers `0..3` hold nearest caster depths and layers `3..6`
+hold three depth-peeled building occluder bands (`BuildingShadows` cached
+and re-rendered only when snapped projection rows or building geometry
+change; `BLDG_PEEL_GAP = 480 / 60,000` collapses thin roofs/walls/slabs,
+`CASTER_PEEL_GAP = 30 / 60,000` keeps indoor casters close to ceilings
+active). Both `building_light.wesl` and `ground_haze.wesl` pick each tap's
+band independently so casters above a solid roof or upper floor cannot
+shadow lower floors while indoor casters still shadow the floor beneath
+them. `building_light` also binds `Mesh::ATTRIBUTE_NORMAL` to skip
+back-facing/ceiling surfaces and apply slope-scaled bias and grazing fade.
+Both qualities cover 30,000 units across. On resume the viewer replaces
 the image for current ground and building materials and remembers the
-new image for future materials and world loads. Off uses a one-pixel
+new image for future materials and world loads. Off uses a `1×1×6`
 placeholder like Original, releasing the previous map once unused.
 
 ## Enhanced haze and scenery distance (2026-12-30)
@@ -5263,10 +5275,13 @@ IceWorld/Snowexit `1.20 / 0.42`). Enclosed worlds (`Gnome`,
 `temple1`–`temple4`) keep their original `1.0×` visibility limit and
 fog end with height fog disabled.
 
-Scenery includes terrain, buildings, doors and static models with a
-bounding radius of at least 1,000 game units. The camera can see these
-out to 130% of the world's current visibility distance. Fog starts at
-the world's usual distance and reaches full strength at 125% of visibility.
+Scenery includes terrain, buildings, doors, static models, and plain
+animated scenery (excluding characters and gameplay movers like boulders,
+lava tiles, and push tiles) with a visual bounding-ball radius of at
+least 1,000 game units (in Enhanced launches only). The camera can see
+these out to 130% of the world's current visibility distance (or the
+selected Draw Distance scale). Fog starts at the world's usual distance
+and reaches full strength at 125% of visibility.
 The final 15% of the fade blends the fog colour into the sky. Scripted
 changes to visibility scale both distances together.
 
@@ -5351,6 +5366,40 @@ scenery limit in each world.
   If needed, reduce the default range or limit which scenery draws
   farther. Record results and any remaining player checks in MODLOG.
 
+## Texture mipmaps, `--original` smooth lock & menu polish (2026-12-30)
+
+- **Mipmaps & cutout protection (`object_light.rs`, `anisotropic.rs`):**
+  3D surface textures generate a full RGBA8 sRGB mipmap chain (linear-light
+  RGB box filter, safe NPOT folding). The default sampler stays clamped to
+  mip level 0 (`lod_max_clamp: 0.0`, `mipmap_filter: Nearest`) so
+  `--original` samples level 0 only; Enhanced `anisotropic::sync` lifts
+  `lod_max_clamp = 32.0` for `4x`/`8x`/`16x` and resets to level 0 on
+  `Off`, while skipping cutout (`settings.cutout != 0`) and `Nearest`
+  images. Because Bevy 0.20's `MaterialBindGroupAllocators` do not rebuild
+  material bind groups on `AssetEvent::<Image>::Modified` alone (and
+  `MaterialPlugin` has no ordering dependency on
+  `prepare_assets::<GpuImage>`), `anisotropic::sync` defers
+  `touch_materials_for_images` (`&mut *mat`) by one frame so every
+  `ObjectMaterial`, `GroundMaterial`, and `BuildingMaterial` rebinds the
+  updated `wgpu::Sampler`. `apply_black_cutout` truncates cutout images to
+  mip level 0.
+- **Anti-aliasing (`anti_alias.rs`):**
+  Bevy `"3d"` includes `bevy_anti_alias`, `smaa_luts`, `ktx2`, and
+  `zstd_rust`; both `SmaaPlugin` and `FxaaPlugin` execute on `Camera3d`
+  (non-HDR sRGB `ViewTarget`, `Tonemapping::None`, `Msaa::Off`). SMAA
+  (`SmaaPreset::High`) compares linear light against `SMAA_THRESHOLD = 0.1`,
+  so low/mid-contrast edges in dark or hazy areas trigger less than FXAA.
+- **`--original` smooth lock (`smooth_view.rs`, `console_words.rs`, `main.rs`):**
+  `smooth_view::lock_off_for_original()` locks smoothing and joins off for
+  the entire `--original` session so console commands (`smooth`,
+  `smooth on`, `smooth join`) cannot override `--original`.
+- **Menu & classic HUD polish (`kq8r_menu.rs`, `controls_page.rs`, `menu_view.rs`, `gui_view.rs`, `talk_view.rs`):**
+  Enhanced Graphics skips disabled `Aspect Ratio`/`Resolution` rows in
+  `Borderless` and adds missing menu sounds across Enhanced Graphics and
+  Enhanced Controls (leaving hidden `Ctrl` row 10 unchanged). Classic
+  `--original` Graphics `640×480`/`800×600` updates `Gui` and
+  `CaptionStyle` live.
+
 ### Ray Tracing submenu under Options → Graphics (2026-12-30, path-tracing branch)
 
 1. **Settings (`kq8r_settings.rs`):** Add `RayTracingMode` (`Off`, `DirectSun`, `Bounce`), `RayTracingMaterial` (`Original`, `Corrected`, `Neutral`), `RayTracingFill` (`Off`, `Flat`, `Ao`), and `RayTracingFillLevel` (`0.005`, `0.01`, `0.02`, `0.04`), plus all 11 RT fields on `Kq8rSettings` persisted in `kq8r.cfg` and locked off under `--original`.
@@ -5373,3 +5422,16 @@ Extend the existing per-pixel PBR shading (`plate_map` + `plate_shading` in `obj
    - Pack `plate_sun` (`tag = 1.5`) whenever any visible Connor part carries a `plate_map` and `control.plate` is enabled. Preserve `Ctrl+Shift+[`, `Ctrl+Shift+]`, Ray Tracing menu toggles, and full `--original` isolation.
 4. **Verification:** Targeted unit tests (including stock Daventry verification of all armour skins and weapon textures), release builds with and without `--features path-tracing`, and muted Vulkan smoke checks in Enhanced (multiple armour/weapon loadouts + save/reload) and `--original` modes.
 5. **2× runtime texture & PBR map upscaling (Enhanced only):** Add an edge-directed Catmull-Rom 2× upscaler with ring-free adaptive luminance sharpening (`upscale_2x` in `gear_pbr.rs`) and make `armor_pbr_pixels` resolution-independent. In Enhanced mode only (`light.haze_buffer.is_enhanced_launch()`), lazily upscale Connor's body/armour skins (`256×256` → `512×512`) and weapon/shield textures (`64×64` → `128×128`, `128×128` → `256×256`) and generate their PBR maps at the same 2× resolution. `--original` skips all upscaling and keeps stock 1× textures.
+
+### Menu-driven Ray Tracing without launch flags (2026-12-31, path-tracing branch)
+
+Make every path-tracing setting work directly from **Options → Graphics → Ray Tracing** when launching normally (`cargo play` or `kq8r.exe` with no build or CLI flags):
+
+1. **Enable `path-tracing` by default on the `path-tracing` branch (`crates/kq8-viewer/Cargo.toml`):**
+   - Set `default = ["path-tracing"]` so `cargo play` and default `kq8-viewer` builds compile `path_tracing.rs` automatically (`--no-default-features` still builds without `kq8-pt-lab`, and devices without ray queries fall back gracefully).
+2. **Expose remaining local-light launch options in `Kq8rSettings` and `RayTracingState` (`kq8r_settings.rs`, `kq8r_menu.rs`):**
+   - Add `RayTracingLightReach` (`1x`, `2x`, `4x`, `8x` default, `12x`, `16x` — matching `--pt-light-range`) and `RayTracingLightPower` (`0.5x`, `1x` default, `1.5x`, `2x`, `4x` — matching `--pt-light-power`), persisted in `kq8r.cfg` as `rt_light_reach` and `rt_light_power` and gated on `Bounce && Local Lights` on the Ray Tracing menu (`RT_ROW_COUNT = 14`, 27 px row pitch).
+3. **Full menu & hotkey sync + persistence (`main.rs`, `path_tracing.rs`, `menu_view.rs`):**
+   - Load all 13 RT options from `kq8r.cfg` at startup; apply CLI `--pt-*` flags only when explicitly passed on the command line so `--pt-bounce` alone never overwrites saved menu choices.
+   - Sync all 13 options live in `path_tracing::sync_menu_settings`, sync in-game PT hotkeys (`toggle`) back into `MenuView.kq8r_settings` so the menu always reflects live state, and write `kq8r.cfg` when leaving the Ray Tracing submenu as well as on `SaveAndReturnToMain`. Keep `--original` locked off.
+4. **Verification:** Targeted `kq8-core` and `kq8-viewer` unit tests, default and `--no-default-features` builds, muted Daventry runs launched with zero `--pt-*` flags (verifying saved `kq8r.cfg` startup, live menu changes, save/load, and `--original` isolation).

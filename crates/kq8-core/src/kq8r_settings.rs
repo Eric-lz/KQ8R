@@ -625,6 +625,134 @@ impl RayTracingFillLevel {
     }
 }
 
+/// Discrete local-light reach multipliers (matching `--pt-light-range`, default `8x`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RayTracingLightReach {
+    X1,
+    X2,
+    X4,
+    #[default]
+    X8,
+    X12,
+    X16,
+}
+
+impl RayTracingLightReach {
+    pub const ALL: [Self; 6] = [
+        Self::X1,
+        Self::X2,
+        Self::X4,
+        Self::X8,
+        Self::X12,
+        Self::X16,
+    ];
+
+    pub fn value(self) -> f32 {
+        match self {
+            Self::X1 => 1.0,
+            Self::X2 => 2.0,
+            Self::X4 => 4.0,
+            Self::X8 => 8.0,
+            Self::X12 => 12.0,
+            Self::X16 => 16.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::X1 => "1x",
+            Self::X2 => "2x",
+            Self::X4 => "4x",
+            Self::X8 => "8x",
+            Self::X12 => "12x",
+            Self::X16 => "16x",
+        }
+    }
+
+    pub fn from_f32(v: f32) -> Self {
+        *Self::ALL
+            .iter()
+            .min_by(|a, b| (a.value() - v).abs().total_cmp(&(b.value() - v).abs()))
+            .unwrap_or(&Self::X8)
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        let v = s.trim().trim_end_matches(['x', 'X']).trim().parse::<f32>().ok()?;
+        (1.0..=16.0).contains(&v).then(|| Self::from_f32(v))
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&v| v == self).unwrap_or(3) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        Self::ALL[(idx + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Discrete local-light intensity multipliers (matching `--pt-light-power`, default `1x`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RayTracingLightPower {
+    X05,
+    #[default]
+    X1,
+    X15,
+    X2,
+    X4,
+}
+
+impl RayTracingLightPower {
+    pub const ALL: [Self; 5] = [
+        Self::X05,
+        Self::X1,
+        Self::X15,
+        Self::X2,
+        Self::X4,
+    ];
+
+    pub fn value(self) -> f32 {
+        match self {
+            Self::X05 => 0.5,
+            Self::X1 => 1.0,
+            Self::X15 => 1.5,
+            Self::X2 => 2.0,
+            Self::X4 => 4.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::X05 => "0.5x",
+            Self::X1 => "1x",
+            Self::X15 => "1.5x",
+            Self::X2 => "2x",
+            Self::X4 => "4x",
+        }
+    }
+
+    pub fn from_f32(v: f32) -> Self {
+        *Self::ALL
+            .iter()
+            .min_by(|a, b| (a.value() - v).abs().total_cmp(&(b.value() - v).abs()))
+            .unwrap_or(&Self::X1)
+    }
+
+    pub fn parse_value(s: &str) -> Option<Self> {
+        let v = s.trim().trim_end_matches(['x', 'X']).trim().parse::<f32>().ok()?;
+        (0.0..=16.0).contains(&v).then(|| Self::from_f32(v))
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        if delta == 0 {
+            return self;
+        }
+        let idx = Self::ALL.iter().position(|&v| v == self).unwrap_or(1) as isize;
+        let step = if delta > 0 { 1isize } else { -1isize };
+        Self::ALL[(idx + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
 /// Steps `rt_bounces` through [`RT_BOUNCE_COUNTS`].
 pub fn step_rt_bounces(current: u32, delta: i32) -> u32 {
     if delta == 0 {
@@ -664,6 +792,8 @@ pub struct Kq8rSettings {
     pub rt_material: RayTracingMaterial,
     pub rt_indirect_filter: bool,
     pub rt_local_lights: bool,
+    pub rt_light_reach: RayTracingLightReach,
+    pub rt_light_power: RayTracingLightPower,
     pub rt_shadow_fill: RayTracingFill,
     pub rt_shadow_fill_level: RayTracingFillLevel,
     pub rt_water_reflections: bool,
@@ -696,6 +826,8 @@ impl Default for Kq8rSettings {
             rt_material: RayTracingMaterial::default(),
             rt_indirect_filter: true,
             rt_local_lights: true,
+            rt_light_reach: RayTracingLightReach::default(),
+            rt_light_power: RayTracingLightPower::default(),
             rt_shadow_fill: RayTracingFill::default(),
             rt_shadow_fill_level: RayTracingFillLevel::default(),
             rt_water_reflections: false,
@@ -858,6 +990,16 @@ impl Kq8rSettings {
                         s.rt_local_lights = b;
                     }
                 }
+                "rt_light_reach" => {
+                    if let Some(r) = RayTracingLightReach::parse_value(val) {
+                        s.rt_light_reach = r;
+                    }
+                }
+                "rt_light_power" => {
+                    if let Some(p) = RayTracingLightPower::parse_value(val) {
+                        s.rt_light_power = p;
+                    }
+                }
                 "rt_shadow_fill" => {
                     if let Some(f) = RayTracingFill::parse_value(val) {
                         s.rt_shadow_fill = f;
@@ -919,6 +1061,8 @@ impl Kq8rSettings {
              rt_material = {}\r\n\
              rt_indirect_filter = {}\r\n\
              rt_local_lights = {}\r\n\
+             rt_light_reach = {}\r\n\
+             rt_light_power = {}\r\n\
              rt_shadow_fill = {}\r\n\
              rt_shadow_fill_level = {}\r\n\
              rt_water_reflections = {}\r\n\
@@ -945,6 +1089,8 @@ impl Kq8rSettings {
             self.rt_material.config_value(),
             if self.rt_indirect_filter { "on" } else { "off" },
             if self.rt_local_lights { "on" } else { "off" },
+            self.rt_light_reach.label(),
+            self.rt_light_power.label(),
             self.rt_shadow_fill.config_value(),
             self.rt_shadow_fill_level.label(),
             if self.rt_water_reflections { "on" } else { "off" },
@@ -1105,6 +1251,8 @@ mod tests {
             rt_material: RayTracingMaterial::Neutral,
             rt_indirect_filter: false,
             rt_local_lights: false,
+            rt_light_reach: RayTracingLightReach::X4,
+            rt_light_power: RayTracingLightPower::X2,
             rt_shadow_fill: RayTracingFill::Flat,
             rt_shadow_fill_level: RayTracingFillLevel::L004,
             rt_water_reflections: true,

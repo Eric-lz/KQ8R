@@ -126,16 +126,7 @@ pub fn run(line: &str, sim: &mut DoorSim, connor: Option<&ConnorSim>) -> Option<
             Some(n) => script(sim, &format!("sendEvent 0 Connor KQStatsChangeRequestEvent 0 0 0 0 {n}")),
             None => vec!["usage: xp <number>, e.g. xp 100".into()],
         },
-        "smooth" => match arg(1).as_deref() {
-            Some("on") => vec![crate::smooth_view::set(true)],
-            Some("off") => vec![crate::smooth_view::set(false)],
-            Some("join") => match arg(2).and_then(|v| v.parse::<f32>().ok()) {
-                Some(s) => vec![crate::smooth_view::set_join(s)],
-                None => vec![format!("smooth join is {:.2} s; usage: smooth join <seconds> (0: off)", crate::smooth_view::join_length())],
-            },
-            None => vec![crate::smooth_view::set(!crate::smooth_view::on())],
-            Some(v) => vec![format!("usage: smooth [on|off], not '{v}'")],
-        },
+        "smooth" => smooth_command(arg(1).as_deref(), arg(2).as_deref()),
         "god" => {
             crate::door_view::flip_god(sim, "console");
             vec![format!("god mode is {}", if sim.active.world.god_mode { "on" } else { "off" })]
@@ -198,6 +189,25 @@ pub fn run(line: &str, sim: &mut DoorSim, connor: Option<&ConnorSim>) -> Option<
         },
         _ => return None,
     })
+}
+
+fn smooth_command(sub: Option<&str>, val: Option<&str>) -> Vec<String> {
+    match sub {
+        Some("on") => vec![crate::smooth_view::set(true)],
+        Some("off") => vec![crate::smooth_view::set(false)],
+        Some("join") => {
+            if crate::smooth_view::is_locked_original() {
+                vec![crate::smooth_view::ORIGINAL_JOIN_OFF.to_string()]
+            } else {
+                match val.and_then(|v| v.parse::<f32>().ok()) {
+                    Some(s) => vec![crate::smooth_view::set_join(s)],
+                    None => vec![format!("smooth join is {:.2} s; usage: smooth join <seconds> (0: off)", crate::smooth_view::join_length())],
+                }
+            }
+        }
+        None => vec![crate::smooth_view::set(!crate::smooth_view::on())],
+        Some(v) => vec![format!("usage: smooth [on|off], not '{v}'")],
+    }
 }
 
 /// Runs a script command and returns the log lines it wrote and its
@@ -372,4 +382,34 @@ fn stats(sim: &DoorSim) -> Vec<String> {
         w.combat_level
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::smooth_view::{self, TestState};
+
+    #[test]
+    fn smooth_console_command_works_in_enhanced_and_is_locked_in_original() {
+        let _state = TestState::unlocked();
+        assert!(smooth_command(None, None)[0].contains("smooth animation is on"));
+        assert!(smooth_view::on());
+        assert!(smooth_command(None, None)[0].contains("smooth animation is off"));
+        assert!(!smooth_view::on());
+        assert!(smooth_command(Some("on"), None)[0].contains("smooth animation is on"));
+        assert!(smooth_view::on());
+        assert!(smooth_command(Some("off"), None)[0].contains("smooth animation is off"));
+        assert!(!smooth_view::on());
+        assert!(smooth_command(Some("join"), Some("0.25"))[0].contains("0.25 s"));
+        assert!((smooth_view::join_length() - 0.25).abs() < 1e-6);
+
+        smooth_view::lock_off_for_original();
+        assert_eq!(smooth_command(None, None), vec![smooth_view::ORIGINAL_SMOOTH_OFF.to_string()]);
+        assert_eq!(smooth_command(Some("on"), None), vec![smooth_view::ORIGINAL_SMOOTH_OFF.to_string()]);
+        assert_eq!(smooth_command(Some("off"), None), vec![smooth_view::ORIGINAL_SMOOTH_OFF.to_string()]);
+        assert_eq!(smooth_command(Some("join"), None), vec![smooth_view::ORIGINAL_JOIN_OFF.to_string()]);
+        assert_eq!(smooth_command(Some("join"), Some("0.5")), vec![smooth_view::ORIGINAL_JOIN_OFF.to_string()]);
+        assert!(!smooth_view::on());
+        assert!((smooth_view::join_length() - 0.25).abs() < 1e-6);
+    }
 }

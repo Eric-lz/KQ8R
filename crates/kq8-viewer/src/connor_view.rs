@@ -641,8 +641,7 @@ fn animation_materials(
                     let weapon_pbr = match &look {
                         crate::load::Look::Texture { width, height, rgba, .. } => {
                             crate::path_tracing::gear_pbr::weapon_pbr_pixels(&texture, *width, *height, rgba).map(|pixels| {
-                                let mut map = crate::object_light::texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
-                                map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                                let map = crate::object_light::linear_texture_image(*width, *height, pixels, bevy::image::ImageAddressMode::Repeat);
                                 images.add(map)
                             })
                         }

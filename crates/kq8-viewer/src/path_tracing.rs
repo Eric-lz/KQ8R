@@ -322,8 +322,10 @@ fn setup_sun(
     row.texture_descriptor.size.height = kq8_pt_lab::sunlight::MODEL_ROWS;
     let model_light = images.add(row);
     let initial_mode = world
-        .get_resource::<BounceControl>()
-        .map(|c| c.mode)
+        .get_resource::<crate::menu_view::MenuView>()
+        .filter(|m| m.game_mode.is_enhanced())
+        .map(|m| m.kq8r_settings.rt_mode)
+        .or_else(|| world.get_resource::<BounceControl>().map(|c| c.mode))
         .unwrap_or(kq8_core::kq8r_settings::RayTracingMode::Bounce);
     let mut light = world.resource_mut::<crate::object_light::ObjectLight>();
     light.model_light = Some(model_light.clone());
@@ -578,6 +580,8 @@ struct RtMenuSnapshot {
     material: kq8_core::kq8r_settings::RayTracingMaterial,
     filtered: bool,
     local_lights: bool,
+    light_reach: kq8_core::kq8r_settings::RayTracingLightReach,
+    light_power: kq8_core::kq8r_settings::RayTracingLightPower,
     fill: kq8_core::kq8r_settings::RayTracingFill,
     fill_level: kq8_core::kq8r_settings::RayTracingFillLevel,
     water: bool,
@@ -594,6 +598,8 @@ impl RtMenuSnapshot {
             material: s.rt_material,
             filtered: s.rt_indirect_filter,
             local_lights: s.rt_local_lights,
+            light_reach: s.rt_light_reach,
+            light_power: s.rt_light_power,
             fill: s.rt_shadow_fill,
             fill_level: s.rt_shadow_fill_level,
             water: s.rt_water_reflections,
@@ -602,6 +608,44 @@ impl RtMenuSnapshot {
             overlay: s.rt_stats_overlay,
         }
     }
+}
+
+fn write_control_to_settings(
+    control: &BounceControl,
+    surface_view: Option<u32>,
+    sun_bounce: Option<bool>,
+    settings: &mut kq8_core::kq8r_settings::Kq8rSettings,
+) {
+    use kq8_core::kq8r_settings::{
+        RayTracingFill, RayTracingFillLevel, RayTracingLightPower, RayTracingLightReach,
+        RayTracingMaterial, RayTracingMode,
+    };
+    settings.rt_mode = match surface_view {
+        Some(0) => RayTracingMode::Off,
+        Some(_) if sun_bounce == Some(true) => RayTracingMode::Bounce,
+        Some(_) => RayTracingMode::DirectSun,
+        None => control.mode,
+    };
+    settings.rt_bounces = control.depth;
+    settings.rt_material = match control.material {
+        BounceMaterial::Original => RayTracingMaterial::Original,
+        BounceMaterial::Corrected => RayTracingMaterial::Corrected,
+        BounceMaterial::Neutral => RayTracingMaterial::Neutral,
+    };
+    settings.rt_indirect_filter = control.filtered;
+    settings.rt_local_lights = control.lights_enabled;
+    settings.rt_light_reach = RayTracingLightReach::from_f32(control.lights.range);
+    settings.rt_light_power = RayTracingLightPower::from_f32(control.lights.power);
+    settings.rt_shadow_fill = match control.lights.fill_mode {
+        FillMode::Off => RayTracingFill::Off,
+        FillMode::Flat => RayTracingFill::Flat,
+        FillMode::Occluded => RayTracingFill::Ao,
+    };
+    settings.rt_shadow_fill_level = RayTracingFillLevel::from_f32(control.lights.fill);
+    settings.rt_water_reflections = control.water;
+    settings.rt_metal_highlights = control.metal;
+    settings.rt_plate_scales = control.plate;
+    settings.rt_stats_overlay = !control.hidden;
 }
 
 fn sync_menu_settings(
@@ -636,6 +680,8 @@ fn sync_menu_settings(
     };
     control.filtered = now.filtered;
     control.lights_enabled = now.local_lights;
+    control.lights.range = now.light_reach.value();
+    control.lights.power = now.light_power.value();
     control.lights.fill_mode = match now.fill {
         kq8_core::kq8r_settings::RayTracingFill::Off => FillMode::Off,
         kq8_core::kq8r_settings::RayTracingFill::Flat => FillMode::Flat,
@@ -661,12 +707,14 @@ fn sync_menu_settings(
         }
     }
     shared.log.lock().unwrap().summary(format!(
-        "PT: menu sync mode={} bounces={} material={} filter={} lights={} fill={} {} water={} metal={} plate={} overlay={}",
+        "PT: menu sync mode={} bounces={} material={} filter={} lights={} reach={} power={} fill={} {} water={} metal={} plate={} overlay={}",
         now.mode.label(),
         now.bounces,
         now.material.label(),
         now.filtered,
         now.local_lights,
+        now.light_reach.label(),
+        now.light_power.label(),
         now.fill.label(),
         now.fill_level.label(),
         now.water,
@@ -1418,6 +1466,7 @@ fn next_sun_view(current: u32, bounce: &mut Option<bool>) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn toggle(
     mut commands: Commands,
     mut sample: Local<Option<(u8, &'static str)>>,
@@ -1425,6 +1474,7 @@ pub fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut scheduled: ResMut<crate::gui_view::KeyAt>,
     sim: Option<Res<crate::connor_view::ConnorSim>>,
+    mut menu: Option<ResMut<crate::menu_view::MenuView>>,
     mut light: ResMut<light_view::GroundLight>,
     mut scene: ResMut<crate::object_light::ObjectLight>,
     mut display: Option<ResMut<DisplayScene>>,
@@ -1525,6 +1575,10 @@ pub fn toggle(
         };
         if !shift && ctrl && keys.just_pressed(KeyCode::BracketLeft) {
             control.hidden = !control.hidden;
+            if let Some(m) = menu.as_mut().filter(|m| m.game_mode.is_enhanced()) {
+                m.kq8r_settings.rt_stats_overlay = !control.hidden;
+                m.mark_dirty();
+            }
             return;
         }
         if plate_step {
@@ -1552,6 +1606,7 @@ pub fn toggle(
             control.depth = step_depth(control.depth, shift);
         }
         frame.bounce = Some(true);
+        control.mode = kq8_core::kq8r_settings::RayTracingMode::Bounce;
         frame.timing = default();
         shared.log.lock().unwrap().summary(format!(
             "PT: selected {} bounces material={:?} local={} fill={:?} {} indirect_filter={} water={} metal={} plate={}",
@@ -1562,6 +1617,10 @@ pub fn toggle(
             control.lights.fill, control.filtered && frame.pass.supports_filter(), control.water, control.metal, control.plate
         ));
         if scene.surface_view == Some(4) {
+            if let Some(m) = menu.as_mut().filter(|m| m.game_mode.is_enhanced()) {
+                write_control_to_settings(control, Some(4), frame.bounce, &mut m.kq8r_settings);
+                m.mark_dirty();
+            }
             return;
         }
     } else if !keys.just_pressed(KeyCode::BracketRight) && scripted.is_none() {
@@ -1592,6 +1651,18 @@ pub fn toggle(
             )
         };
         set_surface_view(&mut scene, &mut materials, &mut walls, view);
+        let sun_bounce = display.as_ref().and_then(|d| d.sunlight.as_ref()).and_then(|f| f.bounce);
+        if let Some(ctrl_res) = control.as_mut() {
+            ctrl_res.mode = match view {
+                0 => kq8_core::kq8r_settings::RayTracingMode::Off,
+                _ if sun_bounce == Some(true) => kq8_core::kq8r_settings::RayTracingMode::Bounce,
+                _ => kq8_core::kq8r_settings::RayTracingMode::DirectSun,
+            };
+            if let Some(m) = menu.as_mut().filter(|m| m.game_mode.is_enhanced()) {
+                write_control_to_settings(ctrl_res, Some(view), sun_bounce, &mut m.kq8r_settings);
+                m.mark_dirty();
+            }
+        }
         if test.is_some() && scene.sun_image.is_some() {
             *sample = Some((5, name));
         }
@@ -1864,5 +1935,51 @@ mod tests {
         assert_eq!(l.swap_trace(), Some(true));
         assert_eq!(l.map.side, 4);
         assert_eq!(packed([1., 0., 0., 0.]), 0x0f00);
+    }
+
+    #[test]
+    fn hotkey_sync_writes_all_thirteen_options_to_menu_settings() {
+        use kq8_core::kq8r_settings::{
+            Kq8rSettings, RayTracingFill, RayTracingFillLevel, RayTracingLightPower,
+            RayTracingLightReach, RayTracingMaterial, RayTracingMode,
+        };
+        let control = BounceControl {
+            mode: RayTracingMode::Bounce,
+            depth: 3,
+            material: BounceMaterial::Neutral,
+            hidden: true,
+            filtered: false,
+            water: true,
+            metal: true,
+            plate: false,
+            lights: PtLights {
+                fill_mode: FillMode::Flat,
+                fill: 0.04,
+                range: 12.0,
+                power: 2.0,
+                only: None,
+            },
+            lights_enabled: false,
+        };
+        let mut settings = Kq8rSettings::default();
+        write_control_to_settings(&control, Some(4), Some(true), &mut settings);
+        assert_eq!(settings.rt_mode, RayTracingMode::Bounce);
+        assert_eq!(settings.rt_bounces, 3);
+        assert_eq!(settings.rt_material, RayTracingMaterial::Neutral);
+        assert!(!settings.rt_indirect_filter);
+        assert!(!settings.rt_local_lights);
+        assert_eq!(settings.rt_light_reach, RayTracingLightReach::X12);
+        assert_eq!(settings.rt_light_power, RayTracingLightPower::X2);
+        assert_eq!(settings.rt_shadow_fill, RayTracingFill::Flat);
+        assert_eq!(settings.rt_shadow_fill_level, RayTracingFillLevel::L004);
+        assert!(settings.rt_water_reflections);
+        assert!(settings.rt_metal_highlights);
+        assert!(!settings.rt_plate_scales);
+        assert!(!settings.rt_stats_overlay);
+
+        write_control_to_settings(&control, Some(4), Some(false), &mut settings);
+        assert_eq!(settings.rt_mode, RayTracingMode::DirectSun);
+        write_control_to_settings(&control, Some(0), Some(false), &mut settings);
+        assert_eq!(settings.rt_mode, RayTracingMode::Off);
     }
 }

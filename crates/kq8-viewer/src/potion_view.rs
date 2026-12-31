@@ -178,12 +178,16 @@ impl ConnorLooks {
         }
         let Some(handle) = base else { return None };
         let Some(img) = images.get(&handle) else { return Some(handle) };
-        if img.width() > 256 || img.height() > 256 {
+        let (w, h) = (img.width(), img.height());
+        if w > 256 || h > 256 {
             self.upscaled.insert(key, handle.clone());
             return Some(handle);
         }
-        let Some(rgba) = img.data.as_deref() else { return Some(handle) };
-        let (uw, uh, pixels) = crate::path_tracing::gear_pbr::upscale_4x(img.width(), img.height(), rgba);
+        let base_len = (w as usize) * (h as usize) * 4;
+        let Some(rgba) = img.data.as_deref().and_then(|d| d.get(..base_len)) else {
+            return Some(handle);
+        };
+        let (uw, uh, pixels) = crate::path_tracing::gear_pbr::upscale_4x(w, h, rgba);
         let up = images.add(crate::object_light::texture_image(
             uw,
             uh,
@@ -210,21 +214,21 @@ impl ConnorLooks {
         }
         let generated = base.and_then(|handle| {
             let img = images.get(handle)?;
-            let rgba = img.data.as_deref()?;
             let width = img.width();
             let height = img.height();
+            let base_len = (width as usize) * (height as usize) * 4;
+            let rgba = img.data.as_deref()?.get(..base_len)?;
             let pixels = if crate::path_tracing::gear_pbr::is_weapon_pbr(&key) {
                 crate::path_tracing::gear_pbr::weapon_pbr_pixels(&key, width, height, rgba)
             } else {
                 crate::path_tracing::gear_pbr::armor_pbr_pixels(&key, width, height, rgba, &self.skins)
             }?;
-            let mut map = crate::object_light::texture_image(
+            let map = crate::object_light::linear_texture_image(
                 width,
                 height,
                 pixels,
                 bevy::image::ImageAddressMode::Repeat,
             );
-            map.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
             Some(images.add(map))
         });
         self.pbr_maps.insert(key, generated.clone());
@@ -296,7 +300,8 @@ impl ConnorLooks {
         }
         let src = images.get(pic)?;
         let (w, h) = (src.width(), src.height());
-        let mut rgba = src.data.clone()?;
+        let base_len = (w as usize) * (h as usize) * 4;
+        let mut rgba = src.data.as_deref()?.get(..base_len)?.to_vec();
         for y in 0..h {
             for x in 0..w {
                 if (x + 2 * y) % 4 != 0 {

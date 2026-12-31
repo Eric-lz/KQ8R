@@ -2243,8 +2243,9 @@ pub fn menu_step(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     shared: Res<Shared>,
-    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers, mut world_ui_vis): (
+    (mut gui, mut caption_style, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers, mut world_ui_vis): (
         Option<ResMut<crate::gui_view::Gui>>,
+        Option<ResMut<crate::talk_view::CaptionStyle>>,
         Option<ResMut<crate::light_view::GroundLight>>,
         ResMut<Assets<crate::ground_haze::GroundMaterial>>,
         Query<&mut Text, With<crate::light_view::LightLabel>>,
@@ -2647,8 +2648,8 @@ pub fn menu_step(
                 MenuScreen::Graphics if menu.game_mode.is_enhanced() => {
                     let mv = &mut *menu;
                     match sub.as_str() {
-                        "up" | "gra:up" => enh_actions.extend(mv.enh_graphics_state.move_selection(-1)),
-                        "down" | "gra:down" => enh_actions.extend(mv.enh_graphics_state.move_selection(1)),
+                        "up" | "gra:up" => enh_actions.extend(mv.enh_graphics_state.move_selection(-1, &mv.kq8r_settings)),
+                        "down" | "gra:down" => enh_actions.extend(mv.enh_graphics_state.move_selection(1, &mv.kq8r_settings)),
                         "left" | "gra:left" => enh_actions.extend(mv.enh_graphics_state.adjust_left_right(-1, &mut mv.options, &mut mv.kq8r_settings)),
                         "right" | "gra:right" => enh_actions.extend(mv.enh_graphics_state.adjust_left_right(1, &mut mv.options, &mut mv.kq8r_settings)),
                         "enter" | "gra:enter" => enh_actions.extend(mv.enh_graphics_state.activate(&mut mv.options, &mut mv.kq8r_settings)),
@@ -2742,13 +2743,15 @@ pub fn menu_step(
                                 "material" | "row2" => Some(2),
                                 "filter" | "indirect_filter" | "row3" => Some(3),
                                 "lights" | "local_lights" | "row4" => Some(4),
-                                "fill" | "shadow_fill" | "row5" => Some(5),
-                                "fill_level" | "row6" => Some(6),
-                                "water" | "water_reflections" | "row7" => Some(7),
-                                "metal" | "metal_highlights" | "row8" => Some(8),
-                                "plate" | "plate_scales" | "row9" => Some(9),
-                                "overlay" | "stats_overlay" | "row10" => Some(10),
-                                "back" | "row11" => Some(RT_BACK_ROW),
+                                "reach" | "light_reach" | "row5" => Some(5),
+                                "power" | "light_power" | "row6" => Some(6),
+                                "fill" | "shadow_fill" | "row7" => Some(7),
+                                "fill_level" | "row8" => Some(8),
+                                "water" | "water_reflections" | "row9" => Some(9),
+                                "metal" | "metal_highlights" | "row10" => Some(10),
+                                "plate" | "plate_scales" | "row11" => Some(11),
+                                "overlay" | "stats_overlay" | "row12" => Some(12),
+                                "back" | "row13" => Some(RT_BACK_ROW),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -2978,10 +2981,10 @@ pub fn menu_step(
             MenuScreen::Graphics if menu.game_mode.is_enhanced() => {
                 let mv = &mut *menu;
                 if keys.just_pressed(KeyCode::ArrowUp) {
-                    enh_actions.extend(mv.enh_graphics_state.move_selection(-1));
+                    enh_actions.extend(mv.enh_graphics_state.move_selection(-1, &mv.kq8r_settings));
                 }
                 if keys.just_pressed(KeyCode::ArrowDown) {
-                    enh_actions.extend(mv.enh_graphics_state.move_selection(1));
+                    enh_actions.extend(mv.enh_graphics_state.move_selection(1, &mv.kq8r_settings));
                 }
                 if keys.just_pressed(KeyCode::ArrowLeft) {
                     enh_actions.extend(mv.enh_graphics_state.adjust_left_right(-1, &mut mv.options, &mut mv.kq8r_settings));
@@ -3397,6 +3400,14 @@ pub fn menu_step(
                         factor,
                     );
                 }
+                if !menu.game_mode.is_enhanced() {
+                    if let Some(g) = gui.as_deref_mut() {
+                        g.set_wide_mode(mode_800);
+                    }
+                    if let Some(cs) = caption_style.as_deref_mut() {
+                        cs.set_wide_mode(mode_800);
+                    }
+                }
                 menu.note(format!(
                     "applied Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2}), mode_800={mode_800}"
                 ));
@@ -3687,6 +3698,17 @@ pub fn menu_step(
                 menu.summary(&shared, "returned to Enhanced Options screen");
             }
             EnhancedAction::SwitchScreen(MenuScreen::Graphics) => {
+                if menu.screen == MenuScreen::RayTracing {
+                    let mut saved = menu.kq8r_settings.clone();
+                    if let Some(style) = menu.style_before_override {
+                        saved.camera_style = style;
+                    }
+                    let cfg_text = saved.format();
+                    match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
+                        Ok(path) => menu.note(format!("saved {} on leaving Ray Tracing screen", path.display())),
+                        Err(e) => menu.summary(&shared, format!("failed to write {KQ8R_CONFIG_FILE}: {e}")),
+                    }
+                }
                 if let Some(gl) = ground_light.as_ref() {
                     menu.options.dynamic_lighting = gl.dynamic;
                 }
@@ -3738,12 +3760,14 @@ pub fn menu_step(
                 menu.screen = MenuScreen::RayTracing;
                 menu.last_drawn_key = None;
                 let msg = format!(
-                    "opened Ray Tracing screen: mode={}, bounces={}, material={}, filter={}, lights={}, fill={} {}, water={}, metal={}, plate={}, overlay={}",
+                    "opened Ray Tracing screen: mode={}, bounces={}, material={}, filter={}, lights={}, reach={}, power={}, fill={} {}, water={}, metal={}, plate={}, overlay={}",
                     menu.kq8r_settings.rt_mode.label(),
                     menu.kq8r_settings.rt_bounces,
                     menu.kq8r_settings.rt_material.label(),
                     if menu.kq8r_settings.rt_indirect_filter { "4 rays + 5x5" } else { "8 rays" },
                     menu.kq8r_settings.rt_local_lights,
+                    menu.kq8r_settings.rt_light_reach.label(),
+                    menu.kq8r_settings.rt_light_power.label(),
                     menu.kq8r_settings.rt_shadow_fill.label(),
                     menu.kq8r_settings.rt_shadow_fill_level.label(),
                     menu.kq8r_settings.rt_water_reflections,

@@ -148,28 +148,49 @@ fn ground_light(xy: vec2<f32>) -> vec3<f32> {
     return raw;
 }
 
-// The same sun space as shadow_map.rs. Four depth comparisons soften
-// the silhouette. A single lookup result covers all overlapping models.
-@group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_map: texture_depth_2d;
+// The same sun space as shadow_map.rs: layers 0..3 hold caster depths per
+// depth-peeled building band, layers 3..6 hold building occluder depths.
+// Four depth comparisons soften the silhouette.
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_map: texture_depth_2d_array;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var<storage, read> sun_rows: array<vec4<f32>, 3>;
 
+fn texel_shaded(coord: vec2<i32>, dims: vec2<i32>, qz: f32, receiver_eps: f32, bias: f32) -> f32 {
+    let c = clamp(coord, vec2<i32>(0), dims - vec2<i32>(1));
+    var caster_depth = 1.0;
+    if qz <= textureLoad(sun_map, c, 3, 0) + receiver_eps {
+        caster_depth = textureLoad(sun_map, c, 0, 0);
+    } else if qz <= textureLoad(sun_map, c, 4, 0) + receiver_eps {
+        caster_depth = textureLoad(sun_map, c, 1, 0);
+    } else if qz <= textureLoad(sun_map, c, 5, 0) + receiver_eps {
+        caster_depth = textureLoad(sun_map, c, 2, 0);
+    } else {
+        return 0.0;
+    }
+    return step(caster_depth + bias, qz);
+}
+
 fn sun_factor(world: vec3<f32>) -> f32 {
+    if length(sun_rows[2].xyz) < 1.0e-12 {
+        return 1.0;
+    }
     let p = vec4<f32>(vec3<f32>(world.x, -world.z, world.y) * settings.game_units, 1.0);
     let q = vec3<f32>(dot(sun_rows[0], p), dot(sun_rows[1], p), dot(sun_rows[2], p));
     let edge = max(abs(q.x), abs(q.y));
     if q.z <= 0.0 || q.z >= 1.0 || edge >= 0.995 {
         return 1.0;
     }
+    let dims = vec2<i32>(textureDimensions(sun_map));
     let uv = q.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
-    let pixel = uv * vec2<f32>(textureDimensions(sun_map)) - vec2<f32>(0.5);
+    let pixel = uv * vec2<f32>(dims) - vec2<f32>(0.5);
     let a = vec2<i32>(floor(pixel));
     let t = fract(pixel);
-    let depths = vec4<f32>(
-        textureLoad(sun_map, a, 0),
-        textureLoad(sun_map, a + vec2<i32>(1, 0), 0),
-        textureLoad(sun_map, a + vec2<i32>(0, 1), 0),
-        textureLoad(sun_map, a + vec2<i32>(1, 1), 0));
-    let shaded = step(depths + vec4<f32>(0.00005), vec4<f32>(q.z));
+    let receiver_eps = 0.0015;
+    let bias = 0.00005;
+    let shaded = vec4<f32>(
+        texel_shaded(a, dims, q.z, receiver_eps, bias),
+        texel_shaded(a + vec2<i32>(1, 0), dims, q.z, receiver_eps, bias),
+        texel_shaded(a + vec2<i32>(0, 1), dims, q.z, receiver_eps, bias),
+        texel_shaded(a + vec2<i32>(1, 1), dims, q.z, receiver_eps, bias));
     let coverage = mix(mix(shaded.x, shaded.y, t.x), mix(shaded.z, shaded.w, t.x), t.y);
     // 0.27 in linear light is about 55% brightness on screen.
     return 1.0 - 0.73 * coverage * (1.0 - smoothstep(0.8, 0.995, edge));

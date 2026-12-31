@@ -104,7 +104,7 @@ Open a terminal in this folder and run:
 cargo play
 ```
 
-If you want to experience the game as close to the original as possible, you can run it with `--original`,
+If you want to experience the vanilla game, as close to the original as possible, you can run it with `--original`,
 which disables all enhancements:
 
 ```sh
@@ -136,6 +136,7 @@ and use console commands. Type `help` to get a list of commands.
 ### Key bindings
 
 The default key bindings have been modified from the original to make gameplay more intuitive.
+You can remap them in the menu.
 
 | Modern camera | Action |
 | --- | --- |
@@ -148,6 +149,7 @@ The default key bindings have been modified from the original to make gameplay m
 | Inventory bar key (Space by default) | Show the bar and free the pointer, or hide it and resume aiming |
 | Home | Center behind Connor |
 
+There's also gamepad support and an interactive crosshair.
 A gold ring indicates an interaction within reach, gray indicates a distant target and red indicates a combat target.
 
 | Xbox-style controller | Action |
@@ -166,10 +168,12 @@ A gold ring indicates an interaction within reach, gray indicates a distant targ
 | Right stick and triggers on map | Pan and zoom |
 | D-pad or left stick, A, B in menus | Navigate or point, confirm, go back |
 
-The camera, controller and menu changes build on [ksavila's fork](https://github.com/ksavila/KQ8-REA) and the graphics work in [rpmasse's fork](https://github.com/rpmasse/KQ8-REA).
+The camera, controller and menu changes build on [ksavila's fork](https://github.com/ksavila/KQ8-REA)
+and the graphics work in [rpmasse's fork](https://github.com/rpmasse/KQ8-REA).
 
-- **]** cycles unlit colour, face direction, position and normal lighting with the optional Daventry `--pt-surfaces` diagnostic (requires the `path-tracing` build).
-- **]** compares traced and original terrain lighting in Daventry when launched with the optional `path-tracing` feature and `--path-tracing`.
+- Experimental Daventry ray-traced sunlight, indirect bounce lighting, local lights, and gear PBR are controllable live in **Options → Graphics → Ray Tracing** (with `]` and `[` shortcuts in play).
+- **]** cycles unlit colour, face direction, position and normal lighting with the optional Daventry `--pt-surfaces` diagnostic.
+- **]** compares traced and original terrain lighting in Daventry when launched with `--path-tracing`.
 
 | Debug key | What it does |
 | --- | --- |
@@ -181,8 +185,6 @@ The camera, controller and menu changes build on [ksavila's fork](https://github
 | F9 | Show hidden objects (triggers, emitters, unused props) |
 | F10 | Visual debug menu |
 | F12 | On-screen debug text |
-
-Remapping keys is possible through the Options menu in-game.
 
 ## How the work is done
 
@@ -207,12 +209,10 @@ packages, called *crates*.
 crates/
   kq8-data/     reads the game's files (archives, images, models, ground,
                 object lists, scripts) into plain data
-  kq8-core/     the game's rules, without drawing (Connor's movement,
-                camera, scripts, doors, chests, traps, items, sound rules,
-                speech queues)
+  kq8-core/     the game's rules (Connor's movement, camera, scripts,
+                doors, chests, traps, items, sound rules, speech queues)
   kq8-audio/    plays sounds: our mixer and the sound card (cpal)
-  kq8-viewer/   the window: draws a world and runs the rules; also our
-                test tool (H and U keys, free camera, test options)
+  kq8-viewer/   the window: draws the world and runs the rules;
   kq8-cli/      the `kq8` command-line tool for the file checks above
   kq8-pt-lab/   optional ray tracing helper and standalone lighting test
 docs/

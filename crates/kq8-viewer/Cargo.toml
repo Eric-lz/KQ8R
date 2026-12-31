@@ -10,6 +10,7 @@ name = "kq8r"
 path = "src/main.rs"
 
 [features]
+default = ["path-tracing"]
 # Hides the Windows console window in packaged end-user release builds.
 no-console = []
 path-tracing = ["dep:kq8-pt-lab"]

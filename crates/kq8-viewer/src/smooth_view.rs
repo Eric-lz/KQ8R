@@ -18,14 +18,33 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 static ON: AtomicBool = AtomicBool::new(false);
+static ORIGINAL_LOCKED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) const ORIGINAL_SMOOTH_OFF: &str = "smooth animation is disabled in --original mode";
+pub(crate) const ORIGINAL_JOIN_OFF: &str = "smooth joins are disabled in --original mode";
+
+/// Locks smooth animation and smooth joins off for the rest of an `--original` session.
+pub fn lock_off_for_original() {
+    ORIGINAL_LOCKED.store(true, Ordering::Relaxed);
+    ON.store(false, Ordering::Relaxed);
+}
+
+/// Whether smooth animation is locked off for `--original` mode.
+pub fn is_locked_original() -> bool {
+    ORIGINAL_LOCKED.load(Ordering::Relaxed)
+}
 
 /// Whether smooth animation is on.
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    !is_locked_original() && ON.load(Ordering::Relaxed)
 }
 
 /// Turns it on or off; returns a line for the console and the log.
 pub fn set(on: bool) -> String {
+    if is_locked_original() {
+        ON.store(false, Ordering::Relaxed);
+        return ORIGINAL_SMOOTH_OFF.to_string();
+    }
     ON.store(on, Ordering::Relaxed);
     format!("smooth animation is {} (ours: drawing only; the game keeps its 15 updates a second)", if on { "on" } else { "off" })
 }
@@ -78,6 +97,9 @@ pub fn join_length() -> f32 {
 /// Sets the join length (seconds, 0 to 2); returns a line for the console
 /// and the log.
 pub fn set_join(seconds: f32) -> String {
+    if is_locked_original() {
+        return ORIGINAL_JOIN_OFF.to_string();
+    }
     let ms = (seconds.clamp(0.0, 2.0) * 1000.0).round() as u32;
     JOIN_MS.store(ms, Ordering::Relaxed);
     if ms == 0 {
@@ -239,6 +261,41 @@ impl Glide {
 }
 
 #[cfg(test)]
+pub(crate) struct TestState {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    on: bool,
+    locked: bool,
+    join_ms: u32,
+}
+
+#[cfg(test)]
+impl TestState {
+    pub(crate) fn unlocked() -> Self {
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let state = Self {
+            _guard: guard,
+            on: ON.load(Ordering::Relaxed),
+            locked: ORIGINAL_LOCKED.load(Ordering::Relaxed),
+            join_ms: JOIN_MS.load(Ordering::Relaxed),
+        };
+        ORIGINAL_LOCKED.store(false, Ordering::Relaxed);
+        ON.store(false, Ordering::Relaxed);
+        JOIN_MS.store(150, Ordering::Relaxed);
+        state
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestState {
+    fn drop(&mut self) {
+        ORIGINAL_LOCKED.store(self.locked, Ordering::Relaxed);
+        ON.store(self.on, Ordering::Relaxed);
+        JOIN_MS.store(self.join_ms, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use kq8_core::collide::Placement;
@@ -263,6 +320,7 @@ mod tests {
 
     #[test]
     fn a_glide_goes_from_the_last_update_to_this_one_and_snaps_on_a_jump() {
+        let _state = TestState::unlocked();
         set(true);
         let mut g = Glide::default();
         assert_eq!(g.drawn(1, Placement::at([0.0; 3]), 0.5).position, [0.0; 3], "first seen: where it is");
@@ -271,5 +329,30 @@ mod tests {
         assert_eq!(g.drawn(3, Placement::at([5000.0, 0.0, 0.0]), 0.5).position, [5000.0, 0.0, 0.0], "a jump: at once");
         set(false);
         assert_eq!(g.drawn(4, Placement::at([5100.0, 0.0, 0.0]), 0.5).position, [5100.0, 0.0, 0.0], "off: where it is");
+    }
+
+    #[test]
+    fn enhanced_mode_toggles_smooth_and_updates_join_while_original_locks_both_off() {
+        let _state = TestState::unlocked();
+        assert!(!is_locked_original());
+        assert!(!on());
+        assert!(set(true).contains("smooth animation is on"));
+        assert!(on());
+        assert!(set(false).contains("smooth animation is off"));
+        assert!(!on());
+        assert!(set_join(0.25).contains("0.25 s"));
+        assert!((join_length() - 0.25).abs() < 1e-6);
+
+        lock_off_for_original();
+        assert!(is_locked_original());
+        assert!(!on());
+        assert_eq!(set(true), ORIGINAL_SMOOTH_OFF);
+        assert!(!on());
+        assert_eq!(set(false), ORIGINAL_SMOOTH_OFF);
+        assert!(!on());
+        assert_eq!(set(!on()), ORIGINAL_SMOOTH_OFF);
+        assert!(!on());
+        assert_eq!(set_join(0.5), ORIGINAL_JOIN_OFF);
+        assert!((join_length() - 0.25).abs() < 1e-6);
     }
 }

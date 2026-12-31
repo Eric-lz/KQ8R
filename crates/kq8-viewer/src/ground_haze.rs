@@ -59,7 +59,7 @@ pub struct GroundMaterial {
     pub sun_image: Option<Handle<Image>>,
     #[texture(7, filterable = false)]
     pub sun_geometry: Option<Handle<Image>>,
-    #[texture(8, sample_type = "depth")]
+    #[texture(8, dimension = "2d_array", sample_type = "depth")]
     pub shadow_map: Handle<Image>,
     #[storage(9, read_only)]
     pub shadow_rows: Handle<ShaderBuffer>,

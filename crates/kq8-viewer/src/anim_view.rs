@@ -609,6 +609,7 @@ pub fn spawn_animated(
     let mut recipes = std::collections::BTreeMap::new();
     let mut moving = Vec::new();
     let mut characters_new = 0;
+    let mut scenery_count = 0;
     let (mut random, mut switchable) = (0, 0);
     let mut stop_starts: Vec<String> = Vec::new();
     for a in animated {
@@ -780,13 +781,27 @@ pub fn spawn_animated(
                 ),
             }));
         }
-        let mut prepared_test = None;
-        if *unused {
-            prepared_test = Some(match &a.character {
-                Some(c) => balls.test_character(p, c.box_type.as_deref(), start_shape),
-                None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
-            });
+        let mut base_test = match &a.character {
+            Some(c) => balls.test_character(p, c.box_type.as_deref(), start_shape),
+            None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
+        };
+        let scenery = animated_scenery_bounds(
+            light.haze_buffer.is_enhanced_launch(),
+            a.character.is_some() || base_test.character,
+            a.boulder || a.lava_tile || a.push_tile.is_some(),
+            a.movements.iter().map(|(_, _, i)| built[*i].ball),
+            Some((base_test.centre, base_test.radius)),
+        );
+        base_test.scenery = scenery;
+        let is_scenery = scenery.is_some();
+        if let Some((centre, radius)) = scenery {
+            scenery_count += 1;
+            log.detail(format!(
+                "[{}] extended animated scenery: visual ball centre ({:.2}, {:.2}, {:.2}) m, radius {:.0} (test radius {:.0})",
+                p.name, centre.x, centre.y, centre.z, radius, base_test.radius
+            ));
         }
+        let prepared_test = (*unused).then(|| base_test.clone());
         // The lights it carries (M1 7c), by the movement and frame shown.
         // Dormant objects (`lightng.kq`) carry them too so they emit as soon
         // as `bring_in` inserts their `DistanceTest` (T4-4).
@@ -795,20 +810,14 @@ pub fn spawn_animated(
             body.insert(c);
         }
         if !*unused {
-            let test = match &a.character {
-                Some(c) => {
-                    let mut test = balls.test_character(p, c.box_type.as_deref(), start_shape);
-                    if c.unborn {
-                        // Rule 16: groupsAlways plus bit 1 only, no draw
-                        // or collider bits (its own again once risen).
-                        test.born_groups = Some(test.groups);
-                        test.groups = [p.groups_always | 1, 0, 0];
-                    }
-                    test
-                }
-                None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
-            };
+            let mut test = base_test.clone();
             if let Some(c) = &a.character {
+                if c.unborn {
+                    // Rule 16: groupsAlways plus bit 1 only, no draw
+                    // or collider bits (its own again once risen).
+                    test.born_groups = Some(test.groups);
+                    test.groups = [p.groups_always | 1, 0, 0];
+                }
                 let l = &a.movements[player.current].1;
                 characters.push(format!(
                     "[{}] {}: from {}; at ({:.0}, {:.0}, {:.0}) heading {:.2}; {} movements, shown at load '{}' ({} {} speed {} repeat {} cut short {}); flags {:#x}{}{}; ball from {} (centre ({:.0}, {:.0}, {:.0}) m, radius {:.0}); wanders {}; birthDelay {}{}{}{}; movement rules: {}",
@@ -881,11 +890,16 @@ pub fn spawn_animated(
                         .iter()
                         .any(|(tm, name)| *tm == *m && name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("chains.bmp")));
                 let mut handle = crate::object_light::for_object(materials, h, opacity, p.haze_solid, p.haze_multiplier);
-                if is_chains {
+                if is_chains || is_scenery {
                     if let Some(mut mat) = materials.get(&handle).cloned() {
-                        chains_zeroed_px += crate::object_light::apply_black_cutout(&mut mat, images, &mut chains_cutout_img);
+                        if is_chains {
+                            chains_zeroed_px += crate::object_light::apply_black_cutout(&mut mat, images, &mut chains_cutout_img);
+                            chains_cutout_mats += 1;
+                        }
+                        if is_scenery {
+                            mat.settings.scenery = 1;
+                        }
                         handle = materials.add(mat);
-                        chains_cutout_mats += 1;
                     }
                 }
                 own.push(((*i, *m), handle));
@@ -932,12 +946,7 @@ pub fn spawn_animated(
         });
         let prototype = p.name.ends_with(kq8_core::world::ADD_PROTOTYPE);
         if (*unused || template) && (a.character.is_none() || prototype) {
-            let distance_test = prepared_test.clone().or_else(|| {
-                Some(match &a.character {
-                    Some(c) => balls.test_character(p, c.box_type.as_deref(), start_shape),
-                    None => crate::draw_distance::DistanceTest { animated: true, ..balls.test_at(p, *shape_index) },
-                })
-            });
+            let distance_test = Some(prepared_test.clone().unwrap_or(base_test));
             let built_recipe = Recipe { movements: recipe, script: a.script.clone(), slots: (slot_movements, own), textures: texture_names.clone(), lights, turn_off_dyn_lighting: p.turn_off_dyn_lighting, distance_test };
             if let Some(file_key) = template_file {
                 template_players.insert(file_key.clone(), player.clone());
@@ -1065,7 +1074,7 @@ pub fn spawn_animated(
         playing.len()
     ));
     main_log.summary(format!(
-        "animated objects: {} playing ({} run by the world's scripts, {} with more than one movement, {} with a random start and speed, flags bit 8), {} different loops; whole-object steps in {} objects {moving:?}; log in {}",
+        "animated objects: {} playing ({} run by the world's scripts, {} with more than one movement, {} with a random start and speed, flags bit 8, {scenery_count} extended scenery), {} different loops; whole-object steps in {} objects {moving:?}; log in {}",
         playing.len(),
         core.len(),
         switchable,
@@ -1786,6 +1795,64 @@ pub fn shadow_draw(
     }
 }
 
+/// Minimum visual bounding radius (game units) for a plain animated object
+/// to qualify as extended-draw-distance scenery in Enhanced mode, matching
+/// static models in `terrain_view.rs`.
+const SCENERY_RADIUS: f32 = 1_000.0;
+
+/// Merges two spheres `(centre, radius)` into an enclosing sphere.
+fn merge_sphere(a: (Vec3, f32), b: (Vec3, f32)) -> (Vec3, f32) {
+    let (ca, ra) = a;
+    let (cb, rb) = b;
+    let d = ca.distance(cb);
+    if d + rb <= ra {
+        a
+    } else if d + ra <= rb {
+        b
+    } else {
+        let radius = (d + ra + rb) * 0.5;
+        let centre = ca + (cb - ca) * ((radius - ra) / d);
+        (centre, radius)
+    }
+}
+
+/// Computes `(centre_bevy_metres, radius_game_units)` for an animated object
+/// if it qualifies as large animated scenery in Enhanced mode.
+///
+/// Only plain animated scenery qualifies: never in `--original`, never
+/// characters, and never gameplay movers (boulders, lava tiles, push tiles).
+/// Visual bounds come from the animations' stored `.kqs` bounding balls (so a
+/// swaying tree's wide canopy counts even when its `BOUNDS.KQ` trunk box is
+/// narrower than 1,000 units), falling back to `fallback` (Bevy metres, game
+/// radius) when no movement has a valid bounding ball.
+fn animated_scenery_bounds(
+    enhanced_launch: bool,
+    is_character: bool,
+    is_gameplay_mover: bool,
+    balls: impl IntoIterator<Item = crate::shadow_view::ModelBall>,
+    fallback: Option<(Vec3, f32)>,
+) -> Option<(Vec3, f32)> {
+    if !enhanced_launch || is_character || is_gameplay_mover {
+        return None;
+    }
+    let mut merged: Option<(Vec3, f32)> = None;
+    for b in balls {
+        let c = Vec3::from(b.centre);
+        if !b.radius.is_finite() || b.radius <= 0.0 || !c.is_finite() {
+            continue;
+        }
+        merged = Some(match merged {
+            Some(acc) => merge_sphere(acc, (c, b.radius)),
+            None => (c, b.radius),
+        });
+    }
+    let (centre_bevy, radius) = match merged {
+        Some((c, r)) => (Vec3::from(crate::to_bevy(c.to_array(), [0.0; 3])), r),
+        None => fallback?,
+    };
+    (radius.is_finite() && radius >= SCENERY_RADIUS).then_some((centre_bevy, radius))
+}
+
 /// Deduplicates `((shape_index, material_id), texture_name)` entries while
 /// keeping first-seen order so multiple movements referencing the same `.kqs`
 /// file do not save/overwrite the same `ObjectMaterial` more than once.
@@ -1801,7 +1868,9 @@ pub(crate) fn dedup_texture_names(entries: Vec<((usize, i32), String)>) -> Vec<(
 
 #[cfg(test)]
 mod tests {
-    use super::dedup_texture_names;
+    use super::{animated_scenery_bounds, dedup_texture_names};
+    use crate::shadow_view::ModelBall;
+    use bevy::prelude::Vec3;
 
     #[cfg(feature = "path-tracing")]
     #[test]
@@ -1838,5 +1907,47 @@ mod tests {
                 ((3, 0), "drag11.bmp".into()),
             ]
         );
+    }
+
+    #[test]
+    fn animated_scenery_bounds_excludes_original_characters_movers_and_small_props() {
+        let big = [ModelBall { radius: 1_500.0, centre: [100.0, 200.0, 300.0] }];
+        let small = [ModelBall { radius: 450.0, centre: [0.0, 0.0, 0.0] }];
+
+        // Disabled in --original launch mode.
+        assert_eq!(animated_scenery_bounds(false, false, false, big, None), None);
+        // Characters never become extended scenery.
+        assert_eq!(animated_scenery_bounds(true, true, false, big, None), None);
+        // Gameplay movers (boulders, lava tiles, push tiles) never become extended scenery.
+        assert_eq!(animated_scenery_bounds(true, false, true, big, None), None);
+        // Small animated props below 1,000 game units stay non-scenery.
+        assert_eq!(animated_scenery_bounds(true, false, false, small, None), None);
+    }
+
+    #[test]
+    fn animated_scenery_bounds_uses_visual_ball_over_small_collision_box_and_merges_movements() {
+        // Canopy visual ball is >= 1,000 even when the BOUNDS.KQ trunk box fallback is narrower.
+        let canopy = [ModelBall { radius: 1_400.0, centre: [100.0, 200.0, 500.0] }];
+        let small_trunk_fallback = Some((Vec3::ZERO, 300.0));
+        let (centre, radius) = animated_scenery_bounds(true, false, false, canopy, small_trunk_fallback)
+            .expect("large animated tree should qualify as scenery");
+        assert_eq!(radius, 1_400.0);
+        // to_bevy([100, 200, 500]) = (1.0, 5.0, -2.0) metres.
+        assert!((centre - Vec3::new(1.0, 5.0, -2.0)).length() < 1e-5);
+
+        // Two movement balls merge into an enclosing sphere (e.g. millwheel stop/go/slow).
+        let balls = [
+            ModelBall { radius: 600.0, centre: [-500.0, 0.0, 0.0] },
+            ModelBall { radius: 600.0, centre: [500.0, 0.0, 0.0] },
+        ];
+        let (merged_centre, merged_radius) = animated_scenery_bounds(true, false, false, balls, None)
+            .expect("merged movement balls spanning >= 1,000 radius should qualify");
+        assert!((merged_radius - 1_100.0).abs() < 1e-4);
+        assert!(merged_centre.length() < 1e-4);
+
+        // Invalid movement balls fall back to the DistanceTest sphere.
+        let invalid = [ModelBall { radius: 0.0, centre: [0.0, 0.0, 0.0] }];
+        let fb = Some((Vec3::new(0.0, 4.0, 0.0), 1_200.0));
+        assert_eq!(animated_scenery_bounds(true, false, false, invalid, fb), fb);
     }
 }

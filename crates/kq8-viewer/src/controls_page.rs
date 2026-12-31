@@ -212,12 +212,14 @@ impl MenuView {
             || vk_to_keycode(vk).is_none()
         {
             self.movekeys_state.invalid_key_row = Some(row);
+            sub.push(SubmenuAction::PlaySound("click.aud"));
         } else if row < MOVE_KEY_COUNT {
             sub.extend(self.movekeys_state.press_vk(vk));
         } else {
             self.kq8r_settings.modern_keys[row - MOVE_KEY_COUNT] = vk;
             self.movekeys_state.capturing = None;
             self.movekeys_state.invalid_key_row = None;
+            sub.push(SubmenuAction::PlaySound("intrface.aud"));
             self.note(format!("Modern binding {row} -> {vk}"));
         }
     }
@@ -245,6 +247,7 @@ impl MenuView {
                 page.focus =
                     (page.focus as i32 + delta).rem_euclid(page.back() as i32 + 1) as usize;
                 page.reveal();
+                enh.push(EnhancedAction::PlaySound("click.aud"));
                 let (focus, first) = (page.focus, page.first);
                 self.note(format!("Controls focus {focus}, first {first}"));
             }
@@ -257,6 +260,7 @@ impl MenuView {
             "tab" | "left" | "right" | "keyboard" | "gamepad" | "enter"
                 if cmd != "enter" || page.focus == 1 =>
             {
+                let prev = page.pad;
                 page.pad = match cmd {
                     "left" | "keyboard" => false,
                     "right" | "gamepad" => true,
@@ -265,6 +269,9 @@ impl MenuView {
                 page.focus = 1;
                 page.first = 0;
                 let pad = page.pad;
+                if pad != prev {
+                    enh.push(EnhancedAction::PlaySound("intrface.aud"));
+                }
                 self.note(format!(
                     "Controls tab: {}",
                     if pad { "Gamepad" } else { "Keyboard" }
@@ -276,6 +283,7 @@ impl MenuView {
                 let row = KEYS[page.focus - 2];
                 self.movekeys_state.selected = row;
                 self.movekeys_state.capturing = Some(row);
+                enh.push(EnhancedAction::PlaySound("intrface.aud"));
             }
             _ => {}
         }
@@ -402,5 +410,56 @@ mod tests {
             page.reveal();
             assert_eq!(page.thumb()[3], 420);
         }
+    }
+
+    #[test]
+    fn controls_commands_emit_expected_menu_sounds() {
+        let root = std::env::temp_dir().join(format!("kq8_controls_sound_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("Mask.exe"), b"").unwrap();
+        let game = GameDir::open(&root).unwrap();
+        let mut log = Log::create("controls_sound_test").unwrap();
+        let mut menu = MenuView::load(&game, true, GameMode::Enhanced, Kq8rSettings::default(), &mut log);
+        menu.controls = Controls::default();
+
+        // Moving focus Up/Down plays click.aud.
+        let (mut sub, mut enh) = (Vec::new(), Vec::new());
+        menu.controls_command("down", &mut sub, &mut enh);
+        assert_eq!(enh, vec![EnhancedAction::PlaySound("click.aud")]);
+        assert!(sub.is_empty());
+
+        // Switching tab plays intrface.aud; repeating same tab is silent.
+        enh.clear();
+        menu.controls_command("gamepad", &mut sub, &mut enh);
+        assert_eq!(enh, vec![EnhancedAction::PlaySound("intrface.aud")]);
+        enh.clear();
+        menu.controls_command("gamepad", &mut sub, &mut enh);
+        assert!(enh.is_empty());
+        menu.controls_command("keyboard", &mut sub, &mut enh);
+        assert_eq!(enh, vec![EnhancedAction::PlaySound("intrface.aud")]);
+
+        // Activating a binding row enters capture mode and plays intrface.aud.
+        menu.controls.focus = 2;
+        enh.clear();
+        menu.controls_command("enter", &mut sub, &mut enh);
+        assert!(menu.movekeys_state.capturing.is_some());
+        assert_eq!(enh, vec![EnhancedAction::PlaySound("intrface.aud")]);
+
+        // Invalid key (reserved Esc/F2/Z) plays click.aud matching MoveKeysState::press_vk.
+        sub.clear();
+        menu.controls_command("vk:90", &mut sub, &mut enh); // 'Z'
+        assert!(sub.contains(&SubmenuAction::PlaySound("click.aud")));
+
+        // Valid Modern binding (row >= MOVE_KEY_COUNT) plays intrface.aud.
+        menu.movekeys_state.capturing = Some(MOVE_KEY_COUNT);
+        sub.clear();
+        let free_vk = 0x59; // 'Y'
+        menu.controls_command(&format!("vk:{free_vk}"), &mut sub, &mut enh);
+        assert_eq!(menu.kq8r_settings.modern_keys[0], free_vk);
+        assert!(menu.movekeys_state.capturing.is_none());
+        assert!(sub.contains(&SubmenuAction::PlaySound("intrface.aud")));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

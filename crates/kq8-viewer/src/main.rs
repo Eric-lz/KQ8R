@@ -179,7 +179,13 @@ struct Args {
     direct_sun: bool,
     bounce: bool,
     bounce_count: u32,
+    bounces_explicit: bool,
     bounce_material: BounceMaterial,
+    material_explicit: bool,
+    ambient_explicit: bool,
+    fill_explicit: bool,
+    light_range_explicit: bool,
+    light_power_explicit: bool,
     pt_lights: PtLights,
     /// `--menu`: start on the Main Menu even when other options are passed.
     menu: bool,
@@ -285,7 +291,13 @@ fn parse_args() -> Result<Args, String> {
         direct_sun: false,
         bounce: false,
         bounce_count: 1,
+        bounces_explicit: false,
         bounce_material: BounceMaterial::Original,
+        material_explicit: false,
+        ambient_explicit: false,
+        fill_explicit: false,
+        light_range_explicit: false,
+        light_power_explicit: false,
         pt_lights: PtLights::default(),
         menu: false,
         palette: None,
@@ -347,22 +359,26 @@ fn parse_args() -> Result<Args, String> {
                     "ao" => FillMode::Occluded,
                     _ => return Err("--pt-ambient needs off, flat or ao".into()),
                 };
+                a.ambient_explicit = true;
             }
             "--pt-fill" => {
                 a.pt_lights.fill = value()?.parse::<f32>().ok()
                     .filter(|v| (0.001..=0.1).contains(v))
                     .ok_or("--pt-fill needs a level from 0.001 to 0.1")?;
+                a.fill_explicit = true;
             }
             "--pt-light-only" => a.pt_lights.only = Some(value()?),
             "--pt-light-range" => {
                 a.pt_lights.range = value()?.parse::<f32>().ok()
                     .filter(|v| (1.0..=16.0).contains(v))
                     .ok_or("--pt-light-range needs a multiplier from 1 to 16")?;
+                a.light_range_explicit = true;
             }
             "--pt-light-power" => {
                 a.pt_lights.power = value()?.parse::<f32>().ok()
                     .filter(|v| (0.0..=16.0).contains(v))
                     .ok_or("--pt-light-power needs a multiplier from 0 to 16")?;
+                a.light_power_explicit = true;
             }
             "--pt-bounce" | "--pt-bounces" | "--pt-material" => {
                 if arg == "--pt-material" {
@@ -372,11 +388,13 @@ fn parse_args() -> Result<Args, String> {
                         "neutral" => BounceMaterial::Neutral,
                         _ => return Err("--pt-material needs original, corrected or neutral".into()),
                     };
+                    a.material_explicit = true;
                 }
                 if arg == "--pt-bounces" {
                     a.bounce_count = value()?.parse::<u32>().ok()
                         .filter(|n| BOUNCE_COUNTS.contains(n))
                         .ok_or("--pt-bounces needs 0, 1, 2, 3, 4 or 8")?;
+                    a.bounces_explicit = true;
                 }
                 a.bounce = true;
                 a.direct_sun = true;
@@ -908,6 +926,9 @@ fn main() -> ExitCode {
     kq8r_settings.widescreen_hud = effective_corners;
     kq8r_settings.camera_style = effective_camera_style;
     kq8r_settings.enhanced_1p_camera = effective_enhanced_1p;
+    if game_mode.is_original() {
+        smooth_view::lock_off_for_original();
+    }
     let smooth_line = smooth_view::set(effective_smooth);
     let join_line = if game_mode.is_enhanced() {
         Some(smooth_view::set_join(kq8r_settings.smooth_join_ms as f32 / 1000.0))
@@ -938,21 +959,37 @@ fn main() -> ExitCode {
     } else {
         if args.bounce {
             kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::Bounce;
+        } else if args.direct_sun {
+            kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::DirectSun;
+        }
+        if args.bounces_explicit {
             kq8r_settings.rt_bounces = args.bounce_count;
+        }
+        if args.material_explicit {
             kq8r_settings.rt_material = match args.bounce_material {
                 BounceMaterial::Original => kq8_core::kq8r_settings::RayTracingMaterial::Original,
                 BounceMaterial::Corrected => kq8_core::kq8r_settings::RayTracingMaterial::Corrected,
                 BounceMaterial::Neutral => kq8_core::kq8r_settings::RayTracingMaterial::Neutral,
             };
+        }
+        if args.ambient_explicit {
             kq8r_settings.rt_shadow_fill = match args.pt_lights.fill_mode {
                 FillMode::Off => kq8_core::kq8r_settings::RayTracingFill::Off,
                 FillMode::Flat => kq8_core::kq8r_settings::RayTracingFill::Flat,
                 FillMode::Occluded => kq8_core::kq8r_settings::RayTracingFill::Ao,
             };
+        }
+        if args.fill_explicit {
             kq8r_settings.rt_shadow_fill_level =
                 kq8_core::kq8r_settings::RayTracingFillLevel::from_f32(args.pt_lights.fill);
-        } else if args.direct_sun {
-            kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::DirectSun;
+        }
+        if args.light_range_explicit {
+            kq8r_settings.rt_light_reach =
+                kq8_core::kq8r_settings::RayTracingLightReach::from_f32(args.pt_lights.range);
+        }
+        if args.light_power_explicit {
+            kq8r_settings.rt_light_power =
+                kq8_core::kq8r_settings::RayTracingLightPower::from_f32(args.pt_lights.power);
         }
     }
     if requested {
@@ -1137,13 +1174,21 @@ fn main() -> ExitCode {
             #[cfg(feature = "path-tracing")]
             if opts.direct_sun {
                 let mut rt_lights = args.pt_lights.clone();
-                if !args.bounce {
+                if !args.ambient_explicit {
                     rt_lights.fill_mode = match kq8r_settings.rt_shadow_fill {
                         kq8_core::kq8r_settings::RayTracingFill::Off => FillMode::Off,
                         kq8_core::kq8r_settings::RayTracingFill::Flat => FillMode::Flat,
                         kq8_core::kq8r_settings::RayTracingFill::Ao => FillMode::Occluded,
                     };
+                }
+                if !args.fill_explicit {
                     rt_lights.fill = kq8r_settings.rt_shadow_fill_level.value();
+                }
+                if !args.light_range_explicit {
+                    rt_lights.range = kq8r_settings.rt_light_reach.value();
+                }
+                if !args.light_power_explicit {
+                    rt_lights.power = kq8r_settings.rt_light_power.value();
                 }
                 let rt_mat = match kq8r_settings.rt_material {
                     kq8_core::kq8r_settings::RayTracingMaterial::Original => BounceMaterial::Original,
@@ -1165,7 +1210,8 @@ fn main() -> ExitCode {
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);
-                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync, object_light::sync_fog_settings));
+                anti_alias::install(&mut app);
+                app.add_systems(PostUpdate, (anisotropic::sync, object_light::sync_fog_settings));
                 app.add_systems(Update, menu_enhanced::sync_display.before(menu_view::menu_step));
             }
             world_build::remember_options(app.world_mut(), &opts);
