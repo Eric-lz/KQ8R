@@ -3,6 +3,20 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-31 - Fix Daventry Wizard (and zero-mask NPCs) falling through the floor after save/reload
+
+- **Changed and why**
+  - **Root cause:** In `crates/kq8-viewer/src/load.rs`, `apply_kept_fields` (and `arrival_pushed_places`) overwrote `p.keep_on_ground = KeepOnGround::Off` on restored placements solely to stop load-time `grounded_position` from raising saved Z coordinates. However, `anim_view.rs` reads `p.keep_on_ground` to configure each character's runtime mover. Friendly NPCs with `colliderMask = 0x0` (such as Daventry's `Wizard`, which has no terrain `0x800` or building `0x8` collision bits) rely on `keepOnGround = Floor` to stay on the ground under gravity; clearing it caused `Wizard` to immediately fall through the floor (`z 6630 -> 3030 -> -∞`) and disappear after loading a save where his state was saved. Hostile creatures were unaffected because their `colliderMask` includes terrain and building collision bits.
+  - **Fix (`crates/kq8-viewer/src/load.rs`):** Added `restore_kept_placement` (used by both `apply_kept_fields` and `arrival_pushed_places`) to restore saved position/angles and clear `z_on_ground`/`missing_loc` while leaving `p.keep_on_ground` intact, and tracked `restored_placement` in `place_file` so load-time `grounded_position` snapping is still skipped for restored placements (preserving exact saved Z for pushed-down objects like `Bricks`). Added unit test `load::item_tests::restore_kept_placement_preserves_keep_on_ground`.
+- **Tested how and result**
+  - `cargo test --offline --locked -p kq8-viewer --bin kq8r -- load::item_tests` → `3 passed; 0 failed` (including `restore_kept_placement_preserves_keep_on_ground`).
+  - `cargo build --release --offline --locked -p kq8-viewer` → succeeded with 0 new warnings.
+  - Headless reload of `save49` in **both** launch modes (`--game .\MASK --world Daventry --sound off --no-ai --console "load 49",2 --frames 350`, plus `--original`):
+    - Enhanced: `ENH_EXIT=0`, `RESULT: PASS`; `Wizard` stays at `(190807, 198274, 6630)` with zero `leaves the ground` lines.
+    - Original (`--original`): `ORIG_EXIT=0`, `RESULT: PASS`; `doors.log` confirms `Wizard: mover: first update at z 6630 (floor under it 6630); ... keepOnGround the floor` and `Wizard` stays at `(190807, 198274, 6630)` through update 930 with zero `leaves the ground` lines.
+- **Not tested** - Other NPCs in other worlds and pushed-down objects (e.g. `Bricks`) on save/reload were **not tested** at runtime in this run; `path-tracing` merge is pending commit of `main`.
+- **Player check** - Run `.\target\release\kq8r.exe --game .\MASK --world Daventry` (and `--original`), load `save49` (or save near the Wizard and reload), and confirm the Wizard remains standing at his tower instead of disappearing.
+
 ## 2026-12-31 - Fix v0.7.0 release CI debug-profile test panics (`texture_image` & SMAA shader patch test)
 
 - **Changed and why**

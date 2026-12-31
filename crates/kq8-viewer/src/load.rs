@@ -3915,11 +3915,7 @@ impl Placer<'_> {
         if let Some(tp) = restored_tilepos {
             set("tilepos", tp.to_string());
         }
-        p.position = placement.position;
-        p.angles = kq8_data::objects::angles_of(placement.rotation);
-        p.keep_on_ground = kq8_data::objects::KeepOnGround::Off;
-        p.z_on_ground = None;
-        p.missing_loc = [false; 3];
+        restore_kept_placement(p, placement);
         self.log.summary(format!(
             "world change: kept world: {label}[{}] loads as left (rules 12, 15): currAnimName={} nextAnimName={} animPos={:.4} at ({:.0}, {:.0}, {:.0}) angles ({:.3}, {:.3}, {:.3}){}",
             p.name,
@@ -4098,6 +4094,7 @@ impl Placer<'_> {
         }
         // DESIGN K-2 (world-change.md rules 12, 15) & savefile.md rules 25-26:
         // a kept/saved object, door, or chest loads with the values it had.
+        let mut restored_placement = false;
         if !unused {
             if let Some(k) = self.kept_doors.get(&key_lc).cloned() {
                 self.apply_kept_fields(
@@ -4110,6 +4107,7 @@ impl Placer<'_> {
                     &k.placement,
                     Some(k.collision_type),
                 );
+                restored_placement = true;
             } else if let Some(k) = self.kept_chests.get(&key_lc).cloned() {
                 self.apply_kept_fields(
                     &label,
@@ -4121,6 +4119,7 @@ impl Placer<'_> {
                     &k.placement,
                     Some(k.collision_type),
                 );
+                restored_placement = true;
             } else if let Some(k) = self.kept_states.get(&key_lc).cloned() {
                 self.apply_kept_fields(
                     &label,
@@ -4132,6 +4131,7 @@ impl Placer<'_> {
                     &k.placement,
                     k.collision_type,
                 );
+                restored_placement = true;
                 if let Some(h) = k.hidden {
                     p.hidden = h;
                     self.restored_plain_hidden.push((key_lc.clone(), h));
@@ -4151,11 +4151,8 @@ impl Placer<'_> {
                 file[0].entries.push(("colliderType".to_string(), t.to_string()));
             }
             if let Some(&pl) = self.arrival_pushed_places.get(&key_lc) {
-                p.position = pl.position;
-                p.angles = kq8_data::objects::angles_of(pl.rotation);
-                p.keep_on_ground = kq8_data::objects::KeepOnGround::Off;
-                p.z_on_ground = None;
-                p.missing_loc = [false; 3];
+                restore_kept_placement(&mut p, &pl);
+                restored_placement = true;
             }
         }
         let s = &file[0];
@@ -4425,40 +4422,44 @@ impl Placer<'_> {
         // Ground rules, when the object is loaded, so `getLoc` sees the
         // result: loadKQ z of -1 = on the floor, -2 = on the surface
         // (objects.md Q17, water.md); otherwise keepOnGround raises onto
-        // its grid, never lowers (Q10).
-        let (terrain, [x, y, _]) = (self.terrain, p.position);
-        let height = |level| terrain.ground_at(level, x, y).map(|g| g.height);
-        let grounded = p.grounded_position(height);
-        let level = p.ground_level();
-        if p.z_on_ground.is_some() {
-            self.log.detail(format!(
-                "put [{}] on the {:?} grid (loadKQ z={:.0}, keepOnGround={:?}): z={}",
-                p.name,
-                level.unwrap(),
-                p.position[2],
-                p.keep_on_ground,
-                level.and_then(height).map_or("none (outside the grid, kept as written)".into(), |g| format!("{g:.0}"))
-            ));
-            if level.and_then(height).is_some_and(|g| g != grounded[2]) {
+        // its grid, never lowers (Q10). Restored kept/saved placements keep
+        // their exact saved Z without re-snapping while preserving
+        // `p.keep_on_ground` for character movers at runtime.
+        if !restored_placement {
+            let (terrain, [x, y, _]) = (self.terrain, p.position);
+            let height = |level| terrain.ground_at(level, x, y).map(|g| g.height);
+            let grounded = p.grounded_position(height);
+            let level = p.ground_level();
+            if p.z_on_ground.is_some() {
                 self.log.detail(format!(
-                    "  then raised [{}] by keepOnGround onto the {:?} grid at z={:.0}",
+                    "put [{}] on the {:?} grid (loadKQ z={:.0}, keepOnGround={:?}): z={}",
                     p.name,
-                    p.keep_on_ground.level().unwrap(),
+                    level.unwrap(),
+                    p.position[2],
+                    p.keep_on_ground,
+                    level.and_then(height).map_or("none (outside the grid, kept as written)".into(), |g| format!("{g:.0}"))
+                ));
+                if level.and_then(height).is_some_and(|g| g != grounded[2]) {
+                    self.log.detail(format!(
+                        "  then raised [{}] by keepOnGround onto the {:?} grid at z={:.0}",
+                        p.name,
+                        p.keep_on_ground.level().unwrap(),
+                        grounded[2]
+                    ));
+                }
+                self.on_ground_marker += usize::from(!unused);
+                p.position = grounded;
+            } else if grounded != p.position {
+                self.log.detail(format!(
+                    "raised [{}] from z={:.0} onto the {:?} grid at z={:.0}",
+                    p.name,
+                    p.position[2],
+                    level.unwrap(),
                     grounded[2]
                 ));
+                self.raised += usize::from(!unused);
+                p.position = grounded;
             }
-            self.on_ground_marker += usize::from(!unused);
-            p.position = grounded;
-        } else if grounded != p.position {
-            self.log.detail(format!(
-                "raised [{}] from z={:.0} onto the {:?} grid at z={:.0}",
-                p.name,
-                p.position[2],
-                level.unwrap(),
-                grounded[2]
-            ));
-            self.raised += usize::from(!unused);
-            p.position = grounded;
         }
         let key = p.name.to_ascii_lowercase();
         if let Some(v) = s.get("stats").filter(|_| !unused) {
@@ -7230,6 +7231,22 @@ mod marker_tests {
     }
 }
 
+/// Apply a saved or kept world placement onto a freshly parsed `.kq`
+/// `Placement` without clearing `keep_on_ground`.
+///
+/// `anim_view.rs` reads `p.keep_on_ground` to configure each character's
+/// runtime mover, and friendly NPCs with `colliderMask = 0x0` (such as
+/// Daventry's `Wizard`) rely on `keepOnGround` to stay on the floor under
+/// gravity. Load-time ground snapping is skipped separately via
+/// `restored_placement` in `place_file` so restored objects keep their exact
+/// saved Z (including pushed-down objects like `Bricks`).
+fn restore_kept_placement(p: &mut kq8_data::objects::Placement, saved: &kq8_core::collide::Placement) {
+    p.position = saved.position;
+    p.angles = kq8_data::objects::angles_of(saved.rotation);
+    p.z_on_ground = None;
+    p.missing_loc = [false; 3];
+}
+
 #[cfg(test)]
 mod item_tests {
     use std::collections::BTreeMap;
@@ -7286,6 +7303,48 @@ mod item_tests {
                 ("INVITEM_FullArmor".to_string(), "armor.kqs".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn restore_kept_placement_preserves_keep_on_ground() {
+        use kq8_data::kq_text;
+        use kq8_data::objects::{KeepOnGround, Placement};
+        use kq8_data::world_script::{LoadKq, LoadName};
+
+        let load = LoadKq {
+            file: "wizard.kq".into(),
+            name: LoadName::Keep,
+            position: None,
+            angles: None,
+            ignored_numbers: 0,
+            from: String::new(),
+            line: 1,
+            inside_if: false,
+        };
+        let saved = kq8_core::collide::Placement {
+            position: [190_807.0, 198_274.0, 6_630.0],
+            rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+
+        for (raw, expected) in [
+            ("-1", KeepOnGround::Floor),
+            ("1", KeepOnGround::Surface),
+            ("0", KeepOnGround::Off),
+        ] {
+            let kq = format!(
+                "[Wizard]\nclassType=KQMonster\nkeepOnGround={raw}\nlocX=100\nlocY=200\nlocZ=-1\n"
+            );
+            let sections = kq_text::parse(kq.as_bytes());
+            let mut p = Placement::from_load(&sections[0], &load);
+            assert_eq!(p.keep_on_ground, expected);
+
+            super::restore_kept_placement(&mut p, &saved);
+
+            assert_eq!(p.keep_on_ground, expected, "keep_on_ground must stay intact for runtime movers");
+            assert_eq!(p.position, saved.position);
+            assert_eq!(p.z_on_ground, None);
+            assert_eq!(p.missing_loc, [false; 3]);
+        }
     }
 
     #[test]
