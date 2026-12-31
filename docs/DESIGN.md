@@ -5010,3 +5010,148 @@ scenery limit in each world.
   today's Enhanced baseline. Aim for under 5% extra rendering time.
   If needed, reduce the default range or limit which scenery draws
   farther. Record results and any remaining player checks in MODLOG.
+
+## Enhanced water effects (planned 2026-12-31)
+
+Give outdoor water, swamp, poison, and blood surfaces a moving, wet
+appearance in Enhanced mode while keeping `main` lightweight: **no extra
+shipped assets, no extra render passes, no new saved-game state, and
+`--original` 100% untouched**.
+
+### Why per-pixel masking is required (from the 12-world data check)
+
+- Only **5 of the 12 worlds** have terrain liquids or ground animators:
+  `Daventry`, `Swamp`, `IceWorld`, `DeadCity`, and `Barren`. The other 7
+  (`CastleD`, `Gnome`, `Snowexit`, `temple1`–`temple4`) have zero terrain
+  liquid squares and zero ground animators (their wells, fountains,
+  waterfalls, and indoor pools are 3D `.kqs` models).
+- Most river and bog squares are **half-liquid, half-land shoreline and
+  corner bitmaps** (`128 × 128` textures painted with both water and
+  grass, snow, or stone, rotated across four orientations). Vertex water
+  depth (`terrh.dib − terrh2.dib`) only knows the four grid corners
+  (`4,096` units apart), so applying any effect to a whole tile makes
+  grass and stone corners shimmer, while skipping shore tiles leaves a
+  visible square grid seam.
+- Linearly cross-fading the `0.3 s` ping-pong (`A → B → C → B`) bitmaps
+  drops `W1.bmp`'s ripple contrast by `17.3%` mid-step (double-image
+  ghosting), so the base textures stay crisp and unblurred.
+- A **palette-color** mask fails in `Swamp` (`0%` exclusive colors: green
+  poison bog shares 100% of its olive-green palette with `Moss1.bmp`) and
+  `DeadCity` (`0%` exclusive colors: the dark-grey River Styx shares 100%
+  of its charcoal palette with stone bricks).
+- Instead, **animator frame-difference + 5-pixel gap closing** (marking
+  pixels that change value across a repeating liquid animator's `A/B/C`
+  frames, expanding by 5 px and shrinking by 5 px to bridge gaps between
+  ripples, then softening by 1 px) cleanly carves out the liquid pixels
+  across all 5 worlds while leaving painted grass, moss, snow, and stone
+  corners at `0`.
+
+### Implementation steps (one commit / step at a time)
+
+1. **Step 1 — Automatic load-time per-pixel liquid mask (`crates/kq8-viewer/src/{load,ground_haze}.rs`, `ground_haze.wesl`):**
+   - Runs **only on Enhanced launches** (`--original` skips mask generation
+     entirely and keeps texture alpha at `255`).
+   - Packs each ground texture's `0..=255` wetness mask into the unused
+     Alpha channel (`rgba[i * 4 + 3]`) of ground-only `Look::Texture`
+     copies (never mutating `World.textures` cache or 3D `ObjectMaterial`
+     textures). `texture_image` already averages alpha linearly across
+     mip levels. Update `ground_haze.wesl` to keep `settings.base_colour.a`
+     as output alpha instead of multiplying by `tex.a`, so the `U` floor
+     debug view's `0.35` transparency still works unchanged.
+   - **Qualification rules (handling all 4 cross-world quirks found in the
+     audit):**
+     1. *Pure-water reference palette:* From repeating animators whose
+        cycle materials all carry `WATER` and whose changing pixels cover
+        an entire open-water tile (no static land border: Daventry `W1`,
+        Swamp `swater2`, IceWorld `Water`), collect that world's pure
+        `WATER` palette indices.
+     2. *Repeating liquid animators:* Include a repeating (`repeat == true`)
+        `KQTerrainAnimator` when its cycle carries any non-fire `LIQUID`
+        flag (`WATER | SWAMP | POISON | FAST_POISON` without `FIRE`, so
+        Barren's `FAST_POISON | FIRE` molten lava stays separate for step
+        4b), **or** when its changing pixels use that world's pure-`WATER`
+        palette (catching Daventry's 34 `dirt`-flagged stone-bank river
+        squares `AnimatedRiver7/8` while excluding Swamp's `rock`-flagged
+        writhing snake pit `anmsnak1–3` and IceWorld's non-repeating
+        `pond`).
+     3. *Frame-diff + 5 px gap close:* Build the `128 × 128` mask from
+        pixels that differ across the animator's active liquid cycle
+        frames, apply a radius-5 morphological close plus a 1-pixel edge
+        feather, and store it on those cycle textures. Static `cycle2`
+        rock textures (such as Dead City's drained blood-bed material
+        `161`) keep `mask = 0`, so `terAnimSwitch` draining automatically
+        turns the wet effect off.
+     4. *Static deep-water fallback:* For un-animated terrain materials
+        flagged `WATER` on squares where `surface != floor` (catching
+        IceWorld's 13 static `rkicecrn.bmp` corners while skipping
+        Swamp's 195 un-animated `rok.BMP` / `mosrk*.BMP` rock squares),
+        build the mask from the world's pure-`WATER` palette when present.
+   - **Check:** Unit tests covering half-land corner tiles, green-on-green
+     bog/moss tiles, `rock`-flagged snake animators, and drained `cycle2`
+     rock swaps; headless runs in Daventry, Swamp, IceWorld, DeadCity,
+     Barren, and Gnome logging masked texture counts and coverage
+     percentages (`0` in `--original`). No visual shader effect yet in
+     step 1.
+
+2. **Step 2 — Procedural wave shading, Sky Fresnel sheen & shadowed Sun sparkles (`crates/kq8-viewer/src/{ground_haze,object_light,terrain_view,ground_anim_view}.rs`, `ground_haze.wesl`):**
+   - Runs inside the existing single ground shader pass (no extra render
+     passes, cameras, or GPU textures).
+   - Tag liquid ground materials in `GroundMaterial::Settings` by liquid
+     style (`0` = none, `1` = clear/icy water, `2` = murky swamp, poison,
+     blood, or River Styx) and supply continuous time plus the world's sun
+     direction and sun colour (`ObjectLight`) in a small shared uniform /
+     buffer (`0` in `--original`).
+   - On pixels with `mask = tex.a > 0`:
+     1. Evaluate 3 overlapping continuous sine waves in world space
+        (`in.ground_xy` and time) to get a smooth moving wave height and
+        tilted wavelet normal that crosses `4,096 × 4,096` square borders
+        without seams and never blurs the crisp bitmap underneath.
+     2. *Moving wave shading:* Gently modulate liquid brightness (`~±10%`)
+        along crests and troughs so the river reads as flowing at 60+ FPS
+        between the `0.3 s` texture steps.
+     3. *Sky Fresnel sheen:* Blend a shallow-angle tint from the world's
+        existing sky/haze colour (`HazeParams`) onto grazing wavelets
+        (stronger on clear water, subtler and murkier on swamp/blood/Styx).
+     4. *Shadow-aware sun sparkles:* Add small specular highlights where a
+        wavelet reflects the sun toward the camera, multiplied by the
+        existing `sun_factor` shadow map and terrain lightmap brightness
+        so water under trees, bridges, or roofs does not sparkle.
+     5. Apply distance fog (`haze_blend`) and `apply_brightness` *after*
+        the water shading so distant rivers still fade completely into fog
+        before the cutoff.
+   - *(Optional eye-test knob during step 2)* Test a subtle shoreline-eroded
+     UV ripple (faded to `0` within ~5 px of dry pixels and rejecting any
+     sample with `sampled.a < 0.5`) against pure light-shimmer on
+     Daventry's corners, keeping it only if the player prefers how it
+     looks.
+   - **Check:** GPU/unit math tests (dry pixel `mask = 0` produces zero
+     colour change; shadowed pixel suppresses sun glint; shallow view angle
+     increases sky sheen vs looking straight down; `--original` is bit-identical).
+
+3. **Step 3 — `Water Effects` menu option & persistence (`crates/kq8-core/src/{kq8r_settings,kq8r_menu}.rs`, `crates/kq8-viewer/src/menu_view.rs`):**
+   - Add `water_effects: WaterEffects` (`Original` / `Enhanced`, default
+     `Enhanced`; persisted as `water_effects=original|enhanced` in
+     `kq8r.cfg`, ignored and locked to `Original` in `--original`).
+   - Add **Water Effects** to **Options → Enhancements** right below
+     `Height Fog`, tightening the page's vertical row gaps slightly so all
+     10 option rows sit cleanly above `Back to Options Menu`
+     (`[40, 430, 600, 470]`).
+   - Toggling updates the shared shader flag live in O(1) without reloading
+     meshes or textures, and persists across restarts, world travel, and
+     save/reload.
+   - **Check:** Menu navigation/click/persistence unit tests in `kq8-core`,
+     headless Enhanced toggle check, headless `--original` isolation check,
+     and headless `save test` / `load test` smoke check.
+
+4. **Step 4 — Follow-up liquid enhancements on the same pipeline (separate steps after player review of steps 1–3):**
+   - **4a — Connor wading ripple rings:** Feed Connor's `(x, y)` position
+     and wading motion (`water.rs`) into the shared water buffer so
+     expanding circular wave rings radiate around him while moving in
+     liquid, automatically clipped at painted grass/stone banks by `tex.a`.
+   - **4b — Molten lava self-glow & slow heat pulse (`Barren`):** For
+     `FAST_POISON | FIRE` ground materials (`Barren`'s 603 lava and
+     volcanic-vein squares), mask per pixel by bright orange/red intensity
+     (`R >> G > B`, which had `0` dry-rock overlap in `Barren`) rather than
+     gap-filled frame-diff so only the glowing cracks bypass shadow and
+     lightmap darkening and slowly pulse, while the dark cooled crust stays
+     matte and shadowed.
