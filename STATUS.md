@@ -4,7 +4,10 @@ Hand-over in case the chat is lost. Updated **2026-12-30** (M0–M6 **done**, M7
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest entries at the top), `README.md`, and `docs/FEATURES.md`.
 
-## Where we are (2026-12-30)
+## Where we are (2026-12-31)
+
+- Enhanced tracing samples large rectangular doors across the panel. Girldoor retained its frame shadows and lit upper interior through an open/close cycle and save/reload on Vulkan.
+- Enhanced path tracing now lets enclosed fixtures light their surroundings. Verified both Daventry lanterns and a save/reload on Vulkan. See the 2026-12-31 fixture entry in MODLOG.
 
 - **Plate trial (2026-12-29).** [Compare plate-only armour](docs/PATH-TRACING.md#plate-scale-trial) with Ctrl+Shift+[. Vulkan matched 239/239 samples and both scripted switches passed. The player saw blue scales. Corrected packed blue decoding and neutralised the steel and sky estimates. Windowless decoder check passed. The player found the softer scales looked like bubbles. Restored painted shading and changed the relief to a shallow tilt. The player preferred the overlap and requested more shine. [Live settings](docs/PATH-TRACING.md#live-plate-settings) use the player-approved defaults of 200 shine, 50 roughness, 100 relief and 10 paint. Reload and invalid edits checked on Vulkan. Performance **not tested**.
 

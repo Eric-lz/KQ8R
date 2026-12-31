@@ -3,6 +3,57 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2026-12-31 - Enhanced door panel lighting
+
+- **Changed and why** - Three of Girldoor's four front corners are inside the frame shadow. The new `path_tracing/door_grid.rs` uses the current pose to find large rectangular door panels. The viewer and `sunlight.wesl` trace a 17 by 17 grid per panel. `object_light.wesl` blends the nearest four samples per pixel. The door keeps its original shape and continues casting shadows. Irregular panels and rows with insufficient space keep corner lighting.
+- **Tested how** - Run from this worktree in PowerShell. Remove `--frames 100` for manual play.
+
+```powershell
+cargo test --release --offline --locked -p kq8-pt-lab --lib sunlight::model_
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::door_grid path_tracing::tests::
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer
+$view = @('--game','..\..\MASK','--world','Daventry','--renderer','vulkan','--dynamic','on','--god','--sound','off','--turbo','--at','130940,273300,3.14159','--key','f2,2')
+.\target\release\kq8r.exe @view --pt-bounces 1 --frames 100
+.\target\release\kq8r.exe @view --pt-bounces 1 --frames 100 --command 'sendEvent 0 Girldoor KQDoorEvent 1,5' --command 'sendEvent 0 Girldoor KQDoorEvent 2,28'
+.\target\release\kq8r.exe @view --pt-bounces 1 --frames 2100 --console 'set Daventry::girlhut::FirstTime 0,10' --console 'save ptpanel,75' --console 'load ptpanel,105'
+.\target\release\kq8r.exe @view --original --frames 100
+```
+
+- **Result** - 2 lab and 19 viewer tests passed. One unrelated stock water test stayed ignored. Both builds checked successfully with the existing unused LightMode::next warning. Vulkan reported `row=262 model_valid=602/602` closed, open at 165 degrees, closed again and reloaded. At the front centre, red gain from the lamps was 1.7122, rising to 1.8645 one grid step below the top and falling to zero at the frame. Isolating lamp01.11 and .12 gave upper gains of 0.9563 and 0.9083. Direct sun and the reconstruction diagnostic passed. Plain original mode produced zero PT lines, and forced tracing logged only the bypass.
+- **Reload** - The first test restored the saved position but the opening scene immediately moved Connor to the cottage. Marking the intro as seen in the test save kept him at Girldoor. After load the upper gain was 1.7455 and the edge remained zero. Logs are in `kq8-artifacts/logs/panel-*.log`.
+- **Still broken / next** - The player confirmed the Girldoor fix in play. DX12 is **not tested**.
+
+## 2026-12-31 - Investigated the dark upper half of closed Girldoor
+
+- **Changed and why** - Temporary Vulkan measurements compared the four front corners that shade the entire door with 210 points across the same plane. Removed the probes after testing. No gameplay or rendering changes retained.
+- **Tested how** - Reproduce from the path-tracing worktree with `.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on --god --sound off --at 130940,273300,3.14159 --key f2,2`. The first distant camera missed the closed door's lighting row. The closer first-person view captured row 262. Also checked each lantern separately and triggered the open animation at update 5, confirmed open at update 20.
+- **Result** - On the closed door, both upper corners and the lower-left corner hit girlhut geometry before reaching either lantern. Only the lower-right corner gained light. Each isolated lamp reached 13 of 14 points about 3% below the top, compared with zero on the top edge. Blending four corner values extends a narrow frame shadow over most of the panel. Logs in `kq8-artifacts/logs/door-plane{11,12,-both}.log` record row, position, normal, red with and without lamps, first hit distance, blocker (0 clear, 3 girlhut), and facing cosine.
+- **Still broken / next** - Closed door lighting remains incorrect. Test additional lighting samples within large door faces while retaining frame shadows. Visual appearance **not tested**.
+
+## 2026-12-31 - Enclosed fixtures in Enhanced path tracing
+
+- **Changed and why** - An isolated lantern lit zero samples at both the cottage and Pub. In `path_tracing.rs`, static and animated props now share the active point list. If every sampled direction from an owned point hits its own opaque faces, skip that prop's shadow triangles for the frame and keep its lighting samples. No save format or original-mode changes.
+- **Tested how** - From the path-tracing worktree in PowerShell, run the following. The first command sets the stock game directory for the survey in `path_tracing/pub_probe.rs`.
+
+```powershell
+$env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::tests:: path_tracing::pub_probe::fixture_survey --include-ignored --skip daventry_water_material --nocapture
+cargo build --release --offline --locked -p kq8-viewer
+$view = @('--game','..\..\MASK','--world','Daventry','--renderer','vulkan','--dynamic','on','--god','--sound','off','--turbo')
+.\target\release\kq8r.exe @view --pt-bounces 1 --frames 2200 --console 'save ptfix,75' --console 'load ptfix,105'
+.\target\release\kq8r.exe @view --pt-bounces 1 --frames 100 --at 196155,263105,3.14 --key f2,2 --pt-light-only lamp01.03
+.\target\release\kq8r.exe @view --original --frames 100
+```
+
+- **Result** - 18 tests passed. The survey found 303 models with point lights across Daventry and GAME/Common. Both lamps, signpst1 and both crystal ball shapes blocked 256/256 rays throughout. The runtime test classified stove2 as enclosed in 2/16 frames. Blocked counts out of 256 were 85 to 88 for chandlir, 56 for fireset2, 0 for burnlite, 79 for alchy and 16 for candle. The survey uses material flags. The renderer also checks actual opacity.
+- **Vulkan** - Frame 62 figures below are `lamp_pixels / peak_channel_gain / scripted_channel_loss` with saved 16x reach and 2x power. Logs are under `kq8-artifacts/logs/fixture-*.log`.
+  - Spawn went from 628 / 0.0414 / 375334.8438 to 453707 / 5.0263 / 12845.7012. After reloading ptfix, 345733 / 3.7387 / 21714.4668. Both passes skipped 16 lamp01.13 triangles.
+  - Pub went from 675060 / 0.3953 / 146333.9688 to 675212 / 0.3953 / 146313.3125. Isolated lamp01.03 went from 0 / 0 / 15.3829 to 4618 / 0.0493 / 0.0380 indoors and reached 423621 / 5.2971 / 11358.7803 outside at `196470,258500,3.14`. Isolated lamp01.13 went from zero to 453128 lit samples at spawn.
+  - At the static crystal the shadow count fell by 54 triangles, but that view had zero lamp pixels in both runs. Plain `--original` had zero PT lines. Adding `--pt-bounces 1` produced only the bypass message.
+- **Attempts and limits** - Four unsupported TS::Shape tomb files stopped the first survey and are now logged and skipped. A signed-angle test missed signpst1, so the final check uses two-sided rays. Short runs ended during reload and `--fps` was unsupported. The 2200-frame run captured both measurements. The automated viewer opens a window. Visual appearance and other backends are **not tested**.
+- **Next** - Check for visible shadow changes on partially enclosed animated fixtures. The shared geometry omits the entire enclosing prop for all lights while active, and sampling can miss narrow openings.
+
 ## 2026-12-31 - Fix Daventry Wizard (and zero-mask NPCs) falling through the floor after save/reload
 
 - **Changed and why**

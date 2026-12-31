@@ -79,6 +79,88 @@ fn chandelier_visibility() {
     println!("blocked shallow={:?} steep={:?}", blocked[0], blocked[1]);
 }
 
+#[test]
+#[ignore = "manual stock Daventry fixture coverage survey"]
+fn fixture_survey() {
+    use kq8_data::material::{Lighting, MaterialKind};
+
+    let game = std::path::PathBuf::from(std::env::var_os("KQ8_GAME_DIR").unwrap());
+    let vol = VolArchive::open(&game.join("data/Daventry/resource.vol")).unwrap();
+    let daventry = vol.entries().iter()
+        .filter(|e| e.name.to_ascii_lowercase().ends_with(".kqs"))
+        .map(|e| (e.name.to_ascii_lowercase(), vol.unpack(e).unwrap().data));
+    let common = std::fs::read_dir(game.join("GAME/Common")).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("kqs")))
+        .map(|path| (path.file_name().unwrap().to_string_lossy().to_ascii_lowercase(), std::fs::read(path).unwrap()));
+    const RAYS: usize = 256;
+    // Equal solid angles over the whole sphere, in model space.
+    let rays = std::array::from_fn::<_, RAYS, _>(|k| {
+        let z = 2. * (k as f32 + 0.5) / RAYS as f32 - 1.;
+        let (s, c) = (k as f32 * 2.3999632).sin_cos();
+        let r = (1. - z * z).sqrt();
+        Vec3::new(r * c, r * s, z) * 5000.
+    });
+    let mut enclosed = Vec::new();
+    let mut open = Vec::new();
+    for (name, data) in daventry.chain(common) {
+        let class = kq8_data::pers::read_block(&data, 0).unwrap().class;
+        if class == "TS::Shape" {
+            println!("{name} skipped unsupported {class}");
+            continue;
+        }
+        let shape = kq8_data::Shape::parse(&data).unwrap();
+        let mut min = RAYS;
+        let mut max = 0;
+        let mut samples = 0;
+        let mut classified = 0;
+        for frame in 0..shape.sequences.len() {
+            let lights = shape.sequence_lights(frame);
+            if !lights.iter().any(|light| light.point) {
+                continue;
+            }
+            // Match the lit, opaque material flags. Texture pixels and instance
+            // opacity are only available when the viewer loads the object.
+            let mut faces = Vec::new();
+            for t in shape.geometry(frame).triangles {
+                let Some(m) = shape.materials.as_ref().and_then(|list| list.materials.get(t.material as usize)) else {
+                    continue;
+                };
+                if matches!(m.kind(), MaterialKind::Rgb | MaterialKind::Texture)
+                    && crate::load::material_shading(Some(m)).lighting != Lighting::None
+                {
+                    faces.push(t.positions.map(Vec3::from));
+                }
+            }
+            // The viewer tests world-space metres. Survey rays use game units.
+            let vertices: Vec<_> = faces.iter().flatten()
+                .map(|v| (*v / crate::UNITS_PER_METRE).to_array()).collect();
+            for light in lights.iter().filter(|light| light.point) {
+                let p = Vec3::from(light.position);
+                let blocked = rays.iter().filter(|&&d| !clear(&faces, p, p + d)).count();
+                min = min.min(blocked);
+                max = max.max(blocked);
+                classified += usize::from(super::encloses_light(&vertices, p / crate::UNITS_PER_METRE));
+                samples += 1;
+            }
+        }
+        if samples > 0 {
+            println!("{name} frames={} points={samples} blocked={min}..{max}/{RAYS} enclosed={classified}", shape.sequences.len());
+            if min == RAYS && classified == samples {
+                enclosed.push(name);
+            } else if max < RAYS && classified == 0 {
+                open.push(name);
+            }
+        }
+    }
+    for fixture in ["chandlir.kqs", "fireset2.kqs", "burnlite.kqs", "alchy.kqs", "candle.kqs"] {
+        assert!(open.iter().any(|name| name == fixture), "{fixture} should stay open");
+    }
+    for lamp in ["lamp01.kqs", "lamp02.kqs", "signpst1.kqs", "crystlbl.kqs"] {
+        assert!(enclosed.iter().any(|name| name == lamp), "{lamp} missing from {enclosed:?}");
+    }
+}
+
 fn load_pub() -> (Vec<Patch>, Vec<Face>) {
     let path = std::path::PathBuf::from(
         std::env::var_os("KQ8_GAME_DIR").expect("set KQ8_GAME_DIR to the stock install"),

@@ -335,6 +335,14 @@ fn model_point(@builtin(vertex_index) i: u32, @location(0) p: vec4f,
 
 @fragment
 fn model_light(s: ModelPoint) -> @location(0) vec4f {
+    // A door corner carries (-first grid column, u, v, normal key).
+    // Preserve the key for vertex lookup and reconstruction diagnostics.
+    // Fragment position y identifies the model row. Connor's packed
+    // highlight seeds can also be negative, but only in row zero.
+    if s.clip.y >= 256. && s.clip.y < 320. && s.normal_seed.w == -4. {
+        let key = s.position_key.w;
+        return vec4f(s.position_key.xyz, select(key, -key, frame.eye.w == 2.));
+    }
     let n = normalize(s.normal_seed.xyz);
     // Offset from the skin and use a stable pattern across animation frames.
     let gear = s.normal_seed.w < 0.0;

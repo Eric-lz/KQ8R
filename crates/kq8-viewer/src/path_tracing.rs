@@ -535,6 +535,7 @@ fn bounce_label(
     }
 }
 
+mod door_grid;
 pub(crate) mod gear_pbr;
 pub(crate) mod plate;
 
@@ -818,6 +819,44 @@ fn surface_points(
         .collect()
 }
 
+// Test the actual opaque faces. Bounds alone would also catch open
+// holders. Sample the sphere uniformly and stop at the first escape.
+// Two-sided intersections tolerate mixed winding and extra decorative faces.
+fn encloses_light(vertices: &[[f32; 3]], point: Vec3) -> bool {
+    const N: usize = 128;
+    static DIRECTIONS: std::sync::LazyLock<[Vec3; N]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|i| {
+            let z = 2. * (i as f32 + 0.5) / N as f32 - 1.;
+            let (s, c) = (i as f32 * 2.3999632).sin_cos();
+            let r = (1. - z * z).sqrt();
+            Vec3::new(r * c, r * s, z)
+        })
+    });
+    DIRECTIONS.iter().all(|&dir| {
+        vertices.chunks_exact(3).any(|tri| {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(tri[i]));
+            let ab = b - a;
+            let ac = c - a;
+            let h = dir.cross(ac);
+            let det = ab.dot(h);
+            if det.abs() < 1e-7 {
+                return false;
+            }
+            let u = (point - a).dot(h) / det;
+            let q = (point - a).cross(ab);
+            let v = dir.dot(q) / det;
+            u >= 0. && v >= 0. && u + v <= 1. && ac.dot(q) / det > 0.005
+        })
+    })
+}
+
+fn encloses_source(vertices: &[[f32; 3]], owner: &str, points: &[SurfacePoint]) -> bool {
+    points.iter().any(|p| {
+        p.owner.eq_ignore_ascii_case(owner)
+            && encloses_light(vertices, Vec4::from(p.position).truncate())
+    })
+}
+
 use kq8_pt_lab::sunlight::{MODEL_ROWS, MODEL_WIDTH, STATIC_START};
 
 /// Rest-pose vertices shared across copies. Replaced on every world build.
@@ -825,6 +864,7 @@ use kq8_pt_lab::sunlight::{MODEL_ROWS, MODEL_WIDTH, STATIC_START};
 pub struct PropMeshes {
     parts: std::collections::HashMap<AssetId<Mesh>, Vec<(Vec3, Vec3)>>,
     triangles: std::collections::HashMap<AssetId<Mesh>, Vec<[f32; 3]>>,
+    sources: Vec<SurfacePoint>,
     placements: Vec<(AssetId<Mesh>, GlobalTransform)>,
     shadows: Arc<Vec<[f32; 3]>>,
     rows: Vec<ModelRow>,
@@ -873,25 +913,46 @@ impl PropMeshes {
 fn pack_props(
     mut commands: Commands,
     props: Option<ResMut<PropMeshes>>,
+    display: Option<Res<DisplayScene>>,
+    control: Option<Res<BounceControl>>,
+    ground: Option<Res<light_view::GroundLight>>,
+    lights: Option<Res<crate::scene_lights::GroundLights>>,
+    time: Res<Time<Virtual>>,
     light: Option<Res<crate::object_light::ObjectLight>>,
     materials: Res<Assets<crate::object_light::ObjectMaterial>>,
     parts: Query<(Entity, &Mesh3d, &MeshMaterial3d<crate::object_light::ObjectMaterial>,
         &GlobalTransform, &InheritedVisibility, &ViewVisibility, Option<&bevy::mesh::MeshTag>, Option<&crate::terrain_view::ObjectName>)>,
 ) {
     let Some(mut props) = props else { return };
-    let PropMeshes { parts: meshes, rows, visible, overflow, names, .. } = &mut *props;
+    let PropMeshes { parts: meshes, triangles, sources, rows, visible, overflow, names, .. } = &mut *props;
     rows.clear();
     names.clear();
     *visible = 0;
     *overflow = 0;
     let Some(light) = light.filter(|l| matches!(l.surface_view, Some(4 | 5))) else { return };
+    sources.clear();
+    if let (Some(frame), Some(control), Some(lights)) = (
+        display.as_ref().and_then(|d| d.sunlight.as_ref()), control, lights,
+    ) {
+        if frame.bounce == Some(true) && control.lights_enabled && ground.is_some_and(|g| g.dynamic) {
+            *sources = surface_points(&lights.0, &control.lights, time.elapsed_secs_f64());
+        }
+    }
+    // A static fixture can span several materials. Test their combined
+    // opaque geometry before adding its placements to the shadow cache.
+    let mut fixtures = std::collections::BTreeMap::<&str, Vec<_>>::new();
     let mut next = STATIC_START * MODEL_WIDTH;
     let mut placements = Vec::new();
     for (entity, mesh, material, transform, inherited, shown, tag, name) in &parts {
         let Some(points) = meshes.get(&mesh.id()) else { continue };
         // A prop behind the camera can shade a surface in front of it.
         if inherited.get() && materials.get(&material.0).is_some_and(|m| m.casts_prop_shadow()) {
-            placements.push((mesh.id(), *transform));
+            let placement = (mesh.id(), *transform);
+            if let Some(owner) = name.filter(|n| sources.iter().any(|p| p.owner.eq_ignore_ascii_case(&n.0))) {
+                fixtures.entry(&owner.0).or_default().push(placement);
+            } else {
+                placements.push(placement);
+            }
         }
         if !shown.get() { continue; }
         let mut base = 0;
@@ -922,6 +983,14 @@ fn pack_props(
             commands.entity(entity).insert(bevy::mesh::MeshTag::new(base));
         }
     }
+    for (owner, parts) in fixtures {
+        let vertices: Vec<_> = parts.iter().flat_map(|(mesh, transform)| {
+            triangles[mesh].iter().map(|&p| transform.transform_point(Vec3::from(p)).to_array())
+        }).collect();
+        if !encloses_source(&vertices, owner, sources) {
+            placements.extend(parts);
+        }
+    }
     props.update_shadows(placements);
 }
 
@@ -948,8 +1017,6 @@ fn extract_sun(
     shadows: Extract<Option<Res<crate::shadow_view::ShadowWorld>>>,
     mut stats: Local<PoseStats>,
     control: Extract<Option<Res<BounceControl>>>,
-    sources: Extract<Option<Res<crate::scene_lights::GroundLights>>>,
-    time: Extract<Res<Time<Virtual>>>,
     ground: Extract<Option<Res<light_view::GroundLight>>>,
     input: Extract<(Option<Res<crate::object_light::ObjectLight>>, Option<Res<PropMeshes>>, Res<Assets<crate::object_light::ObjectMaterial>>)>,
 ) {
@@ -959,6 +1026,24 @@ fn extract_sun(
         if let Some(frame) = scene.as_ref().and_then(|s| s.sunlight.as_ref()) {
             let mut current = frame.clone();
             current.diagnostic = lights.as_ref().is_some_and(|l| l.surface_view == Some(5));
+            if let Some(control) = control.as_ref() {
+                current.water = control.water;
+                current.filtered = control.filtered && current.pass.supports_filter();
+                current.depth = control.depth;
+                current.material = control.material;
+                current.light_range = control.lights.range;
+                if frame.bounce == Some(true) {
+                    current.fill = control.lights.fill_mode.params(control.lights.fill);
+                }
+                current.lights_enabled = frame.bounce == Some(true)
+                    && control.lights_enabled
+                    && ground.as_ref().is_some_and(|g| g.dynamic);
+                if current.lights_enabled {
+                    if let Some(props) = props {
+                        current.points.clone_from(&props.sources);
+                    }
+                }
+            }
             if let (Some((entity, slots)), Some(gpu), Some(buffers)) = (
                 doors.as_ref().and_then(|d| d.shadow_door("Pubdoor")),
                 gpu.as_ref(), buffers.as_ref(),
@@ -1047,7 +1132,18 @@ fn extract_sun(
                     match cast {
                         ModelCaster::Prop => {
                             let capture = current.fixture.as_mut().filter(|_| name.eq_ignore_ascii_case("chandlir"));
+                            let start = current.scripted.len();
                             slots.append_pose(gpu, buffers, body, &mut current.scripted, samples, Some(materials), capture);
+                            // Keep receiver samples, drop only this housing's shadow faces.
+                            if encloses_source(&current.scripted[start..], name, &current.points) {
+                                if matches!(stats.count, 1 | 62) {
+                                    frame.shared.log.lock().unwrap().summary(format!(
+                                        "PT: enclosed fixture={name} skipped_triangles={}",
+                                        (current.scripted.len() - start) / 3
+                                    ));
+                                }
+                                current.scripted.truncate(start);
+                            }
                         }
                         ModelCaster::None if row.is_none() => continue,
                         ModelCaster::Character | ModelCaster::None => {
@@ -1065,7 +1161,7 @@ fn extract_sun(
             if let (Some(doors), Some(gpu), Some(buffers)) = (doors.as_ref(), gpu.as_ref(), buffers.as_ref()) {
                 let pub_root = doors.shadow_door("Pubdoor").map(|(_, slots)| slots.root());
                 let mut scratch = Vec::new();
-                for (index, slots) in doors.traced_props() {
+                for (index, slots, door) in doors.traced_props() {
                     let Ok((body, visible)) = bodies.get(slots.root()) else { continue };
                     if !visible.get() { continue; }
                     let in_view = slots.in_view(views);
@@ -1077,7 +1173,16 @@ fn extract_sun(
                         &mut current.scripted
                     };
                     let mut model = ModelRow { index, samples: Vec::new() };
+                    let start = target.len();
                     slots.append_pose(gpu, buffers, body, target, in_view.then_some(&mut model.samples), Some(materials), None);
+                    if let Some(name) = door.filter(|_| in_view) {
+                        let grids = door_grid::append(&mut model.samples, &target[start..]);
+                        if grids > 0 && matches!(stats.count, 1 | 62) {
+                            frame.shared.log.lock().unwrap().summary(format!(
+                                "PT: door={name} row={index} panels={grids} samples={}", model.samples.len()
+                            ));
+                        }
+                    }
                     if !model.samples.is_empty() { current.receivers.push(model); }
                 }
             }
@@ -1105,25 +1210,6 @@ fn extract_sun(
                     stats.character_time.as_secs_f64() * 1e6 / stats.count as f64
                 ));
                 stats.characters = members;
-            }
-            if let Some(control) = control.as_ref() {
-                current.water = control.water;
-                current.filtered = control.filtered && current.pass.supports_filter();
-                current.depth = control.depth;
-                current.material = control.material;
-                current.light_range = control.lights.range;
-                if frame.bounce == Some(true) {
-                    current.fill = control.lights.fill_mode.params(control.lights.fill);
-                }
-                current.lights_enabled = frame.bounce == Some(true)
-                    && control.lights_enabled
-                    && ground.as_ref().is_some_and(|g| g.dynamic);
-                if current.lights_enabled {
-                    if let Some(sources) = sources.as_ref() {
-                        current.points =
-                            surface_points(&sources.0, &control.lights, time.elapsed_secs_f64());
-                    }
-                }
             }
             commands.insert_resource(current);
             return;
@@ -1725,6 +1811,20 @@ mod tests {
             a[1][3] = 0.;
             assert_eq!(a, b);
         }
+    }
+
+    #[test]
+    fn fixture_requires_a_closed_shell_and_its_own_active_light() {
+        let [a, b, c, d] = [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::ONE].map(|p| p.to_array());
+        let shell = [a, b, c, a, d, b, b, d, c, c, d, a];
+        assert!(encloses_light(&shell, Vec3::ZERO));
+        assert!(!encloses_light(&shell[3..], Vec3::ZERO));
+        assert!(!encloses_light(&shell, Vec3::splat(0.5)));
+        let lights = [("Lamp.01".into(), [0.; 3], [1.; 3], 0., 100.)];
+        let points = surface_points(&lights, &PtLights::default(), 0.);
+        assert!(encloses_source(&shell, "lamp.01", &points));
+        assert!(!encloses_source(&shell, "lamp.02", &points));
+        assert!(!encloses_source(&shell, "lamp.01", &[]));
     }
 
     #[test]

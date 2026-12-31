@@ -147,10 +147,14 @@ impl DoorSim {
     }
 
     #[cfg(feature = "path-tracing")]
-    pub fn traced_props(&self) -> impl Iterator<Item = (u32, &crate::anim_gpu::Slots)> {
+    pub fn traced_props(&self) -> impl Iterator<Item = (u32, &crate::anim_gpu::Slots, Option<&str>)> {
         self.drawn.iter().chain(&self.object_drawn).chain(&self.chest_drawn)
             .zip(kq8_pt_lab::sunlight::DOOR_START..kq8_pt_lab::sunlight::STATIC_START)
-            .filter_map(|(d, index)| Some((index, d.slots.as_ref()?)))
+            .enumerate()
+            .filter_map(|(i, (d, index))| {
+                let door = self.active.world.doors.get(i).map(|d| d.door.name.as_str());
+                Some((index, d.slots.as_ref()?, door))
+            })
     }
 
     /// Writes the item lines gathered since the last call; pickups and

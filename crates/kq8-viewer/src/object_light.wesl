@@ -353,7 +353,7 @@ fn vertex(v: ObjectIn) -> LitVertex {
         if traced.w != 0.0 {
             // Negative RGB stores a pair of half floats per channel in
             // Connor's row. Never decode the negative diagnostic sentinel.
-            if traced.w > 0.0 && traced.x < 0.0 {
+            if traced.w > 0.0 && traced.x < 0.0 && settings.model_row == 0u {
                 let r = unpack2x16float(bitcast<u32>(-traced.x));
                 let g = unpack2x16float(bitcast<u32>(-traced.y));
                 // Keep the packed word. After unpacking, traced.z is only
@@ -402,6 +402,12 @@ fn vertex(v: ObjectIn) -> LitVertex {
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = v.uv;
     out.light = light;
+    // On a door panel interpolate the grid address instead of the four
+    // corner colours. The negative column distinguishes it from normal light.
+    @if(ANIMATED)
+    if settings.model_row >= 256u && traced.x < 0. && traced.w > 0. {
+        out.light = traced.xyz;
+    }
     out.highlight = highlight;
     out.world_position = world_position.xyz;
     @if(PLATE)
@@ -525,6 +531,26 @@ fn plate_shading(input: LitVertex, base: vec3f, previous: vec3f) -> vec3f {
     return mix(original, exposed, map.b);
 }
 
+// The grid is a contiguous run of 17 x 17 samples in the door's row.
+// Blend in screen colour, just like ordinary model corner lighting.
+@if(ANIMATED)
+fn door_light(address: vec3f) -> vec3f {
+    let uv = clamp(address.yz, vec2f(0.), vec2f(1.)) * 16.;
+    let cell = min(vec2i(uv), vec2i(15));
+    let f = uv - vec2f(cell);
+    let at = vec2i(i32(round(-address.x)) + cell.x + 17 * cell.y, i32(settings.model_row));
+    let a = linear_to_screen(textureLoad(model_light, at, 0).rgb);
+    let b = linear_to_screen(textureLoad(model_light, at + vec2i(1,0), 0).rgb);
+    let c = linear_to_screen(textureLoad(model_light, at + vec2i(17,0), 0).rgb);
+    let d = linear_to_screen(textureLoad(model_light, at + vec2i(18,0), 0).rgb);
+    var light = mix(mix(a,b,f.x), mix(c,d,f.x), f.y);
+    if settings.lighting == 1u {
+        light = vec3f(dot(light, vec3f(0.299, 0.587, 0.114)));
+    }
+    if settings.mode == 1u { light = min(light * 2., vec3f(1.)); }
+    return light;
+}
+
 @fragment
 fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     var colour = settings.base_colour;
@@ -548,7 +574,10 @@ fn fragment(in: LitVertex) -> @location(0) vec4<f32> {
     // STAND-IN (as the ground, M1 4c): the multiply is meant on the colour
     // as shown on screen, so the light goes through the sRGB curve before
     // it multiplies Bevy's linear colour.
-    var lit = vec4<f32>(colour.rgb * screen_to_linear(in.light), colour.a);
+    var light = in.light;
+    @if(ANIMATED)
+    if light.x < 0. { light = door_light(light); }
+    var lit = vec4<f32>(colour.rgb * screen_to_linear(light), colour.a);
     if any(settings.metal > vec2f(0.0)) && settings.cutout == 0u && settings.base_colour.a >= 1.0 {
         // Reject dark outlines and saturated leather on mixed texture sheets.
         let peak = max(colour.r, max(colour.g, colour.b));

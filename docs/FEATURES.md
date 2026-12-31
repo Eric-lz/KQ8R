@@ -58,6 +58,10 @@ speech file decodes, with the lengths and rates the study measured
 
 ## Seeing a world
 
+In Enhanced ray tracing, large rectangular doors sample light across each panel so the frame can shade the edges independently of the centre.
+
+In Enhanced bounce mode, enclosed Daventry lanterns light nearby surfaces while open fixtures such as the Pub chandelier keep casting shadows.
+
 The ground, the buildings and the objects the game places at the start,
 each where the original puts them, with animated objects at their
 starting pose and see-through things (waterfalls, fountains) see-through.

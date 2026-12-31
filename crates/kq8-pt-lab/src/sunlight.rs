@@ -15,6 +15,13 @@ pub const DOOR_START: u32 = 256;
 pub const STATIC_START: u32 = 320;
 pub const MODEL_ROWS: u32 = 512;
 
+// A panel's four keyed corners address the grid appended to its row.
+// Grid keys sort below normal indices (>=1) and above unused texels (0).
+// Keep in sync with model_light in sunlight.wesl and object_light.wesl.
+pub const DOOR_GRID_SIDE: usize = 17;
+pub const DOOR_GRID_KEY: f32 = 0.5;
+pub const DOOR_GRID_MARKER: f32 = -4.;
+
 /// Switching back to the original maps must invalidate all previous poses.
 pub fn clear_model_light(queue: &Queue, texture: &Texture) {
     let pitch = texture.width() * 16;
@@ -48,7 +55,15 @@ impl ModelRow {
 fn model_mean(row: &[[f32; 4]], source: &ModelRow) -> (usize, [f32; 3]) {
     let mut mean = [0.; 3];
     let mut valid = 0;
+    let mut addresses = 0;
     for (p, sample) in row.iter().zip(&source.samples) {
+        if (DOOR_START..STATIC_START).contains(&source.index) && sample[1][3] == DOOR_GRID_MARKER {
+            if p[..3] == sample[0][..3] && p[3].abs() == sample[0][3] {
+                valid += 1;
+                addresses += 1;
+            }
+            continue;
+        }
         if p[3].abs() == sample[0][3] && p.iter().all(|v| v.is_finite()) {
             valid += 1;
             for i in 0..3 {
@@ -57,7 +72,26 @@ fn model_mean(row: &[[f32; 4]], source: &ModelRow) -> (usize, [f32; 3]) {
             }
         }
     }
-    (valid, mean.map(|v| v / valid.max(1) as f32))
+    (valid, mean.map(|v| v / (valid - addresses).max(1) as f32))
+}
+
+// Compare the middle column of each upright door panel with lamps off.
+// Report the two edges separately so frame shadows can be distinguished
+// from a dark interior. Rows can run along either axis of a moving door.
+fn panel_report(report: &mut String, source: &ModelRow, lit: &[[f32; 4]], off: &[[f32; 4]]) {
+    let Some(first) = source.samples.iter().position(|s| s[0][3] == DOOR_GRID_KEY) else { return };
+    let side = DOOR_GRID_SIDE;
+    for (i, grid) in source.samples[first..].chunks_exact(side * side).enumerate() {
+        let start = first + i * side * side;
+        let (across, up) = if grid[side - 1][0][1] == grid[0][0][1] { (1, side) } else { (side, 1) };
+        let reverse = grid[up * (side - 1)][0][1] < grid[0][0][1];
+        let gains = [0, 1, 8, 15, 16].map(|y| {
+            let y = if reverse { side - 1 - y } else { y };
+            let k = start + across * (side / 2) + up * y;
+            lit[k][0] - off[k][0]
+        });
+        report.push_str(&format!(" panel={i} normal={:.2?} bottom_to_top_red_gain={gains:.4?}", &grid[0][1][..3]));
+    }
 }
 
 #[test]
@@ -68,6 +102,22 @@ fn model_samples_ignore_stale_indices_and_invalid_values() {
     };
     let values = [[1., 0.5, 0.25, -1.], [2.; 4], [f32::NAN, 0., 0., 1.]];
     assert_eq!(model_mean(&values, &source), (1, [1., 0.5, 0.25]));
+}
+
+#[test]
+fn model_door_addresses_preserve_keys_without_biasing_brightness() {
+    let address = [-24., 1., 0., 41.];
+    let sample = [1., 2., 3., DOOR_GRID_KEY];
+    let mut source = ModelRow {
+        index: DOOR_START,
+        samples: vec![[address, [0., 0., 0., DOOR_GRID_MARKER]], [sample, [0.; 4]]],
+    };
+    assert_eq!(model_mean(&[address, sample], &source), (2, [1., 2., 3.]));
+    assert_eq!(model_mean(&[[0.; 4], sample], &source).0, 1);
+    // The same seed on Connor is an ordinary highlight sample.
+    source.index = 0;
+    let value = [1., 2., 3., 41.];
+    assert_eq!(model_mean(&[value, sample], &source), (2, [1., 2., 3.]));
 }
 
 #[test]
@@ -672,6 +722,9 @@ impl Sunlight {
                     source.samples.len()
                 ));
                 if let Some(off) = &off {
+                    if (DOOR_START..STATIC_START).contains(&source.index) {
+                        panel_report(&mut report, source, &data[range.clone()], &off[range.clone()]);
+                    }
                     let (matched, unlit) = model_mean(&off[range], source);
                     report.push_str(&format!(
                         " lamps_off_valid={matched} lamps_off_rgb={unlit:.5?}"

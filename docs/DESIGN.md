@@ -5435,3 +5435,16 @@ Make every path-tracing setting work directly from **Options → Graphics → Ra
    - Load all 13 RT options from `kq8r.cfg` at startup; apply CLI `--pt-*` flags only when explicitly passed on the command line so `--pt-bounce` alone never overwrites saved menu choices.
    - Sync all 13 options live in `path_tracing::sync_menu_settings`, sync in-game PT hotkeys (`toggle`) back into `MenuView.kq8r_settings` so the menu always reflects live state, and write `kq8r.cfg` when leaving the Ray Tracing submenu as well as on `SaveAndReturnToMain`. Keep `--original` locked off.
 4. **Verification:** Targeted `kq8-core` and `kq8-viewer` unit tests, default and `--no-default-features` builds, muted Daventry runs launched with zero `--pt-*` flags (verifying saved `kq8r.cfg` startup, live menu changes, save/load, and `--original` isolation).
+
+### Lighting large door panels (2026-12-31, path-tracing branch, done)
+
+1. Find large rectangular faces on visible doors using their current pose, opaque triangles and four distinct lighting corners. Leave irregular faces, shared corners and rows without space on the existing path.
+2. In Enhanced tracing, trace a 17 by 17 grid on each eligible face. Keep it in the door's existing lighting row. Interpolate between nearby samples for every visible pixel, keeping the real frame shadows, door animation and shadow geometry intact.
+3. Each corner keeps its lookup key and points to a position on the grid. Grid entries sort after the original corners and before unused space. The display shader blends four neighbouring samples in screen colour. Both sides of Girldoor fit in 602 of 2048 entries. No new save data is needed.
+4. Verified the grid and its limits, Girldoor closed, opened, closed again and reloaded, and original-mode isolation on Vulkan.
+
+### Enclosed light fixtures (2026-12-31, path-tracing branch, done)
+
+1. The stock survey casts 256 rays around each model point light in every frame, including shared shapes from `GAME/Common`.
+2. Enhanced bounce lighting gathers active points once before packing static and animated props. For each matching owner, test 128 directions from each point against its opaque faces. Stop at the first escape. When one point is completely blocked, omit that prop from the shared shadow geometry for this frame. It still receives light. This also removes its shadow from sunlight and other lights, and a very small opening can fall between samples.
+3. Verified open and closed fixtures, spawn and Pub diagnostics, save/reload and original-mode isolation. See MODLOG for measurements.
