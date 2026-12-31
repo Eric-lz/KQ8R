@@ -249,7 +249,7 @@ pub struct BuildingMaterial {
     /// Shared haze parameters (`HazeBuffer`).
     #[storage(7, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
-    #[texture(8, sample_type = "depth")]
+    #[texture(8, dimension = "2d_array", sample_type = "depth")]
     pub shadow_map: Handle<Image>,
     #[storage(9, read_only)]
     pub shadow_rows: Handle<ShaderBuffer>,
@@ -287,6 +287,7 @@ impl Material for BuildingMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         let vertex_layout = layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
             Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
             ATTRIBUTE_WALL_SURFACE.at_shader_location(8),

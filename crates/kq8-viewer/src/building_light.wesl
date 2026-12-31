@@ -62,6 +62,7 @@ struct HazeParams {
 struct WallIn {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) uv_b: vec2<f32>,
     // This corner's surface: its first corner and corner count in
@@ -72,6 +73,7 @@ struct WallIn {
 struct WallVertex {
     @builtin(position) position: vec4<f32>,
     @location(4) sun_world: vec3<f32>,
+    @location(5) world_normal: vec3<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) light_uv: vec2<f32>,
     // The surface's haze (rule 29); above 1 = left out.
@@ -82,6 +84,7 @@ struct WallVertex {
 fn vertex(vertex_in: WallIn) -> WallVertex {
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     let world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex_in.position, 1.0));
+    let world_normal = (world_from_local * vec4<f32>(vertex_in.normal, 0.0)).xyz;
     var haze = 0.01;
     if haze_params.brightness.y == 0.0 {
         // Rule 29: the surface's nearest corner to the camera.
@@ -109,6 +112,7 @@ fn vertex(vertex_in: WallIn) -> WallVertex {
     }
     var out: WallVertex;
     out.sun_world = world_position.xyz;
+    out.world_normal = world_normal;
     out.position = position_world_to_clip(world_position.xyz);
     out.uv = vertex_in.uv;
     out.light_uv = vertex_in.uv_b;
@@ -149,31 +153,68 @@ fn apply_brightness(c: vec3<f32>, factor: f32) -> vec3<f32> {
     return screen_to_linear(s);
 }
 
-// The same sun space as shadow_map.rs. Four depth comparisons soften
-// the silhouette. A single lookup result covers all overlapping models.
-@group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_map: texture_depth_2d;
+// The same sun space as shadow_map.rs: layers 0..3 hold caster depths per
+// depth-peeled building band, layers 3..6 hold building occluder depths.
+// Four depth comparisons soften the silhouette.
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var sun_map: texture_depth_2d_array;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var<storage, read> sun_rows: array<vec4<f32>, 3>;
 
-fn sun_factor(world: vec3<f32>) -> f32 {
+fn texel_shaded(coord: vec2<i32>, dims: vec2<i32>, qz: f32, receiver_eps: f32, bias: f32) -> f32 {
+    let c = clamp(coord, vec2<i32>(0), dims - vec2<i32>(1));
+    var caster_depth = 1.0;
+    if qz <= textureLoad(sun_map, c, 3, 0) + receiver_eps {
+        caster_depth = textureLoad(sun_map, c, 0, 0);
+    } else if qz <= textureLoad(sun_map, c, 4, 0) + receiver_eps {
+        caster_depth = textureLoad(sun_map, c, 1, 0);
+    } else if qz <= textureLoad(sun_map, c, 5, 0) + receiver_eps {
+        caster_depth = textureLoad(sun_map, c, 2, 0);
+    } else {
+        return 0.0;
+    }
+    return step(caster_depth + bias, qz);
+}
+
+fn sun_factor(world: vec3<f32>, world_normal: vec3<f32>) -> f32 {
+    let sun_len = length(sun_rows[2].xyz);
+    if sun_len < 1.0e-12 {
+        return 1.0;
+    }
+    let n_len = length(world_normal);
+    if n_len < 1.0e-4 {
+        return 1.0;
+    }
+    // Convert Bevy world normal (x, y, z) to game space (x, -z, y).
+    let n_game = vec3<f32>(world_normal.x, -world_normal.z, world_normal.y) / n_len;
+    let sun_dir = sun_rows[2].xyz / sun_len;
+    // sun_dir points from sun toward receiver, so sunlit faces have -dot(n, sun_dir) > 0.
+    let facing = -dot(n_game, sun_dir);
+    if facing <= 0.0 {
+        return 1.0;
+    }
     let p = vec4<f32>(vec3<f32>(world.x, -world.z, world.y) * settings.game_units, 1.0);
     let q = vec3<f32>(dot(sun_rows[0], p), dot(sun_rows[1], p), dot(sun_rows[2], p));
     let edge = max(abs(q.x), abs(q.y));
     if q.z <= 0.0 || q.z >= 1.0 || edge >= 0.995 {
         return 1.0;
     }
+    let dims = vec2<i32>(textureDimensions(sun_map));
     let uv = q.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
-    let pixel = uv * vec2<f32>(textureDimensions(sun_map)) - vec2<f32>(0.5);
+    let pixel = uv * vec2<f32>(dims) - vec2<f32>(0.5);
     let a = vec2<i32>(floor(pixel));
     let t = fract(pixel);
-    let depths = vec4<f32>(
-        textureLoad(sun_map, a, 0),
-        textureLoad(sun_map, a + vec2<i32>(1, 0), 0),
-        textureLoad(sun_map, a + vec2<i32>(0, 1), 0),
-        textureLoad(sun_map, a + vec2<i32>(1, 1), 0));
-    let shaded = step(depths + vec4<f32>(0.00005), vec4<f32>(q.z));
+    // Slope-scaled tolerances prevent layer flipping and striping on grazing walls.
+    let texel_ndc = 0.5 / max(f32(dims.x), 1.0);
+    let receiver_eps = 0.0005 + 1.5 * texel_ndc / max(facing, 0.15);
+    let bias = 0.00005 + 0.0002 * (1.0 - facing);
+    let shaded = vec4<f32>(
+        texel_shaded(a, dims, q.z, receiver_eps, bias),
+        texel_shaded(a + vec2<i32>(1, 0), dims, q.z, receiver_eps, bias),
+        texel_shaded(a + vec2<i32>(0, 1), dims, q.z, receiver_eps, bias),
+        texel_shaded(a + vec2<i32>(1, 1), dims, q.z, receiver_eps, bias));
     let coverage = mix(mix(shaded.x, shaded.y, t.x), mix(shaded.z, shaded.w, t.x), t.y);
+    let slope_fade = smoothstep(0.0, 0.15, facing);
     // 0.27 in linear light is about 55% brightness on screen.
-    return 1.0 - 0.73 * coverage * (1.0 - smoothstep(0.8, 0.995, edge));
+    return 1.0 - 0.73 * coverage * slope_fade * (1.0 - smoothstep(0.8, 0.995, edge));
 }
 
 @fragment
@@ -191,7 +232,7 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
     }
     // STAND-IN (as the ground and the objects): the multiply is meant on
     // the colour as shown on screen.
-    var lit = colour.rgb * screen_to_linear(light) * sun_factor(in.sun_world);
+    var lit = colour.rgb * screen_to_linear(light) * sun_factor(in.sun_world, in.world_normal);
     if haze_params.colour_on.w > 0.5 {
         // Enhanced uses the lit surface colour, without a separate fog
         // multiplier per wall that would reveal seams at point lights.

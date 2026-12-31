@@ -504,12 +504,24 @@ impl EnhancedGraphicsState {
         DisplayList { entries,cursor }
     }
 
-    pub fn move_selection(&mut self, delta: i32) -> Vec<EnhancedAction> {
+    pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
+        if row >= ENH_GRA_ROW_COUNT {
+            return false;
+        }
+        !(matches!(row, 1 | 2) && kq8r.display_mode == DisplayMode::Borderless)
+    }
+
+    pub fn move_selection(&mut self, delta: i32, kq8r: &Kq8rSettings) -> Vec<EnhancedAction> {
         if let Some(list) = &mut self.list {
             list.step(delta);
-        } else if let Some(next) = step_enabled(self.selected, ENH_GRA_ROW_COUNT, delta, |_| true) {
-            self.selected = next;
+            return vec![EnhancedAction::PlaySound("click.aud")];
         }
+        let Some(next) = step_enabled(self.selected, ENH_GRA_ROW_COUNT, delta, |r| {
+            Self::is_row_enabled(r, kq8r)
+        }) else {
+            return Vec::new();
+        };
+        self.selected = next;
         vec![EnhancedAction::PlaySound("click.aud")]
     }
 
@@ -517,7 +529,10 @@ impl EnhancedGraphicsState {
         let Some(list) = self.list.take() else { return vec![] };
         let (label, pixels) = &list.entries[list.cursor];
         settings.resolution = Some(*pixels);
-        vec![EnhancedAction::Note(format!("Graphics chose {label} {pixels:?}"))]
+        vec![
+            EnhancedAction::PlaySound("intrface.aud"),
+            EnhancedAction::Note(format!("Graphics chose {label} {pixels:?}")),
+        ]
     }
 
     fn step_display_mode(&self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
@@ -581,7 +596,7 @@ impl EnhancedGraphicsState {
         }
         if let Some(list) = &mut self.list {
             list.step(delta);
-            return vec![];
+            return vec![EnhancedAction::PlaySound("click.aud")];
         }
         match self.selected {
             0 => self.step_display_mode(delta, kq8r),
@@ -594,11 +609,17 @@ impl EnhancedGraphicsState {
             }
             4 => {
                 kq8r.anti_aliasing = kq8r.anti_aliasing.step(delta);
-                vec![EnhancedAction::Note(format!("Anti-aliasing {}",kq8r.anti_aliasing.label()))]
+                vec![
+                    EnhancedAction::PlaySound("intrface.aud"),
+                    EnhancedAction::Note(format!("Anti-aliasing {}",kq8r.anti_aliasing.label())),
+                ]
             }
             5 => {
                 kq8r.anisotropic = kq8r.anisotropic.step(delta);
-                vec![EnhancedAction::Note(format!("Anisotropic {}",kq8r.anisotropic.label()))]
+                vec![
+                    EnhancedAction::PlaySound("intrface.aud"),
+                    EnhancedAction::Note(format!("Anisotropic {}",kq8r.anisotropic.label())),
+                ]
             }
             3 => self.step_fps_limit(delta, kq8r),
             6 => self.toggle_dynamic_lights(opts),
@@ -643,7 +664,10 @@ impl EnhancedGraphicsState {
                 if list.entries.is_empty() { return vec![]; }
                 let count = list.entries.len();
                 self.list = Some(list);
-                vec![EnhancedAction::Note(format!("Graphics list row {}, {count} options",self.selected))]
+                vec![
+                    EnhancedAction::PlaySound("intrface.aud"),
+                    EnhancedAction::Note(format!("Graphics list row {}, {count} options",self.selected)),
+                ]
             }
             0 | 3..=7 => self.adjust_left_right(1,opts,kq8r),
             9 => vec![
@@ -679,6 +703,9 @@ impl EnhancedGraphicsState {
         }
         for (row, &rect) in ENH_GRA_ROW_RECTS.iter().enumerate() {
             if point_in_rect(pos, rect) {
+                if !Self::is_row_enabled(row, kq8r) {
+                    return (Vec::new(), false);
+                }
                 self.selected = row;
                 return (self.activate(opts, kq8r), false);
             }
@@ -731,7 +758,9 @@ impl EnhancedGraphicsState {
                 enabled: true,
             },
         ];
-        if kq8r.display_mode == DisplayMode::Borderless { rows[1].enabled=false; rows[2].enabled=false; }
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.enabled = Self::is_row_enabled(i, kq8r);
+        }
         EnhancedPageView {
             title: texts.graphics_title.clone(),
             rows,
@@ -1413,24 +1442,90 @@ mod tests {
         assert_eq!(settings.resolution, Some([1280,720]));
         page.selected = 2;
         page.activate(&mut opts,&mut settings);
-        page.move_selection(1);
+        page.move_selection(1, &settings);
         assert!(page.press_escape().is_empty());
         assert_eq!(settings.resolution,Some([1280,720]));
         settings.display_mode = DisplayMode::Fullscreen;
-        page.activate(&mut opts,&mut settings);
+        let open_acts = page.activate(&mut opts,&mut settings);
+        assert!(open_acts.contains(&EnhancedAction::PlaySound("intrface.aud")));
         assert_eq!(page.list.as_ref().unwrap().entries.len(),2);
-        page.move_selection(1);
-        page.activate(&mut opts,&mut settings);
+        let list_lr = page.adjust_left_right(1, &mut opts, &mut settings);
+        assert!(list_lr.contains(&EnhancedAction::PlaySound("click.aud")));
+        let choose_acts = page.activate(&mut opts,&mut settings);
+        assert!(choose_acts.contains(&EnhancedAction::PlaySound("intrface.aud")));
         assert_eq!(settings.resolution,Some([1920,1080]));
         settings.display_mode = DisplayMode::Borderless;
         page.activate(&mut opts,&mut settings);
         assert!(page.list.is_none());
         page.selected = 4;
-        page.activate(&mut opts,&mut settings);
+        let aa_acts = page.activate(&mut opts,&mut settings);
+        assert!(aa_acts.contains(&EnhancedAction::PlaySound("intrface.aud")));
         assert_eq!(settings.anti_aliasing.label(),"SMAA");
         page.selected = 5;
-        page.adjust_left_right(-1,&mut opts,&mut settings);
+        let af_acts = page.adjust_left_right(-1,&mut opts,&mut settings);
+        assert!(af_acts.contains(&EnhancedAction::PlaySound("intrface.aud")));
         assert_eq!(settings.anisotropic.level,1);
         assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()),settings);
+    }
+
+    #[test]
+    fn graphics_borderless_skips_disabled_rows_and_ignores_clicks() {
+        let mut page = EnhancedGraphicsState::default();
+        let mut opts = UserOptions::default();
+        let mut settings = Kq8rSettings {
+            display_mode: DisplayMode::Borderless,
+            ..Default::default()
+        };
+
+        // Down/Up skips rows 1 (Aspect Ratio) and 2 (Resolution) in Borderless.
+        assert_eq!(page.selected, 0);
+        let acts = page.move_selection(1, &settings);
+        assert!(acts.contains(&EnhancedAction::PlaySound("click.aud")));
+        assert_eq!(page.selected, 3);
+        page.move_selection(-1, &settings);
+        assert_eq!(page.selected, 0);
+
+        // Clicking disabled rows 1 and 2 in Borderless does not move selection or emit actions.
+        let r1 = ENH_GRA_ROW_RECTS[1];
+        let r2 = ENH_GRA_ROW_RECTS[2];
+        assert!(page.click_at([0.5 * (r1[0] + r1[2]) as f32, 0.5 * (r1[1] + r1[3]) as f32], &mut opts, &mut settings).0.is_empty());
+        assert_eq!(page.selected, 0);
+        assert!(page.click_at([0.5 * (r2[0] + r2[2]) as f32, 0.5 * (r2[1] + r2[3]) as f32], &mut opts, &mut settings).0.is_empty());
+        assert_eq!(page.selected, 0);
+
+        // Windowed and Fullscreen visit rows 1 and 2 normally.
+        for mode in [DisplayMode::Windowed, DisplayMode::Fullscreen] {
+            settings.display_mode = mode;
+            page.selected = 0;
+            page.move_selection(1, &settings);
+            assert_eq!(page.selected, 1);
+            page.move_selection(1, &settings);
+            assert_eq!(page.selected, 2);
+            page.move_selection(1, &settings);
+            assert_eq!(page.selected, 3);
+            page.move_selection(-1, &settings);
+            assert_eq!(page.selected, 2);
+            page.move_selection(-1, &settings);
+            assert_eq!(page.selected, 1);
+            page.move_selection(-1, &settings);
+            assert_eq!(page.selected, 0);
+        }
+    }
+
+    #[test]
+    fn graphics_step_aspect_ratio_and_resolution_emit_intrface_sound() {
+        let mut page = EnhancedGraphicsState::default();
+        page.host.native = [1920, 1080];
+        page.host.modes = vec![[1280, 720], [1920, 1080]];
+        let mut opts = UserOptions::default();
+        let mut settings = Kq8rSettings::default();
+
+        page.selected = 1;
+        let acts = page.adjust_left_right(1, &mut opts, &mut settings);
+        assert!(acts.contains(&EnhancedAction::PlaySound("intrface.aud")));
+
+        page.selected = 2;
+        let acts = page.adjust_left_right(1, &mut opts, &mut settings);
+        assert!(acts.contains(&EnhancedAction::PlaySound("intrface.aud")));
     }
 }

@@ -684,6 +684,23 @@ pub fn load_gui(game: &GameDir, world: &crate::load::World, main: &mut Log) -> O
 }
 
 impl Gui {
+    /// Switches the HUD between `640x480` (`1.0x`) and `800x600` (`1.25x`) live
+    /// when the classic Graphics menu toggles `set800mode`.
+    pub fn set_wide_mode(&mut self, wide: bool) -> bool {
+        let screen = kq8_core::caption::screen(wide);
+        if self.screen == screen {
+            return false;
+        }
+        self.screen = screen;
+        self.scale = kq8_core::caption::scale(screen);
+        self.last.clear();
+        self.note(format!(
+            "set800mode {wide}: screen {}x{} (layout x {})",
+            self.screen[0], self.screen[1], self.scale
+        ));
+        true
+    }
+
     /// Reloads `movekeys.kq` bindings live after Remap Move Keys saves (`submenus.md` rule 22).
     pub fn reload_movekeys(&mut self) {
         let Some(bytes) = crate::menu_view::read_user_or_game(&self.game, "movekeys.kq") else {
@@ -3206,5 +3223,85 @@ mod tests {
         // Calling again when not grabbed is a safe no-op.
         release_os_cursor_clip();
         assert!(!OS_CURSOR_GRABBED.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn gui_set_wide_mode_switches_screen_scale_and_clears_redraw_cache() {
+        let root = std::env::temp_dir().join(format!("kq8_gui_wide_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("Mask.exe"), b"").unwrap();
+        let game = kq8_data::GameDir::open(&root).unwrap();
+        let gui_root = kq8_data::gui::Control {
+            tag: "UIDL".into(),
+            version: 0,
+            id: 0,
+            flags: 0,
+            rect: [0, 0, 640, 480],
+            kind: kq8_data::gui::Kind::Dialog { caption: None, picture: None },
+            dialogs: Vec::new(),
+            controls: Vec::new(),
+        };
+        let mut gui = super::Gui {
+            game,
+            world: "Test".into(),
+            gui_vol: None,
+            tags: kq8_data::gui::Tags::parse("").0,
+            root: gui_root,
+            screen: [640, 480],
+            scale: 1.0,
+            palette: [[0; 3]; 256],
+            files: std::collections::HashMap::new(),
+            fonts: std::collections::HashMap::new(),
+            panels: kq8_core::panels::Panels::new(&[]),
+            popup: None,
+            input_help: (false, false, false),
+            meters: kq8_core::meters::Meters::default(),
+            slot_types: [None, None, None],
+            slot_files: [None, None, None],
+            slot_items: [None, None, None],
+            inv: super::InvView::default(),
+            first_inv: true,
+            quest_first: 0,
+            restore_bars: None,
+            pad_slots: Vec::new(),
+            pad_marks: [None; 9],
+            blinks: std::collections::HashMap::new(),
+            description: None,
+            hand: None,
+            pointer: super::PLAY_POINTER.into(),
+            flashes: [None; 3],
+            level_flame: None,
+            space_key: None,
+            map_key: None,
+            movekey_names: Vec::new(),
+            map: None,
+            corners: false,
+            stats_events: None,
+            hands_off: false,
+            hide_pointer: false,
+            status: Default::default(),
+            last: std::collections::HashMap::from([("IDCTL_METERS", Vec::new())]),
+            log: None,
+        };
+
+        assert!(!gui.set_wide_mode(false));
+        assert!(gui.last.contains_key("IDCTL_METERS"));
+
+        assert!(gui.set_wide_mode(true));
+        assert_eq!(gui.screen, [800, 600]);
+        assert!((gui.scale - 1.25).abs() < 1e-5);
+        assert!(gui.last.is_empty());
+
+        gui.last.insert("IDCTL_METERS", Vec::new());
+        assert!(!gui.set_wide_mode(true));
+        assert!(!gui.last.is_empty());
+
+        assert!(gui.set_wide_mode(false));
+        assert_eq!(gui.screen, [640, 480]);
+        assert!((gui.scale - 1.0).abs() < 1e-5);
+        assert!(gui.last.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

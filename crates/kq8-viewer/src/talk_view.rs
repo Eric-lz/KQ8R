@@ -225,8 +225,25 @@ pub struct CaptionStyle {
     strip: Option<(u32, u32, Vec<u8>)>,
     palette: [kq8_data::palette::Rgb; 256],
     caption_box: kq8_core::caption::Box,
+    /// Unscaled box width from `IDDLG_CAPTION` in `Gplayscr.gui`.
+    raw_width: i32,
     /// The game's screen (800 × 600 with `set800mode 1`; 4c-1).
     screen: [u32; 2],
+}
+
+impl CaptionStyle {
+    /// Switches the caption layout between `640x480` (`1.0x`) and `800x600` (`1.25x`) live.
+    pub fn set_wide_mode(&mut self, wide: bool) -> bool {
+        let screen = kq8_core::caption::screen(wide);
+        if self.screen == screen {
+            return false;
+        }
+        let scale = kq8_core::caption::scale(screen);
+        self.screen = screen;
+        self.caption_box.width = (self.raw_width.max(1) as f32 * scale).round() as u32;
+        self.caption_box.scale = scale;
+        true
+    }
 }
 
 /// Whether `Options.cs` has the line `set800mode 1` (4c-1: the game's
@@ -315,10 +332,11 @@ pub fn load_caption(game: &GameDir, world: &crate::load::World, log: &mut Log) -
     // 4c-1: the box's width scaled with the screen (rule 47, STAND-IN
     // Q108), one row per font height (rule 48).
     let wide = set800mode(game);
+    let raw_width = (r - l).max(1);
     let screen = kq8_core::caption::screen(wide);
     let scale = kq8_core::caption::scale(screen);
     let caption_box = kq8_core::caption::Box {
-        width: ((r - l).max(1) as f32 * scale).round() as u32,
+        width: (raw_width as f32 * scale).round() as u32,
         row_height: font.char_height.max(1) as u32,
         text_y: cap.y.max(0) as u32,
         scale,
@@ -336,7 +354,7 @@ pub fn load_caption(game: &GameDir, world: &crate::load::World, log: &mut Log) -
         caption_box.row_height,
         kq8_core::caption::STRIP_PAD
     ));
-    Some(CaptionStyle { font, strip: strip.map(|(_, s)| s), palette, caption_box, screen })
+    Some(CaptionStyle { font, strip: strip.map(|(_, s)| s), palette, caption_box, raw_width, screen })
 }
 
 /// The caption picture's node (4b-3).
@@ -369,6 +387,7 @@ pub fn setup_caption_picture(mut commands: Commands, style: Option<Res<CaptionSt
 pub struct CaptionMade {
     out: f32,
     size: [u32; 2],
+    screen: [u32; 2],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -414,8 +433,9 @@ pub fn caption_picture_draw(
     // The speech changes every frame (the mouths): only a new caption
     // text, or a new window size, makes a new picture.
     let shown = speech.caption.as_ref().map(|(_, t)| t.clone());
-    if *last != shown || (made.out - out).abs() > 1e-3 {
+    if *last != shown || (made.out - out).abs() > 1e-3 || made.screen != style.screen {
         made.out = out;
+        made.screen = style.screen;
         *last = shown;
         *last_place = None;
         match speech.caption.as_ref().map(|(_, t)| t.as_str()) {
@@ -550,5 +570,60 @@ pub fn mouth_draw(mut speech: ResMut<Speech>, connor: Option<ResMut<crate::conno
         c.mouth = shape;
         let updates = c.updates;
         c.log.detail(format!("connor update {updates}: mouth shape {shape}: {what} (talking.md rule 18)"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caption_style_set_wide_mode_switches_screen_and_wrap_width_live() {
+        let font = kq8_data::font::Font {
+            version: 0,
+            font_flags: 0,
+            text_flags: 0,
+            char_height: 12,
+            char_width: 8,
+            text_color: 0,
+            back_color: 0,
+            baseline: 10,
+            h_scale: 1.0,
+            v_scale: 1.0,
+            char_spacing: 1,
+            char_first: 32,
+            char_map: Vec::new(),
+            glyphs: Vec::new(),
+            bitmaps: Vec::new(),
+            declared_bitmaps: 0,
+            array_chunks: Vec::new(),
+            palette: None,
+            trailing: 0,
+        };
+        let mut style = CaptionStyle {
+            font,
+            strip: None,
+            palette: [[0; 3]; 256],
+            caption_box: kq8_core::caption::Box {
+                width: 320,
+                row_height: 12,
+                text_y: 2,
+                scale: 1.0,
+            },
+            raw_width: 320,
+            screen: [640, 480],
+        };
+
+        assert!(!style.set_wide_mode(false));
+        assert!(style.set_wide_mode(true));
+        assert_eq!(style.screen, [800, 600]);
+        assert!((style.caption_box.scale - 1.25).abs() < 1e-5);
+        assert_eq!(style.caption_box.width, 400);
+
+        assert!(!style.set_wide_mode(true));
+        assert!(style.set_wide_mode(false));
+        assert_eq!(style.screen, [640, 480]);
+        assert!((style.caption_box.scale - 1.0).abs() < 1e-5);
+        assert_eq!(style.caption_box.width, 320);
     }
 }

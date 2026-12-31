@@ -41,7 +41,7 @@
 //!   shared [`HazeBuffer`].
 
 use bevy::asset::embedded_asset;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{Material, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexFormat};
@@ -164,7 +164,17 @@ pub fn apply_black_cutout(
     if cache.is_none() {
         if let Some(orig) = mat.texture.as_ref().and_then(|th| images.get(th)).cloned() {
             let mut img = orig;
+            let base_len = (img.texture_descriptor.size.width as usize)
+                .checked_mul(img.texture_descriptor.size.height as usize)
+                .and_then(|px| px.checked_mul(4));
             if let Some(data) = img.data.as_mut() {
+                // Keep only mip level 0 so downsampled mips cannot blend pure-black
+                // colour-key pixels with adjacent opaque pixels and cause fringe bleeding.
+                if let Some(len) = base_len {
+                    if data.len() > len {
+                        data.truncate(len);
+                    }
+                }
                 for px in data.chunks_exact_mut(4) {
                     if px[0] == 0 && px[1] == 0 && px[2] == 0 {
                         px[3] = 0;
@@ -172,11 +182,13 @@ pub fn apply_black_cutout(
                     }
                 }
             }
+            img.texture_descriptor.mip_level_count = 1;
             img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                 address_mode_u: ImageAddressMode::Repeat,
                 address_mode_v: ImageAddressMode::Repeat,
-                mag_filter: bevy::image::ImageFilterMode::Nearest,
-                min_filter: bevy::image::ImageFilterMode::Nearest,
+                mag_filter: ImageFilterMode::Nearest,
+                min_filter: ImageFilterMode::Nearest,
+                mipmap_filter: ImageFilterMode::Nearest,
                 ..default()
             });
             *cache = Some(images.add(img));
@@ -737,18 +749,149 @@ pub fn smooth_normals(triangles: &[kq8_data::shape::Triangle], lighting: Lightin
     triangles.iter().flat_map(|t| t.normals).map(direction_to_bevy).collect()
 }
 
+fn srgb_to_linear_lut() -> &'static [f32; 256] {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let c = i as f32 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })
+}
+
+fn linear_to_srgb_u8(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Computes the `(width, height)` dimensions of every mip level from level 0 down to `1x1`,
+/// matching wgpu's `max(w / 2, 1)` / `max(h / 2, 1)` rule.
+pub(crate) fn mip_chain_dimensions(width: u32, height: u32) -> Vec<(u32, u32)> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let mut dims = vec![(width, height)];
+    let (mut w, mut h) = (width, height);
+    while w > 1 || h > 1 {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+        dims.push((w, h));
+    }
+    dims
+}
+
+/// Generates a full tightly-packed RGBA8 sRGB mipmap chain down to `1x1`.
+/// RGB channels are box-averaged in linear light; alpha is averaged linearly.
+/// Odd dimensions > 1 fold the trailing row/column into the last destination texel
+/// so no edge pixels are dropped.
+fn generate_rgba8_srgb_mipmaps(width: u32, height: u32, mut data: Vec<u8>) -> (Vec<u8>, u32) {
+    let base_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4));
+    if width == 0 || height == 0 || base_len != Some(data.len()) || (width == 1 && height == 1) {
+        return (data, 1);
+    }
+
+    let dims = mip_chain_dimensions(width, height);
+    let total_bytes: usize = dims
+        .iter()
+        .map(|&(w, h)| (w as usize) * (h as usize) * 4)
+        .sum();
+    data.reserve(total_bytes - data.len());
+
+    let lut = srgb_to_linear_lut();
+    let mut prev_offset = 0usize;
+    let mut prev_w = width;
+    let mut prev_h = height;
+
+    for &(nw, nh) in &dims[1..] {
+        let prev_len = (prev_w as usize) * (prev_h as usize) * 4;
+        let next_len = (nw as usize) * (nh as usize) * 4;
+        let next_offset = data.len();
+        data.resize(next_offset + next_len, 0);
+
+        let (src_region, dst_region) = data.split_at_mut(next_offset);
+        let src = &src_region[prev_offset..prev_offset + prev_len];
+        let dst = &mut dst_region[..next_len];
+
+        let pw = prev_w as usize;
+        let ph = prev_h as usize;
+        let odd_w = pw > 1 && pw % 2 == 1;
+        let odd_h = ph > 1 && ph % 2 == 1;
+
+        for dy in 0..(nh as usize) {
+            let y0 = dy * 2;
+            let y1 = if odd_h && dy + 1 == nh as usize { ph } else { (y0 + 2).min(ph) };
+            for dx in 0..(nw as usize) {
+                let x0 = dx * 2;
+                let x1 = if odd_w && dx + 1 == nw as usize { pw } else { (x0 + 2).min(pw) };
+
+                let mut sr = 0.0f32;
+                let mut sg = 0.0f32;
+                let mut sb = 0.0f32;
+                let mut sa = 0.0f32;
+                let mut count = 0u32;
+
+                for sy in y0..y1 {
+                    let row = sy * pw;
+                    for sx in x0..x1 {
+                        let i = (row + sx) * 4;
+                        sr += lut[src[i] as usize];
+                        sg += lut[src[i + 1] as usize];
+                        sb += lut[src[i + 2] as usize];
+                        sa += src[i + 3] as f32;
+                        count += 1;
+                    }
+                }
+
+                let inv = 1.0 / count as f32;
+                let di = (dy * nw as usize + dx) * 4;
+                dst[di] = linear_to_srgb_u8(sr * inv);
+                dst[di + 1] = linear_to_srgb_u8(sg * inv);
+                dst[di + 2] = linear_to_srgb_u8(sb * inv);
+                dst[di + 3] = (sa * inv).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+
+        prev_offset = next_offset;
+        prev_w = nw;
+        prev_h = nh;
+    }
+
+    (data, dims.len() as u32)
+}
+
 /// An image for a model texture; `address` repeats or clamps it.
+/// Generates a full RGBA8 sRGB mipmap chain down to `1x1` so trilinear and
+/// anisotropic filtering work properly on wgpu. The default sampler is
+/// classic (AGENTS.md rule 8): `lod_max_clamp = 0` keeps sampling on level 0
+/// only, exactly as the old single-level image did, so `--original` is
+/// unchanged. `anisotropic::sync` (Enhanced only) lifts the clamp for 4x/8x/16x.
 pub fn texture_image(width: u32, height: u32, rgba: Vec<u8>, address: ImageAddressMode) -> Image {
+    let (data, mip_level_count) = generate_rgba8_srgb_mipmaps(width, height, rgba);
     let mut image = Image::new(
         Extent3d { width, height, depth_or_array_layers: 1 },
         TextureDimension::D2,
-        rgba,
+        data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
+    image.texture_descriptor.mip_level_count = mip_level_count;
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: address,
         address_mode_v: address,
+        mipmap_filter: ImageFilterMode::Nearest,
+        lod_min_clamp: 0.0,
+        lod_max_clamp: 0.0,
         ..ImageSamplerDescriptor::linear()
     });
     image
@@ -1271,5 +1414,131 @@ mod tests {
         let bright = scale_screen_colour(c, 1.7);
         // Peak 0.8 * 1.7 = 1.36 -> divided by 1.36, keeping 1:2:4 channel ratios.
         assert!((bright[0] - 0.25).abs() < 1e-6 && (bright[1] - 0.5).abs() < 1e-6 && (bright[2] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn texture_image_generates_full_pow2_mipmap_chain() {
+        // 4x4 texture: top-left 2x2 red, top-right 2x2 green, bottom-left 2x2 blue, bottom-right 2x2 white.
+        let mut rgba = Vec::with_capacity(4 * 4 * 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let px = match (x < 2, y < 2) {
+                    (true, true) => [255, 0, 0, 255],
+                    (false, true) => [0, 255, 0, 255],
+                    (true, false) => [0, 0, 255, 255],
+                    (false, false) => [255, 255, 255, 128],
+                };
+                rgba.extend_from_slice(&px);
+            }
+        }
+        let img = texture_image(4, 4, rgba.clone(), ImageAddressMode::Repeat);
+        assert_eq!(img.texture_descriptor.mip_level_count, 3); // 4x4, 2x2, 1x1
+        let data = img.data.as_ref().expect("mip data");
+        assert_eq!(data.len(), (4 * 4 + 2 * 2 + 1) * 4);
+        assert_eq!(&data[..64], &rgba[..]);
+        // Level 1 (2x2): exact solid quadrants.
+        let mip1 = &data[64..80];
+        assert_eq!(&mip1[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&mip1[4..8], &[0, 255, 0, 255]);
+        assert_eq!(&mip1[8..12], &[0, 0, 255, 255]);
+        assert_eq!(&mip1[12..16], &[255, 255, 255, 128]);
+        // Level 2 (1x1): average in linear light -> (0.5, 0.5, 0.5) linear = ~188 sRGB; alpha = round((255*3+128)/4)=223.
+        let mip2 = &data[80..84];
+        assert_eq!(mip2[0], linear_to_srgb_u8(0.5));
+        assert_eq!(mip2[1], linear_to_srgb_u8(0.5));
+        assert_eq!(mip2[2], linear_to_srgb_u8(0.5));
+        assert_eq!(mip2[3], 223);
+        let ImageSampler::Descriptor(desc) = img.sampler else { panic!("expected descriptor") };
+        assert_eq!(desc.mag_filter, ImageFilterMode::Linear);
+        assert_eq!(desc.min_filter, ImageFilterMode::Linear);
+        // Classic default: mips exist but are never sampled (lod clamp 0) until Enhanced anisotropic lifts it.
+        assert_eq!(desc.mipmap_filter, ImageFilterMode::Nearest);
+        assert_eq!(desc.lod_max_clamp, 0.0);
+        assert_eq!(desc.anisotropy_clamp, 1);
+    }
+
+    #[test]
+    fn texture_image_handles_non_power_of_two_and_degenerate_sizes() {
+        // 5x3 -> 2x1 -> 1x1 (3 levels).
+        assert_eq!(mip_chain_dimensions(5, 3), vec![(5, 3), (2, 1), (1, 1)]);
+        // Uniform colour must stay exact across odd mip reductions.
+        let uniform_px = [173u8, 92, 41, 200];
+        let npot = uniform_px.repeat(5 * 3);
+        let img = texture_image(5, 3, npot.clone(), ImageAddressMode::ClampToEdge);
+        assert_eq!(img.texture_descriptor.mip_level_count, 3);
+        let data = img.data.as_ref().unwrap();
+        assert_eq!(data.len(), (5 * 3 + 2 * 1 + 1) * 4);
+        assert_eq!(&data[..60], &npot[..]);
+        assert_eq!(&data[60..64], &uniform_px);
+        assert_eq!(&data[64..68], &uniform_px);
+        assert_eq!(&data[68..72], &uniform_px);
+
+        // Odd edge pixel must influence the last texel instead of being dropped.
+        let mut edge = vec![0u8; 3 * 2 * 4];
+        // Set bottom-right pixel (x=2, y=1) to pure white; all others black.
+        let last = (1 * 3 + 2) * 4;
+        edge[last..last + 4].copy_from_slice(&[255, 255, 255, 255]);
+        let edge_img = texture_image(3, 2, edge, ImageAddressMode::Repeat);
+        assert_eq!(edge_img.texture_descriptor.mip_level_count, 2); // 3x2 -> 1x1
+        let edge_data = edge_img.data.as_ref().unwrap();
+        assert_eq!(edge_data.len(), (3 * 2 + 1) * 4);
+        let mip1 = &edge_data[24..28];
+        let expected_rgb = linear_to_srgb_u8(1.0 / 6.0);
+        assert_eq!(&mip1[..3], &[expected_rgb, expected_rgb, expected_rgb]);
+        assert_eq!(mip1[3], (255.0f32 / 6.0).round() as u8);
+
+        // 8x2 -> 4x1 -> 2x1 -> 1x1 (4 levels).
+        assert_eq!(mip_chain_dimensions(8, 2), vec![(8, 2), (4, 1), (2, 1), (1, 1)]);
+        // 1x4 -> 1x2 -> 1x1 (3 levels).
+        assert_eq!(mip_chain_dimensions(1, 4), vec![(1, 4), (1, 2), (1, 1)]);
+        // 1x1 stays 1 level.
+        let one = texture_image(1, 1, vec![10, 20, 30, 255], ImageAddressMode::Repeat);
+        assert_eq!(one.texture_descriptor.mip_level_count, 1);
+        assert_eq!(one.data.as_ref().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn apply_black_cutout_strips_mipmaps_and_keeps_nearest() {
+        let mut images = Assets::<Image>::default();
+        // 4x4 with a pure-black (0,0,0) pixel beside a white pixel.
+        let mut rgba = vec![255u8; 4 * 4 * 4];
+        rgba[0..4].copy_from_slice(&[0, 0, 0, 255]);
+        let src = images.add(texture_image(4, 4, rgba, ImageAddressMode::Repeat));
+        assert_eq!(images.get(&src).unwrap().texture_descriptor.mip_level_count, 3);
+
+        let mut lights = Lights::default();
+        lights.add_sections("amb", &kq_text::parse(b"[a]\nclassType=KQAmbientLight\nintensity.red=1\nintensity.green=1\nintensity.blue=1\n"));
+        let mut mat = ObjectMaterial {
+            settings: ObjectLight::new(lights, LightMode::X1, Haze::new(100.0, 200.0, [0.0; 3]), true)
+                .settings(Vec4::ONE, Shading { lighting: Lighting::Smooth, haze_halved: false }, true),
+            texture: Some(src.clone()),
+            scene_lights: Handle::default(),
+            alpha_mode: AlphaMode::Opaque,
+            anim_points: Handle::default(),
+            anim_normals: Handle::default(),
+            anim_nodes: Handle::default(),
+            anim_joins: Handle::default(),
+            haze_params: Handle::default(),
+            animated: false,
+        };
+        let mut cache = None;
+        let zeroed = apply_black_cutout(&mut mat, &mut images, &mut cache);
+        assert_eq!(zeroed, 1);
+        assert_eq!(mat.settings.cutout, 1);
+        assert_eq!(mat.settings.lighting, 0);
+        let cut_handle = mat.texture.as_ref().expect("cutout handle");
+        assert_ne!(cut_handle.id(), src.id());
+        let cut = images.get(cut_handle).unwrap();
+        assert_eq!(cut.texture_descriptor.mip_level_count, 1);
+        assert_eq!(cut.data.as_ref().unwrap().len(), 4 * 4 * 4);
+        assert_eq!(cut.data.as_ref().unwrap()[3], 0);
+        assert_eq!(cut.data.as_ref().unwrap()[7], 255);
+        let ImageSampler::Descriptor(ref desc) = cut.sampler else { panic!("expected descriptor") };
+        assert_eq!(desc.mag_filter, ImageFilterMode::Nearest);
+        assert_eq!(desc.min_filter, ImageFilterMode::Nearest);
+        assert_eq!(desc.mipmap_filter, ImageFilterMode::Nearest);
+        assert_eq!(desc.anisotropy_clamp, 1);
+        // Original image must remain intact with its mip chain.
+        assert_eq!(images.get(&src).unwrap().texture_descriptor.mip_level_count, 3);
     }
 }

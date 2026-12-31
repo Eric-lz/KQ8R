@@ -798,6 +798,9 @@ fn main() -> ExitCode {
     kq8r_settings.widescreen_hud = effective_corners;
     kq8r_settings.camera_style = effective_camera_style;
     kq8r_settings.enhanced_1p_camera = effective_enhanced_1p;
+    if game_mode.is_original() {
+        smooth_view::lock_off_for_original();
+    }
     let smooth_line = smooth_view::set(effective_smooth);
     let join_line = if game_mode.is_enhanced() {
         Some(smooth_view::set_join(kq8r_settings.smooth_join_ms as f32 / 1000.0))
@@ -983,7 +986,8 @@ fn main() -> ExitCode {
             if game_mode.is_enhanced() {
                 gamepad_input::install(&mut app, &mut args.key);
                 modern_aim::install(&mut app);
-                app.add_systems(PostUpdate, (anti_alias::sync, anisotropic::sync, object_light::sync_fog_settings));
+                anti_alias::install(&mut app);
+                app.add_systems(PostUpdate, (anisotropic::sync, object_light::sync_fog_settings));
                 app.add_systems(Update, menu_enhanced::sync_display.before(menu_view::menu_step));
             }
             world_build::remember_options(app.world_mut(), &opts);

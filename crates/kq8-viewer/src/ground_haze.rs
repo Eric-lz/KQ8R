@@ -54,7 +54,7 @@ pub struct GroundMaterial {
     /// Shared haze parameters (`HazeBuffer`).
     #[storage(5, read_only)]
     pub haze_params: Handle<ShaderBuffer>,
-    #[texture(8, sample_type = "depth")]
+    #[texture(8, dimension = "2d_array", sample_type = "depth")]
     pub shadow_map: Handle<Image>,
     #[storage(9, read_only)]
     pub shadow_rows: Handle<ShaderBuffer>,

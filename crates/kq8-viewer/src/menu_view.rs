@@ -2232,8 +2232,9 @@ pub fn menu_step(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     shared: Res<Shared>,
-    (mut gui, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers, mut world_ui_vis): (
+    (mut gui, mut caption_style, mut ground_light, mut ground_materials, mut light_label, mut shadow_world, mut game_cam, mut console_saves, mut object_light, mut shader_buffers, mut world_ui_vis): (
         Option<ResMut<crate::gui_view::Gui>>,
+        Option<ResMut<crate::talk_view::CaptionStyle>>,
         Option<ResMut<crate::light_view::GroundLight>>,
         ResMut<Assets<crate::ground_haze::GroundMaterial>>,
         Query<&mut Text, With<crate::light_view::LightLabel>>,
@@ -2636,8 +2637,8 @@ pub fn menu_step(
                 MenuScreen::Graphics if menu.game_mode.is_enhanced() => {
                     let mv = &mut *menu;
                     match sub.as_str() {
-                        "up" | "gra:up" => enh_actions.extend(mv.enh_graphics_state.move_selection(-1)),
-                        "down" | "gra:down" => enh_actions.extend(mv.enh_graphics_state.move_selection(1)),
+                        "up" | "gra:up" => enh_actions.extend(mv.enh_graphics_state.move_selection(-1, &mv.kq8r_settings)),
+                        "down" | "gra:down" => enh_actions.extend(mv.enh_graphics_state.move_selection(1, &mv.kq8r_settings)),
                         "left" | "gra:left" => enh_actions.extend(mv.enh_graphics_state.adjust_left_right(-1, &mut mv.options, &mut mv.kq8r_settings)),
                         "right" | "gra:right" => enh_actions.extend(mv.enh_graphics_state.adjust_left_right(1, &mut mv.options, &mut mv.kq8r_settings)),
                         "enter" | "gra:enter" => enh_actions.extend(mv.enh_graphics_state.activate(&mut mv.options, &mut mv.kq8r_settings)),
@@ -2931,10 +2932,10 @@ pub fn menu_step(
             MenuScreen::Graphics if menu.game_mode.is_enhanced() => {
                 let mv = &mut *menu;
                 if keys.just_pressed(KeyCode::ArrowUp) {
-                    enh_actions.extend(mv.enh_graphics_state.move_selection(-1));
+                    enh_actions.extend(mv.enh_graphics_state.move_selection(-1, &mv.kq8r_settings));
                 }
                 if keys.just_pressed(KeyCode::ArrowDown) {
-                    enh_actions.extend(mv.enh_graphics_state.move_selection(1));
+                    enh_actions.extend(mv.enh_graphics_state.move_selection(1, &mv.kq8r_settings));
                 }
                 if keys.just_pressed(KeyCode::ArrowLeft) {
                     enh_actions.extend(mv.enh_graphics_state.adjust_left_right(-1, &mut mv.options, &mut mv.kq8r_settings));
@@ -3322,6 +3323,14 @@ pub fn menu_step(
                         ol.haze_on,
                         factor,
                     );
+                }
+                if !menu.game_mode.is_enhanced() {
+                    if let Some(g) = gui.as_deref_mut() {
+                        g.set_wide_mode(mode_800);
+                    }
+                    if let Some(cs) = caption_style.as_deref_mut() {
+                        cs.set_wide_mode(mode_800);
+                    }
                 }
                 menu.note(format!(
                     "applied Graphics: dynamic_lighting={dynamic_lighting}, shadow_mask={shadow_mask} ({shadow_mask:#x}), brightness={brightness} ({factor:.2}), mode_800={mode_800}"
