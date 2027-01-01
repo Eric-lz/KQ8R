@@ -5454,3 +5454,9 @@ Make every path-tracing setting work directly from **Options → Graphics → Ra
 Plan in [VOLUMETRIC-FOG.md](VOLUMETRIC-FOG.md). Step 1 adds an opt-in Daventry camera grid before surface rendering. Compute accumulated ambient light and visibility per depth slice on the GPU. Sample it in the three material shaders before the existing haze blend. Keep distance endpoints, scripts, saves and gameplay unchanged. Only active Enhanced tracing may run this pass. Check numeric visibility, fallback and --original isolation before terrain or light work.
 
 **Step 1 implemented.** The live Daventry lighting pass builds a 240 x 135 x 96 volume when requested. Each cell holds accumulated blue-gray light and remaining visibility out to 18,000 game units. A shared haze flag selects this in place of early ground mist for opaque surfaces while tracing, haze and Enhanced height fog are on. The volume is rebuilt each frame and never enters a save.
+
+### Daventry tree lighting (2027-01-01)
+
+Identify the models near the reported camera and Connor from stock data. Measure which parts receive traced sunlight and check their surface directions and shadow blockers. Correct the shared lighting path implicated by the measurements, then verify with a targeted regression and Enhanced and Original logs.
+
+**Implemented.** The camera was looking toward pine.26 at (268425, 216871). Large static pines have broad faces between the ground and the underside of the next tier. Both edges can sit in shadow. For Enhanced traced lighting, divide each smooth pine face into four twice when loading the display mesh. This gives the renderer samples at quarter intervals while keeping the outline, texture coordinates and original shadow triangles. No state is saved.

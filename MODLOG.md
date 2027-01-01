@@ -3,6 +3,19 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Daventry pine sunlight
+
+- **Changed and why** - The reported coordinates matched the camera. The nearby tree was static pine.26, so probing animated trees first missed it. The four sun-facing corners of its lower tier were all shaded. Added quarter intervals to the display triangles for large smooth static pines under Enhanced path tracing. Shadow geometry and save state stay unchanged.
+- **Tested how** - From the path-tracing worktree run the following. For the second pine substitute 276675,242500,0. For Original replace the key option and its value with --original.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r path_tracing::tests::prop_
+cargo run --release --offline --locked -p kq8-viewer -- --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --at 268436,216017,-0.192 --god --turbo --sound off --no-ai --key pt-reconstruct,75 --frames 145
+```
+
+- **Result** - Three tests passed. Temporary GPU probes measured lower sun-facing corner red values of 0.0068 to 0.0114 before the change. New interior samples reached 0.4471 while the shaded base remained near 0.01. Final Vulkan runs passed with 541 samples per pine, 1946/1946 valid static samples at the first location and 541/541 at the second. Static shadow count stayed at 12183 triangles. Original logged PT bypass. Logs are in target/tree.
+- **Next** - The player confirmed the fix. Sustained performance and DX12 **not tested**.
+
 ## 2026-12-31 - Daventry volumetric fog foundation
 
 - **Changed and why** - Saved the seven-step [plan](docs/VOLUMETRIC-FOG.md). Added an opt-in ambient grid before the distance blend on opaque surfaces. It replaces early camera-relative mist while active. No gameplay or save format changes.

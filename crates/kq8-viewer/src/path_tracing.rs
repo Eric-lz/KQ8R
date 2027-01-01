@@ -886,6 +886,31 @@ pub struct PropMeshes {
     names: Vec<String>,
 }
 
+// The lower tiers of a pine have corners at ground level and under
+// the next tier. Sample the exposed face between those shadowed edges.
+// Two midpoint splits give quarter-height spacing without changing UVs.
+fn pine_faces(input: &[kq8_data::shape::Triangle]) -> Vec<kq8_data::shape::Triangle> {
+    use kq8_data::shape::Triangle;
+    fn split(t: Triangle) -> [Triangle; 4] {
+        let corners = [0, 1, 2].map(|i| {
+            (Vec3::from(t.positions[i]), Vec2::from(t.uvs[i]), Vec3::from(t.normals[i]))
+        });
+        let [a, b, c] = corners;
+        let [ab, bc, ca] = [0, 1, 2].map(|i| {
+            let (p, uv, n) = corners[i];
+            let (q, st, m) = corners[(i + 1) % 3];
+            ((p + q) * 0.5, (uv + st) * 0.5, (n + m) * 0.5)
+        });
+        [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]].map(|v| Triangle {
+            positions: v.map(|x| x.0.to_array()),
+            uvs: v.map(|x| x.1.to_array()),
+            normals: v.map(|x| x.2.to_array()),
+            ..t
+        })
+    }
+    input.iter().copied().flat_map(split).flat_map(split).collect()
+}
+
 impl PropMeshes {
     fn update_shadows(&mut self, placements: Vec<(AssetId<Mesh>, GlobalTransform)>) {
         if self.placements == placements { return; }
@@ -902,12 +927,17 @@ impl PropMeshes {
         self.shadows = Arc::new(vertices);
     }
 
-    pub fn register(&mut self, handle: &Handle<Mesh>, mesh: &mut Mesh) {
+    pub fn register(&mut self, handle: &Handle<Mesh>, mesh: &mut Mesh, pine: Option<&[kq8_data::shape::Triangle]>) {
+        // Only the display mesh needs extra samples. Keep the original
+        // triangle count for shadow rays and the other geometry users.
+        let original = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        self.triangles.insert(handle.id(), original.to_vec());
+        if let Some(faces) = pine {
+            *mesh = crate::model_mesh(&pine_faces(faces), crate::Lighting::Smooth, [0.; 3]);
+        }
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
-        // model_mesh is a non-indexed triangle list. Preserve its topology
-        // before merging lighting samples across coincident corners.
-        self.triangles.insert(handle.id(), positions.to_vec());
+        // Merge coincident corners only when their shading agrees.
         let mut indices = std::collections::HashMap::new();
         let mut points = Vec::new();
         let mut corners = Vec::with_capacity(positions.len());
@@ -1882,6 +1912,32 @@ mod tests {
     }
 
     #[test]
+    fn prop_pine_samples_exposed_middle_without_extra_shadow_faces() {
+        let face = kq8_data::shape::Triangle {
+            positions: [[0., 0., 0.], [800., 0., 0.], [0., 400., 1200.]],
+            uvs: [[0., 0.], [1., 0.], [0., 1.]],
+            normals: [[0., -1., 0.]; 3],
+            material: 0, node: 0, face: 0, part_ball: [0.; 4],
+        };
+        let mut mesh = crate::model_mesh(&[face], crate::Lighting::Smooth, [0.; 3]);
+        let handle = Handle::default();
+        let mut props = PropMeshes::default();
+        props.register(&handle, &mut mesh, Some(&[face]));
+        assert_eq!(props.triangles[&handle.id()].len(), 3);
+        assert_eq!(props.parts[&handle.id()].len(), 15);
+        let faces = pine_faces(&[face]);
+        assert_eq!(faces.len(), 16);
+        assert!(faces.iter().any(|t| t.positions.contains(&[200., 200., 600.])));
+        for t in faces {
+            let [a, b, c] = t.uvs.map(Vec2::from);
+            assert_eq!((b - a).perp_dot(c - a), 1. / 16.);
+            for ([x, y, z], [u, v]) in t.positions.into_iter().zip(t.uvs) {
+                assert_eq!([x, y, z], [800. * u, 400. * v, 1200. * v]);
+            }
+        }
+    }
+
+    #[test]
     fn prop_corners_merge_only_when_position_and_normal_agree() {
         use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
@@ -1889,7 +1945,7 @@ mod tests {
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[1f32,0.,0.], [1.,0.,0.], [0.,1.,0.], [0.,1.,0.]]);
         let mut props = PropMeshes::default();
         let handle = Handle::default();
-        props.register(&handle, &mut mesh);
+        props.register(&handle, &mut mesh, None);
         assert_eq!(props.parts[&handle.id()].len(), 3);
         let Some(VertexAttributeValues::Uint32(ids)) = mesh.attribute(crate::object_light::ATTRIBUTE_RECEIVER) else { panic!() };
         assert_eq!(ids, &[0, 0, 1, 2]);

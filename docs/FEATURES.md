@@ -1,5 +1,7 @@
 # What works, in detail
 
+Enhanced path tracing samples sunlight across the branches of large static pines in Daventry, including the exposed areas between shaded edges.
+
 The [live plate settings](PATH-TRACING.md#live-plate-settings) adjust shine, roughness, relief and painted shading without a rebuild.
 
 Daventry [plate shading](PATH-TRACING.md#plate-scale-trial) estimates the relief and roughness of individual scales from the original texture.

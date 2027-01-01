@@ -517,7 +517,9 @@ pub fn setup_objects(
                     let mesh = meshes.add(mesh);
                     #[cfg(feature = "path-tracing")]
                     if let Some(image) = light.model_light.as_ref().filter(|_| material.settings.lighting != 0) {
-                        receivers.register(&mesh, &mut meshes.get_mut(&mesh).unwrap());
+                        let pine = scenery && group.shading.lighting == crate::Lighting::Smooth
+                            && texture_basename(&shape_name).to_ascii_lowercase().starts_with("pine");
+                        receivers.register(&mesh, &mut meshes.get_mut(&mesh).unwrap(), pine.then_some(&group.triangles[..]));
                         material.model_light = Some(image.clone());
                     }
                     parts.push((mesh, object_materials.add(material)));

@@ -4,7 +4,9 @@ Hand-over in case the chat is lost. Updated **2026-12-30** (M0–M6 **done**, M7
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest entries at the top), `README.md`, and `docs/FEATURES.md`.
 
-## Where we are (2026-12-31)
+## Where we are (2027-01-01)
+
+- Enhanced pine lighting verified on Vulkan at pine.26 and pine.27. Original bypass passed. The player confirmed the fix.
 
 - Daventry [volumetric fog step 1](docs/VOLUMETRIC-FOG.md) passed GPU readback, Vulkan, save/load and Original bypass checks.
 
