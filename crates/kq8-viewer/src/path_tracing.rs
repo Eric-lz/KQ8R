@@ -7,6 +7,7 @@ use kq8_pt_lab::scene::Vertex;
 use std::time::Instant;
 
 mod fog;
+mod fog_map;
 
 /// Installed only in an Enhanced session with the live lighting pass.
 #[derive(Resource)]
@@ -150,7 +151,9 @@ pub fn check_display(
         Ok((scene, [g, b])) => {
             let sunlight = if direct_sun {
                 match kq8_pt_lab::sunlight::Sunlight::new(device, scene, vertices.len() as u32, bounce) {
-                    Ok(pass) => setup_sun(world, pass, bounce, objects),
+                    Ok(pass) => setup_sun(
+                        world, pass, bounce, objects, &ground.terrain, &vertices[3 * ground_count..],
+                    ),
                     Err(e) => {
                         report(format!("sunlight unavailable: {e}, keeping original maps"));
                         None
@@ -258,6 +261,7 @@ use std::sync::Arc;
 struct SunFrame {
     pass: Arc<Sunlight>,
     volume: Option<(Arc<fog::Fog>, Handle<Image>)>,
+    fog_seconds: f32,
     // None keeps the two-way --pt-sun comparison.
     bounce: Option<bool>,
     filtered: bool,
@@ -295,6 +299,8 @@ fn setup_sun(
     pass: Sunlight,
     bounce: bool,
     objects: &load::Objects,
+    terrain: &kq8_data::Terrain,
+    buildings: &[Vertex],
 ) -> Option<SunFrame> {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
     let light = world.resource::<crate::object_light::ObjectLight>();
@@ -320,7 +326,16 @@ fn setup_sun(
         image
     };
     let fog_pass = world.contains_resource::<FogRequested>().then(|| {
-        Arc::new(fog::Fog::new(world.resource::<RenderDevice>().wgpu_device()))
+        let started = Instant::now();
+        let map = fog_map::FogMap::build(terrain, buildings);
+        let wet = map.cells.iter().filter(|cell| cell[1] > 0.5).count();
+        let covered = map.cells.iter().filter(|cell| cell[3] > cell[0]).count();
+        let pass = fog::Fog::new(world.resource::<RenderDevice>().wgpu_device(), &map);
+        world.resource::<Shared>().log.lock().unwrap().summary(format!(
+            "PT: fog map={}x{} spacing={} game units wet={wet} covered={covered} setup={}ms",
+            map.width, map.height, map.spacing * crate::UNITS_PER_METRE, started.elapsed().as_millis()
+        ));
+        Arc::new(pass)
     });
     let mut images = world.resource_mut::<Assets<Image>>();
     let volume = fog_pass.map(|pass| (pass, images.add(fog::Fog::image())));
@@ -383,6 +398,7 @@ fn setup_sun(
         water: false,
         pass: Arc::new(pass),
         volume,
+        fog_seconds: 0.0,
         bounce: bounce.then_some(initial_bounce),
         depth: 1,
         material: BounceMaterial::Original,
@@ -1074,6 +1090,9 @@ fn extract_sun(
                     && l.haze_buffer.fog_options().height_fog
             }) {
                 current.volume = None;
+            } else if let Some(sim) = doors.as_ref() {
+                // Simulation time stops with the game and follows restored updates.
+                current.fog_seconds = sim.active.world.now() as f32;
             }
             if let Some(control) = control.as_ref() {
                 current.water = control.water;
@@ -1303,14 +1322,17 @@ fn draw_sun(
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
     let volume = frame.volume.as_ref().and_then(|(pass, handle)| {
         let grid = images.get(handle)?;
-        pass.draw(device.wgpu_device(), &queue, &grid.texture_view,
-            clip.inverse(), view.world_from_view.translation().into());
+        pass.draw(
+            device.wgpu_device(), &queue, &grid.texture_view,
+            clip.inverse(), view.world_from_view.translation().into(), frame.fog_seconds,
+        );
         Some((handle.id(), grid.texture_descriptor.size))
     });
     let active = volume.map(|(id, _)| id);
     if active != *last_volume {
         let state = volume.map_or_else(|| "off".to_owned(), |(_, size)| {
-            format!("active grid={}x{}x{} ambient", size.width, size.height, size.depth_or_array_layers)
+            format!("active grid={}x{}x{} terrain wind_s={:.2}",
+                size.width, size.height, size.depth_or_array_layers, frame.fog_seconds)
         });
         frame.shared.log.lock().unwrap().summary(format!("PT: fog {state}"));
         *last_volume = active;

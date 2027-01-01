@@ -1,6 +1,8 @@
 //! Camera-aligned ambient fog in Daventry. Each texel stores accumulated
 //! linear light in RGB and the fraction of surface light still visible in A.
+use super::fog_map::FogMap;
 use bevy::{asset::RenderAssetUsages, image::ImageSampler, prelude::*};
+use wgpu::util::DeviceExt;
 
 const SIZE: wgpu::Extent3d = wgpu::Extent3d {
     width: 240,
@@ -12,6 +14,8 @@ const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy unit
 pub(super) struct Fog {
     pipeline: wgpu::ComputePipeline,
     camera: wgpu::Buffer,
+    terrain: wgpu::Buffer,
+    map_info: [f32; 3],
 }
 
 impl Fog {
@@ -29,7 +33,13 @@ impl Fog {
         image
     }
 
-    pub(super) fn new(device: &wgpu::Device) -> Self {
+    pub(super) fn new(device: &wgpu::Device, map: &FogMap) -> Self {
+        let terrain = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Daventry fog terrain and cover"),
+            contents: bytemuck::cast_slice(&map.cells),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let map_info = [map.width as f32, map.height as f32, map.spacing.recip()];
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Daventry fog"),
             source: wgpu::ShaderSource::Wgsl(include_str!("fog.wesl").into()),
@@ -44,11 +54,16 @@ impl Fog {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("fog camera"),
-            size: size_of::<[[f32; 4]; 5]>() as u64,
+            size: size_of::<[[f32; 4]; 6]>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { pipeline, camera }
+        Self {
+            pipeline,
+            camera,
+            terrain,
+            map_info,
+        }
     }
 
     pub(super) fn draw(
@@ -58,10 +73,13 @@ impl Fog {
         view: &wgpu::TextureView,
         world_from_clip: Mat4,
         eye: Vec3,
+        seconds: f32,
     ) {
-        let mut camera = [[0.0; 4]; 5];
+        let mut camera = [[0.0; 4]; 6];
         camera[..4].copy_from_slice(&world_from_clip.to_cols_array_2d());
         camera[4] = eye.extend(RANGE).to_array();
+        camera[5][..3].copy_from_slice(&self.map_info);
+        camera[5][3] = seconds;
         queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera));
 
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -75,6 +93,10 @@ impl Fog {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.terrain.as_entire_binding(),
                 },
             ],
         });
@@ -93,93 +115,4 @@ impl Fog {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::tasks::block_on;
-
-    #[test]
-    #[ignore = "requires a local GPU"]
-    fn visibility() {
-        let instance = wgpu::Instance::default();
-        let adapter = block_on(instance.request_adapter(&default())).unwrap();
-        let (device, queue) = block_on(adapter.request_device(&default())).unwrap();
-        let image = Fog::image();
-        let volume = device.create_texture(&image.texture_descriptor);
-        use bevy::camera::CameraProjection;
-        let clip = PerspectiveProjection {
-            fov: 1.0,
-            aspect_ratio: 16.0 / 9.0,
-            ..default()
-        }
-        .get_clip_from_view();
-        Fog::new(&device).draw(
-            &device,
-            &queue,
-            &volume.create_view(&default()),
-            clip.inverse(),
-            Vec3::ZERO,
-        );
-
-        // Read 32 adjacent rays across the middle row, one aligned row per slice.
-        let read = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: 256 * u64::from(SIZE.depth_or_array_layers),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&default());
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d {
-                    x: SIZE.width / 2 - 16,
-                    y: SIZE.height / 2,
-                    z: 0,
-                },
-                ..volume.as_image_copy()
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &read,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(256),
-                    rows_per_image: Some(1),
-                },
-            },
-            wgpu::Extent3d {
-                width: 32,
-                height: 1,
-                depth_or_array_layers: SIZE.depth_or_array_layers,
-            },
-        );
-        queue.submit([encoder.finish()]);
-        read.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let bytes = read.slice(..).get_mapped_range().unwrap();
-        let pixels: &[[u16; 4]] = bytemuck::cast_slice(&bytes);
-        let mut far = [1.0_f32, 0.0_f32];
-        for ray in 0..32 {
-            let mut previous = 1.0;
-            for (i, row) in pixels.chunks_exact(32).enumerate() {
-                let [r, g, b, a] = row[ray];
-                // Half floats from 0.5 to 1.0 have a uniform step of 1/2048.
-                assert!((0x3800..=0x3c00).contains(&a));
-                let visibility = 1.0 - f32::from(0x3c00 - a) / 2048.0;
-                assert!(visibility <= previous);
-                previous = visibility;
-                match i {
-                    0..=5 => assert_eq!(row[ray], [0, 0, 0, 0x3c00]),
-                    47 => assert!((0.928..0.948).contains(&visibility)),
-                    95 => {
-                        assert!((0.824..0.868).contains(&visibility));
-                        assert!(0 < r && r < g && g < b && b < 0x2400);
-                        far = [far[0].min(visibility), far[1].max(visibility)];
-                    }
-                    _ => {}
-                }
-            }
-        }
-        assert!(far[1] > far[0], "expected density variation, got {far:?}");
-        println!("Daventry fog visibility across 32 rays at 18,000 game units: {far:?}");
-    }
-}
+mod tests;

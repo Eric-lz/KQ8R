@@ -3,10 +3,73 @@
 struct Camera {
     world_from_clip: mat4x4<f32>,
     eye_and_range: vec4<f32>,
+    // Width, height, inverse node spacing and simulation seconds.
+    map_info: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var volume: texture_storage_3d<rgba16float, write>;
+
+// Row-major along game X,Y (Bevy X,-Z). Height values use Bevy units.
+@group(0) @binding(2) var<storage, read> terrain: array<vec4f>;
+
+// Four independent lattice values on the lower and upper faces of a cell.
+fn lattice(keys: vec4u) -> vec4f {
+    var n = (keys ^ (keys >> vec4u(16u))) * 0x7feb352du;
+    n = (n ^ (n >> vec4u(15u))) * 0x846ca68bu;
+    return vec4f(n ^ (n >> vec4u(16u))) * (1.0 / 4294967296.0);
+}
+
+fn noise(p: vec3f) -> f32 {
+    let cell = bitcast<vec3u>(vec3i(floor(p)));
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let key = cell.x + cell.y * 157u + cell.z * 113047u;
+    let xy = vec4u(key) + vec4u(0u, 1u, 157u, 158u);
+    let plane = mix(lattice(xy), lattice(xy + vec4u(113047u)), w.z);
+    return mix(mix(plane.x, plane.y, w.x), mix(plane.z, plane.w, w.x), w.y);
+}
+
+// Interpolate shelter weights, never roof heights across an open doorway.
+fn sample_node(index: u32, y: f32) -> vec4f {
+    let node = terrain[index];
+    let covered = node.w >= 0.0 && y < node.w;
+    return vec4f(node.xyz, select(1.0, 0.0, covered));
+}
+
+// Separate thin air from ground mist so the latter can be brighter and denser.
+fn density_at(p: vec3f, distance: f32) -> vec2f {
+    let grid = vec2f(p.x, -p.z) * camera.map_info.z;
+    let last = camera.map_info.xy - 1.0;
+    if any(grid < vec2f(0.0)) || any(grid > last) { return vec2f(0.0); }
+    let origin = min(floor(grid), last - 1.0);
+    let f = grid - origin;
+    let width = u32(camera.map_info.x);
+    let i = u32(origin.x) + width * u32(origin.y);
+    let a = mix(sample_node(i, p.y), sample_node(i + 1u, p.y), f.x);
+    let b = mix(sample_node(i + width, p.y), sample_node(i + width + 1u, p.y), f.x);
+    let land = mix(a, b, f.y);
+    let h = p.y - land.x;
+    if h < 0.0 || land.w == 0.0 { return vec2f(0.0); }
+
+    // The tallest wisps fade out just below first-person eye height.
+    let near = smoothstep(12.0, 56.0, distance);
+    let air = 0.00094 * smoothstep(20.0, 85.0, distance);
+    var mist = 0.0;
+    if h < 11.8 {
+        let wind = vec3f(1.34, 0.0, -0.55) * camera.map_info.w;
+        let broad = noise((p - wind) * vec3f(0.019, 0.065, 0.019));
+        let middle = noise((p - wind * 1.15) * vec3f(0.052, 0.16, 0.052));
+        let fine = noise((p - wind * 1.34) * vec3f(0.128, 0.25, 0.128));
+        let cloud = smoothstep(0.31, 0.63, 0.50 * broad + 0.34 * middle + 0.16 * fine);
+        // Raise the dense core of occasional patches to chest level.
+        let crest = smoothstep(0.52, 0.98, cloud);
+        let low = 1.0 - smoothstep(3.0 + 4.0 * crest, 7.5 + 4.3 * crest, h);
+        let pooling = 1.0 + 0.50 * land.y + 0.40 * land.z;
+        mist = (0.00105 + 0.00525 * cloud) * low * pooling;
+    }
+    return vec2f(air, mist) * near * land.w;
+}
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -25,18 +88,24 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let step_length = camera.eye_and_range.w / f32(size.z);
 
     let ambient = vec3<f32>(0.036, 0.049, 0.064); // linear blue-gray
+    let mist_colour = vec3f(0.048, 0.065, 0.086);
     var transmission = 1.0;
+    var scattered = vec3f(0.0);
+    var mist_depth = 0.0;
     for (var i = 0u; i < size.z; i++) {
         let distance = (f32(i) + 0.5) * step_length;
         let p = eye + ray * distance;
-        // Anchor the broad patches to the world so they stay put on camera turns.
-        let variation = sin(dot(p, vec3<f32>(0.047, 0.021, 0.031)))
-                      * cos(dot(p, vec3<f32>(-0.029, 0.038, 0.055)));
-        let density = 0.00115 * (1.0 + 0.15 * variation) * smoothstep(12.0, 56.0, distance);
-        transmission *= exp(-density * step_length);
-
-        // Constant incident light lets us integrate scattering directly.
-        let scattered = ambient * (1.0 - transmission);
+        let depth = density_at(p, distance) * step_length;
+        // Long, low views across water can cross many dense patches. Ease
+        // the extra extinction toward a limit while keeping short paths vivid.
+        let remaining = max(0.0, 1.0 - mist_depth / 0.42);
+        let mist = depth.y * remaining;
+        mist_depth += mist;
+        let total = depth.x + mist;
+        let through = exp(-total);
+        let tint = mix(ambient, mist_colour, mist / max(total, 1e-8));
+        scattered += transmission * (1.0 - through) * tint;
+        transmission *= through;
         textureStore(volume, vec3<u32>(id.xy, i), vec4<f32>(scattered, transmission));
     }
 }

@@ -16,6 +16,59 @@ cargo run --release --offline --locked -p kq8-viewer -- --game ..\..\MASK --worl
 - **Result** - Three tests passed. Temporary GPU probes measured lower sun-facing corner red values of 0.0068 to 0.0114 before the change. New interior samples reached 0.4471 while the shaded base remained near 0.01. Final Vulkan runs passed with 541 samples per pine, 1946/1946 valid static samples at the first location and 541/541 at the second. Static shadow count stayed at 12183 triangles. Original logged PT bypass. Logs are in target/tree.
 - **Next** - The player confirmed the fix. Sustained performance and DX12 **not tested**.
 
+## 2027-01-01 - Make Daventry ground mist easier to see
+
+- **Changed and why** - The player could barely see mist with the chase camera. Increased low density, separated the brighter blue-gray mist from the thin air above it, sharpened patch contrast, raised occasional wisps to chest height and sped up drift by about 45%. Long low views have a soft limit on extra opacity. No new save state.
+- **Tested how** - Run from the path-tracing worktree. The camera test uses flat ground at the approximate height and distance from the player's log. The viewer tests use the recorded outdoor location and the Pub.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
+cargo build --release --offline --locked -p kq8-viewer
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--pt-fog')
+$cycle = @('--key','pt,100','--key','pt,140','--key','pt,180','--frames','265')
+& $exe @view @cycle --at 249340,194870,1.5802 --god
+& $exe @view @cycle --at 196155,263105,3.14 --key f2,2 --god
+& $exe @view --original --frames 110
+Push-Location (New-Item -ItemType Directory -Force target/fog-tune-reloadlong).FullName
+try {
+    & $exe @view --command 'setHaze 5000,10' --console 'save fogtune,20' --command 'setHaze 18000,30' --console 'load fogtune,40' --frames 2100
+} finally { Pop-Location }
+```
+
+- **GPU results** - Four tests passed. The first tuning pass averaged 2.72% opacity toward the feet, below the 3% goal. Raised the thinner patches and retested. Across six times the final foot opacity ranged from 1.71% to 9.00% and averaged 3.83%. Head opacity was 0.46%. Under a synthetic roof it was zero.
+- **Vulkan** - Compared with the previous step 2 binary at the logged position. Mean bounce RGB rose from 25.612 to 29.106 outdoors and stayed 16.438 in the Pub. The outdoor original-map view stayed 14.926. Forced Original bypassed tracing. The first 650-frame run ended during loading. At 2,100 frames the log confirmed restored haze 5,000, a rebuilt grid and wind at 1.47 seconds. See target/fog-tune-*/run.log.
+- **Remaining** - Visual appearance and isolated GPU cost are **not tested**.
+
+## 2026-12-31 - Daventry drifting terrain mist (step 2)
+
+- **Changed and why** - The opt-in grid now follows the stock terrain and water. Low wind-driven mist pools in hollows, thins on ridges and clears under projected building roofs. The saved world clock drives wind. No new save fields. See [the plan](docs/VOLUMETRIC-FOG.md).
+- **Tested how** - From the path-tracing worktree in PowerShell, run the following. The last command uses a separate save directory.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1')
+$outside = @('--key','pt,100','--key','pt,140','--key','pt,180','--frames','265')
+$pub = @('--at','196155,263105,3.14','--key','f2,2','--god','--key','pt,18','--key','pt,36','--key','pt,56','--frames','590')
+& $exe @view @outside
+& $exe @view @outside --pt-fog
+& $exe @view @pub
+& $exe @view @pub --pt-fog
+& $exe @view --pt-fog --original --frames 110
+Push-Location (New-Item -ItemType Directory -Force target/fog-step2-reload).FullName
+try {
+    & $exe @view --pt-fog --command 'setHaze 5000,10' --console 'save fogstep,20' --command 'setHaze 18000,30' --console 'load fogstep,40' --frames 1100
+} finally { Pop-Location }
+```
+
+- **Failures and fixes** - The first run found invalid water weights at grid edges and a reserved shader identifier. Included all touching squares, added a finite-value check and renamed the variable. The first outdoor sunlight sample preceded shader readiness. Repeated after warm-up.
+- **Results** - Four targeted tests passed. Across 32 synthetic GPU rays at 18,000 game units, transmission was 75.58% over water, 83.24% on a ridge and 100% under cover. Head-height transmission at about 5,000 units was 99.61%. Repeating a timestamp reproduced the samples and advancing 30 seconds changed them.
+- **Viewer** - Vulkan loaded 1,025 x 1,025 samples with 12,211 water-dominant and 6,261 covered. Outdoor mean RGB rose from 19.573 to 21.397 in direct sunlight and 24.483 to 25.979 in bounce. Comparison stayed 17.716. First-person Pub bounce stayed 16.438 both ways. Forced Original logged only the bypass. Reload restored 5,000 haze, rebuilt the map and resumed at 1.47 seconds. See `target/fog-step2-*/run.log`. Both build checks passed with the existing unused LightMode::next warning.
+- **Limitations and next** - Roof coverage is approximate around edges, low ceilings and porches. Visual appearance, isolated GPU time and DX12 are **not tested**. Next is step 3 sunlight.
+
 ## 2026-12-31 - Daventry volumetric fog foundation
 
 - **Changed and why** - Saved the seven-step [plan](docs/VOLUMETRIC-FOG.md). Added an opt-in ambient grid before the distance blend on opaque surfaces. It replaces early camera-relative mist while active. No gameplay or save format changes.

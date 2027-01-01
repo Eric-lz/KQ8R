@@ -5455,6 +5455,18 @@ Plan in [VOLUMETRIC-FOG.md](VOLUMETRIC-FOG.md). Step 1 adds an opt-in Daventry c
 
 **Step 1 implemented.** The live Daventry lighting pass builds a 240 x 135 x 96 volume when requested. Each cell holds accumulated blue-gray light and remaining visibility out to 18,000 game units. A shared haze flag selects this in place of early ground mist for opaque surfaces while tracing, haze and Enhanced height fog are on. The volume is rebuilt each frame and never enters a save.
 
+### Volumetric fog step 2 (path-tracing, Daventry)
+
+Build a temporary map at world load from stock terrain, water flags and the projected triangles of opaque buildings. Store surface height, water weight, relative shelter in hollows and overhead cover. The cover is an approximation that may include porches. Sample the map at each position along the view ray. Suppress density below the surface and under roofs. Keep a thin ambient layer above low wind-driven wisps. Drive motion from simulation time, without new save fields. Compare GPU readings over flat land, water, slopes, under roofs and over time. Check both cameras, scripted haze restoration, tracing off and forced Original bypass on Vulkan.
+
+**Implemented.** Each map sample contains surface height, water weight, the relative height of nearby land and the highest overhead cover. The shader blends nearby samples and varies low mist with three sizes of moving 3D noise. Higher air stays thin. The saved world clock drives wind at 15 updates per second. See [the plan and test commands](VOLUMETRIC-FOG.md).
+
+### Daventry ground mist tuning (2027-01-01)
+
+Increase low mist density roughly 3-4 times, with stronger contrast between drifting patches, occasional chest-high wisps, slightly quicker wind and a brighter blue-gray tint. Keep upper air independent, soften accumulation through long stretches of mist and preserve clear roofs. Test rays from a 2,700-unit chase camera toward feet and head, plus first person, indoor and Original checks.
+
+**Implemented.** The shader accounts for low mist and thin air separately. The densest wisps now reach chest height. Only the low component gets a brighter tint, stronger contrast and a gradual limit on how much light it blocks along a ray. The existing distance haze still hides the horizon.
+
 ### Daventry tree lighting (2027-01-01)
 
 Identify the models near the reported camera and Connor from stock data. Measure which parts receive traced sunlight and check their surface directions and shadow blockers. Correct the shared lighting path implicated by the measurements, then verify with a targeted regression and Enhanced and Original logs.
