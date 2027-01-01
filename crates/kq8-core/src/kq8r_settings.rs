@@ -850,6 +850,7 @@ pub struct Kq8rSettings {
     pub rt_fog_ground: bool,
     pub rt_fog_sun: bool,
     pub rt_fog_local: bool,
+    pub rt_fog_interactive: bool,
 }
 
 impl Default for Kq8rSettings {
@@ -889,6 +890,7 @@ impl Default for Kq8rSettings {
             rt_fog_ground: true,
             rt_fog_sun: true,
             rt_fog_local: true,
+            rt_fog_interactive: false,
         }
     }
 }
@@ -1107,6 +1109,11 @@ impl Kq8rSettings {
                         s.rt_fog_sun = enabled;
                     }
                 }
+                "rt_fog_interactive" => {
+                    if let Some(enabled) = parse_bool(val) {
+                        s.rt_fog_interactive = enabled;
+                    }
+                }
                 "rt_fog_local" => {
                     if let Some(enabled) = parse_bool(val) {
                         s.rt_fog_local = enabled;
@@ -1155,7 +1162,8 @@ impl Kq8rSettings {
              rt_fog_density = {}\r\n\
              rt_fog_ground = {}\r\n\
              rt_fog_sun = {}\r\n\
-             rt_fog_local = {}\r\n",
+             rt_fog_local = {}\r\n\
+             rt_fog_interactive = {}\r\n",
             self.anti_aliasing.label(), self.anisotropic.level,
             self.modern_keys[0], self.modern_keys[1], self.modern_keys[2],
             self.resolution.map_or_else(|| "default".to_string(), |[w,h]| format!("{w}x{h}")),
@@ -1189,6 +1197,7 @@ impl Kq8rSettings {
             if self.rt_fog_ground { "on" } else { "off" },
             if self.rt_fog_sun { "on" } else { "off" },
             if self.rt_fog_local { "on" } else { "off" },
+            if self.rt_fog_interactive { "on" } else { "off" },
         )
     }
 }
@@ -1210,6 +1219,7 @@ mod tests {
         assert_eq!(s.rt_fog, FogQuality::Off);
         assert_eq!(s.rt_fog_density, 100);
         assert!(s.rt_fog_ground && s.rt_fog_sun && s.rt_fog_local);
+        assert!(!s.rt_fog_interactive);
         assert_eq!(s.draw_distance, DrawDistance::P130);
         assert!(s.height_fog);
         assert_eq!(Kq8rSettings::parse(b"widescreen_hud = true").improved_shadows, ShadowQuality::Medium);
@@ -1239,6 +1249,7 @@ mod tests {
         assert!(!settings.rt_fog_ground);
         assert!(!settings.rt_fog_sun);
         assert!(settings.rt_fog_local);
+        assert!(!settings.rt_fog_interactive);
         assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()), settings);
 
         for value in ["24", "26", "201", "invalid"] {
@@ -1387,6 +1398,7 @@ mod tests {
             rt_fog_ground: false,
             rt_fog_sun: true,
             rt_fog_local: false,
+            rt_fog_interactive: true,
         };
         let text = original.format();
         let parsed = Kq8rSettings::parse(text.as_bytes());

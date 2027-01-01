@@ -5490,3 +5490,13 @@ The fog pass takes the surface pass's point light rows after each animation upda
 Enhanced settings control the grid size, density, ground mist and lighting. The shortcut `--pt-fog` selects High if the saved quality is Off. Original bypasses the entire setup. Daventry keeps the building triangles until first use, then replaces them with the static cover map. A quality change replaces the grid on terrain, buildings and models. Disabling the effect releases the grid.
 
 The renderer reuses a complete grid only when the camera, simulation time, fog inputs and shadow scene revision are unchanged. Each new grid starts empty of history, including after a world reload. Moving views recompute every sample to avoid trails. The optional profiler disables reuse and reads 32 pairs of GPU timestamps together after 30 warmup passes. See [measurements and checks](VOLUMETRIC-FOG.md).
+
+### Volumetric fog step 6 (implemented, Daventry)
+
+Interactive Mist starts off under Graphics > Volumetric Fog. A per-world list holds up to 18 short paths from Connor's actual grounded movement. Walking thins the low mist and adds a soft fringe. Faster movement clears more. The world clock fades paths over 1.2 seconds, freezing during pauses. The shader checks the path bounds before measuring distances to individual steps. It takes the strongest overlapping contribution so repeated steps stay bounded. The uploaded paths participate in the existing grid reuse check.
+
+A new world or reload starts with no trail. Large jumps in position or time and disabling the effect also clear it. Only the preference persists in the settings file. Gameplay, saves, enemies, distance haze and Original stay unchanged.
+
+### Interactive Mist visibility follow-up (implemented)
+
+The original camera fade hid nearly all the sideways displacement when looking down to the ground. The updated wake clears a wider centre. Each step spreads two low banks outwards with age. The banks taper along the direction of travel to avoid drawing a ring ahead of Connor. They use a shorter camera fade and follow the drifting noise. Terrain and roof checks, the undisturbed fog and Original stay unchanged. A GPU test now compares rays from the chase camera down to the ground behind Connor.

@@ -125,17 +125,21 @@ fn read_rays(device: &wgpu::Device, queue: &wgpu::Queue, volume: &wgpu::Texture)
 }
 
 fn mean_visibility(pixels: &[Pixel], distance: f32) -> f32 {
+    visibility_between(pixels, distance, 0..32)
+}
+
+fn visibility_between(pixels: &[Pixel], distance: f32, rays: std::ops::Range<usize>) -> f32 {
     // Interpolate between adjacent slices as the surface shader does.
     let depth = distance / RANGE * SIZE.depth_or_array_layers as f32;
     let lower = depth.floor() as usize;
     let upper = depth.ceil() as usize;
     let row_mean = |slice: usize| {
-        pixels[(slice - 1) * 32..slice * 32]
+        pixels[(slice - 1) * 32..slice * 32][rays.clone()]
             .iter()
             // Half floats from 0.5 to 1.0 have a uniform step of 1/2048.
             .map(|p| 1.0 - f32::from(0x3c00 - p[3]) / 2048.0)
             .sum::<f32>()
-            / 32.0
+            / rays.len() as f32
     };
     let a = row_mean(lower);
     a + (row_mean(upper) - a) * depth.fract()
@@ -162,6 +166,7 @@ fn visibility() {
         let eye = Vec3::new(32.0, height, -32.0);
         Fog::new(&device, map, &scene.tree).draw(
             high(),
+            &wake::Wake::default(),
             &mut History::default(),
             0,
             &device,
@@ -276,6 +281,7 @@ fn sunlight() {
     let render = |settings: Settings, scene: &Scene, map: &FogMap, sun: [[f32; 4]; 2]| {
         Fog::new(&device, map, &scene.tree).draw(
             settings,
+            &wake::Wake::default(),
             &mut History::default(),
             0,
             &device,
@@ -372,6 +378,7 @@ fn local_light() {
     let render = |settings: Settings, pass: &Fog, lights: &[[f32; 4]]| {
         pass.draw(
             settings,
+            &wake::Wake::default(),
             &mut History::default(),
             0,
             &device,
@@ -447,5 +454,135 @@ fn local_light() {
         // Positive half floats sort by their bit patterns. Compare each
         // ray at fixed density before and after moving the emitter.
         assert!(light[near][0] > other[near][0]);
+    }
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn interactive_mist() {
+    let (device, queue) = ray_device();
+    let scene = scene(&device, &queue, false);
+    let fog = Fog::new(&device, &terrain(0., 0., -1., 0.), &scene.tree);
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
+    let view = volume.create_view(&default());
+    let active = Settings {
+        interactive: true,
+        ..high()
+    };
+    // Hold the wind still to isolate the disturbance. Look down a path
+    // that ends 70 units ahead, then read just beyond the feet.
+    let sample = |settings: Settings, trail: &wake::Wake, height: f32| {
+        let eye = Vec3::new(32., height, -32.);
+        fog.draw(
+            settings,
+            trail,
+            &mut History::default(),
+            0,
+            &device,
+            &queue,
+            &view,
+            world_from_clip(eye, 0.),
+            eye,
+            0.,
+            [[0.; 4]; 2],
+            &[],
+        );
+        read_rays(&device, &queue, &volume)
+    };
+    let trail = |x: f32, speed: f32| {
+        let mut path = wake::Wake::default();
+        for tick in 0..=15 {
+            let t = tick as f64 / 15.;
+            path.advance(t, Vec3::new(x, 0., -102. + speed * (1. - t as f32)), true);
+        }
+        path
+    };
+    let empty = wake::Wake::default();
+    let mut run = trail(32., 24.);
+    let still = sample(active, &empty, 1.);
+    assert!(sample(high(), &run, 1.) == still);
+    let ground_off = Settings {
+        ground: false,
+        ..active
+    };
+    assert!(sample(ground_off, &run, 1.) == sample(ground_off, &empty, 1.));
+    assert!(sample(active, &run, 9.) == sample(active, &empty, 9.));
+    let centre = |pixels: &[Pixel]| pixels[42 * 32 + 16][3];
+    let baseline = centre(&still);
+    let walking = centre(&sample(active, &trail(32., 11.), 1.));
+    let running = centre(&sample(active, &run, 1.));
+    let edge = centre(&sample(active, &trail(37.5, 24.), 1.));
+    println!(
+        "wake transmission (half bits) edge={edge} still={baseline} walking={walking} running={running}"
+    );
+    assert!(edge < baseline && baseline < walking && walking < running);
+    for tick in 16..=35 {
+        run.advance(tick as f64 / 15., Vec3::new(32., 0., -102.), true);
+    }
+    assert!(sample(active, &run, 1.) == still);
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn chase_wake() {
+    let (device, queue) = ray_device();
+    let scene = scene(&device, &queue, false);
+    let fog = Fog::new(&device, &terrain(0., 0., -1., 0.), &scene.tree);
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
+    let view = volume.create_view(&default());
+    let active = Settings {
+        interactive: true,
+        ..high()
+    };
+    // Look at the ground five units behind Connor. Shift his path sideways
+    // for the fringe measurement so both samples see the same patch of mist.
+    let eye = Vec3::new(32., 20., -32.);
+    let clip = world_from_clip(eye, -20. / 45.);
+    let distance = 20_f32.hypot(45.);
+    let transmission = |offset: f32, speed: f32| {
+        let mut trail = wake::Wake::default();
+        for tick in 0..=18 {
+            let z = -82. + speed * (18 - tick) as f32 / 15.;
+            trail.advance(tick as f64 / 15., Vec3::new(32. + offset, 0., z), true);
+        }
+        let times = [0., 10., 20., 30., 40., 50.];
+        let mut total = 0.;
+        for seconds in times {
+            fog.draw(
+                active,
+                &trail,
+                &mut History::default(),
+                0,
+                &device,
+                &queue,
+                &view,
+                clip,
+                eye,
+                seconds,
+                [[0.; 4]; 2],
+                &[],
+            );
+            let pixels = read_rays(&device, &queue, &volume);
+            total += visibility_between(&pixels, distance, 15..17);
+        }
+        100. * total / times.len() as f32
+    };
+    let still = transmission(0., 0.);
+    for (gait, speed) in [("walk", 11.), ("run", 24.)] {
+        for (position, offset) in [("centre", 0.), ("edge", 6.5)] {
+            let moving = transmission(offset, speed);
+            println!(
+                "chase {gait} {position} transmission={moving:.4}% still={still:.4}% change={:+.4} percentage points",
+                moving - still
+            );
+            if offset == 0. {
+                assert!(moving > still, "the path should clear");
+            } else {
+                assert!(
+                    moving < still - 0.5,
+                    "the displaced bank should register in the chase view"
+                );
+            }
+        }
     }
 }

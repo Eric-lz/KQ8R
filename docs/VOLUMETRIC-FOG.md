@@ -1,6 +1,6 @@
 # Volumetric fog for the path-tracing branch
 
-## Try step 5
+## Try step 6
 
 From this worktree in PowerShell with Atmospheric Fog set to Enhanced, Height Fog on and Local Lights on, run
 
@@ -20,6 +20,14 @@ The new files `crates/kq8-viewer/src/path_tracing/fog.rs` and `fog.wesl` create 
 `crates/kq8-viewer/src/path_tracing/fog_map.rs` divides each terrain square into eight intervals per side. It samples the drawn ground or water surface and smooths the water flags across banks. Nearby heights distinguish hollows from slopes and exposed ridges. Opaque building triangles at least 1,200 game units above the surface mark covered areas. This estimate can include porches and miss small roof edges or low ceilings. It follows static geometry only.
 
 The shader combines three sizes of drifting patches. Wind follows the saved world clock, and the landscape stays fixed as the camera turns. The low mist has a brighter blue-gray tint than the thin air above. Dense patches rise to chest height and fade completely by 1,180 game units above the surface. The wind moves the largest patches about 145 game units per second. As a view crosses many patches, each additional patch obscures less of the view. This keeps long views over water readable. The grid and wind need no new save fields.
+
+## Interactive Mist
+
+In Options > Graphics > Volumetric Fog, enable Ground Mist and then Interactive Mist. The latter starts off. Try third person in a dense patch. Walk forward, run and then stop. Look near Connor's boots for a clearer path between two low banks of mist that spread sideways as Connor moves. Start with 100% density. The wake is easier to see from behind. The first-person camera already suppresses fog near the eye.
+
+The viewer tracks the distance Connor actually travels on the ground. The faster he moves, the more the mist parts. The renderer keeps up to 18 short paths in world space, fading each over 1.2 seconds of game time. Overlapping steps use the strongest disturbance so a tight turn cannot clear the whole area. The banks have a shorter camera fade than the surrounding mist. Their strength follows the local mist with a small minimum so even thin patches react. The effect fades out by 800 game units above his feet. Thin air, distance haze, enemies and gameplay stay unchanged.
+
+Pausing freezes the wake. Airborne movement adds no new path. Teleports, world loads and disabling the effect discard the trail. The Interactive Mist preference is stored in `kq8r.cfg`. The temporary trail is discarded on load, just like the fog grid.
 
 ## Sunlight through the mist
 
@@ -69,7 +77,7 @@ Check `PT: viewport` and `PT: fog GPU_ms`. Normal play reuses a full grid only w
 cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
 ```
 
-The three GPU tests require Vulkan ray queries. The local-light test checks an amber light, its shadows, movement, range, colour and removal. The sunlight test places a canopy over half the rays and compares the results with open sky and ambient mist. The three map tests cover the ground mesh, water boundaries, hills and roofs. The GPU test in `crates/kq8-viewer/src/path_tracing/fog/tests.rs` samples 32 rays through synthetic maps. It reports transmission at 50 and 180 renderer units (5,000 and 18,000 game units). Water should obscure more than dry land, a ridge less than a hollow, and a roof should keep the air below clear. Repeating a timestamp should give the same result. Advancing the clock should change the mist.
+The five GPU tests require Vulkan ray queries. The interactive test holds wind still and checks the path, the denser edge and recovery after stopping. The chase test looks down from 2,000 game units above the ground, 5,000 behind Connor, ending on the ground 500 units behind him. It averages six wind times at High and 100% density. Compared with still mist, the path centre transmitted 0.63 percentage points more light when walking and 1.94 more when running. At the displaced bank, 650 units to the side, transmission fell by 1.53 and 5.78 points respectively. With wind fixed, the samples matched the initial state again after stopping. The local-light test checks an amber light, its shadows, movement, range, colour and removal. The sunlight test places a canopy over half the rays and compares the results with open sky and ambient mist. The three map tests cover the ground mesh, water boundaries, hills and roofs. The GPU test in `crates/kq8-viewer/src/path_tracing/fog/tests.rs` samples 32 rays through synthetic maps. It reports transmission at 50 and 180 renderer units (5,000 and 18,000 game units). Water should obscure more than dry land, a ridge less than a hollow, and a roof should keep the air below clear. Repeating a timestamp should give the same result. Advancing the clock should change the mist.
 
 The chase camera test looks down from 2,700 game units above flat ground toward feet and head 5,000 units ahead. It samples every ten seconds over 50 seconds. Mean foot opacity should exceed 3% and head opacity should stay below 3%. These measurements cover the volume alone, before distance haze.
 
@@ -86,7 +94,7 @@ Use a froxel grid, a set of small cells spanning the camera view in width, heigh
 3. **Sunlight (implemented).** Trace visibility toward the sun through existing scene geometry for subdued shafts and shadows behind trees, buildings and characters.
 4. **Local lights (implemented).** Add warm lantern and fire scattering, shadows through moving doors and brief spell lighting where supported. Test the village, forest, graveyard and Pub entrance.
 5. **Quality and performance (implemented).** Compare Medium 160 × 90 × 64, High 240 × 135 × 96, Ultra 320 × 180 × 128 and experimental 480 × 270 × 160 at 1080p. Measure GPU cost and slower frames. Try reusing past samples, rejecting them on cuts, loads and rapid light changes to avoid trails. Consider Off/Medium/High/Ultra, density 25–200% (100% baseline), ground mist, volumetric sunlight and local lights. Start with High for development.
-6. **Interaction.** Optional, initially off. Displace mist near moving legs, let wakes dissipate, then consider enemies.
+6. **Interaction (implemented for Connor).** Optional, initially off. Displace mist near moving legs and let wakes dissipate. Enemy interaction remains an option for later.
 7. **World profiles.** Castle gets cold window shafts, Swamp green water mist, Dead City sparse near-black haze, Barren reddish dust, Ice World windblown snow, Gnome localized underground haze and temples selective shafts.
 
 ## Checks and tuning targets

@@ -260,6 +260,7 @@ struct SunFrame {
     volume: Option<(Arc<fog::Fog>, Handle<Image>)>,
     fog_settings: fog::Settings,
     fog_seconds: f32,
+    wake: fog::wake::Wake,
     // None keeps the two-way --pt-sun comparison.
     bounce: Option<bool>,
     filtered: bool,
@@ -383,6 +384,7 @@ fn setup_sun(
         volume: None,
         fog_settings: default(),
         fog_seconds: 0.0,
+        wake: default(),
         bounce: bounce.then_some(initial_bounce),
         depth: 1,
         material: BounceMaterial::Original,
@@ -561,7 +563,8 @@ pub fn add_sun(
     profile: bool,
 ) {
     app.insert_resource(fog::Launch(fog::Settings::from(settings), profile))
-        .add_systems(PostUpdate, fog::sync.after(sync_menu_settings).before(crate::object_light::sync_fog_settings));
+        .add_systems(PostUpdate, fog::sync.after(sync_menu_settings).before(crate::object_light::sync_fog_settings))
+        .add_systems(PostUpdate, fog::wake::update.after(fog::sync));
     if let Some(depth) = depth {
         plate::add(app);
         app.insert_resource(BounceControl {
@@ -1407,7 +1410,7 @@ fn draw_sun(
         let grid = images.get(handle)?;
         if *last_volume != Some(handle.id()) { *history = default(); }
         let (nearby, report) = pass.draw(
-            frame.fog_settings, &mut history, frame.pass.shadow_revision(),
+            frame.fog_settings, &frame.wake, &mut history, frame.pass.shadow_revision(),
             device.wgpu_device(), &queue, &grid.texture_view,
             clip.inverse(), view.world_from_view.translation().into(), frame.fog_seconds,
             [frame.light[0], frame.light[2]],

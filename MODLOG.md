@@ -3,6 +3,55 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Soften the banks of displaced mist
+
+- **Changed and why** - The player found the wake visible but a little strong. Reduced the extra mist in the two banks by 25%. Kept the clearing, spread, 1.2-second fade and ambient fog unchanged.
+- **Tested how** - Run `cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture`. Rebuild with `cargo build --release --offline --locked -p kq8-viewer --bin kq8r`. Use the chase-camera command in the entry below at Ultra and 100% density with Interactive Mist on.
+- **Result** - All 13 fog tests passed. With High at 100%, the extra opacity at the edge fell from 2.02 to 1.53 percentage points walking and from 7.41 to 5.78 running. Both centre readings stayed unchanged. The release viewer logged wake start and recovery at Ultra 100% and after reload at High 100%. Original bypassed tracing with forced flags.
+- **Still broken** - The player confirmed the softened wake looks good. Other worlds are not tested.
+- **Next** - World-specific fog profiles.
+
+## 2027-01-01 - Make the wake visible from the chase camera
+
+- **Changed and why** - The player saw no disturbance even at Ultra and 200%. The viewer logged active wakes. The earlier low horizontal test missed how little mist lay between the chase camera and the visible ground. Widened the clearing, strengthened walking, added two spreading banks with a shorter local camera fade and kept the 1.2-second recovery. Player settings were left untouched.
+- **Tested how** - Run the viewer tests and build from the step 6 entry below. Launch `.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --camera modern --pt-bounces 1 --pt-fog --at 249340,194870,1.5802 --god`. Enable Ground Mist and Interactive Mist, run forward, then stop. Compare with Interactive Mist off. Add `--original` to verify the bypass.
+- **Result** - 13 viewer tests passed. The new chase test at High and 100% measured the edge of the wake over six wind times. The drop in transmission increased from 0.016 to 2.02 percentage points walking and from 0.126 to 7.41 running. Ground-level samples fully recovered once the trail expired. Vulkan logs confirmed wake start and recovery at Ultra 200% and after loading at High 100%. Original bypassed tracing with the effect enabled in settings and forced tracing flags.
+- **Still broken** - Visual appearance is not tested.
+- **Next** - Review the wake in third person at 100% density.
+
+## 2027-01-01 - Interactive Mist in Daventry (step 6)
+
+- **Changed and why** - Added an optional wake so Connor parts the mist as he moves. The effect starts off under Graphics > Volumetric Fog. It follows grounded movement, fades over 1.2 seconds and leaves the rest of the atmosphere alone. The preference persists. The trail belongs to the renderer and needs no save fields.
+- **Tested how** - Run in PowerShell from this worktree with a fresh test directory. For manual play use the [fog guide](docs/VOLUMETRIC-FOG.md).
+
+```powershell
+cargo test --release --offline --locked -p kq8-core --lib -- kq8r_menu::tests kq8r_settings::tests
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer --bin kq8r
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--dynamic','on','--god','--pt-fog')
+Push-Location (New-Item -ItemType Directory -Force target/fog-interaction-test).FullName
+try {
+    $keys = @()
+    $i = 20
+    foreach ($k in 'open','click:options','click:graphics','click:fog','click:interactive_mist','click:back','escape','escape','escape') {
+        $keys += @('--key',"menu:$k,$i")
+        $i += 10
+    }
+    & $exe @view @keys --at 249340,194870,1.5802 --hold 1,0,1,115,157 --frames 225
+    & $exe @view --at 249340,194870,1.5802 --hold 1,0,0,4,32 --hold 1,0,1,60,96 --pt-fog-profile --frames 145
+    & $exe @view --at 249340,194870,1.5802 --hold 1,0,1,4,68 --pt-fog-profile --frames 140
+    & $exe @view --hold -1,0,0,5,65 --console 'save wakehome,22' --console 'load wakehome,40' --frames 2400
+    & $exe @view --hold -1,0,0,320,385 --console 'load wakehome,40' --frames 2400
+    & $exe @view --original --pt-fog-profile --pt-fog-quality experimental --console 'load wakehome,40' --key pt,150 --key pt-lights,170 --frames 2400
+} finally { Pop-Location }
+```
+
+- **Result** - All 25 core and 12 viewer tests passed, including four Vulkan readbacks. Both builds passed with the existing unused LightMode::next warning. GPU samples showed clearer air along the path, denser edges and exact recovery with fixed wind. The run switch applies only at the first scripted hold, so the mixed test walked twice. A separate run confirmed running and wake recovery. A 650-frame check ended during loading. Longer runs restored the selected effect with an empty trail. The opening scene blocked early movement until world update 280. Movement from update 320 produced a new wake and it cleared after stopping. Original bypassed tracing with saved settings, a loaded save, forced flags and hotkeys.
+- **Still broken** - Visual tuning is not tested. The effect follows Connor alone.
+- **Next** - Player review, then world profiles.
+
 ## 2027-01-01 - Move Volumetric Fog to Graphics
 
 - **Changed and why** - Put Volumetric Fog directly below Ray Tracing for quicker access. Both pages return to Graphics and save on exit.

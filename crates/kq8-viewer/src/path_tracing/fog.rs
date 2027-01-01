@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 use kq8_core::kq8r_settings::{FogQuality, Kq8rSettings};
 use std::sync::Arc;
 mod timing;
+pub(super) mod wake;
 
 const fn size(quality: FogQuality) -> wgpu::Extent3d {
     let (width, height, depth_or_array_layers) = match quality {
@@ -28,6 +29,7 @@ pub(super) struct Settings {
     quality: FogQuality,
     density: u16,
     ground: bool,
+    interactive: bool,
     sun: bool,
     pub(super) local: bool,
 }
@@ -38,6 +40,7 @@ impl From<&Kq8rSettings> for Settings {
             quality: s.rt_fog,
             density: s.rt_fog_density,
             ground: s.rt_fog_ground,
+            interactive: s.rt_fog_interactive,
             sun: s.rt_fog_sun,
             local: s.rt_fog_local,
         }
@@ -153,9 +156,10 @@ impl History {
 
 const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy units
 
-// Eight camera and sun rows, one count row and the surface pass's
+// Eight camera and sun rows, one control row, the wake and the surface pass's
 // three rows per active emitter. Keep in sync with Camera in fog.wesl.
-const ROWS: usize = 9 + 3 * MAX_LIGHTS;
+const LIGHT_START: usize = 9 + wake::ROWS;
+const ROWS: usize = LIGHT_START + 3 * MAX_LIGHTS;
 
 pub(super) struct Fog {
     timer: Option<timing::Timer>,
@@ -227,6 +231,7 @@ impl Fog {
     pub(super) fn draw(
         &self,
         settings: Settings,
+        wake: &wake::Wake,
         history: &mut History,
         revision: u64,
         device: &wgpu::Device,
@@ -250,7 +255,7 @@ impl Fog {
         let lights = if settings.local { lights } else { &[] };
         // Reject lights whose sphere cannot reach even the farthest fog
         // slice. A light behind the eye can still illuminate visible mist.
-        let mut end = 9;
+        let mut end = LIGHT_START;
         for light in lights.chunks_exact(3).take(MAX_LIGHTS) {
             let [x, y, z, _] = light[0];
             let reach = light[2][0];
@@ -259,12 +264,17 @@ impl Fog {
                 end += 3;
             }
         }
-        let nearby = (end - 9) / 3;
+        let nearby = (end - LIGHT_START) / 3;
+        let segments = if settings.interactive && settings.ground {
+            wake.pack(&mut camera[9..LIGHT_START])
+        } else {
+            0
+        };
         camera[8] = [
             nearby as f32,
             settings.density as f32 / 100.,
             settings.ground as u8 as f32,
-            0.,
+            segments as f32,
         ];
         history.frames += 1;
         let n = history.frames;

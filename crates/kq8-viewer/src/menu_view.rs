@@ -2747,7 +2747,8 @@ pub fn menu_step(
                                     "ground_mist" | "row2" => Some(2),
                                     "fog_sunlight" | "row3" => Some(3),
                                     "fog_local_lights" | "row4" => Some(4),
-                                    "back" | "row5" => Some(FOG_BACK_ROW),
+                                    "interactive_mist" | "row5" => Some(5),
+                                    "back" | "row6" => Some(FOG_BACK_ROW),
                                     _ => None,
                                 }
                             } else {
@@ -3777,12 +3778,13 @@ pub fn menu_step(
                 menu.screen = MenuScreen::RayTracing;
                 menu.last_drawn_key = None;
                 let msg = format!(
-                    "opened Volumetric Fog screen: quality={}, density={}%, ground_mist={}, sunlight={}, local_lights={}",
+                    "opened Volumetric Fog screen: quality={}, density={}%, ground_mist={}, sunlight={}, local_lights={}, interactive_mist={}",
                     menu.kq8r_settings.rt_fog.label(),
                     menu.kq8r_settings.rt_fog_density,
                     menu.kq8r_settings.rt_fog_ground,
                     menu.kq8r_settings.rt_fog_sun,
                     menu.kq8r_settings.rt_fog_local,
+                    menu.kq8r_settings.rt_fog_interactive,
                 );
                 menu.summary(&shared, msg);
             }

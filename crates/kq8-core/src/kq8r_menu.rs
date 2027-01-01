@@ -1112,7 +1112,7 @@ impl EnhancementsState {
 
 pub const RT_BACK_ROW: usize = 13;
 pub const RT_ROW_COUNT: usize = RT_BACK_ROW + 1;
-pub const FOG_BACK_ROW: usize = 5;
+pub const FOG_BACK_ROW: usize = 6;
 
 pub const RT_ROW_RECTS: [[i32; 4]; RT_ROW_COUNT] = {
     let mut rows = [ENH_BACK_RECT; RT_ROW_COUNT];
@@ -1144,6 +1144,7 @@ impl RayTracingState {
                 [40, 170, 600, 202],
                 [40, 215, 600, 247],
                 [40, 260, 600, 292],
+                [40, 305, 600, 337],
                 ENH_BACK_RECT,
             ]
         } else {
@@ -1176,6 +1177,7 @@ impl RayTracingState {
             0 => available,
             1..=3 => active,
             4 => active && kq8r.rt_mode == RayTracingMode::Bounce && kq8r.rt_local_lights,
+            5 => active && kq8r.rt_fog_ground,
             FOG_BACK_ROW => true,
             _ => false,
         }
@@ -1293,6 +1295,10 @@ impl RayTracingState {
                 kq8r.rt_fog_local = !kq8r.rt_fog_local;
                 format!("ray tracing Fog Local Lights -> {}", kq8r.rt_fog_local)
             }
+            (true, 5) => {
+                kq8r.rt_fog_interactive = !kq8r.rt_fog_interactive;
+                format!("ray tracing Interactive Mist -> {}", kq8r.rt_fog_interactive)
+            }
             _ => return Vec::new(),
         };
         vec![
@@ -1361,6 +1367,7 @@ impl RayTracingState {
                     value(2, "Ground Mist", on_off(kq8r.rt_fog_ground, texts).into()),
                     value(3, "Fog Sunlight", on_off(kq8r.rt_fog_sun, texts).into()),
                     value(4, "Fog Local Lights", on_off(kq8r.rt_fog_local, texts).into()),
+                    value(5, "Interactive Mist", on_off(kq8r.rt_fog_interactive, texts).into()),
                     back,
                 ],
                 cursor_rects: cursor_rects_for_row(self.row_rects()[self.selected.min(FOG_BACK_ROW)]),
@@ -1542,6 +1549,8 @@ mod tests {
         assert!(menu.view(&texts, &settings).rows.iter().all(|r| r.label != "Volumetric Fog"));
         menu.fog_page = true;
         assert_eq!(menu.view(&texts, &settings).title, "Volumetric Fog");
+        assert_eq!(menu.view(&texts, &settings).rows[5].label, "Interactive Mist");
+        assert!(click(&mut menu, &mut settings, 5).is_empty());
         menu.move_selection(1, &settings);
         assert_eq!(menu.selected, FOG_BACK_ROW);
         menu.move_selection(1, &settings);
@@ -1558,9 +1567,13 @@ mod tests {
         }
         menu.adjust_left_right(-1, &mut settings);
         assert_eq!(settings.rt_fog_density, 75);
+        assert!(click(&mut menu, &mut settings, 5).contains(&apply_kq8r_action(&settings)));
+        assert!(settings.rt_fog_interactive);
         click(&mut menu, &mut settings, 2);
         click(&mut menu, &mut settings, 3);
         assert!(!settings.rt_fog_ground && !settings.rt_fog_sun);
+        assert!(click(&mut menu, &mut settings, 5).is_empty());
+        assert!(settings.rt_fog_interactive);
         assert!(click(&mut menu, &mut settings, 4).is_empty());
         settings.rt_mode = RayTracingMode::Bounce;
         settings.rt_local_lights = false;

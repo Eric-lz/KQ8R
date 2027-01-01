@@ -138,7 +138,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## What doesn't work yet / Untested / Known issues
 
-- Daventry mist uses static roof coverage. Porches may be clear and narrow roof edges may leak mist. Local glow is subtle in some areas. Step 6 proposes optional wakes near moving legs. Visual tuning across qualities is not tested. Revisit a slight density reduction after interaction work.
+- Daventry mist uses static roof coverage. Porches may be clear and narrow roof edges may leak mist. Local glow is subtle in some areas. Step 6 adds optional Interactive Mist for Connor under Graphics > Volumetric Fog. It starts off and needs Ground Mist. Visual tuning across qualities is not tested. The player approved the softened wake. After softening just the banks, the running chase-camera test showed a 5.78 percentage point drop in transmission at the edge, down from 7.41. Step 7 covers world profiles.
 
 - **Path-tracing branch only.** Visual verification of the fullscreen lighting fix and its shadow boundaries is **not tested**. The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
 

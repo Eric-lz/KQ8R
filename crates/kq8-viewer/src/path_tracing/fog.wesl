@@ -9,6 +9,11 @@ struct LocalLight {
     falloff: vec4f,
 }
 
+struct FootPath {
+    start: vec4f, // xyz at the feet, strength after fading
+    delta: vec4f, // xyz displacement, fraction of lifetime elapsed
+}
+
 struct Camera {
     world_from_clip: mat4x4<f32>,
     eye_and_range: vec4<f32>,
@@ -16,7 +21,10 @@ struct Camera {
     map_info: vec4<f32>,
     to_sun: vec4f,
     sunlight: vec4f,
-    local: vec4f, // emitter count, density scale, ground mist enabled, reserved
+    local: vec4f, // emitter count, density scale, ground mist enabled, path count
+    wake_min: vec4f,
+    wake_max: vec4f,
+    paths: array<FootPath, 18>,
     lights: array<LocalLight, 128>,
 }
 
@@ -50,6 +58,32 @@ fn sample_node(index: u32, y: f32) -> vec4f {
     return vec4f(node.xyz, select(1.0, 0.0, covered));
 }
 
+// Return clearing and displaced mist separately. Rising banks spread
+// sideways with age. Use the strongest step, so tight turns stay bounded.
+fn wake_weights(p: vec3f, ripple: f32) -> vec2f {
+    if any(p < camera.wake_min.xyz) || any(p > camera.wake_max.xyz) { return vec2f(0.0); }
+    var core = 0.0;
+    var bank = 0.0;
+    for (var i = 0u; i < u32(camera.local.w); i++) {
+        let path = camera.paths[i];
+        let offset = p - path.start.xyz;
+        let axis = path.delta.xz;
+        let t = clamp(dot(offset.xz, axis) / dot(axis, axis), 0.0, 1.0);
+        let d = offset - t * path.delta.xyz;
+        let vertical = smoothstep(-2.0, 0.0, d.y) * (1.0 - smoothstep(3.5, 8.0, d.y));
+        let weight = path.start.w * vertical;
+        let radius = length(d.xz);
+        core = max(core, weight * (1.0 - smoothstep(2.4, 5.6, radius)));
+        // Taper along the direction of travel so the newest step never
+        // draws a ring ahead of Connor, or across the cleared path.
+        let along = abs(dot(d.xz, normalize(axis)));
+        let spread = 5.4 + 3.6 * path.delta.w + ripple;
+        let crest = 1.0 - smoothstep(0.5, 3.0, abs(radius - spread));
+        bank = max(bank, weight * crest * (1.0 - smoothstep(1.0, 4.0, along)));
+    }
+    return vec2f(core, bank * (1.0 - core));
+}
+
 // Separate thin air from ground mist so the latter can be brighter and denser.
 fn density_at(p: vec3f, distance: f32) -> vec2f {
     let grid = vec2f(p.x, -p.z) * camera.map_info.z;
@@ -80,6 +114,15 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
         let low = 1.0 - smoothstep(3.0 + 4.0 * crest, 7.5 + 4.3 * crest, h);
         let pooling = 1.0 + 0.50 * land.y + 0.40 * land.z;
         mist = (0.00105 + 0.00525 * cloud) * low * pooling;
+        if camera.local.w > 0.0 {
+            let wake = wake_weights(p, (fine + middle - 1.0) * 1.4);
+            // The usual fade near the camera hides most of a short wake.
+            // Keep it on the undisturbed air and use a shorter fade only
+            // on the two narrow banks. Retain terrain, shelter and density.
+            let disturbed = mist * (1.0 - 0.96 * wake.x);
+            let bank = (0.00225 + 2.1 * mist) * wake.y * smoothstep(6.0, 24.0, distance);
+            return vec2f(air * near, disturbed * near + bank) * land.w * camera.local.y;
+        }
     }
     return vec2f(air, mist) * near * land.w * camera.local.y;
 }
