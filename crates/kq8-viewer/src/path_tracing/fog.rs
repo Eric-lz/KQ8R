@@ -1,4 +1,4 @@
-//! Camera-aligned ambient fog in Daventry. Each texel stores accumulated
+//! Camera-aligned sunlit fog in Daventry. Each texel stores accumulated
 //! linear light in RGB and the fraction of surface light still visible in A.
 use super::fog_map::FogMap;
 use bevy::{asset::RenderAssetUsages, image::ImageSampler, prelude::*};
@@ -13,6 +13,7 @@ const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy unit
 
 pub(super) struct Fog {
     pipeline: wgpu::ComputePipeline,
+    scene: wgpu::BindGroup,
     camera: wgpu::Buffer,
     terrain: wgpu::Buffer,
     map_info: [f32; 3],
@@ -33,7 +34,7 @@ impl Fog {
         image
     }
 
-    pub(super) fn new(device: &wgpu::Device, map: &FogMap) -> Self {
+    pub(super) fn new(device: &wgpu::Device, map: &FogMap, tree: &wgpu::Tlas) -> Self {
         let terrain = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Daventry fog terrain and cover"),
             contents: bytemuck::cast_slice(&map.cells),
@@ -52,14 +53,23 @@ impl Fog {
             compilation_options: default(),
             cache: None,
         });
+        let scene = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shared sunlight casters"),
+            layout: &pipeline.get_bind_group_layout(1),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: tree.as_binding(),
+            }],
+        });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("fog camera"),
-            size: size_of::<[[f32; 4]; 6]>() as u64,
+            size: size_of::<[[f32; 4]; 8]>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Self {
             pipeline,
+            scene,
             camera,
             terrain,
             map_info,
@@ -74,12 +84,14 @@ impl Fog {
         world_from_clip: Mat4,
         eye: Vec3,
         seconds: f32,
+        sun: [[f32; 4]; 2],
     ) {
-        let mut camera = [[0.0; 4]; 6];
+        let mut camera = [[0.0; 4]; 8];
         camera[..4].copy_from_slice(&world_from_clip.to_cols_array_2d());
         camera[4] = eye.extend(RANGE).to_array();
         camera[5][..3].copy_from_slice(&self.map_info);
         camera[5][3] = seconds;
+        camera[6..].copy_from_slice(&sun);
         queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera));
 
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -108,6 +120,7 @@ impl Fog {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(1, &self.scene, &[]);
             pass.dispatch_workgroups(SIZE.width.div_ceil(8), SIZE.height.div_ceil(8), 1);
         }
         queue.submit([encoder.finish()]);

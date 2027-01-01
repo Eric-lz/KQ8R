@@ -1236,7 +1236,7 @@ delta `save<N>.vol` archives by user decision 2026-11-26):**
 
 ## Optional lighting experiment (path-tracing branch)
 
-[Volumetric fog](VOLUMETRIC-FOG.md) adds drifting mist along terrain and water in Daventry with `--pt-fog`, tracing enabled and Enhanced height fog on.
+[Volumetric fog](VOLUMETRIC-FOG.md) adds drifting mist with ray-traced sunlight and shadows in Daventry with `--pt-fog`, tracing enabled and Enhanced height fog on.
 
 On the [experimental launch](PATH-TRACING.md#try-one-real-time-bounce),
 Daventry terrain and static buildings receive sunlight, skylight and up to

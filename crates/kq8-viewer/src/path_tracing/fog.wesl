@@ -1,3 +1,5 @@
+enable wgpu_ray_query;
+
 // One thread follows one camera ray. Slice i stores the integral through
 // (i + 1) / depth of the range, so surfaces can interpolate along the ray.
 struct Camera {
@@ -5,6 +7,8 @@ struct Camera {
     eye_and_range: vec4<f32>,
     // Width, height, inverse node spacing and simulation seconds.
     map_info: vec4<f32>,
+    to_sun: vec4f,
+    sunlight: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -71,6 +75,26 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
     return vec2f(air, mist) * near * land.w;
 }
 
+@group(1) @binding(0) var world: acceleration_structure;
+
+fn sun_visible(p: vec3f) -> bool {
+    var q: ray_query;
+    // All six caster groups, stop at the first opaque hit.
+    rayQueryInitialize(&q, world, RayDesc(4u, 255u, 0.001, 10000.0, p, camera.to_sun.xyz));
+    _ = rayQueryProceed(&q);
+    return rayQueryGetCommittedIntersection(&q).kind == 0u;
+}
+
+// Henyey-Greenstein relative to uniform scattering. A modest forward
+// preference makes shafts brighter toward the sun without a white halo.
+fn shaft_light(ray: vec3f) -> vec3f {
+    let g = 0.42;
+    let cosine = clamp(dot(ray, camera.to_sun.xyz), -1.0, 1.0);
+    let d = 1.0 + g * g - 2.0 * g * cosine;
+    let phase = (1.0 - g * g) / (d * sqrt(d));
+    return camera.sunlight.rgb * vec3f(0.024, 0.029, 0.035) * phase;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(volume);
@@ -85,6 +109,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let point = camera.world_from_clip * vec4<f32>(ndc, 0.005, 1.0);
     let eye = camera.eye_and_range.xyz;
     let ray = normalize(point.xyz / point.w - eye);
+    let sun = shaft_light(ray);
     let step_length = camera.eye_and_range.w / f32(size.z);
 
     let ambient = vec3<f32>(0.036, 0.049, 0.064); // linear blue-gray
@@ -103,7 +128,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         mist_depth += mist;
         let total = depth.x + mist;
         let through = exp(-total);
-        let tint = mix(ambient, mist_colour, mist / max(total, 1e-8));
+        var tint = mix(ambient, mist_colour, mist / max(total, 1e-8));
+        if total > 0.0 && any(sun > vec3f(0.0)) && sun_visible(p) {
+            tint += sun;
+        }
         scattered += transmission * (1.0 - through) * tint;
         transmission *= through;
         textureStore(volume, vec3<u32>(id.xy, i), vec4<f32>(scattered, transmission));

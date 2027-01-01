@@ -1,5 +1,48 @@
 use super::*;
 use bevy::{camera::CameraProjection, tasks::block_on};
+use kq8_pt_lab::scene::Scene;
+use wgpu::{Device, Queue};
+
+fn ray_device() -> (Device, Queue) {
+    let api = wgpu::Backends::VULKAN;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: api,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let rays = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+    let adapter = block_on(instance.enumerate_adapters(api))
+        .into_iter()
+        .find(|a| a.features().contains(rays))
+        .expect("requires Vulkan ray queries");
+    block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: rays,
+        required_limits:
+            wgpu::Limits::default().using_minimum_supported_acceleration_structure_values(),
+        // SAFETY: these local tests trace against fixed, known triangles.
+        experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+        ..default()
+    }))
+    .unwrap()
+}
+
+// A floor below the sampled air keeps the clear scene nonempty.
+fn scene(device: &Device, queue: &Queue, shade_left: bool) -> Scene {
+    let vertex = |x, y, z| [[x, y, z, 1.0], [0.5; 4]];
+    let mut triangles = vec![
+        vertex(0., -1., 0.),
+        vertex(64., -1., 0.),
+        vertex(32., -1., -256.),
+    ];
+    if shade_left {
+        // Only rays left of x=32 meet this canopy when tracing straight up.
+        let a = vertex(0., 10., 0.);
+        let b = vertex(32., 10., 0.);
+        let c = vertex(32., 10., -256.);
+        let d = vertex(0., 10., -256.);
+        triangles.extend([a, b, c, a, c, d]);
+    }
+    Scene::from_triangles(device, queue, &triangles)
+}
 
 /// The eye starts above row 32, looking toward larger row numbers.
 fn terrain(water: f32, hollow: f32, roof: f32, slope: f32) -> FogMap {
@@ -76,14 +119,7 @@ fn mean_visibility(pixels: &[Pixel], distance: f32) -> f32 {
     a + (row_mean(upper) - a) * depth.fract()
 }
 
-#[test]
-#[ignore = "requires a local GPU"]
-fn visibility() {
-    let instance = wgpu::Instance::default();
-    let adapter = block_on(instance.request_adapter(&default())).unwrap();
-    let (device, queue) = block_on(adapter.request_device(&default())).unwrap();
-    let image = Fog::image();
-    let volume = device.create_texture(&image.texture_descriptor);
+fn world_from_clip(eye: Vec3, slope: f32) -> Mat4 {
     let clip = PerspectiveProjection {
         fov: 1.0,
         aspect_ratio: 16.0 / 9.0,
@@ -91,17 +127,25 @@ fn visibility() {
     }
     .get_clip_from_view();
 
+    Mat4::from_translation(eye) * Mat4::from_rotation_x(slope.atan()) * clip.inverse()
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn visibility() {
+    let (device, queue) = ray_device();
+    let scene = scene(&device, &queue, false);
+    let volume = device.create_texture(&Fog::image().texture_descriptor);
     let sample = |name: &str, map: &FogMap, height: f32, slope: f32, seconds: f32| {
         let eye = Vec3::new(32.0, height, -32.0);
-        let world_from_clip =
-            Mat4::from_translation(eye) * Mat4::from_rotation_x(slope.atan()) * clip.inverse();
-        Fog::new(&device, map).draw(
+        Fog::new(&device, map, &scene.tree).draw(
             &device,
             &queue,
             &volume.create_view(&default()),
-            world_from_clip,
+            world_from_clip(eye, slope),
             eye,
             seconds,
+            [[0.0; 4]; 2],
         );
         let pixels = read_rays(&device, &queue, &volume);
         for ray in 0..32 {
@@ -189,4 +233,60 @@ fn visibility() {
     let drift = sample("drift", &flat, 1.0, 0.0, 30.0);
     assert!(ground == repeat, "mist changed at fixed simulation time");
     assert!(ground != drift, "mist stayed still over 30 seconds");
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn sunlight() {
+    let (device, queue) = ray_device();
+    let clear = scene(&device, &queue, false);
+    let shaded = scene(&device, &queue, true);
+    let flat = terrain(0.0, 0.0, -1.0, 0.0);
+    let covered = terrain(0.0, 0.0, 4.0, 0.0);
+    let volume = device.create_texture(&Fog::image().texture_descriptor);
+    let eye = Vec3::new(32.0, 1.0, -32.0);
+    let sample = |scene: &Scene, map: &FogMap, sun: [[f32; 4]; 2]| {
+        Fog::new(&device, map, &scene.tree).draw(
+            &device,
+            &queue,
+            &volume.create_view(&default()),
+            world_from_clip(eye, 0.0),
+            eye,
+            0.0,
+            sun,
+        );
+        let pixels = read_rays(&device, &queue, &volume);
+        assert!(pixels[..6 * 32].iter().all(|p| *p == CLEAR));
+        pixels
+    };
+    let rgb = [1.0, 1.0, 1.0, 0.0];
+    let overhead = [[0.0, 1.0, 0.0, 0.0], rgb];
+    let ambient = sample(&clear, &flat, [[0.0; 4]; 2]);
+    let lit = sample(&clear, &flat, overhead);
+    let partial = sample(&shaded, &flat, overhead);
+    let forward = sample(&clear, &flat, [[0.0, 0.0, -1.0, 0.0], rgb]);
+    let roof = sample(&clear, &covered, overhead);
+    assert!(roof.iter().all(|p| *p == CLEAR));
+
+    for i in 0..ambient.len() {
+        assert_eq!(
+            partial[i],
+            if i % 32 < 16 { ambient[i] } else { lit[i] },
+            "pixel {i}"
+        );
+        assert_eq!(lit[i][3], ambient[i][3]);
+        assert_eq!(forward[i][3], ambient[i][3]);
+    }
+    // Positive half floats sort by their bit patterns.
+    for i in ambient.len() - 32..ambient.len() {
+        for channel in 0..3 {
+            assert!(lit[i][channel] > ambient[i][channel]);
+            assert!(forward[i][channel] > lit[i][channel]);
+        }
+    }
+    println!(
+        "180 units visibility={:.4} centre blue (half bits) ambient/blocked/lit/forward={:?}",
+        mean_visibility(&lit, RANGE),
+        [&ambient, &partial, &lit, &forward].map(|p| p[p.len() - 17][2])
+    );
 }

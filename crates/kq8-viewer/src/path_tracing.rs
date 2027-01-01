@@ -150,10 +150,21 @@ pub fn check_display(
     match kq8_pt_lab::probe::build(device, queue, &vertices, ground_count) {
         Ok((scene, [g, b])) => {
             let sunlight = if direct_sun {
+                // Bind the same tree before the surface pass takes ownership of it.
+                let fog_pass = world.contains_resource::<FogRequested>().then(|| {
+                    let started = Instant::now();
+                    let map = fog_map::FogMap::build(&ground.terrain, &vertices[3 * ground_count..]);
+                    let wet = map.cells.iter().filter(|cell| cell[1] > 0.5).count();
+                    let covered = map.cells.iter().filter(|cell| cell[3] > cell[0]).count();
+                    let pass = fog::Fog::new(device, &map, &scene.tree);
+                    report(format!(
+                        "fog map={}x{} spacing={} game units wet={wet} covered={covered} setup={}ms",
+                        map.width, map.height, map.spacing * crate::UNITS_PER_METRE, started.elapsed().as_millis()
+                    ));
+                    Arc::new(pass)
+                });
                 match kq8_pt_lab::sunlight::Sunlight::new(device, scene, vertices.len() as u32, bounce) {
-                    Ok(pass) => setup_sun(
-                        world, pass, bounce, objects, &ground.terrain, &vertices[3 * ground_count..],
-                    ),
+                    Ok(pass) => setup_sun(world, pass, bounce, objects, fog_pass),
                     Err(e) => {
                         report(format!("sunlight unavailable: {e}, keeping original maps"));
                         None
@@ -299,8 +310,7 @@ fn setup_sun(
     pass: Sunlight,
     bounce: bool,
     objects: &load::Objects,
-    terrain: &kq8_data::Terrain,
-    buildings: &[Vertex],
+    fog_pass: Option<Arc<fog::Fog>>,
 ) -> Option<SunFrame> {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
     let light = world.resource::<crate::object_light::ObjectLight>();
@@ -325,18 +335,6 @@ fn setup_sun(
             TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT | usage;
         image
     };
-    let fog_pass = world.contains_resource::<FogRequested>().then(|| {
-        let started = Instant::now();
-        let map = fog_map::FogMap::build(terrain, buildings);
-        let wet = map.cells.iter().filter(|cell| cell[1] > 0.5).count();
-        let covered = map.cells.iter().filter(|cell| cell[3] > cell[0]).count();
-        let pass = fog::Fog::new(world.resource::<RenderDevice>().wgpu_device(), &map);
-        world.resource::<Shared>().log.lock().unwrap().summary(format!(
-            "PT: fog map={}x{} spacing={} game units wet={wet} covered={covered} setup={}ms",
-            map.width, map.height, map.spacing * crate::UNITS_PER_METRE, started.elapsed().as_millis()
-        ));
-        Arc::new(pass)
-    });
     let mut images = world.resource_mut::<Assets<Image>>();
     let volume = fog_pass.map(|pass| (pass, images.add(fog::Fog::image())));
     let mut usage = TextureUsages::COPY_SRC;
@@ -1320,23 +1318,6 @@ fn draw_sun(
     let clip = view
         .clip_from_world
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
-    let volume = frame.volume.as_ref().and_then(|(pass, handle)| {
-        let grid = images.get(handle)?;
-        pass.draw(
-            device.wgpu_device(), &queue, &grid.texture_view,
-            clip.inverse(), view.world_from_view.translation().into(), frame.fog_seconds,
-        );
-        Some((handle.id(), grid.texture_descriptor.size))
-    });
-    let active = volume.map(|(id, _)| id);
-    if active != *last_volume {
-        let state = volume.map_or_else(|| "off".to_owned(), |(_, size)| {
-            format!("active grid={}x{}x{} terrain wind_s={:.2}",
-                size.width, size.height, size.depth_or_array_layers, frame.fog_seconds)
-        });
-        frame.shared.log.lock().unwrap().summary(format!("PT: fog {state}"));
-        *last_volume = active;
-    }
     let mut params: SunParams = [[0.; 4]; 9 + 3 * MAX_LIGHTS];
     params[..4].copy_from_slice(&clip.to_cols_array_2d());
     // eye.w selects the measurement, reconstruction or material comparison draw.
@@ -1428,6 +1409,26 @@ fn draw_sun(
                 .summary(format!("PT: sun measurement failed: {e}"));
         }
         _ => {}
+    }
+    // The sun pass updates moving shadow geometry first. Queue ordering
+    // makes this frame's doors, characters and props visible to fog rays.
+    let volume = frame.volume.as_ref().and_then(|(pass, handle)| {
+        let grid = images.get(handle)?;
+        pass.draw(
+            device.wgpu_device(), &queue, &grid.texture_view,
+            clip.inverse(), view.world_from_view.translation().into(), frame.fog_seconds,
+            [frame.light[0], frame.light[2]],
+        );
+        Some((handle.id(), grid.texture_descriptor.size))
+    });
+    let active = volume.map(|(id, _)| id);
+    if active != *last_volume {
+        let state = volume.map_or_else(|| "off".to_owned(), |(_, size)| {
+            format!("active grid={}x{}x{} terrain sunlight=traced wind_s={:.2}",
+                size.width, size.height, size.depth_or_array_layers, frame.fog_seconds)
+        });
+        frame.shared.log.lock().unwrap().summary(format!("PT: fog {state}"));
+        *last_volume = active;
     }
 }
 

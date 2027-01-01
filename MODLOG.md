@@ -3,6 +3,31 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Ray-traced sunlight through Daventry mist (step 3)
+
+- **Changed and why** - Direct Sun and Bounce now trace toward the sun through the surface pass's current shadow geometry for each nonempty fog sample. Exposed mist scatters cool sunlight, strongest toward the source. Density, wind and saves are unchanged from 0d208b12.
+- **Tested how** - Run from the path-tracing worktree in PowerShell. For manual play omit the cycle and frame limit.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--pt-fog')
+$cycle = @('--key','pt,100','--key','pt,140','--key','pt,180','--frames','265')
+& $exe @view @cycle --at 268436,216017,-0.192 --god
+& $exe @view @cycle --at 196155,263105,3.14 --key f2,2 --god
+& $exe @view --original --frames 100
+Push-Location (New-Item -ItemType Directory -Force target/fog-sun-reload).FullName
+try {
+    & $exe @view --command 'setHaze 5000,10' --console 'save fogsun,20' --command 'setHaze 18000,30' --console 'load fogsun,40' --frames 1800
+} finally { Pop-Location }
+```
+
+- **Results** - Five tests passed. All 3,072 samples in the half-canopy test matched their appropriate ambient or lit reference. Transmission stayed identical. Chase opacity averaged 3.83% toward feet and 0.46% toward the head. Both builds passed with the existing LightMode::next warning.
+- **Viewer** - The initial launch script lacked the test helper and was rerun with the helper included. Vulkan mean RGB at the pine rose from 33.834 to 34.100 in Direct Sun and 35.211 to 35.459 in Bounce. Original-map comparison stayed 27.913. Pub first-person bounce stayed 16.438. Forced Original logged only the bypass. Reload restored haze 5,000 and traced fog at 1.47 seconds. Logs under target/fog-sun-*/run.log.
+- **Limits and next** - Single rays can produce stepped shadow edges. Appearance, DX12, isolated GPU time and individual moving shadow silhouettes are **not tested**. Step 4 covers local lights. Revisit density after lighting.
+
 ## 2027-01-01 - Daventry pine sunlight
 
 - **Changed and why** - The reported coordinates matched the camera. The nearby tree was static pine.26, so probing animated trees first missed it. The four sun-facing corners of its lower tier were all shaded. Added quarter intervals to the display triangles for large smooth static pines under Enhanced path tracing. Shadow geometry and save state stay unchanged.

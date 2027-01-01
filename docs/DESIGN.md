@@ -5472,3 +5472,9 @@ Increase low mist density roughly 3-4 times, with stronger contrast between drif
 Identify the models near the reported camera and Connor from stock data. Measure which parts receive traced sunlight and check their surface directions and shadow blockers. Correct the shared lighting path implicated by the measurements, then verify with a targeted regression and Enhanced and Original logs.
 
 **Implemented.** The camera was looking toward pine.26 at (268425, 216871). Large static pines have broad faces between the ground and the underside of the next tier. Both edges can sit in shadow. For Enhanced traced lighting, divide each smooth pine face into four twice when loading the display mesh. This gives the renderer samples at quarter intervals while keeping the outline, texture coordinates and original shadow triangles. No state is saved.
+
+### Volumetric fog step 3 (implemented) (2027-01-01, Daventry)
+
+For each mist sample with nonzero density, trace toward the existing sun through the same geometry used for surface shadows. Bind the scene once and run the volume after moving casters have been updated. Add a restrained, cool scattering term only where sunlight reaches the air. Keep step 2 density, wind, shelter, sky and transmission unchanged. Compare sunlit and blocked paths through identical mist on the GPU, including a view facing the sun. Check both traced modes, a first-person interior, save/reload and forced Original bypass. Defer density fine tuning until the remaining lighting work.
+
+The GPU checks one ray per nonempty sample and stops at the first opaque hit. The volume and surfaces share one scene. Updating the surface lighting first keeps their moving shadows in sync. Light scatters more strongly toward the sun. Tests compare identical samples under a half-width canopy, in open air and with sunlight off.
