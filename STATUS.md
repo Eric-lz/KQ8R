@@ -8,7 +8,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 - Enhanced pine lighting verified on Vulkan at pine.26 and pine.27. Original bypass passed. The player confirmed the fix.
 
-- Daventry [volumetric fog step 3](docs/VOLUMETRIC-FOG.md) passed GPU readback, Vulkan, save/load and Original bypass checks.
+- Daventry [volumetric fog step 4](docs/VOLUMETRIC-FOG.md) passed GPU readback, Vulkan, save/load and Original bypass checks.
 
 - Enhanced tracing samples large rectangular doors across the panel. Girldoor retained its frame shadows and lit upper interior through an open/close cycle and save/reload on Vulkan.
 - Enhanced path tracing now lets enclosed fixtures light their surroundings. Verified both Daventry lanterns and a save/reload on Vulkan. See the 2026-12-31 fixture entry in MODLOG.
@@ -138,7 +138,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## What doesn't work yet / Untested / Known issues
 
-- Daventry mist uses static roof coverage. Porches may be clear and narrow roof edges may leak mist. Step 4 adds local lights. Revisit a slight density reduction after lighting is complete. Visual tuning and fog GPU cost are not tested.
+- Daventry mist uses static roof coverage. Porches may be clear and narrow roof edges may leak mist. Local glow is subtle in some areas. Step 5 covers quality settings and performance. Revisit a slight density reduction after lighting is complete. Visual tuning and fog GPU cost are not tested.
 
 - **Path-tracing branch only.** Visual verification of the fullscreen lighting fix and its shadow boundaries is **not tested**. The player likes the prototype but finds Daventry much brighter than the original. [Next session](docs/PATH-TRACING.md#next-session-and-lighting-roadmap) should tune sunlight and skylight first, then fog. Live frame rate is **not tested**.
 

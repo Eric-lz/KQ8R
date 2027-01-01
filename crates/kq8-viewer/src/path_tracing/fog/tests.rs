@@ -146,6 +146,7 @@ fn visibility() {
             eye,
             seconds,
             [[0.0; 4]; 2],
+            &[],
         );
         let pixels = read_rays(&device, &queue, &volume);
         for ray in 0..32 {
@@ -254,6 +255,7 @@ fn sunlight() {
             eye,
             0.0,
             sun,
+            &[],
         );
         let pixels = read_rays(&device, &queue, &volume);
         assert!(pixels[..6 * 32].iter().all(|p| *p == CLEAR));
@@ -289,4 +291,85 @@ fn sunlight() {
         mean_visibility(&lit, RANGE),
         [&ambient, &partial, &lit, &forward].map(|p| p[p.len() - 17][2])
     );
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn local_light() {
+    let (device, queue) = ray_device();
+    let clear = scene(&device, &queue, false);
+    let shaded = scene(&device, &queue, true);
+    let flat = terrain(0.0, 0.0, -1.0, 0.0);
+    let covered = terrain(0.0, 0.0, 4.0, 0.0);
+    let fog = Fog::new(&device, &flat, &clear.tree);
+    let shadow = Fog::new(&device, &flat, &shaded.tree);
+    let roof = Fog::new(&device, &covered, &clear.tree);
+    let volume = device.create_texture(&Fog::image().texture_descriptor);
+    let view = volume.create_view(&default());
+    let eye = Vec3::new(32.0, 1.0, -32.0);
+    let sample = |pass: &Fog, lights: &[[f32; 4]]| {
+        pass.draw(
+            &device,
+            &queue,
+            &view,
+            world_from_clip(eye, 0.0),
+            eye,
+            0.0,
+            [[0.0; 4]; 2],
+            lights,
+        );
+        read_rays(&device, &queue, &volume)
+    };
+
+    // Amber with zero blue lets us measure the glow separately from ambient.
+    // At y=14 the emitter sits above the y=10 canopy. From x<32 to x=24
+    // the entire segment stays on the shadowed side of the canopy edge.
+    let lamp = |x, y| {
+        [
+            [x, y, -102.0, 2.0],
+            [1.0, 0.35, 0.0, 30.0],
+            [32.0, 10.0, 0.0, 0.0],
+        ]
+    };
+    let left = lamp(24.0, 14.0);
+    let right = lamp(40.0, 14.0);
+    let ambient = sample(&fog, &[]);
+    let lit = sample(&fog, &left);
+    let moved = sample(&fog, &right);
+    let off = sample(&fog, &[]);
+    let distant = sample(&fog, &lamp(24.0, 60.0));
+    let blocked = sample(&shadow, &left);
+    let open = sample(&shadow, &right);
+    let indoor = sample(&roof, &left);
+    assert!(off == ambient, "removed light left a glow");
+    assert!(distant == ambient, "light exceeded its reach");
+    assert!(indoor.iter().all(|p| *p == CLEAR));
+
+    for i in 0..ambient.len() {
+        assert_eq!(lit[i][3], ambient[i][3]);
+        assert_eq!(moved[i][3], ambient[i][3]);
+        if i % 32 < 16 {
+            assert_eq!(blocked[i], ambient[i], "light leaked at pixel {i}");
+        } else {
+            assert_eq!(open[i], moved[i], "false shadow at pixel {i}");
+        }
+    }
+
+    // At 75 units the outer rays pass just beneath each lamp.
+    let l = 39 * 32;
+    let r = l + 31;
+    for (near, light, other) in [(l, &lit, &moved), (r, &moved, &lit)] {
+        let [red, green, blue, _] = light[near];
+        let base = ambient[near];
+        println!(
+            "ray {} ambient/lit/blocked/moved/off RGBA (half bits)={:?}",
+            near % 32,
+            [&ambient, &lit, &blocked, &moved, &off].map(|p| p[near])
+        );
+        assert!(red > base[0] && green > base[1]);
+        assert_eq!(blue, base[2]);
+        // Positive half floats sort by their bit patterns. Compare each
+        // ray at fixed density before and after moving the emitter.
+        assert!(light[near][0] > other[near][0]);
+    }
 }

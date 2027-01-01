@@ -3,6 +3,36 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Daventry local lighting in mist (step 4)
+
+- **Changed and why** - Bounce fog now scatters the existing dynamic lights. Lamps use their animated colours, range and power. A shadow ray ends at each source and overlapping light is softened. No new emitters, density changes or save fields. Updated the [plan](docs/VOLUMETRIC-FOG.md) and repaired garbled range and grid symbols.
+- **Tested how** - Run in PowerShell in this worktree. Omit the cycle for manual play. Use the same commands with the step 3 executable for comparison.
+
+```powershell
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--pt-fog','--dynamic','on','--god')
+$cycle = @('--key','pt,100','--key','pt,140','--key','pt,180','--frames','265')
+$door = @('--at','197470,262650,3.14','--key','f2,2')
+& $exe @view @cycle @door
+& $exe @view @cycle @door --click Pubdoor,4
+& $exe @view @cycle @door --click Pubdoor,4 --pt-light-only lamp01.03
+& $exe @view @cycle --at 215000,172000,0
+& $exe @view @cycle --at 268436,216017,-0.192
+& $exe @view @cycle --at 130940,273300,3.14159 --key f2,2 --key pt-lights,40
+& $exe @view --original --frames 115
+Push-Location (New-Item -ItemType Directory -Force target/fog-local-reload).FullName
+try {
+    & $exe @view --at 130940,277000,3.14159 --key f2,2 --command 'setHaze 5000,10' --console 'save foglight,20' --command 'setHaze 18000,30' --console 'load foglight,40' --frames 1800
+} finally { Pop-Location }
+```
+
+- **Results** - All six tests passed. An amber light increased red and green without changing blue or transmission. Blocking, moving, removing and exceeding its range worked. Both builds passed with the existing unused LightMode::next warning.
+- **Vulkan** - Compared step 3 and step 4 at 320 x 240. Mean bounce RGB through the open Pub door rose from 26.847 to 27.202. Isolating lamp01.03 gave the same increase (26.553 to 26.908). Closed stayed 18.473. The graveyard changed from 26.658 to 26.725. The forest stayed 35.468 and the cottage close-up barely changed (34.574 to 34.575). Local Lights off matched 27.983. Dynamic off reported zero active sources. Original logged the bypass. Reload restored haze 5,000, wind at 1.47 seconds and one nearby light. Logs under target/fog-local-*/run.log.
+- **Limits and next** - Only existing point lights affect the mist. Individual fire and spell effects, visual appearance, DX12 and isolated GPU cost are **not tested**. Next is quality and performance.
+
 ## 2027-01-01 - Ray-traced sunlight through Daventry mist (step 3)
 
 - **Changed and why** - Direct Sun and Bounce now trace toward the sun through the surface pass's current shadow geometry for each nonempty fog sample. Exposed mist scatters cool sunlight, strongest toward the source. Density, wind and saves are unchanged from 0d208b12.

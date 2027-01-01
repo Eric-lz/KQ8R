@@ -2,6 +2,13 @@ enable wgpu_ray_query;
 
 // One thread follows one camera ray. Slice i stores the integral through
 // (i + 1) / depth of the range, so surfaces can interpolate along the ray.
+// Same position/core radius, colour/fade and reach/scale as sunlight.wesl.
+struct LocalLight {
+    position: vec4f,
+    colour: vec4f,
+    falloff: vec4f,
+}
+
 struct Camera {
     world_from_clip: mat4x4<f32>,
     eye_and_range: vec4<f32>,
@@ -9,6 +16,8 @@ struct Camera {
     map_info: vec4<f32>,
     to_sun: vec4f,
     sunlight: vec4f,
+    local: vec4f,
+    lights: array<LocalLight, 128>,
 }
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -77,10 +86,10 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
 
 @group(1) @binding(0) var world: acceleration_structure;
 
-fn sun_visible(p: vec3f) -> bool {
+fn unblocked(p: vec3f, direction: vec3f, limit: f32) -> bool {
     var q: ray_query;
     // All six caster groups, stop at the first opaque hit.
-    rayQueryInitialize(&q, world, RayDesc(4u, 255u, 0.001, 10000.0, p, camera.to_sun.xyz));
+    rayQueryInitialize(&q, world, RayDesc(4u, 255u, 0.001, limit, p, direction));
     _ = rayQueryProceed(&q);
     return rayQueryGetCommittedIntersection(&q).kind == 0u;
 }
@@ -93,6 +102,39 @@ fn shaft_light(ray: vec3f) -> vec3f {
     let d = 1.0 + g * g - 2.0 * g * cosine;
     let phase = (1.0 - g * g) / (d * sqrt(d));
     return camera.sunlight.rgb * vec3f(0.024, 0.029, 0.035) * phase;
+}
+
+fn local_light(p: vec3f) -> vec3f {
+    var incident = vec3f(0.0);
+    for (var i = 0u; i < u32(camera.local.x); i++) {
+        let light = camera.lights[i];
+        let offset = light.position.xyz - p;
+        let squared = dot(offset, offset);
+        let reach = light.falloff.x;
+        if squared >= reach * reach { continue; }
+
+        // Match the surface light's core and extended falloff. Mist can
+        // receive light from any direction, including behind the viewer.
+        let distance = sqrt(squared);
+        let radius = light.position.w;
+        let fade = light.colour.w;
+        let d = max(0.0, distance - radius);
+        var scale = 1.0 - d / fade;
+        if reach > radius + fade {
+            let x = d / (reach - radius);
+            let edge = 1.0 - x * x;
+            let r = d / light.falloff.y;
+            scale = edge * edge / (1.0 + r * r);
+        }
+        // Stop before the emitter. Geometry beyond the flame cannot block it.
+        if distance > 0.01 && !unblocked(p, offset / distance, distance - 0.005) {
+            continue;
+        }
+        incident += light.colour.rgb * scale;
+    }
+    // Roll off overlapping sources together to retain their colour ratios.
+    let peak = max(incident.r, max(incident.g, incident.b));
+    return incident * (0.32 / (1.0 + 0.32 * peak));
 }
 
 @compute @workgroup_size(8, 8)
@@ -129,8 +171,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let total = depth.x + mist;
         let through = exp(-total);
         var tint = mix(ambient, mist_colour, mist / max(total, 1e-8));
-        if total > 0.0 && any(sun > vec3f(0.0)) && sun_visible(p) {
-            tint += sun;
+        if total > 0.0 {
+            if any(sun > vec3f(0.0)) && unblocked(p, camera.to_sun.xyz, 10000.0) {
+                tint += sun;
+            }
+            if camera.local.x > 0.0 {
+                tint += local_light(p);
+            }
         }
         scattered += transmission * (1.0 - through) * tint;
         transmission *= through;

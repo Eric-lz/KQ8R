@@ -1414,11 +1414,18 @@ fn draw_sun(
     // makes this frame's doors, characters and props visible to fog rays.
     let volume = frame.volume.as_ref().and_then(|(pass, handle)| {
         let grid = images.get(handle)?;
-        pass.draw(
+        let nearby = pass.draw(
             device.wgpu_device(), &queue, &grid.texture_view,
             clip.inverse(), view.world_from_view.translation().into(), frame.fog_seconds,
             [frame.light[0], frame.light[2]],
+            &params[9..9 + 3 * frame.points.len()],
         );
+        if n == 62 || *last_volume != Some(handle.id()) {
+            frame.shared.log.lock().unwrap().summary(format!(
+                "PT: fog local frame={n} enabled={} nearby={nearby}/{}",
+                frame.lights_enabled, frame.points.len()
+            ));
+        }
         Some((handle.id(), grid.texture_descriptor.size))
     });
     let active = volume.map(|(id, _)| id);
