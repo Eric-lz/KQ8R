@@ -1,4 +1,26 @@
 use super::*;
+const SIZE: wgpu::Extent3d = size(FogQuality::High);
+fn high() -> Settings {
+    Settings {
+        quality: FogQuality::High,
+        ..Settings::from(&Kq8rSettings::default())
+    }
+}
+
+#[test]
+fn history_rejects_camera_time_light_and_shadow_changes() {
+    let mut history = History::default();
+    let mut upload = [[0.; 4]; 12];
+    assert!(!history.unchanged(&upload, 0));
+    assert!(history.unchanged(&upload, 0));
+    for row in [0, 4, 5, 7, 8, 10] {
+        upload[row][3] += 1.;
+        assert!(!history.unchanged(&upload, 0));
+    }
+    assert!(!history.unchanged(&upload, 1));
+    assert!(!history.unchanged(&upload[..9], 1));
+}
+
 use bevy::{camera::CameraProjection, tasks::block_on};
 use kq8_pt_lab::scene::Scene;
 use wgpu::{Device, Queue};
@@ -135,10 +157,13 @@ fn world_from_clip(eye: Vec3, slope: f32) -> Mat4 {
 fn visibility() {
     let (device, queue) = ray_device();
     let scene = scene(&device, &queue, false);
-    let volume = device.create_texture(&Fog::image().texture_descriptor);
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
     let sample = |name: &str, map: &FogMap, height: f32, slope: f32, seconds: f32| {
         let eye = Vec3::new(32.0, height, -32.0);
         Fog::new(&device, map, &scene.tree).draw(
+            high(),
+            &mut History::default(),
+            0,
             &device,
             &queue,
             &volume.create_view(&default()),
@@ -180,9 +205,11 @@ fn visibility() {
     assert!(mean_visibility(&head, 50.0) >= 0.97);
     assert!(mean_visibility(&head, RANGE) > ground_far);
     let far_row = ground.last_chunk::<32>().unwrap();
-    assert!(far_row
-        .iter()
-        .all(|&[r, g, b, _]| 0 < r && r < g && g < b && b < 0x2a00));
+    assert!(
+        far_row
+            .iter()
+            .all(|&[r, g, b, _]| 0 < r && r < g && g < b && b < 0x2a00)
+    );
     assert!(far_row.iter().any(|p| p[3] != far_row[0][3]));
 
     // The chase camera looks down at Connor from 50 units behind him.
@@ -244,10 +271,13 @@ fn sunlight() {
     let shaded = scene(&device, &queue, true);
     let flat = terrain(0.0, 0.0, -1.0, 0.0);
     let covered = terrain(0.0, 0.0, 4.0, 0.0);
-    let volume = device.create_texture(&Fog::image().texture_descriptor);
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
     let eye = Vec3::new(32.0, 1.0, -32.0);
-    let sample = |scene: &Scene, map: &FogMap, sun: [[f32; 4]; 2]| {
+    let render = |settings: Settings, scene: &Scene, map: &FogMap, sun: [[f32; 4]; 2]| {
         Fog::new(&device, map, &scene.tree).draw(
+            settings,
+            &mut History::default(),
+            0,
             &device,
             &queue,
             &volume.create_view(&default()),
@@ -263,7 +293,39 @@ fn sunlight() {
     };
     let rgb = [1.0, 1.0, 1.0, 0.0];
     let overhead = [[0.0, 1.0, 0.0, 0.0], rgb];
+    let sample = |scene, map, sun| render(high(), scene, map, sun);
     let ambient = sample(&clear, &flat, [[0.0; 4]; 2]);
+    assert!(
+        render(
+            Settings {
+                sun: false,
+                ..high()
+            },
+            &clear,
+            &flat,
+            overhead
+        ) == ambient
+    );
+    let visibility = |settings| mean_visibility(&render(settings, &clear, &flat, overhead), 50.);
+    let baseline = visibility(high());
+    assert!(
+        visibility(Settings {
+            density: 25,
+            ..high()
+        }) > baseline
+    );
+    assert!(
+        visibility(Settings {
+            density: 200,
+            ..high()
+        }) < baseline
+    );
+    assert!(
+        visibility(Settings {
+            ground: false,
+            ..high()
+        }) > baseline
+    );
     let lit = sample(&clear, &flat, overhead);
     let partial = sample(&shaded, &flat, overhead);
     let forward = sample(&clear, &flat, [[0.0, 0.0, -1.0, 0.0], rgb]);
@@ -304,11 +366,14 @@ fn local_light() {
     let fog = Fog::new(&device, &flat, &clear.tree);
     let shadow = Fog::new(&device, &flat, &shaded.tree);
     let roof = Fog::new(&device, &covered, &clear.tree);
-    let volume = device.create_texture(&Fog::image().texture_descriptor);
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
     let view = volume.create_view(&default());
     let eye = Vec3::new(32.0, 1.0, -32.0);
-    let sample = |pass: &Fog, lights: &[[f32; 4]]| {
+    let render = |settings: Settings, pass: &Fog, lights: &[[f32; 4]]| {
         pass.draw(
+            settings,
+            &mut History::default(),
+            0,
             &device,
             &queue,
             &view,
@@ -333,7 +398,18 @@ fn local_light() {
     };
     let left = lamp(24.0, 14.0);
     let right = lamp(40.0, 14.0);
+    let sample = |pass: &Fog, lights: &[[f32; 4]]| render(high(), pass, lights);
     let ambient = sample(&fog, &[]);
+    assert!(
+        render(
+            Settings {
+                local: false,
+                ..high()
+            },
+            &fog,
+            &left
+        ) == ambient
+    );
     let lit = sample(&fog, &left);
     let moved = sample(&fog, &right);
     let off = sample(&fog, &[]);

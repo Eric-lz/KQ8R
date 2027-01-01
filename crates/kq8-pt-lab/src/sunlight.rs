@@ -463,6 +463,15 @@ struct LiveFilter {
 }
 
 impl Sunlight {
+    /// Bind the live scene for secondary passes without duplicating its geometry.
+    pub fn with_shadow_tree<R>(&self, bind: impl FnOnce(&Tlas) -> R) -> R {
+        bind(&self.casters.lock().unwrap().tree)
+    }
+
+    pub fn shadow_revision(&self) -> u64 {
+        self.casters.lock().unwrap().updates
+    }
+
     pub fn supports_filter(&self) -> bool {
         self.filter.is_some()
     }

@@ -22,7 +22,7 @@ use kq8_core::journey::{belongs_to_world, Journey};
 use kq8_core::kq8r_menu::{
     EnhancedAction, EnhancedGraphicsState, EnhancedOptionsState, EnhancementsState,
     RayTracingState, ENH_BACK_ROW, ENH_GRA_ROW_RECTS, ENH_OPT_ROW_RECTS, ENH_PAGE_ROW_RECTS,
-    RT_BACK_ROW, RT_ROW_RECTS,
+    FOG_BACK_ROW, GRA_FOG_ROW, RT_BACK_ROW,
 };
 use kq8_core::kq8r_settings::{GameMode, Kq8rSettings, KQ8R_CONFIG_FILE};
 use kq8_core::magic_map::{ConnorMapMarks, START_VIEW};
@@ -418,6 +418,7 @@ struct MenuDrawKey {
     display_list: Option<kq8_core::kq8r_menu::DisplayList>,
     enhancements_selected: usize,
     ray_tracing_selected: usize,
+    ray_tracing_fog_page: bool,
     kq8r_settings: Kq8rSettings,
     movekeys_state: (usize, Option<usize>, Option<usize>, Vec<(u32, String)>),
     saveload_state: Option<(bool, usize, usize, usize, Option<ButtonPress>, String, bool, Option<SaveLoadPopup>, Option<ButtonPress>, usize, u64)>,
@@ -947,6 +948,7 @@ impl MenuView {
             display_list: self.enh_graphics_state.list.clone(),
             enhancements_selected: self.enhancements_state.selected,
             ray_tracing_selected: self.ray_tracing_state.selected,
+            ray_tracing_fog_page: self.ray_tracing_state.fog_page,
             kq8r_settings: self.kq8r_settings.clone(),
             movekeys_state: (
                 self.movekeys_state.selected,
@@ -2667,7 +2669,8 @@ pub fn menu_step(
                                 "shadows" | "connor_shadow" | "row7" => Some(7),
                                 "brightness" | "row8" => Some(8),
                                 "ray_tracing" | "rt" | "row9" => Some(9),
-                                "back" | "row10" => Some(10),
+                                "fog" | "volumetric_fog" | "row10" => Some(GRA_FOG_ROW),
+                                "back" | "row11" => Some(11),
                                 _ => None,
                             };
                             if let Some(row) = row_idx {
@@ -2737,25 +2740,37 @@ pub fn menu_step(
                         "escape" | "close" | "rt:escape" => enh_actions.extend(mv.ray_tracing_state.press_escape()),
                         click if click.starts_with("click:") => {
                             let target = &click[6..];
-                            let row_idx = match target {
-                                "mode" | "ray_tracing" | "row0" => Some(0),
-                                "bounces" | "row1" => Some(1),
-                                "material" | "row2" => Some(2),
-                                "filter" | "indirect_filter" | "row3" => Some(3),
-                                "lights" | "local_lights" | "row4" => Some(4),
-                                "reach" | "light_reach" | "row5" => Some(5),
-                                "power" | "light_power" | "row6" => Some(6),
-                                "fill" | "shadow_fill" | "row7" => Some(7),
-                                "fill_level" | "row8" => Some(8),
-                                "water" | "water_reflections" | "row9" => Some(9),
-                                "metal" | "metal_highlights" | "row10" => Some(10),
-                                "plate" | "plate_scales" | "row11" => Some(11),
-                                "overlay" | "stats_overlay" | "row12" => Some(12),
-                                "back" | "row13" => Some(RT_BACK_ROW),
-                                _ => None,
+                            let row_idx = if mv.ray_tracing_state.fog_page {
+                                match target {
+                                    "quality" | "fog_quality" | "row0" => Some(0),
+                                    "density" | "fog_density" | "row1" => Some(1),
+                                    "ground_mist" | "row2" => Some(2),
+                                    "fog_sunlight" | "row3" => Some(3),
+                                    "fog_local_lights" | "row4" => Some(4),
+                                    "back" | "row5" => Some(FOG_BACK_ROW),
+                                    _ => None,
+                                }
+                            } else {
+                                match target {
+                                    "mode" | "ray_tracing" | "row0" => Some(0),
+                                    "bounces" | "row1" => Some(1),
+                                    "material" | "row2" => Some(2),
+                                    "filter" | "indirect_filter" | "row3" => Some(3),
+                                    "lights" | "local_lights" | "row4" => Some(4),
+                                    "reach" | "light_reach" | "row5" => Some(5),
+                                    "power" | "light_power" | "row6" => Some(6),
+                                    "fill" | "shadow_fill" | "row7" => Some(7),
+                                    "fill_level" | "row8" => Some(8),
+                                    "water" | "water_reflections" | "row9" => Some(9),
+                                    "metal" | "metal_highlights" | "row10" => Some(10),
+                                    "plate" | "plate_scales" | "row11" => Some(11),
+                                    "overlay" | "stats_overlay" | "row12" => Some(12),
+                                    "back" | "row13" => Some(RT_BACK_ROW),
+                                    _ => None,
+                                }
                             };
                             if let Some(row) = row_idx {
-                                let r = RT_ROW_RECTS[row];
+                                let r = mv.ray_tracing_state.row_rects()[row];
                                 let mid = [0.5 * (r[0] + r[2]) as f32, 0.5 * (r[1] + r[3]) as f32];
                                 enh_actions.extend(mv.ray_tracing_state.click_at(mid, &mut mv.kq8r_settings));
                             }
@@ -3699,13 +3714,14 @@ pub fn menu_step(
             }
             EnhancedAction::SwitchScreen(MenuScreen::Graphics) => {
                 if menu.screen == MenuScreen::RayTracing {
+                    let page = if menu.ray_tracing_state.fog_page { "Volumetric Fog" } else { "Ray Tracing" };
                     let mut saved = menu.kq8r_settings.clone();
                     if let Some(style) = menu.style_before_override {
                         saved.camera_style = style;
                     }
                     let cfg_text = saved.format();
                     match write_user_config(KQ8R_CONFIG_FILE, &cfg_text) {
-                        Ok(path) => menu.note(format!("saved {} on leaving Ray Tracing screen", path.display())),
+                        Ok(path) => menu.note(format!("saved {} on leaving {page} screen", path.display())),
                         Err(e) => menu.summary(&shared, format!("failed to write {KQ8R_CONFIG_FILE}: {e}")),
                     }
                 }
@@ -3752,6 +3768,21 @@ pub fn menu_step(
                     menu.kq8r_settings.camera_style,
                     menu.kq8r_settings.enhanced_1p_camera,
                     menu.kq8r_settings.first_person_sensitivity,
+                );
+                menu.summary(&shared, msg);
+            }
+            EnhancedAction::OpenVolumetricFog => {
+                menu.ray_tracing_state.reset_on_open();
+                menu.ray_tracing_state.fog_page = true;
+                menu.screen = MenuScreen::RayTracing;
+                menu.last_drawn_key = None;
+                let msg = format!(
+                    "opened Volumetric Fog screen: quality={}, density={}%, ground_mist={}, sunlight={}, local_lights={}",
+                    menu.kq8r_settings.rt_fog.label(),
+                    menu.kq8r_settings.rt_fog_density,
+                    menu.kq8r_settings.rt_fog_ground,
+                    menu.kq8r_settings.rt_fog_sun,
+                    menu.kq8r_settings.rt_fog_local,
                 );
                 menu.summary(&shared, msg);
             }

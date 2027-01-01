@@ -178,6 +178,8 @@ struct Args {
     ray_check: bool,
     direct_sun: bool,
     pt_fog: bool,
+    fog_quality: Option<kq8_core::kq8r_settings::FogQuality>,
+    fog_profile: bool,
     bounce: bool,
     bounce_count: u32,
     bounces_explicit: bool,
@@ -291,6 +293,8 @@ fn parse_args() -> Result<Args, String> {
         ray_check: false,
         direct_sun: false,
         pt_fog: false,
+        fog_quality: None,
+        fog_profile: false,
         bounce: false,
         bounce_count: 1,
         bounces_explicit: false,
@@ -353,6 +357,11 @@ fn parse_args() -> Result<Args, String> {
             "--path-tracing" => a.path_tracing = true,
             "--pt-surfaces" => a.surface_views = true,
             "--pt-fog" => a.pt_fog = true,
+            "--pt-fog-profile" => a.fog_profile = true,
+            "--pt-fog-quality" => {
+                a.fog_quality = Some(kq8_core::kq8r_settings::FogQuality::parse_value(&value()?)
+                    .ok_or("--pt-fog-quality needs off, medium, high, ultra or experimental")?);
+            }
             "--pt-rays" => a.ray_check = true,
             "--pt-sun" => { a.direct_sun = true; a.ray_check = true; }
             "--pt-ambient" => {
@@ -664,6 +673,8 @@ Showing things:
   --path-tracing             enhanced Daventry ground lighting (requires path-tracing build, ] compares)
   --pt-surfaces              Daventry surface diagnostics without baking (path-tracing build, ] cycles)
   --pt-rays                  check Daventry ray hits on the display GPU without baking (path-tracing build)
+  --pt-fog-quality LEVEL     off, medium, high, ultra or experimental
+  --pt-fog-profile           time 32 fog passes after warmup (1920x1080 with --turbo)
   --pt-fog                   opt into Daventry volumetric mist with live tracing and Enhanced height fog
   --pt-sun                   Daventry real-time sunlight and shadows (path-tracing build, ] compares)
   --pt-bounce                Daventry bounce mode ([ steps depth, Shift+[ reverses, ] compares)
@@ -948,7 +959,7 @@ fn main() -> ExitCode {
     };
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
-    let requested = args.path_tracing || args.surface_views || args.ray_check || args.pt_fog;
+    let requested = args.path_tracing || args.surface_views || args.ray_check || args.pt_fog || args.fog_quality.is_some() || args.fog_profile;
     // In Enhanced path-tracing builds (outside model/bake/surface diagnostics),
     // prepare the display ray-tracing pass so the Options -> Graphics -> Ray Tracing
     // submenu can toggle Ray Tracing live without restarting (zero tracing cost while Off).
@@ -961,6 +972,12 @@ fn main() -> ExitCode {
     if game_mode.is_original() {
         kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::Off;
     } else {
+        use kq8_core::kq8r_settings::FogQuality;
+        if let Some(quality) = args.fog_quality {
+            kq8r_settings.rt_fog = quality;
+        } else if args.pt_fog && kq8r_settings.rt_fog == FogQuality::Off {
+            kq8r_settings.rt_fog = FogQuality::High;
+        }
         if args.bounce {
             kq8r_settings.rt_mode = kq8_core::kq8r_settings::RayTracingMode::Bounce;
         } else if args.direct_sun {
@@ -1101,7 +1118,7 @@ fn main() -> ExitCode {
     let window = if args.turbo {
         Window {
             title,
-            resolution: (320u32, 240u32).into(),
+            resolution: if trace && args.fog_profile { (1920u32, 1080u32) } else { (320, 240) }.into(),
             decorations: false,
             present_mode: bevy::window::PresentMode::AutoNoVsync,
             ..default()
@@ -1177,9 +1194,6 @@ fn main() -> ExitCode {
             shadow_map::install(&mut app, game_mode, kq8r_settings.improved_shadows);
             #[cfg(feature = "path-tracing")]
             if opts.direct_sun {
-                if args.pt_fog {
-                    app.insert_resource(path_tracing::FogRequested);
-                }
                 let mut rt_lights = args.pt_lights.clone();
                 if !args.ambient_explicit {
                     rt_lights.fill_mode = match kq8r_settings.rt_shadow_fill {
@@ -1208,6 +1222,7 @@ fn main() -> ExitCode {
                     rt_mat,
                     rt_lights,
                     &kq8r_settings,
+                    args.fog_profile,
                 );
             }
             #[cfg(feature = "path-tracing")]

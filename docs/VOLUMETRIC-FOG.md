@@ -1,6 +1,6 @@
 # Volumetric fog for the path-tracing branch
 
-## Try step 4
+## Try step 5
 
 From this worktree in PowerShell with Atmospheric Fog set to Enhanced, Height Fog on and Local Lights on, run
 
@@ -9,9 +9,11 @@ cargo build --release --offline --locked -p kq8-viewer
 .\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-fog --dynamic on
 ```
 
-Expect `PT: fog active grid=240x135x96 terrain sunlight=traced` in the viewer log. Omit `--pt-fog` for existing haze. Append `--original` to check the tracing bypass. Look for low patches moving slowly along banks and slopes. Switch between first and third person with F2. Check the view from inside the Pub and through its doorway. Look toward the sun through gaps in trees. Use Ctrl+] to compare local lighting on both the surfaces and the surrounding mist.
+Open Options > Graphics > Volumetric Fog, directly below Ray Tracing. Quality cycles through Off, Medium, High and Ultra. Density changes in 25% steps from 25% to 200%. Ground Mist, Fog Sunlight and Fog Local Lights can be switched independently. Local glow requires Bounce and Local Lights. Ground Mist off leaves a thin layer of illuminated air. Density affects the volume alone. Distance haze and the sky stay unchanged.
 
-The new files `crates/kq8-viewer/src/path_tracing/fog.rs` and `fog.wesl` create and fill the grid. The shared `surface_fog` shader samples it. With the switch present, a supported Daventry lighting pass reserves about 40 MiB even when tracing is toggled off, so it can resume immediately. Original never creates that pass.
+Quality starts Off on a fresh configuration. `--pt-fog` uses your enabled quality or High when Off. Expect `PT: fog active grid=240x135x96` on High. Use `--pt-fog-quality off` for the existing haze even with a saved quality. The same flag accepts `medium`, `high`, `ultra` and `experimental`. Append `--original` to check the tracing bypass. Look for low patches moving slowly along banks and slopes. Switch between first and third person with F2. Check the view from inside the Pub and through its doorway. Look toward the sun through gaps in trees. Use Ctrl+] to compare local lighting on both the surfaces and the surrounding mist.
+
+The new files `crates/kq8-viewer/src/path_tracing/fog.rs` and `fog.wesl` create and fill the grid. The shared `surface_fog` shader samples it. The viewer creates the grid on first use and releases it when disabled. A roughly 16 MiB terrain and cover map stays available until world teardown once used. Original never creates that pass.
 
 ## How the ground mist works
 
@@ -32,6 +34,34 @@ In Bounce mode the fog follows the same live point lights as the ground. A point
 Dynamic lighting and Local Lights must both be enabled. Direct Sun keeps sunlight alone. Only effects that already supply a point light can illuminate the mist. Particles without one have no glow. The roof mask continues to clear the indoor air.
 
 To try the Pub doorway, add `--at 197470,262650,3.14 --god --key f2,2 --click Pubdoor,4` to the command above. Look for warm mist outside as the door opens. The nearby lamp is `lamp01.03`. Add `--pt-light-only lamp01.03` to isolate it.
+
+## Quality and GPU cost
+
+At the Pub door, High keeps the step 4 grid and 100% keeps its density. Start there. Medium saves about 0.42 ms per pass in this view. Ultra gives finer sampling if you notice steps around shafts or silhouettes. Experimental is available by flag or configuration only.
+
+| Quality | Grid | Grid storage | Median | 95th percentile |
+| --- | --- | ---: | ---: | ---: |
+| Medium | 160 × 90 × 64 | 7.0 MiB | 0.248 ms | 0.406 ms |
+| High | 240 × 135 × 96 | 23.7 MiB | 0.669 ms | 0.949 ms |
+| Ultra | 320 × 180 × 128 | 56.3 MiB | 1.654 ms | 2.200 ms |
+| Experimental | 480 × 270 × 160 | 158.2 MiB | 4.193 ms | 4.869 ms |
+
+Vulkan on an RTX 4060 Ti, 1920 × 1080 display, 960 × 720 surface tracing, one bounce, four nearby lights at frame 62. The profiler measures just the GPU work to fill the fog grid after 30 warmup passes. It skips reuse and samples 32 passes. The last column shows the slow end of that sample. These numbers exclude setup, surface shading and display. Off dispatched no fog work.
+
+Run in a fresh settings directory for default density and all three effects. From the worktree use
+
+```powershell
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$game = (Resolve-Path ..\..\MASK).Path
+Push-Location (New-Item -ItemType Directory -Force target/fog-profile).FullName
+try {
+    foreach ($quality in 'off','medium','high','ultra','experimental') {
+        & $exe --game $game --world Daventry --renderer vulkan --turbo --sound off --no-ai --pt-bounces 1 --dynamic on --god --frames 100 --at 197470,262650,3.14 --key f2,2 --click Pubdoor,4 --pt-fog-profile --pt-fog-quality $quality
+    }
+} finally { Pop-Location }
+```
+
+Check `PT: viewport` and `PT: fog GPU_ms`. Normal play reuses a full grid only while the view, wind clock, light inputs and shadow geometry are unchanged. This saved 49 of 62 passes in a paused menu test and zero of 62 during the moving simulation. Changes trigger fresh samples without blending older frames.
 
 ### Testing the grid
 
@@ -55,7 +85,7 @@ Use a froxel grid, a set of small cells spanning the camera view in width, heigh
 2. **Terrain and movement (implemented).** Upload ground and water heights. Layer broad, medium and fine 3D noise with slow wind in world space. Pool mist in hollows, thin it on high ground, exclude interiors, and keep most wisps below the waist. Check both cameras.
 3. **Sunlight (implemented).** Trace visibility toward the sun through existing scene geometry for subdued shafts and shadows behind trees, buildings and characters.
 4. **Local lights (implemented).** Add warm lantern and fire scattering, shadows through moving doors and brief spell lighting where supported. Test the village, forest, graveyard and Pub entrance.
-5. **Quality and performance.** Compare Medium 160 × 90 × 64, High 240 × 135 × 96, Ultra 320 × 180 × 128 and experimental 480 × 270 × 160 at 1080p. Measure GPU cost and slower frames. Try reusing past samples, rejecting them on cuts, loads and rapid light changes to avoid trails. Consider Off/Medium/High/Ultra, density 25–200% (100% baseline), ground mist, volumetric sunlight and local lights. Start with High for development.
+5. **Quality and performance (implemented).** Compare Medium 160 × 90 × 64, High 240 × 135 × 96, Ultra 320 × 180 × 128 and experimental 480 × 270 × 160 at 1080p. Measure GPU cost and slower frames. Try reusing past samples, rejecting them on cuts, loads and rapid light changes to avoid trails. Consider Off/Medium/High/Ultra, density 25–200% (100% baseline), ground mist, volumetric sunlight and local lights. Start with High for development.
 6. **Interaction.** Optional, initially off. Displace mist near moving legs, let wakes dissipate, then consider enemies.
 7. **World profiles.** Castle gets cold window shafts, Swamp green water mist, Dead City sparse near-black haze, Barren reddish dust, Ice World windblown snow, Gnome localized underground haze and temples selective shafts.
 

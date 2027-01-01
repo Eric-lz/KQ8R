@@ -3,6 +3,45 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Move Volumetric Fog to Graphics
+
+- **Changed and why** - Put Volumetric Fog directly below Ray Tracing for quicker access. Both pages return to Graphics and save on exit.
+- **Tested how** - Run `cargo test --release --offline --locked -p kq8-core --lib -- kq8r_menu::tests` and the release build below. Launch `.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --pt-fog`. Open Options > Graphics, change fog quality and density, use Back, visit Ray Tracing, then reopen fog and press Escape. Repeat the launch with `--original` to check the bypass.
+- **Result** - All 12 tests passed. Vulkan logs showed both return paths to Graphics and preserved Medium at 125%. Original bypassed tracing with saved settings and forced fog flags.
+- **Still broken** - Visual layout not tested.
+- **Next** - Player review.
+
+## 2027-01-01 - Daventry fog controls and performance (step 5)
+
+- **Changed and why** - Added saved quality, density and lighting controls under Options > Graphics > Volumetric Fog. Off is the initial choice. High at 100% retains the step 4 settings. Added lazy grid creation, exact reuse of unchanged frames and optional GPU timing. See the [profile procedure and results](docs/VOLUMETRIC-FOG.md).
+- **Tested how** - From this worktree in PowerShell, run the commands below. The isolated test directory keeps settings and saves separate from play.
+
+```powershell
+cargo test --release --offline --locked -p kq8-core -- kq8r_menu::tests::ray_tracing kq8r_settings::tests
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+cargo build --release --offline --locked -p kq8-viewer --bin kq8r
+$exe = (Resolve-Path .\target\release\kq8r.exe).Path
+$view = @('--game',(Resolve-Path ..\..\MASK).Path,'--world','Daventry','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--dynamic','on','--god')
+Push-Location (New-Item -ItemType Directory -Force target/fog-step5-check).FullName
+try {
+    & $exe @view --pt-fog --at 130940,277000,3.14159 --key f2,2 --command 'setHaze 5000,10' --console 'save fogquality,20' --command 'setHaze 18000,30' --console 'load fogquality,40' --frames 1800
+    $keys = @()
+    $i = 20
+    foreach ($k in 'open','click:options','click:graphics','click:fog','click:quality','click:density','click:ground_mist','click:fog_sunlight','click:fog_local_lights','click:quality','click:quality','click:quality','click:quality','escape','escape','escape','escape') {
+        $keys += @('--key',"menu:$k,$i")
+        $i += 10
+    }
+    & $exe @view @keys --frames 290
+    & $exe @view --frames 115
+    & $exe @view --pt-fog --pt-fog-profile --pt-fog-quality experimental --original --console 'load fogquality,40' --key pt,150 --key pt-lights,170 --frames 800
+} finally { Pop-Location }
+```
+
+- **Result** - Fixed initial Rust errors in the quality cycle and the unavailable-timer log. All 15 core and 10 viewer tests passed, including three Vulkan readbacks. Release and no-default-feature checks passed with the existing unused LightMode::next warning. The live cycle ended on Medium at 125% with all three switches off and those settings survived restart. Direct Sun, Bounce and the comparison cycle passed. Enhanced restored haze 5000 and wind at 1.47 seconds. Original logged only the tracing bypass in separate saved-settings and load/hotkey tests. High cost 0.669 ms median and 0.949 ms at the 95th percentile for the fog pass at the Pub.
+- **Still broken** - Visual differences between qualities and performance on other GPUs are not tested. Moving scenes did not reuse grids.
+- **Next** - Optional wakes around moving legs in step 6.
+
 ## 2027-01-01 - Daventry local lighting in mist (step 4)
 
 - **Changed and why** - Bounce fog now scatters the existing dynamic lights. Lamps use their animated colours, range and power. A shadow ray ends at each source and overlapping light is softened. No new emitters, density changes or save fields. Updated the [plan](docs/VOLUMETRIC-FOG.md) and repaired garbled range and grid symbols.

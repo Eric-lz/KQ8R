@@ -1,14 +1,156 @@
 //! Camera-aligned illuminated fog in Daventry. Each texel stores accumulated
 //! linear light in RGB and the fraction of surface light still visible in A.
-use super::{fog_map::FogMap, MAX_LIGHTS};
+use super::{MAX_LIGHTS, fog_map::FogMap};
 use bevy::{asset::RenderAssetUsages, image::ImageSampler, prelude::*};
 use wgpu::util::DeviceExt;
 
-const SIZE: wgpu::Extent3d = wgpu::Extent3d {
-    width: 240,
-    height: 135,
-    depth_or_array_layers: 96,
-};
+use kq8_core::kq8r_settings::{FogQuality, Kq8rSettings};
+use std::sync::Arc;
+mod timing;
+
+const fn size(quality: FogQuality) -> wgpu::Extent3d {
+    let (width, height, depth_or_array_layers) = match quality {
+        FogQuality::Medium => (160, 90, 64),
+        FogQuality::High => (240, 135, 96),
+        FogQuality::Ultra => (320, 180, 128),
+        FogQuality::Experimental => (480, 270, 160),
+        FogQuality::Off => unreachable!(),
+    };
+    wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub(super) struct Settings {
+    quality: FogQuality,
+    density: u16,
+    ground: bool,
+    sun: bool,
+    pub(super) local: bool,
+}
+
+impl From<&Kq8rSettings> for Settings {
+    fn from(s: &Kq8rSettings) -> Self {
+        Self {
+            quality: s.rt_fog,
+            density: s.rt_fog_density,
+            ground: s.rt_fog_ground,
+            sun: s.rt_fog_sun,
+            local: s.rt_fog_local,
+        }
+    }
+}
+
+#[derive(Resource)]
+pub(super) struct Launch(pub Settings, pub bool);
+
+pub(super) fn sync(
+    launch: Res<Launch>,
+    menu: Option<Res<crate::menu_view::MenuView>>,
+    display: Option<ResMut<super::DisplayScene>>,
+    light: Option<ResMut<crate::object_light::ObjectLight>>,
+    terrain: Option<Res<crate::terrain_view::GroundLookup>>,
+    device: Res<super::RenderDevice>,
+    mut images: ResMut<Assets<Image>>,
+    mut ground: ResMut<Assets<crate::ground_haze::GroundMaterial>>,
+    mut walls: ResMut<Assets<crate::building_light::BuildingMaterial>>,
+    mut objects: ResMut<Assets<crate::object_light::ObjectMaterial>>,
+) {
+    let (Some(mut display), Some(mut light), Some(terrain)) = (display, light, terrain) else {
+        return;
+    };
+    let mut settings = menu
+        .as_ref()
+        .map_or(launch.0, |m| Settings::from(&m.kq8r_settings));
+    if light.surface_view != Some(4)
+        || !light.haze_on
+        || !light.haze_buffer.per_pixel()
+        || !light.haze_buffer.fog_options().height_fog
+    {
+        settings = Settings::default();
+    }
+    let super::DisplayScene {
+        sunlight,
+        fog_buildings,
+        fog_pass,
+    } = &mut *display;
+    let Some(frame) = sunlight else { return };
+    if settings == frame.fog_settings {
+        return;
+    }
+    let resize = settings.quality != frame.fog_settings.quality;
+    frame.fog_settings = settings;
+    frame
+        .shared
+        .log
+        .lock()
+        .unwrap()
+        .summary(format!("PT: fog settings {settings:?}"));
+    if !resize {
+        return;
+    }
+    frame.volume = (settings.quality != FogQuality::Off).then(|| {
+        // Keep the static cover map across quality changes. Release the source
+        // triangles after the first upload and the 3D grid when switched off.
+        let pass = fog_pass.get_or_insert_with(|| {
+            let map = FogMap::build(&terrain.0, fog_buildings);
+            *fog_buildings = Vec::new();
+            let mut pass = frame
+                .pass
+                .with_shadow_tree(|tree| Fog::new(device.wgpu_device(), &map, tree));
+            if launch.1 {
+                pass.timer = timing::Timer::new(device.wgpu_device());
+                if pass.timer.is_none() {
+                    frame
+                        .shared
+                        .log
+                        .lock()
+                        .unwrap()
+                        .summary("PT: fog GPU timestamps unavailable");
+                }
+            }
+            Arc::new(pass)
+        });
+        (pass.clone(), images.add(Fog::image(settings.quality)))
+    });
+    let image = frame.volume.as_ref().map(|(_, handle)| handle.clone());
+    light.fog_volume = image.clone();
+    for (_, m) in ground.iter_mut() {
+        m.fog_volume = image.clone();
+    }
+    for (_, m) in walls.iter_mut() {
+        m.fog_volume = image.clone();
+    }
+    for (_, m) in objects.iter_mut() {
+        m.fog_volume = image.clone();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct History {
+    camera: Vec<[f32; 4]>,
+    revision: u64,
+    frames: u64,
+    reused: u64,
+}
+
+impl History {
+    // The caller resets this on grid/world changes. All camera, time and
+    // emitter inputs are in the upload, including the active emitter count.
+    fn unchanged(&mut self, camera: &[[f32; 4]], revision: u64) -> bool {
+        if self.revision == revision && self.camera == camera {
+            return true;
+        }
+        self.revision = revision;
+        self.camera.clear();
+        self.camera.extend_from_slice(camera);
+        false
+    }
+}
+
 const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy units
 
 // Eight camera and sun rows, one count row and the surface pass's
@@ -16,6 +158,7 @@ const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy unit
 const ROWS: usize = 9 + 3 * MAX_LIGHTS;
 
 pub(super) struct Fog {
+    timer: Option<timing::Timer>,
     pipeline: wgpu::ComputePipeline,
     scene: wgpu::BindGroup,
     camera: wgpu::Buffer,
@@ -24,9 +167,9 @@ pub(super) struct Fog {
 }
 
 impl Fog {
-    pub(super) fn image() -> Image {
+    pub(super) fn image(quality: FogQuality) -> Image {
         let mut image = Image::new_uninit(
-            SIZE,
+            size(quality),
             wgpu::TextureDimension::D3,
             wgpu::TextureFormat::Rgba16Float,
             RenderAssetUsages::default(),
@@ -72,6 +215,7 @@ impl Fog {
             mapped_at_creation: false,
         });
         Self {
+            timer: None,
             pipeline,
             scene,
             camera,
@@ -82,6 +226,9 @@ impl Fog {
 
     pub(super) fn draw(
         &self,
+        settings: Settings,
+        history: &mut History,
+        revision: u64,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &wgpu::TextureView,
@@ -90,13 +237,17 @@ impl Fog {
         seconds: f32,
         sun: [[f32; 4]; 2],
         lights: &[[f32; 4]],
-    ) -> usize {
+    ) -> (usize, Option<String>) {
+        let size = size(settings.quality);
         let mut camera = [[0.0; 4]; ROWS];
         camera[..4].copy_from_slice(&world_from_clip.to_cols_array_2d());
         camera[4] = eye.extend(RANGE).to_array();
         camera[5][..3].copy_from_slice(&self.map_info);
         camera[5][3] = seconds;
-        camera[6..8].copy_from_slice(&sun);
+        if settings.sun {
+            camera[6..8].copy_from_slice(&sun);
+        }
+        let lights = if settings.local { lights } else { &[] };
         // Reject lights whose sphere cannot reach even the farthest fog
         // slice. A light behind the eye can still illuminate visible mist.
         let mut end = 9;
@@ -109,7 +260,21 @@ impl Fog {
             }
         }
         let nearby = (end - 9) / 3;
-        camera[8][0] = nearby as f32;
+        camera[8] = [
+            nearby as f32,
+            settings.density as f32 / 100.,
+            settings.ground as u8 as f32,
+            0.,
+        ];
+        history.frames += 1;
+        let n = history.frames;
+        if self.timer.is_none() && history.unchanged(&camera[..end], revision) {
+            history.reused += 1;
+            return (
+                nearby,
+                (n == 62).then(|| format!("reused={}/62", history.reused)),
+            );
+        }
         queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera[..end]));
 
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -134,15 +299,20 @@ impl Fog {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Daventry fog"),
-                timestamp_writes: None,
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(n)),
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.set_bind_group(1, &self.scene, &[]);
-            pass.dispatch_workgroups(SIZE.width.div_ceil(8), SIZE.height.div_ceil(8), 1);
+            pass.dispatch_workgroups(size.width.div_ceil(8), size.height.div_ceil(8), 1);
         }
         queue.submit([encoder.finish()]);
-        nearby
+        let report = if let Some(timer) = &self.timer {
+            timer.report(device, queue, n)
+        } else {
+            (n == 62).then(|| format!("reused={}/62", history.reused))
+        };
+        (nearby, report)
     }
 }
 

@@ -76,6 +76,7 @@ pub enum EnhancedAction {
     ApplyKq8rSettings { display_mode: DisplayMode, fps_limit: FpsLimit, smooth_animations: bool, smooth_join_ms: u32, widescreen_hud: bool, camera_style: CameraStyle, enhanced_1p_camera: bool },
     SetFirstPersonSensitivity(i32),
     SwitchScreen(MenuScreen),
+    OpenVolumetricFog,
     SaveAndReturnToMain,
     Note(String),
 }
@@ -430,7 +431,8 @@ impl EnhancedOptionsState {
 // 2. Enhanced Graphics screen (`MenuScreen::Graphics` in Enhanced mode)
 // ---------------------------------------------------------------------------
 
-pub const ENH_GRA_ROW_COUNT: usize = 11;
+pub const GRA_FOG_ROW: usize = 10;
+pub const ENH_GRA_ROW_COUNT: usize = 12;
 pub const ENH_GRA_ROW_RECTS: [[i32; 4]; ENH_GRA_ROW_COUNT] = {
     let mut rows = [ENH_BACK_RECT; ENH_GRA_ROW_COUNT];
     let mut n = 0;
@@ -505,6 +507,11 @@ impl EnhancedGraphicsState {
     }
 
     pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
+        if row == GRA_FOG_ROW {
+            return kq8r.rt_mode != crate::kq8r_settings::RayTracingMode::Off
+                && kq8r.atmospheric_fog == crate::kq8r_settings::AtmosphericFog::Enhanced
+                && kq8r.height_fog;
+        }
         if row >= ENH_GRA_ROW_COUNT {
             return false;
         }
@@ -674,7 +681,11 @@ impl EnhancedGraphicsState {
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::RayTracing),
             ],
-            10 => vec![
+            GRA_FOG_ROW if Self::is_row_enabled(GRA_FOG_ROW, kq8r) => vec![
+                EnhancedAction::PlaySound("intrface.aud"),
+                EnhancedAction::OpenVolumetricFog,
+            ],
+            11 => vec![
                 EnhancedAction::PlaySound("intrface.aud"),
                 EnhancedAction::SwitchScreen(MenuScreen::Options),
             ],
@@ -762,8 +773,16 @@ impl EnhancedGraphicsState {
                 enabled: true,
             },
             EnhancedRow {
-                row_rect: ENH_GRA_ROW_RECTS[10],
-                label_rect: ENH_GRA_ROW_RECTS[10],
+                row_rect: ENH_GRA_ROW_RECTS[GRA_FOG_ROW],
+                label_rect: ENH_GRA_ROW_RECTS[GRA_FOG_ROW],
+                value_rect: None,
+                label: "Volumetric Fog".into(),
+                kind: EnhancedRowKind::Link,
+                enabled: true,
+            },
+            EnhancedRow {
+                row_rect: ENH_GRA_ROW_RECTS[11],
+                label_rect: ENH_GRA_ROW_RECTS[11],
                 value_rect: None,
                 label: texts.gra_rows[11].clone(),
                 kind: EnhancedRowKind::Back,
@@ -1091,14 +1110,15 @@ impl EnhancementsState {
 // 4. Ray Tracing screen (`MenuScreen::RayTracing`, under Options -> Graphics)
 // ---------------------------------------------------------------------------
 
-pub const RT_ROW_COUNT: usize = 14;
 pub const RT_BACK_ROW: usize = 13;
+pub const RT_ROW_COUNT: usize = RT_BACK_ROW + 1;
+pub const FOG_BACK_ROW: usize = 5;
 
 pub const RT_ROW_RECTS: [[i32; 4]; RT_ROW_COUNT] = {
     let mut rows = [ENH_BACK_RECT; RT_ROW_COUNT];
     let mut n = 0;
     while n < RT_ROW_COUNT - 1 {
-        let top = 58 + 27 * n as i32;
+        let top = 57 + 26 * n as i32;
         rows[n] = [40, top, 600, top + 25];
         n += 1;
     }
@@ -1108,11 +1128,27 @@ pub const RT_ROW_RECTS: [[i32; 4]; RT_ROW_COUNT] = {
 #[derive(Debug, Clone, Default)]
 pub struct RayTracingState {
     pub selected: usize,
+    pub fog_page: bool,
 }
 
 impl RayTracingState {
     pub fn reset_on_open(&mut self) {
-        self.selected = 0;
+        *self = Self::default();
+    }
+
+    pub fn row_rects(&self) -> &'static [[i32; 4]] {
+        if self.fog_page {
+            &[
+                [40, 80, 600, 112],
+                [40, 125, 600, 157],
+                [40, 170, 600, 202],
+                [40, 215, 600, 247],
+                [40, 260, 600, 292],
+                ENH_BACK_RECT,
+            ]
+        } else {
+            &RT_ROW_RECTS
+        }
     }
 
     pub fn is_row_enabled(row: usize, kq8r: &Kq8rSettings) -> bool {
@@ -1129,96 +1165,133 @@ impl RayTracingState {
         }
     }
 
+    fn enabled(&self, row: usize, kq8r: &Kq8rSettings) -> bool {
+        use crate::kq8r_settings::{FogQuality, RayTracingMode};
+        if !self.fog_page {
+            return Self::is_row_enabled(row, kq8r);
+        }
+        let available = EnhancedGraphicsState::is_row_enabled(GRA_FOG_ROW, kq8r);
+        let active = available && kq8r.rt_fog != FogQuality::Off;
+        match row {
+            0 => available,
+            1..=3 => active,
+            4 => active && kq8r.rt_mode == RayTracingMode::Bounce && kq8r.rt_local_lights,
+            FOG_BACK_ROW => true,
+            _ => false,
+        }
+    }
+
     pub fn move_selection(&mut self, delta: i32, kq8r: &Kq8rSettings) -> Vec<EnhancedAction> {
-        if let Some(next) = step_enabled(self.selected, RT_ROW_COUNT, delta, |r| Self::is_row_enabled(r, kq8r)) {
+        if let Some(next) = step_enabled(self.selected, self.row_rects().len(), delta, |r| self.enabled(r, kq8r)) {
             self.selected = next;
         }
         vec![EnhancedAction::PlaySound("click.aud")]
     }
 
     pub fn adjust_left_right(&mut self, delta: i32, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        if delta == 0 || !Self::is_row_enabled(self.selected, kq8r) {
+        if delta == 0 || !self.enabled(self.selected, kq8r) {
             return Vec::new();
         }
-        let note = match self.selected {
-            0 => {
+        let note = match (self.fog_page, self.selected) {
+            (false, 0) => {
                 kq8r.rt_mode = kq8r.rt_mode.step(delta);
                 format!("ray tracing Mode -> {}", kq8r.rt_mode.label())
             }
-            1 => {
+            (false, 1) => {
                 kq8r.rt_bounces = crate::kq8r_settings::step_rt_bounces(kq8r.rt_bounces, delta);
                 format!("ray tracing Bounces -> {}", kq8r.rt_bounces)
             }
-            2 => {
+            (false, 2) => {
                 kq8r.rt_material = kq8r.rt_material.step(delta);
                 format!("ray tracing Bounce Material -> {}", kq8r.rt_material.label())
             }
-            3 => {
+            (false, 3) => {
                 kq8r.rt_indirect_filter = !kq8r.rt_indirect_filter;
                 format!(
                     "ray tracing Indirect Filter -> {}",
                     if kq8r.rt_indirect_filter { "4 rays + 5x5" } else { "8 rays" }
                 )
             }
-            4 => {
+            (false, 4) => {
                 kq8r.rt_local_lights = !kq8r.rt_local_lights;
                 format!(
                     "ray tracing Local Lights -> {}",
                     if kq8r.rt_local_lights { "On" } else { "Off" }
                 )
             }
-            5 => {
+            (false, 5) => {
                 kq8r.rt_light_reach = kq8r.rt_light_reach.step(delta);
                 format!(
                     "ray tracing Local Light Reach -> {}",
                     kq8r.rt_light_reach.label()
                 )
             }
-            6 => {
+            (false, 6) => {
                 kq8r.rt_light_power = kq8r.rt_light_power.step(delta);
                 format!(
                     "ray tracing Local Light Power -> {}",
                     kq8r.rt_light_power.label()
                 )
             }
-            7 => {
+            (false, 7) => {
                 kq8r.rt_shadow_fill = kq8r.rt_shadow_fill.step(delta);
                 format!("ray tracing Shadow Fill -> {}", kq8r.rt_shadow_fill.label())
             }
-            8 => {
+            (false, 8) => {
                 kq8r.rt_shadow_fill_level = kq8r.rt_shadow_fill_level.step(delta);
                 format!(
                     "ray tracing Shadow Fill Level -> {}",
                     kq8r.rt_shadow_fill_level.label()
                 )
             }
-            9 => {
+            (false, 9) => {
                 kq8r.rt_water_reflections = !kq8r.rt_water_reflections;
                 format!(
                     "ray tracing Water Reflections -> {}",
                     if kq8r.rt_water_reflections { "On" } else { "Off" }
                 )
             }
-            10 => {
+            (false, 10) => {
                 kq8r.rt_metal_highlights = !kq8r.rt_metal_highlights;
                 format!(
                     "ray tracing Metal Highlights -> {}",
                     if kq8r.rt_metal_highlights { "On" } else { "Off" }
                 )
             }
-            11 => {
+            (false, 11) => {
                 kq8r.rt_plate_scales = !kq8r.rt_plate_scales;
                 format!(
                     "ray tracing Plate Armour Scales -> {}",
                     if kq8r.rt_plate_scales { "On" } else { "Off" }
                 )
             }
-            12 => {
+            (false, 12) => {
                 kq8r.rt_stats_overlay = !kq8r.rt_stats_overlay;
                 format!(
                     "ray tracing Stats Overlay -> {}",
                     if kq8r.rt_stats_overlay { "On" } else { "Off" }
                 )
+            }
+            (true, 0) => {
+                kq8r.rt_fog = kq8r.rt_fog.step(delta);
+                format!("ray tracing Volumetric Fog -> {}", kq8r.rt_fog.label())
+            }
+            (true, 1) => {
+                let step = i32::from(kq8r.rt_fog_density) / 25 - 1;
+                kq8r.rt_fog_density = (1 + (step + delta.signum()).rem_euclid(8)) as u16 * 25;
+                format!("ray tracing Fog Density -> {}%", kq8r.rt_fog_density)
+            }
+            (true, 2) => {
+                kq8r.rt_fog_ground = !kq8r.rt_fog_ground;
+                format!("ray tracing Ground Mist -> {}", kq8r.rt_fog_ground)
+            }
+            (true, 3) => {
+                kq8r.rt_fog_sun = !kq8r.rt_fog_sun;
+                format!("ray tracing Fog Sunlight -> {}", kq8r.rt_fog_sun)
+            }
+            (true, 4) => {
+                kq8r.rt_fog_local = !kq8r.rt_fog_local;
+                format!("ray tracing Fog Local Lights -> {}", kq8r.rt_fog_local)
             }
             _ => return Vec::new(),
         };
@@ -1230,6 +1303,9 @@ impl RayTracingState {
     }
 
     pub fn activate(&mut self, kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
+        if self.fog_page && self.selected == FOG_BACK_ROW {
+            return self.press_escape();
+        }
         if self.selected == RT_BACK_ROW {
             return vec![
                 EnhancedAction::PlaySound("intrface.aud"),
@@ -1244,9 +1320,9 @@ impl RayTracingState {
     }
 
     pub fn click_at(&mut self, pos: [f32; 2], kq8r: &mut Kq8rSettings) -> Vec<EnhancedAction> {
-        for (row, &rect) in RT_ROW_RECTS.iter().enumerate() {
+        for (row, &rect) in self.row_rects().iter().enumerate() {
             if point_in_rect(pos, rect) {
-                if !Self::is_row_enabled(row, kq8r) {
+                if !self.enabled(row, kq8r) {
                     return Vec::new();
                 }
                 self.selected = row;
@@ -1258,16 +1334,38 @@ impl RayTracingState {
 
     pub fn view(&self, texts: &SubmenuTexts, kq8r: &Kq8rSettings) -> EnhancedPageView {
         let value = |row: usize, label: &str, val: String| {
-            let r = RT_ROW_RECTS[row];
+            let r = self.row_rects()[row];
             EnhancedRow {
                 row_rect: r,
                 label_rect: [40, r[1], 310, r[3]],
                 value_rect: Some([330, r[1], 600, r[3]]),
                 label: label.to_string(),
                 kind: EnhancedRowKind::Value { value: val },
-                enabled: Self::is_row_enabled(row, kq8r),
+                enabled: self.enabled(row, kq8r),
             }
         };
+        let back = EnhancedRow {
+            row_rect: ENH_BACK_RECT,
+            label_rect: ENH_BACK_RECT,
+            value_rect: None,
+            label: "Back to Graphics".into(),
+            kind: EnhancedRowKind::Back,
+            enabled: true,
+        };
+        if self.fog_page {
+            return EnhancedPageView {
+                title: "Volumetric Fog".into(),
+                rows: vec![
+                    value(0, "Quality", kq8r.rt_fog.label().into()),
+                    value(1, "Density", format!("{}%", kq8r.rt_fog_density)),
+                    value(2, "Ground Mist", on_off(kq8r.rt_fog_ground, texts).into()),
+                    value(3, "Fog Sunlight", on_off(kq8r.rt_fog_sun, texts).into()),
+                    value(4, "Fog Local Lights", on_off(kq8r.rt_fog_local, texts).into()),
+                    back,
+                ],
+                cursor_rects: cursor_rects_for_row(self.row_rects()[self.selected.min(FOG_BACK_ROW)]),
+            };
+        }
         let rows = vec![
             value(0, "Ray Tracing", kq8r.rt_mode.label().into()),
             value(1, "Bounces", kq8r.rt_bounces.to_string()),
@@ -1286,14 +1384,7 @@ impl RayTracingState {
             value(10, "Metal Highlights", on_off(kq8r.rt_metal_highlights, texts).into()),
             value(11, "Plate Armour Scales", on_off(kq8r.rt_plate_scales, texts).into()),
             value(12, "Stats Overlay", on_off(kq8r.rt_stats_overlay, texts).into()),
-            EnhancedRow {
-                row_rect: RT_ROW_RECTS[RT_BACK_ROW],
-                label_rect: RT_ROW_RECTS[RT_BACK_ROW],
-                value_rect: None,
-                label: "Back to Graphics".into(),
-                kind: EnhancedRowKind::Back,
-                enabled: true,
-            },
+            back,
         ];
         EnhancedPageView {
             title: "Ray Tracing".into(),
@@ -1416,8 +1507,73 @@ mod tests {
         assert_eq!(view.rows[3].label, "FPS Limit");
         assert_eq!(view.rows[7].label, "Shadows");
         assert_eq!(view.rows[9].label, "Ray Tracing");
+        assert_eq!(view.rows[GRA_FOG_ROW].label, "Volumetric Fog");
+        assert_eq!(view.rows[11].kind, EnhancedRowKind::Back);
         st.selected = 9;
         assert!(st.activate(&mut opts, &mut kq8r).contains(&EnhancedAction::SwitchScreen(MenuScreen::RayTracing)));
+    }
+
+    #[test]
+    fn ray_tracing_fog_controls_gate_apply_and_persist() {
+        use crate::kq8r_settings::{AtmosphericFog, FogQuality, RayTracingMode};
+        let mut settings = Kq8rSettings::default();
+        let mut menu = RayTracingState::default();
+        let texts = SubmenuTexts::default();
+        let click = |menu: &mut RayTracingState, settings: &mut Kq8rSettings, row: usize| {
+            let rect = menu.row_rects()[row];
+            menu.click_at([45.0, rect[1] as f32 + 5.0], settings)
+        };
+
+        let mut graphics = EnhancedGraphicsState::default();
+        let mut opts = UserOptions::default();
+        let rect = ENH_GRA_ROW_RECTS[GRA_FOG_ROW];
+        let mut open = |settings: &mut Kq8rSettings| {
+            graphics.click_at([45., rect[1] as f32 + 5.], &mut opts, settings).0
+        };
+        assert!(open(&mut settings).is_empty());
+        settings.rt_mode = RayTracingMode::DirectSun;
+        settings.atmospheric_fog = AtmosphericFog::Original;
+        assert!(open(&mut settings).is_empty());
+        settings.atmospheric_fog = AtmosphericFog::Enhanced;
+        settings.height_fog = false;
+        assert!(open(&mut settings).is_empty());
+        settings.height_fog = true;
+        assert!(open(&mut settings).contains(&EnhancedAction::OpenVolumetricFog));
+        assert!(menu.view(&texts, &settings).rows.iter().all(|r| r.label != "Volumetric Fog"));
+        menu.fog_page = true;
+        assert_eq!(menu.view(&texts, &settings).title, "Volumetric Fog");
+        menu.move_selection(1, &settings);
+        assert_eq!(menu.selected, FOG_BACK_ROW);
+        menu.move_selection(1, &settings);
+        assert_eq!(menu.selected, 0);
+        for quality in [FogQuality::Medium, FogQuality::High, FogQuality::Ultra, FogQuality::Off] {
+            assert!(menu.activate(&mut settings).contains(&apply_kq8r_action(&settings)));
+            assert_eq!(settings.rt_fog, quality);
+        }
+        menu.activate(&mut settings);
+        menu.move_selection(1, &settings);
+        for density in [125, 150, 175, 200, 25, 50, 75, 100] {
+            menu.activate(&mut settings);
+            assert_eq!(settings.rt_fog_density, density);
+        }
+        menu.adjust_left_right(-1, &mut settings);
+        assert_eq!(settings.rt_fog_density, 75);
+        click(&mut menu, &mut settings, 2);
+        click(&mut menu, &mut settings, 3);
+        assert!(!settings.rt_fog_ground && !settings.rt_fog_sun);
+        assert!(click(&mut menu, &mut settings, 4).is_empty());
+        settings.rt_mode = RayTracingMode::Bounce;
+        settings.rt_local_lights = false;
+        assert!(click(&mut menu, &mut settings, 4).is_empty());
+        settings.rt_local_lights = true;
+        click(&mut menu, &mut settings, 4);
+        assert!(!settings.rt_fog_local);
+        assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()), settings);
+
+        assert_eq!(menu.view(&texts, &settings).rows[FOG_BACK_ROW].label, "Back to Graphics");
+        assert!(click(&mut menu, &mut settings, FOG_BACK_ROW)
+            .contains(&EnhancedAction::SwitchScreen(MenuScreen::Graphics)));
+        assert!(menu.press_escape().contains(&EnhancedAction::SwitchScreen(MenuScreen::Graphics)));
     }
 
     #[test]

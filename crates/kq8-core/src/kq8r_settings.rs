@@ -763,6 +763,51 @@ pub fn step_rt_bounces(current: u32, delta: i32) -> u32 {
     RT_BOUNCE_COUNTS[(idx + step).rem_euclid(RT_BOUNCE_COUNTS.len() as isize) as usize]
 }
 
+/// Volumetric fog grid quality. Experimental is reserved for explicit CLI or
+/// configuration use and is not part of the normal settings cycle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default, Hash)]
+pub enum FogQuality {
+    #[default]
+    Off,
+    Medium,
+    High,
+    Ultra,
+    Experimental,
+}
+
+impl FogQuality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Ultra => "Ultra",
+            Self::Experimental => "Experimental",
+        }
+    }
+
+    pub fn parse_value(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "ultra" => Some(Self::Ultra),
+            "experimental" => Some(Self::Experimental),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        const CYCLE: [FogQuality; 4] = [FogQuality::Off, FogQuality::Medium, FogQuality::High, FogQuality::Ultra];
+        if delta == 0 {
+            return self;
+        }
+        let index = CYCLE.iter().position(|&quality| quality == self).unwrap_or(0) as isize;
+        let step = if delta > 0 { 1 } else { -1 };
+        CYCLE[(index + step).rem_euclid(CYCLE.len() as isize) as usize]
+    }
+}
+
 /// Persisted M7-only settings written to `kq8r.cfg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kq8rSettings {
@@ -800,6 +845,11 @@ pub struct Kq8rSettings {
     pub rt_metal_highlights: bool,
     pub rt_plate_scales: bool,
     pub rt_stats_overlay: bool,
+    pub rt_fog: FogQuality,
+    pub rt_fog_density: u16,
+    pub rt_fog_ground: bool,
+    pub rt_fog_sun: bool,
+    pub rt_fog_local: bool,
 }
 
 impl Default for Kq8rSettings {
@@ -834,6 +884,11 @@ impl Default for Kq8rSettings {
             rt_metal_highlights: true,
             rt_plate_scales: true,
             rt_stats_overlay: true,
+            rt_fog: FogQuality::Off,
+            rt_fog_density: 100,
+            rt_fog_ground: true,
+            rt_fog_sun: true,
+            rt_fog_local: true,
         }
     }
 }
@@ -1030,6 +1085,33 @@ impl Kq8rSettings {
                         s.rt_stats_overlay = b;
                     }
                 }
+                "rt_fog" => {
+                    if let Some(quality) = FogQuality::parse_value(val) {
+                        s.rt_fog = quality;
+                    }
+                }
+                "rt_fog_density" => {
+                    if let Ok(density) = val.parse::<u16>() {
+                        if (25..=200).contains(&density) && density % 25 == 0 {
+                            s.rt_fog_density = density;
+                        }
+                    }
+                }
+                "rt_fog_ground" => {
+                    if let Some(enabled) = parse_bool(val) {
+                        s.rt_fog_ground = enabled;
+                    }
+                }
+                "rt_fog_sun" => {
+                    if let Some(enabled) = parse_bool(val) {
+                        s.rt_fog_sun = enabled;
+                    }
+                }
+                "rt_fog_local" => {
+                    if let Some(enabled) = parse_bool(val) {
+                        s.rt_fog_local = enabled;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1068,7 +1150,12 @@ impl Kq8rSettings {
              rt_water_reflections = {}\r\n\
              rt_metal_highlights = {}\r\n\
              rt_plate_scales = {}\r\n\
-             rt_stats_overlay = {}\r\n",
+             rt_stats_overlay = {}\r\n\
+             rt_fog = {}\r\n\
+             rt_fog_density = {}\r\n\
+             rt_fog_ground = {}\r\n\
+             rt_fog_sun = {}\r\n\
+             rt_fog_local = {}\r\n",
             self.anti_aliasing.label(), self.anisotropic.level,
             self.modern_keys[0], self.modern_keys[1], self.modern_keys[2],
             self.resolution.map_or_else(|| "default".to_string(), |[w,h]| format!("{w}x{h}")),
@@ -1097,6 +1184,11 @@ impl Kq8rSettings {
             if self.rt_metal_highlights { "on" } else { "off" },
             if self.rt_plate_scales { "on" } else { "off" },
             if self.rt_stats_overlay { "on" } else { "off" },
+            self.rt_fog.label().to_ascii_lowercase(),
+            self.rt_fog_density.clamp(25, 200) / 25 * 25,
+            if self.rt_fog_ground { "on" } else { "off" },
+            if self.rt_fog_sun { "on" } else { "off" },
+            if self.rt_fog_local { "on" } else { "off" },
         )
     }
 }
@@ -1115,6 +1207,9 @@ mod tests {
         assert!(!s.widescreen_hud);
         assert_eq!(s.improved_shadows, ShadowQuality::Medium);
         assert_eq!(s.atmospheric_fog, AtmosphericFog::Enhanced);
+        assert_eq!(s.rt_fog, FogQuality::Off);
+        assert_eq!(s.rt_fog_density, 100);
+        assert!(s.rt_fog_ground && s.rt_fog_sun && s.rt_fog_local);
         assert_eq!(s.draw_distance, DrawDistance::P130);
         assert!(s.height_fog);
         assert_eq!(Kq8rSettings::parse(b"widescreen_hud = true").improved_shadows, ShadowQuality::Medium);
@@ -1122,6 +1217,34 @@ mod tests {
         assert!(!s.enhanced_1p_camera);
         assert_eq!(s.first_person_sensitivity, 100);
         assert_eq!(DEFAULT_WINDOW_WIDTH * 3, DEFAULT_WINDOW_HEIGHT * 4);
+    }
+
+    #[test]
+    fn volumetric_fog_quality_density_and_switches_round_trip() {
+        use FogQuality::*;
+        assert_eq!(Off.label(), "Off");
+        assert_eq!(Experimental.label(), "Experimental");
+        assert_eq!(Off.step(-1), Ultra);
+        assert_eq!(Ultra.step(1), Off);
+        assert_eq!(Medium.step(0), Medium);
+        assert_eq!(Experimental.step(1), Medium);
+        assert_eq!(FogQuality::parse_value("experimental"), Some(Experimental));
+        assert_eq!(FogQuality::parse_value("unknown"), None);
+
+        let settings = Kq8rSettings::parse(
+            b"rt_fog = experimental\nrt_fog_density = 175\nrt_fog_ground = off\nrt_fog_sun = false\nrt_fog_local = yes\n",
+        );
+        assert_eq!(settings.rt_fog, Experimental);
+        assert_eq!(settings.rt_fog_density, 175);
+        assert!(!settings.rt_fog_ground);
+        assert!(!settings.rt_fog_sun);
+        assert!(settings.rt_fog_local);
+        assert_eq!(Kq8rSettings::parse(settings.format().as_bytes()), settings);
+
+        for value in ["24", "26", "201", "invalid"] {
+            let config = format!("rt_fog_density = {value}");
+            assert_eq!(Kq8rSettings::parse(config.as_bytes()).rt_fog_density, 100);
+        }
     }
 
     #[test]
@@ -1259,6 +1382,11 @@ mod tests {
             rt_metal_highlights: false,
             rt_plate_scales: false,
             rt_stats_overlay: false,
+            rt_fog: FogQuality::High,
+            rt_fog_density: 125,
+            rt_fog_ground: false,
+            rt_fog_sun: true,
+            rt_fog_local: false,
         };
         let text = original.format();
         let parsed = Kq8rSettings::parse(text.as_bytes());

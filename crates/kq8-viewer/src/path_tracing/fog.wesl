@@ -16,7 +16,7 @@ struct Camera {
     map_info: vec4<f32>,
     to_sun: vec4f,
     sunlight: vec4f,
-    local: vec4f,
+    local: vec4f, // emitter count, density scale, ground mist enabled, reserved
     lights: array<LocalLight, 128>,
 }
 
@@ -69,7 +69,7 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
     let near = smoothstep(12.0, 56.0, distance);
     let air = 0.00094 * smoothstep(20.0, 85.0, distance);
     var mist = 0.0;
-    if h < 11.8 {
+    if camera.local.z > 0.0 && h < 11.8 {
         let wind = vec3f(1.34, 0.0, -0.55) * camera.map_info.w;
         let broad = noise((p - wind) * vec3f(0.019, 0.065, 0.019));
         let middle = noise((p - wind * 1.15) * vec3f(0.052, 0.16, 0.052));
@@ -81,7 +81,7 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
         let pooling = 1.0 + 0.50 * land.y + 0.40 * land.z;
         mist = (0.00105 + 0.00525 * cloud) * low * pooling;
     }
-    return vec2f(air, mist) * near * land.w;
+    return vec2f(air, mist) * near * land.w * camera.local.y;
 }
 
 @group(1) @binding(0) var world: acceleration_structure;
