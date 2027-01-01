@@ -25,6 +25,8 @@ struct Camera {
     air: vec4f, // linear RGB, density multiplier
     mist: vec4f, // linear RGB, density multiplier
     landscape: vec4f, // water and hollow weights, wind along X and Z
+    shafts: vec4f, // linear shaft tint and indoor air weight
+    vaults: array<vec4f, 5>,
     wake_min: vec4f,
     wake_max: vec4f,
     paths: array<FootPath, 18>,
@@ -100,13 +102,16 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
     let b = mix(sample_node(i + width, p.y), sample_node(i + width + 1u, p.y), f.x);
     let land = mix(a, b, f.y);
     let h = p.y - land.x;
-    if h < 0.0 || land.w == 0.0 { return vec2f(0.0); }
+    let exposure = mix(land.w, 1.0, camera.shafts.w);
+    if h < 0.0 || exposure == 0.0 { return vec2f(0.0); }
 
     // The tallest wisps fade out just below first-person eye height.
     let near = smoothstep(12.0, 56.0, distance);
-    let air = 0.00094 * camera.air.w * smoothstep(20.0, 85.0, distance);
+    // Shorter sight lines in enclosed rooms. Only thin air survives a roof.
+    let indoor = camera.shafts.w;
+    let air = 0.00094 * camera.air.w * smoothstep(20.0 - 16.0 * indoor, 85.0 - 57.0 * indoor, distance);
     var mist = 0.0;
-    if camera.local.z > 0.0 && h < 11.8 {
+    if camera.local.z > 0.0 && h < 11.8 && land.w > 0.0 {
         let wind = vec3f(camera.landscape.z, 0.0, camera.landscape.w) * camera.map_info.w;
         let broad = noise((p - wind) * vec3f(0.019, 0.065, 0.019));
         let middle = noise((p - wind * 1.15) * vec3f(0.052, 0.16, 0.052));
@@ -124,10 +129,10 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
             // on the two narrow banks. Retain terrain, shelter and density.
             let disturbed = mist * (1.0 - 0.96 * wake.x);
             let bank = (0.00225 + 2.1 * mist) * wake.y * smoothstep(6.0, 24.0, distance);
-            return vec2f(air * near, disturbed * near + bank) * land.w * camera.local.y;
+            return vec2f(air * near * exposure, (disturbed * near + bank) * land.w) * camera.local.y;
         }
     }
-    return vec2f(air, mist) * near * land.w * camera.local.y;
+    return vec2f(air, mist) * near * vec2f(exposure, land.w) * camera.local.y;
 }
 
 @group(1) @binding(0) var world: acceleration_structure;
@@ -147,7 +152,32 @@ fn shaft_light(ray: vec3f) -> vec3f {
     let cosine = clamp(dot(ray, camera.to_sun.xyz), -1.0, 1.0);
     let d = 1.0 + g * g - 2.0 * g * cosine;
     let phase = (1.0 - g * g) / (d * sqrt(d));
-    return camera.sunlight.rgb * vec3f(0.024, 0.029, 0.035) * phase;
+    return camera.sunlight.rgb * camera.shafts.rgb * phase;
+}
+
+// The castle is sealed. Project soft pools from just inside the vaults.
+// Stop the shadow ray at the source so the roof above cannot block it.
+fn shaft_visibility(p: vec3f) -> f32 {
+    let dir = camera.to_sun.xyz;
+    var limit = 10000.0;
+    var weight = 1.0;
+    if camera.vaults[0].w > 0.0 {
+        weight = 0.0;
+        for (var i = 0u; i < 5u; i++) {
+            let v = camera.vaults[i];
+            let t = (v.z - p.y) / max(dir.y, 0.001);
+            if t <= 0.01 { continue; }
+            let offset = (p.xz + dir.xz * t - v.xy) / v.w;
+            let r2 = dot(offset, offset);
+            if r2 < 1.0 {
+                weight = (1.0 - smoothstep(0.10, 1.0, r2)) * smoothstep(0.01, 4.0, t);
+                limit = t;
+                break;
+            }
+        }
+        if weight == 0.0 { return 0.0; }
+    }
+    return select(0.0, weight, unblocked(p, dir, limit));
 }
 
 fn local_light(p: vec3f) -> vec3f {
@@ -216,8 +246,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let through = exp(-total);
         var tint = mix(camera.air.rgb, camera.mist.rgb, mist / max(total, 1e-8));
         if total > 0.0 {
-            if any(sun > vec3f(0.0)) && unblocked(p, camera.to_sun.xyz, 10000.0) {
-                tint += sun;
+            if any(sun > vec3f(0.0)) {
+                tint += sun * shaft_visibility(p);
             }
             if camera.local.x > 0.0 {
                 tint += local_light(p);

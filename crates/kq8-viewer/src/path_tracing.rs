@@ -161,6 +161,11 @@ pub fn check_display(
             } else {
                 None
             };
+            if sunlight.is_some() && profile == fog::Profile::CastleD {
+                // The stock sun cannot reach these halls and the fixtures have
+                // no point lights. Retain most of the original wall light map.
+                world.resource_mut::<crate::object_light::ObjectLight>().baked_wall_weight = 0.75;
+            }
             let fog_buildings = if sunlight.is_some() { vertices.split_off(3 * ground_count) } else { Vec::new() };
             world.insert_resource(DisplayScene { profile, sunlight, fog_buildings, fog_pass: None });
             report(format!("display rays bake=off terrain={ground_count} buildings={buildings} hits at 10cm +/-2mm ground={g}/64 buildings={b}/64 setup={}ms", started.elapsed().as_millis()));
@@ -1877,6 +1882,9 @@ pub fn toggle(
 
 #[cfg(test)]
 mod pub_probe;
+
+#[cfg(test)]
+mod castle_probe;
 
 #[cfg(test)]
 mod tests {

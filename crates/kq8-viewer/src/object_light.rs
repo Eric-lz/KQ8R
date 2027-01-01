@@ -709,6 +709,8 @@ pub struct ObjectLight {
     pub brightness: f32,
     /// None outside diagnostics. Zero compares with normal lighting.
     pub surface_view: Option<u32>,
+    /// Weight of the authored wall lighting in live traced mode.
+    pub baked_wall_weight: f32,
     pub sun_image: Option<Handle<Image>>,
     pub sun_geometry: Option<Handle<Image>>,
     pub fog_volume: Option<Handle<Image>>,
@@ -735,6 +737,7 @@ impl ObjectLight {
             haze_on,
             brightness: 1.0,
             surface_view: None,
+            baked_wall_weight: 0.,
             sun_image: None,
             sun_geometry: None,
             fog_volume: None,

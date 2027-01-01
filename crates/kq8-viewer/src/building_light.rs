@@ -229,6 +229,7 @@ pub struct Settings {
     /// Game units per Bevy unit.
     pub game_units: f32,
     pub surface_view: u32,
+    pub baked_wall_weight: f32,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -343,6 +344,7 @@ pub fn building_material(
             haze_solid: 0,
             game_units: UNITS_PER_METRE,
             surface_view: light.surface_view.unwrap_or(0),
+            baked_wall_weight: light.baked_wall_weight,
         },
         texture,
         light: light_image,

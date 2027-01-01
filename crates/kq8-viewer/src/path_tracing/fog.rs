@@ -13,7 +13,18 @@ pub(super) mod wake;
 pub(super) enum Profile {
     Daventry,
     Swamp,
+    CastleD,
 }
+
+// Virtual sources inside the two vaulted halls, in renderer coordinates.
+// Each row is an X/Z centre, height and radius. See castle_probe for clearance.
+const VAULTS: [[f32; 4]; 5] = [
+    [110., -930., 40., 7.],
+    [190., -930., 40., 7.],
+    [325., -941., 40., 9.],
+    [380., -962., 40., 9.],
+    [435., -941., 40., 9.],
+];
 
 impl Profile {
     pub(super) fn for_world(name: &str) -> Option<Self> {
@@ -21,6 +32,8 @@ impl Profile {
             Some(Self::Daventry)
         } else if name.eq_ignore_ascii_case("Swamp") {
             Some(Self::Swamp)
+        } else if name.eq_ignore_ascii_case("CastleD") {
+            Some(Self::CastleD)
         } else {
             None
         }
@@ -28,17 +41,26 @@ impl Profile {
 
     // Linear air and mist colours with density multipliers, then water and
     // hollow weights and horizontal wind velocity in Bevy units per second.
-    fn rows(self) -> [[f32; 4]; 3] {
+    // The final row sets the shaft tint and how much air remains under roofs.
+    fn rows(self) -> [[f32; 4]; 4] {
         match self {
             Self::Daventry => [
                 [0.036, 0.049, 0.064, 1.0],
                 [0.048, 0.065, 0.086, 1.0],
                 [0.50, 0.40, 1.34, -0.55],
+                [0.024, 0.029, 0.035, 0.0],
             ],
             Self::Swamp => [
                 [0.049, 0.064, 0.027, 1.05],
                 [0.072, 0.095, 0.042, 1.25],
                 [0.95, 0.60, 1.34 * 0.65, -0.55 * 0.65],
+                [0.024, 0.029, 0.035, 0.0],
+            ],
+            Self::CastleD => [
+                [0.018, 0.023, 0.034, 0.75],
+                [0.028, 0.036, 0.052, 0.10],
+                [0.0, 0.0, 0.25, -0.12],
+                [0.105, 0.155, 0.245, 1.0],
             ],
         }
     }
@@ -193,9 +215,10 @@ impl History {
 
 const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy units
 
-// Eight camera and sun rows, one control row, three profile rows, the wake
+// Eight camera and sun rows, one control row, four profile rows, vaults, the wake
 // and three rows per active emitter. Keep in sync with Camera in fog.wesl.
-const WAKE_START: usize = 12;
+const VAULT_START: usize = 13;
+const WAKE_START: usize = VAULT_START + VAULTS.len();
 const LIGHT_START: usize = WAKE_START + wake::ROWS;
 const ROWS: usize = LIGHT_START + 3 * MAX_LIGHTS;
 
@@ -316,7 +339,10 @@ impl Fog {
             settings.ground as u8 as f32,
             segments as f32,
         ];
-        camera[9..WAKE_START].copy_from_slice(&self.profile.rows());
+        camera[9..VAULT_START].copy_from_slice(&self.profile.rows());
+        if self.profile == Profile::CastleD {
+            camera[VAULT_START..WAKE_START].copy_from_slice(&VAULTS);
+        }
         history.frames += 1;
         let n = history.frames;
         if self.timer.is_none() && history.unchanged(&camera[..end], revision) {

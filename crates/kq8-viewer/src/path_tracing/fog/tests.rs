@@ -11,6 +11,8 @@ fn high() -> Settings {
 fn profile_for_world() {
     assert_eq!(Profile::for_world("DAVENTRY"), Some(Profile::Daventry));
     assert_eq!(Profile::for_world("sWaMp"), Some(Profile::Swamp));
+    assert_eq!(Profile::for_world("CaStLeD"), Some(Profile::CastleD));
+    assert_eq!(Profile::for_world("DeadCity"), None);
     assert_eq!(Profile::for_world("Swamp2"), None);
     assert_eq!(Profile::for_world(""), None);
 }
@@ -647,5 +649,70 @@ fn chase_wake() {
                 );
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries and stock CastleD data in KQ8_GAME_DIR"]
+fn castle_vaults() {
+    use super::super::{Log, display_coordinates, load, triangles};
+    let game = kq8_data::GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
+    let world = load::World::open(&game, "CastleD").unwrap();
+    let mut log = Log::create("castle-vaults").unwrap();
+    log.quiet = true;
+    let ground = load::load_ground(&game, &world, &mut log).unwrap();
+    let objects = load::load_objects(&game, &world, &ground.terrain, &mut log, None, None);
+    let (mut vertices, count) = triangles(&ground, &objects, false);
+    display_coordinates(&mut vertices);
+    let map = FogMap::build(&ground.terrain, &vertices[3 * count..]);
+    let (device, queue) = ray_device();
+    let scene = Scene::from_triangles(&device, &queue, &vertices);
+    let mut fog = Fog::new(&device, &map, &scene.tree);
+    fog.profile = Profile::CastleD;
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
+    let view = volume.create_view(&default());
+    let sample = |eye: Vec3, sun: bool, density| {
+        let direction = Vec3::new(0., 0.66, 1.).normalize().extend(0.).to_array();
+        fog.draw(
+            Settings {
+                sun,
+                density,
+                ground: false,
+                ..high()
+            },
+            &wake::Wake::default(),
+            &mut History::default(),
+            0,
+            &device,
+            &queue,
+            &view,
+            Mat4::from_translation(eye)
+                * Mat4::from_rotation_y(std::f32::consts::PI)
+                * world_from_clip(Vec3::ZERO, 0.),
+            eye,
+            0.,
+            [direction, [1.6, 1.6, 1.6, 0.]],
+            &[],
+        );
+        read_rays(&device, &queue, &volume)
+    };
+    // Across the hall toward the angled light, then inside the enclosed passage.
+    for (eye, shaft) in [
+        (Vec3::new(325., 13., -1025.), true),
+        (Vec3::new(265.45, 13., -983.11), false),
+    ] {
+        let ambient = sample(eye, false, 100);
+        let lit = sample(eye, true, 100);
+        let dense = sample(eye, true, 200);
+        let slice = 32 * 32;
+        let centre = slice - 16;
+        println!(
+            "Castle eye={eye:?} ambient={:?} lit={:?} density200={:?}",
+            ambient[centre], lit[centre], dense[centre]
+        );
+        assert!(lit[centre][3] < CLEAR[3] && dense[centre][3] < lit[centre][3]);
+        assert_eq!(ambient[centre][3], lit[centre][3]);
+        assert_eq!(lit[centre][2] > ambient[centre][2], shaft);
+        assert!(lit[centre][2] > lit[centre][0]);
     }
 }

@@ -34,6 +34,7 @@ struct Settings {
     // Game units per Bevy unit.
     game_units: f32,
     surface_view: u32,
+    baked_wall_weight: f32,
 };
 
 // Shared world haze buffer (`object_light.rs::HazeBuffer`).
@@ -274,7 +275,8 @@ fn fragment(in: WallVertex) -> @location(0) vec4<f32> {
             return vec4f(screen_to_linear(tag), colour.a);
         }
         if sun.quality != 0u {
-            lit = enhanced;
+            // Enclosed rooms can have painted lighting with no live emitters.
+            lit = mix(enhanced, lit, settings.baked_wall_weight);
         }
     }
     if haze_params.colour_on.w > 0.5 {

@@ -1,6 +1,6 @@
 # What works, in detail
 
-Enhanced live ray tracing supports Daventry and the Swamp. [Volumetric Fog](VOLUMETRIC-FOG.md) uses shared settings with blue-gray mist in Daventry and slower olive mist over Swamp water and low ground.
+Enhanced live ray tracing supports Daventry, the Swamp and CastleD. [Volumetric Fog](VOLUMETRIC-FOG.md) uses shared settings with blue-gray mist in Daventry, slower olive mist over Swamp water and low ground, and cool shafts in the castle halls.
 
 Enhanced path tracing samples sunlight across the branches of large static pines in Daventry, including the exposed areas between shaded edges.
 

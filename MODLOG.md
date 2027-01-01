@@ -3,6 +3,32 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Cool shafts inside CastleD (step 7b)
+
+- **Changed** — Enabled live CastleD tracing, with thin indoor air and five cool virtual sources in the high halls. Ground mist still respects roofs. Traced walls retain 75% of their stock lighting. See [review commands](docs/VOLUMETRIC-FOG.md).
+- **Why** — The first survey counted exposed rooftops and overstated indoor sunlight. Restricting it to covered floors with headroom gave 18,273 blocked paths out of 18,273. There were no active point lights at startup. Rays to the virtual sources stop inside the vaults so masonry still blocks them.
+- **Tested how** — From the path-tracing worktree in PowerShell, after the release build in the guide.
+
+```powershell
+$env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog castle_probe fog_water_survives water_material --include-ignored --nocapture
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- building_light::tests object_light::tests
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+$exe = (Resolve-Path target/release/kq8r.exe).Path
+$view = @('--game',$env:KQ8_GAME_DIR,'--world','CastleD','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--dynamic','on','--pt-fog-quality','high','--god')
+$trip = @('--frames','5600','--command','setHaze 5000,20','--console','save test,45','--console','goworld Swamp,65','--console','goworld DeadCity,85','--console','load test,110')
+Push-Location (New-Item -ItemType Directory -Force target/castle-review).FullName
+try {
+    & $exe @view --at 32500,102500,0 --camera modern --pt-fog-profile --frames 100
+    & $exe @view @trip
+    & $exe @view @trip --original
+} finally { Pop-Location }
+```
+
+- **Result** — 20 fog, water and geometry tests and 14 lighting tests passed. Release and no-default-feature checks passed with the existing unused method warning. At 6,000 units the GPU measured stronger blue light in the hall with unchanged transmission. The starting passage remained at ambient. High took 0.168 ms median and 0.399 ms at the 95th percentile for fog alone. Both modes travelled CastleD to Swamp to DeadCity and loaded CastleD with haze 5,000 and visibility 7,500. Enhanced skipped DeadCity. Original logged only the bypass. The first menu script lacked its launch variables. The corrected run verified F2, Direct Sun, sunlight and ground toggles, persistent 125% density, fog Off and forced Original with hotkeys.
+- **Still broken** — The player noted that the shafts have no visible source in the sealed ceiling and chose to keep them for now. DX12 **not tested**.
+- **Next** — Consider subtle IceWorld mist. See the updated world survey for exclusions.
+
 ## 2027-01-01 - Swamp live tracing and volumetric fog profiles (step 7a)
 
 - **Changed** — Select the live profile on world load. Share the shader and controls. Retain Daventry values. Add slower olive Swamp mist, stronger pooling and a wet mask shared by swamp and clean water. Other worlds, the old bake and Original keep their prior paths.

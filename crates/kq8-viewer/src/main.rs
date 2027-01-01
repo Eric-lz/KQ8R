@@ -672,12 +672,12 @@ Showing things:
   --original                 classic 1998 mode (original menus & options, M7 settings disabled)
   --path-tracing             enhanced Daventry ground lighting (requires path-tracing build, ] compares)
   --pt-surfaces              Daventry surface diagnostics without baking (path-tracing build, ] cycles)
-  --pt-rays                  check Daventry or Swamp ray hits on the display GPU without baking (path-tracing build)
+  --pt-rays                  check Daventry, Swamp or CastleD ray hits on the display GPU without baking (path-tracing build)
   --pt-fog-quality LEVEL     off, medium, high, ultra or experimental
   --pt-fog-profile           time 32 fog passes after warmup (1920x1080 with --turbo)
-  --pt-fog                   opt into Daventry or Swamp volumetric mist with live tracing and Enhanced height fog
-  --pt-sun                   Daventry or Swamp real-time sunlight and shadows (path-tracing build, ] compares)
-  --pt-bounce                Daventry or Swamp bounce mode ([ steps depth, Shift+[ reverses, ] compares)
+  --pt-fog                   opt into Daventry, Swamp or CastleD volumetric mist with live tracing and Enhanced height fog
+  --pt-sun                   Daventry, Swamp or CastleD real-time sunlight and shadows (path-tracing build, ] compares)
+  --pt-bounce                Daventry, Swamp or CastleD bounce mode ([ steps depth, Shift+[ reverses, ] compares)
   --pt-ambient MODE          bounce shadow fill off, flat or ao (default). Backslash cycles
   --pt-fill N                shadow fill level (0.001..0.1, default 0.02). Shift+Backslash steps
   --pt-light-range N         bounce light reach multiplier (1..16, default 8, extension capped at 65 m, pub chandelier 96 m)
