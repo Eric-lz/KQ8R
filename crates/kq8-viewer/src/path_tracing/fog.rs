@@ -1,4 +1,4 @@
-//! Camera-aligned illuminated fog in Daventry. Each texel stores accumulated
+//! Camera-aligned illuminated fog. Each texel stores accumulated
 //! linear light in RGB and the fraction of surface light still visible in A.
 use super::{MAX_LIGHTS, fog_map::FogMap};
 use bevy::{asset::RenderAssetUsages, image::ImageSampler, prelude::*};
@@ -8,6 +8,41 @@ use kq8_core::kq8r_settings::{FogQuality, Kq8rSettings};
 use std::sync::Arc;
 mod timing;
 pub(super) mod wake;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Profile {
+    Daventry,
+    Swamp,
+}
+
+impl Profile {
+    pub(super) fn for_world(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("Daventry") {
+            Some(Self::Daventry)
+        } else if name.eq_ignore_ascii_case("Swamp") {
+            Some(Self::Swamp)
+        } else {
+            None
+        }
+    }
+
+    // Linear air and mist colours with density multipliers, then water and
+    // hollow weights and horizontal wind velocity in Bevy units per second.
+    fn rows(self) -> [[f32; 4]; 3] {
+        match self {
+            Self::Daventry => [
+                [0.036, 0.049, 0.064, 1.0],
+                [0.048, 0.065, 0.086, 1.0],
+                [0.50, 0.40, 1.34, -0.55],
+            ],
+            Self::Swamp => [
+                [0.049, 0.064, 0.027, 1.05],
+                [0.072, 0.095, 0.042, 1.25],
+                [0.95, 0.60, 1.34 * 0.65, -0.55 * 0.65],
+            ],
+        }
+    }
+}
 
 const fn size(quality: FogQuality) -> wgpu::Extent3d {
     let (width, height, depth_or_array_layers) = match quality {
@@ -76,6 +111,7 @@ pub(super) fn sync(
         settings = Settings::default();
     }
     let super::DisplayScene {
+        profile,
         sunlight,
         fog_buildings,
         fog_pass,
@@ -91,7 +127,7 @@ pub(super) fn sync(
         .log
         .lock()
         .unwrap()
-        .summary(format!("PT: fog settings {settings:?}"));
+        .summary(format!("PT: fog settings {settings:?} profile={profile:?}"));
     if !resize {
         return;
     }
@@ -104,6 +140,7 @@ pub(super) fn sync(
             let mut pass = frame
                 .pass
                 .with_shadow_tree(|tree| Fog::new(device.wgpu_device(), &map, tree));
+            pass.profile = *profile;
             if launch.1 {
                 pass.timer = timing::Timer::new(device.wgpu_device());
                 if pass.timer.is_none() {
@@ -156,12 +193,14 @@ impl History {
 
 const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy units
 
-// Eight camera and sun rows, one control row, the wake and the surface pass's
-// three rows per active emitter. Keep in sync with Camera in fog.wesl.
-const LIGHT_START: usize = 9 + wake::ROWS;
+// Eight camera and sun rows, one control row, three profile rows, the wake
+// and three rows per active emitter. Keep in sync with Camera in fog.wesl.
+const WAKE_START: usize = 12;
+const LIGHT_START: usize = WAKE_START + wake::ROWS;
 const ROWS: usize = LIGHT_START + 3 * MAX_LIGHTS;
 
 pub(super) struct Fog {
+    pub(super) profile: Profile,
     timer: Option<timing::Timer>,
     pipeline: wgpu::ComputePipeline,
     scene: wgpu::BindGroup,
@@ -187,13 +226,13 @@ impl Fog {
 
     pub(super) fn new(device: &wgpu::Device, map: &FogMap, tree: &wgpu::Tlas) -> Self {
         let terrain = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Daventry fog terrain and cover"),
+            label: Some("fog terrain and cover"),
             contents: bytemuck::cast_slice(&map.cells),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let map_info = [map.width as f32, map.height as f32, map.spacing.recip()];
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Daventry fog"),
+            label: Some("volumetric fog"),
             source: wgpu::ShaderSource::Wgsl(include_str!("fog.wesl").into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -219,6 +258,7 @@ impl Fog {
             mapped_at_creation: false,
         });
         Self {
+            profile: Profile::Daventry,
             timer: None,
             pipeline,
             scene,
@@ -266,7 +306,7 @@ impl Fog {
         }
         let nearby = (end - LIGHT_START) / 3;
         let segments = if settings.interactive && settings.ground {
-            wake.pack(&mut camera[9..LIGHT_START])
+            wake.pack(&mut camera[WAKE_START..LIGHT_START])
         } else {
             0
         };
@@ -276,6 +316,7 @@ impl Fog {
             settings.ground as u8 as f32,
             segments as f32,
         ];
+        camera[9..WAKE_START].copy_from_slice(&self.profile.rows());
         history.frames += 1;
         let n = history.frames;
         if self.timer.is_none() && history.unchanged(&camera[..end], revision) {
@@ -308,7 +349,7 @@ impl Fog {
         let mut encoder = device.create_command_encoder(&default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Daventry fog"),
+                label: Some("volumetric fog"),
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(n)),
             });
             pass.set_pipeline(&self.pipeline);

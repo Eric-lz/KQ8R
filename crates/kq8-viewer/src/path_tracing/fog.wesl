@@ -22,6 +22,9 @@ struct Camera {
     to_sun: vec4f,
     sunlight: vec4f,
     local: vec4f, // emitter count, density scale, ground mist enabled, path count
+    air: vec4f, // linear RGB, density multiplier
+    mist: vec4f, // linear RGB, density multiplier
+    landscape: vec4f, // water and hollow weights, wind along X and Z
     wake_min: vec4f,
     wake_max: vec4f,
     paths: array<FootPath, 18>,
@@ -101,10 +104,10 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
 
     // The tallest wisps fade out just below first-person eye height.
     let near = smoothstep(12.0, 56.0, distance);
-    let air = 0.00094 * smoothstep(20.0, 85.0, distance);
+    let air = 0.00094 * camera.air.w * smoothstep(20.0, 85.0, distance);
     var mist = 0.0;
     if camera.local.z > 0.0 && h < 11.8 {
-        let wind = vec3f(1.34, 0.0, -0.55) * camera.map_info.w;
+        let wind = vec3f(camera.landscape.z, 0.0, camera.landscape.w) * camera.map_info.w;
         let broad = noise((p - wind) * vec3f(0.019, 0.065, 0.019));
         let middle = noise((p - wind * 1.15) * vec3f(0.052, 0.16, 0.052));
         let fine = noise((p - wind * 1.34) * vec3f(0.128, 0.25, 0.128));
@@ -112,8 +115,8 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
         // Raise the dense core of occasional patches to chest level.
         let crest = smoothstep(0.52, 0.98, cloud);
         let low = 1.0 - smoothstep(3.0 + 4.0 * crest, 7.5 + 4.3 * crest, h);
-        let pooling = 1.0 + 0.50 * land.y + 0.40 * land.z;
-        mist = (0.00105 + 0.00525 * cloud) * low * pooling;
+        let pooling = 1.0 + camera.landscape.x * land.y + camera.landscape.y * land.z;
+        mist = (0.00105 + 0.00525 * cloud) * low * pooling * camera.mist.w;
         if camera.local.w > 0.0 {
             let wake = wake_weights(p, (fine + middle - 1.0) * 1.4);
             // The usual fade near the camera hides most of a short wake.
@@ -197,8 +200,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let sun = shaft_light(ray);
     let step_length = camera.eye_and_range.w / f32(size.z);
 
-    let ambient = vec3<f32>(0.036, 0.049, 0.064); // linear blue-gray
-    let mist_colour = vec3f(0.048, 0.065, 0.086);
     var transmission = 1.0;
     var scattered = vec3f(0.0);
     var mist_depth = 0.0;
@@ -213,7 +214,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         mist_depth += mist;
         let total = depth.x + mist;
         let through = exp(-total);
-        var tint = mix(ambient, mist_colour, mist / max(total, 1e-8));
+        var tint = mix(camera.air.rgb, camera.mist.rgb, mist / max(total, 1e-8));
         if total > 0.0 {
             if any(sun > vec3f(0.0)) && unblocked(p, camera.to_sun.xyz, 10000.0) {
                 tint += sun;

@@ -1,4 +1,4 @@
-//! Daventry sunlight and diffuse bounce, diagnostics and the earlier terrain bake.
+//! Live sunlight and diffuse bounce, diagnostics and the earlier terrain bake.
 //! The normal ground renderer owns both the result and the comparison map.
 use crate::{light_view, load, BounceMaterial, Log, Shared};
 use bevy::prelude::*;
@@ -46,9 +46,11 @@ fn packed(light: [f32; 4]) -> u16 {
     (g << 12) | (r << 8) | (g << 4) | b
 }
 
-fn plain_water(flags: u32) -> bool {
-    use kq8_data::envinfo::{FIRE, ICE, LIQUID, WATER};
-    flags & (LIQUID | ICE | FIRE) == WATER
+fn reflective_water(flags: u32) -> bool {
+    use kq8_data::envinfo::{FIRE, ICE, LIQUID, SWAMP, WATER};
+    // The kettle swaps swamp for clean water in place. Both are wet before
+    // and after a reload, so neither fog nor reflections need a scene rebuild.
+    matches!(flags & (LIQUID | ICE | FIRE), WATER | SWAMP)
 }
 
 fn terrain_vertices(ground: &load::Ground, water: bool) -> Vec<Vertex> {
@@ -60,7 +62,7 @@ fn terrain_vertices(ground: &load::Ground, water: bool) -> Vec<Vertex> {
             // A texture group can span both banks and water. Classify each square.
             let (x, y) = t.square;
             let mut paint = rgb;
-            if water && ground.terrain.square_flags.get(y * width + x).is_some_and(|&f| plain_water(f)) {
+            if water && ground.terrain.square_flags.get(y * width + x).is_some_and(|&f| reflective_water(f)) {
                 paint[3] = -1.;
             }
             add(&mut vertices, t.positions, paint);
@@ -99,6 +101,7 @@ fn triangles(ground: &load::Ground, objects: &load::Objects, water: bool) -> (Ve
 /// Own the GPU buffers until this world is torn down.
 #[derive(Resource)]
 pub struct DisplayScene {
+    profile: fog::Profile,
     sunlight: Option<SunFrame>,
     fog_buildings: Vec<Vertex>,
     fog_pass: Option<Arc<fog::Fog>>,
@@ -122,10 +125,10 @@ pub fn check_display(
     use bevy::render::renderer::{RenderDevice, RenderQueue};
     let log = world.resource::<Shared>().log.clone();
     let report = |message: String| log.lock().unwrap().summary(format!("PT: {message}"));
-    if !name.eq_ignore_ascii_case("Daventry") {
+    let Some(profile) = fog::Profile::for_world(name) else {
         report(format!("display rays skipped in {name}"));
         return;
-    }
+    };
     let (Some(device), Some(queue)) = (
         world.get_resource::<RenderDevice>(),
         world.get_resource::<RenderQueue>(),
@@ -159,7 +162,7 @@ pub fn check_display(
                 None
             };
             let fog_buildings = if sunlight.is_some() { vertices.split_off(3 * ground_count) } else { Vec::new() };
-            world.insert_resource(DisplayScene { sunlight, fog_buildings, fog_pass: None });
+            world.insert_resource(DisplayScene { profile, sunlight, fog_buildings, fog_pass: None });
             report(format!("display rays bake=off terrain={ground_count} buildings={buildings} hits at 10cm +/-2mm ground={g}/64 buildings={b}/64 setup={}ms", started.elapsed().as_millis()));
         }
         Err(e) => report(format!(
@@ -1882,28 +1885,49 @@ mod tests {
     #[test]
     #[ignore = "requires stock Daventry data in KQ8_GAME_DIR"]
     fn daventry_water_material() {
+        check_water_material("Daventry", 197);
+    }
+
+    #[test]
+    #[ignore = "requires stock Swamp data in KQ8_GAME_DIR"]
+    fn swamp_water_material() {
+        check_water_material("Swamp", 676 + 153);
+    }
+
+    fn check_water_material(name: &str, squares: usize) {
         let game = kq8_data::GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
-        let world = load::World::open(&game, "Daventry").unwrap();
-        let mut log = Log::create("water-material").unwrap();
+        let world = load::World::open(&game, name).unwrap();
+        let mut log = Log::create(&format!("water-material-{name}")).unwrap();
         log.quiet = true;
         let ground = load::load_ground(&game, &world, &mut log).unwrap();
         // Locate a dry bank looking north over several water squares.
         let (width, _) = ground.terrain.squares();
         let size = ground.terrain.settings.square_size();
         let flags = &ground.terrain.square_flags;
-        let (i, span) = (0..flags.len()).filter(|&i| !plain_water(flags[i]))
-            .map(|i| (i, flags[i..].iter().step_by(width).skip(1).take_while(|&&f| plain_water(f)).count()))
+        let (i, span) = (0..flags.len()).filter(|&i| !reflective_water(flags[i]))
+            .map(|i| (i, flags[i..].iter().step_by(width).skip(1).take_while(|&&f| reflective_water(f)).count()))
             .max_by_key(|&(_, span)| span).unwrap();
-        println!("bank x={} y={} span={span}", (i % width) as f32 * size + size * 0.5, (i / width) as f32 * size + size * 0.9);
+        println!("{name} bank x={} y={} span={span}", (i % width) as f32 * size + size * 0.5, (i / width) as f32 * size + size * 0.9);
         let tagged = terrain_vertices(&ground, true);
         let matte = terrain_vertices(&ground, false);
         let wet = tagged.iter().filter(|v| v[1][3] < 0.).count();
-        println!("plain water triangles={} total={}", wet / 3, tagged.len() / 3);
-        assert_eq!(wet, 197 * 6);
+        println!("{name} wet triangles={} total={}", wet / 3, tagged.len() / 3);
+        assert_eq!(wet, squares * 6);
         assert_eq!(tagged.len(), matte.len());
         for (mut a, b) in tagged.into_iter().zip(matte) {
             a[1][3] = 0.;
             assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn fog_water_survives_the_swamp_cure() {
+        use kq8_data::envinfo::{FAST_POISON, FIRE, ICE, POISON, SWAMP, WATER};
+        for wet in [SWAMP, WATER] {
+            assert!(reflective_water(wet));
+        }
+        for dry in [0, POISON, FAST_POISON, ICE | WATER, FIRE | SWAMP] {
+            assert!(!reflective_water(dry));
         }
     }
 

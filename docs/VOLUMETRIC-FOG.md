@@ -1,5 +1,41 @@
 # Volumetric fog for the path-tracing branch
 
+## Try step 7a in the Swamp
+
+For a second test position near the swamp bubbles, append `--at 178103,66000,0 --camera modern --god` to the launch command. Press F2 to switch cameras.
+
+From the path-tracing worktree, use Enhanced Atmospheric Fog and enable Height Fog. Start with density at 100%.
+
+```powershell
+cargo build --release --offline --locked -p kq8-viewer --bin kq8r
+.\target\release\kq8r.exe --game ..\..\MASK --world Swamp --renderer vulkan --pt-bounces 1 --dynamic on --pt-fog-quality high
+```
+
+Look for slowly drifting olive patches that thicken over water and in hollows. Check Connor's feet and face with F2 and compare Ground Mist on and off in Options > Graphics > Volumetric Fog. Try the same command with Daventry for the existing blue-gray mist, or CastleD for ordinary lighting. Append `--original` to bypass both effects. Use `--pt-fog-quality off` to keep tracing with the existing distance and height haze.
+
+### How worlds are selected
+
+The live renderer selects a profile in `path_tracing/fog.rs` by the loaded world name, including on return and reload. The list is separate from the existing distance haze presets, which have a fallback even for unknown worlds. A world without a live profile gets no display rays. The old terrain bake and surface-only comparison still target Daventry.
+
+Both profiles share the same grid, vertical reach, wake, user settings and shadow rays. At 100% the Swamp has 5% more thin air and 25% more ground mist before pooling. Water adds up to 95% and hollows up to 60% of that ground density. Wind speed is 65% of Daventry's. These are artistic choices. The stock palette still sets the horizon. The kettle changes 153 swamp squares to clean water. Both count as wet throughout for the static mist map and optional reflections. No save fields change.
+
+The renderer uses the first sun and the world's ambient light. It builds shadows from terrain and opaque buildings plus the existing moving casters. Cutout surfaces can leave holes in shadows. Roof suppression can also hide indoor shafts, so interiors need separate checks before enabling them.
+
+### Survey for later reviews
+
+Stock startup logs report one sun in each world. Colours below are the actual palette matches. These are proposals only. Review one world at a time after the Swamp.
+
+| World | Haze RGB | Ambient RGB (0–1) | What to check |
+| --- | --- | --- | --- |
+| Swamp | 40,48,24 | .30,.30,.30 | 676 water and 153 swamp squares, green portal light at spawn |
+| CastleD | black by default | .50,.50,.50 | Check window openings and the roof mask before adding cool shafts |
+| DeadCity | 0,0,0 | .37,.35,.355 | Haze starts at 9,000 and a local haze zone changes visibility. Keep lava and poison separate from water |
+| Barren | 30,0,0 | .50,.50,.50 | All 603 liquid squares are fast poison or lava. Try red dust above the ground |
+| IceWorld | 72,128,160 | .40,.40,.40 | Hazard flags overlap water. Test pale wind-driven mist separately from snow particles |
+| Snowexit | 32,88,112 | .30,.30,.30 | Separate palette and lighting from IceWorld |
+| Gnome | 0,0,0 | .24,.20,.14 | Warm dim light and no liquid squares. Investigate localized interior haze |
+| temple1–4 | 16,16,16 | .28,.27,.29 in 1–3 and .30,.30,.30 in 4 | Test openings and selective shafts per map |
+
 ## Try step 6
 
 From this worktree in PowerShell with Atmospheric Fog set to Enhanced, Height Fog on and Local Lights on, run
@@ -77,7 +113,7 @@ Check `PT: viewport` and `PT: fog GPU_ms`. Normal play reuses a full grid only w
 cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog --include-ignored --nocapture
 ```
 
-The five GPU tests require Vulkan ray queries. The interactive test holds wind still and checks the path, the denser edge and recovery after stopping. The chase test looks down from 2,000 game units above the ground, 5,000 behind Connor, ending on the ground 500 units behind him. It averages six wind times at High and 100% density. Compared with still mist, the path centre transmitted 0.63 percentage points more light when walking and 1.94 more when running. At the displaced bank, 650 units to the side, transmission fell by 1.53 and 5.78 points respectively. With wind fixed, the samples matched the initial state again after stopping. The local-light test checks an amber light, its shadows, movement, range, colour and removal. The sunlight test places a canopy over half the rays and compares the results with open sky and ambient mist. The three map tests cover the ground mesh, water boundaries, hills and roofs. The GPU test in `crates/kq8-viewer/src/path_tracing/fog/tests.rs` samples 32 rays through synthetic maps. It reports transmission at 50 and 180 renderer units (5,000 and 18,000 game units). Water should obscure more than dry land, a ridge less than a hollow, and a roof should keep the air below clear. Repeating a timestamp should give the same result. Advancing the clock should change the mist.
+The six GPU tests require Vulkan ray queries. The interactive test holds wind still and checks the path, the denser edge and recovery after stopping. The chase test looks down from 2,000 game units above the ground, 5,000 behind Connor, ending on the ground 500 units behind him. It averages six wind times at High and 100% density. Compared with still mist, the path centre transmitted 0.63 percentage points more light when walking and 1.94 more when running. At the displaced bank, 650 units to the side, transmission fell by 1.53 and 5.78 points respectively. With wind fixed, the samples matched the initial state again after stopping. The local-light test checks an amber light, its shadows, movement, range, colour and removal. The sunlight test places a canopy over half the rays and compares the results with open sky and ambient mist. The three map tests cover the ground mesh, water boundaries, hills and roofs. The GPU test in `crates/kq8-viewer/src/path_tracing/fog/tests.rs` samples 32 rays through synthetic maps. It reports transmission at 50 and 180 renderer units (5,000 and 18,000 game units). Water should obscure more than dry land, a ridge less than a hollow, and a roof should keep the air below clear. Repeating a timestamp should give the same result. Advancing the clock should change the mist.
 
 The chase camera test looks down from 2,700 game units above flat ground toward feet and head 5,000 units ahead. It samples every ten seconds over 50 seconds. Mean foot opacity should exceed 3% and head opacity should stay below 3%. These measurements cover the volume alone, before distance haze.
 
@@ -95,7 +131,7 @@ Use a froxel grid, a set of small cells spanning the camera view in width, heigh
 4. **Local lights (implemented).** Add warm lantern and fire scattering, shadows through moving doors and brief spell lighting where supported. Test the village, forest, graveyard and Pub entrance.
 5. **Quality and performance (implemented).** Compare Medium 160 × 90 × 64, High 240 × 135 × 96, Ultra 320 × 180 × 128 and experimental 480 × 270 × 160 at 1080p. Measure GPU cost and slower frames. Try reusing past samples, rejecting them on cuts, loads and rapid light changes to avoid trails. Consider Off/Medium/High/Ultra, density 25–200% (100% baseline), ground mist, volumetric sunlight and local lights. Start with High for development.
 6. **Interaction (implemented for Connor).** Optional, initially off. Displace mist near moving legs and let wakes dissipate. Enemy interaction remains an option for later.
-7. **World profiles.** Castle gets cold window shafts, Swamp green water mist, Dead City sparse near-black haze, Barren reddish dust, Ice World windblown snow, Gnome localized underground haze and temples selective shafts.
+7. **World profiles (Swamp approved).** Castle gets cold window shafts, Swamp green water mist, Dead City sparse near-black haze, Barren reddish dust, Ice World windblown snow, Gnome localized underground haze and temples selective shafts.
 
 ## Checks and tuning targets
 

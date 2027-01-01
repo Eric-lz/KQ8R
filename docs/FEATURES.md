@@ -1,5 +1,7 @@
 # What works, in detail
 
+Enhanced live ray tracing supports Daventry and the Swamp. [Volumetric Fog](VOLUMETRIC-FOG.md) uses shared settings with blue-gray mist in Daventry and slower olive mist over Swamp water and low ground.
+
 Enhanced path tracing samples sunlight across the branches of large static pines in Daventry, including the exposed areas between shaded edges.
 
 The [live plate settings](PATH-TRACING.md#live-plate-settings) adjust shine, roughness, relief and painted shading without a rebuild.

@@ -6,6 +6,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2027-01-01)
 
+- [Volumetric fog step 7a](docs/VOLUMETRIC-FOG.md) adds Swamp live tracing and olive mist. Vulkan GPU checks, settings persistence, transitions through Daventry and CastleD, save/load and Original bypass passed. Player approved Swamp. CastleD is next.
+
 - Enhanced pine lighting verified on Vulkan at pine.26 and pine.27. Original bypass passed. The player confirmed the fix.
 
 - Daventry [volumetric fog step 5](docs/VOLUMETRIC-FOG.md) passed GPU readback, live settings, restart, save/load and Original bypass checks. High at 100% retains the step 4 look and measured 0.669 ms median at the Pub on the RTX 4060 Ti.
@@ -137,6 +139,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
   - Logs: `kq8-artifacts/logs/` in dev mode (`kq8r/` in standalone mode).
 
 ## What doesn't work yet / Untested / Known issues
+
+- Step 7a received visual approval. The full kettle sequence with tracing and DX12 are **not tested**. The stock survey and later dependencies are in the fog guide.
 
 - Daventry mist uses static roof coverage. Porches may be clear and narrow roof edges may leak mist. Local glow is subtle in some areas. Step 6 adds optional Interactive Mist for Connor under Graphics > Volumetric Fog. It starts off and needs Ground Mist. Visual tuning across qualities is not tested. The player approved the softened wake. After softening just the banks, the running chase-camera test showed a 5.78 percentage point drop in transmission at the edge, down from 7.41. Step 7 covers world profiles.
 

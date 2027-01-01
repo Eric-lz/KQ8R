@@ -5500,3 +5500,9 @@ A new world or reload starts with no trail. Large jumps in position or time and 
 ### Interactive Mist visibility follow-up (implemented)
 
 The original camera fade hid nearly all the sideways displacement when looking down to the ground. The updated wake clears a wider centre. Each step spreads two low banks outwards with age. The banks taper along the direction of travel to avoid drawing a ring ahead of Connor. They use a shorter camera fade and follow the drifting noise. Terrain and roof checks, the undisturbed fog and Original stay unchanged. A GPU test now compares rays from the chase camera down to the ground behind Connor.
+
+### Volumetric fog step 7a (implemented, Enhanced live tracing, Swamp)
+
+1. Select a live profile by the actual loaded world. Allow Daventry and Swamp only. Keep the older terrain bake and surface-only diagnostics scoped to Daventry. Reuse the first world sun, ambient colour, existing building and moving shadow geometry, light list and terrain sampling. Missing hardware or sunlight must leave ordinary lighting available.
+2. Feed per-world air and ground colours, strengths, water and hollow weights and drift into the shared fog pass. Keep Daventry values. Stock Swamp has olive haze (40,48,24), a single sun, 0.30 ambient, haze starting at 18,000 and 829 liquid squares including 153 swamp squares. Try slower, denser olive mist concentrated near water without extending its vertical reach. Keep distance haze, user controls and save data independent.
+3. Measure colour and transmission, verify water and overhead cover, live switches, world teardown and reload, forced Original and GPU cost. Check the swamp cure against the water mask. The stock survey and profile values are in [the fog guide](VOLUMETRIC-FOG.md). Both water materials use the same wet mask before and after the cure. Transition and reload checks passed in both modes. Player approved Swamp.

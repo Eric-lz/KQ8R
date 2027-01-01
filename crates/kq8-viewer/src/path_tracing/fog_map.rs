@@ -1,4 +1,4 @@
-//! Static Daventry fog inputs. Rows start at game Y = 0 and advance toward Bevy -Z.
+//! Static world fog inputs. Rows start at game Y = 0 and advance toward Bevy -Z.
 use bevy::prelude::{Vec2, Vec3};
 use kq8_data::Terrain;
 use kq8_pt_lab::scene::Vertex;
@@ -103,7 +103,7 @@ fn terrain_weights(terrain: &Terrain, x: usize, y: usize) -> Vec2 {
             if terrain
                 .square_flags
                 .get(j * nx + i)
-                .is_some_and(|&flags| super::plain_water(flags))
+                .is_some_and(|&flags| super::reflective_water(flags))
             {
                 water += 1.;
             }

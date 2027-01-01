@@ -8,6 +8,14 @@ fn high() -> Settings {
 }
 
 #[test]
+fn profile_for_world() {
+    assert_eq!(Profile::for_world("DAVENTRY"), Some(Profile::Daventry));
+    assert_eq!(Profile::for_world("sWaMp"), Some(Profile::Swamp));
+    assert_eq!(Profile::for_world("Swamp2"), None);
+    assert_eq!(Profile::for_world(""), None);
+}
+
+#[test]
 fn history_rejects_camera_time_light_and_shadow_changes() {
     let mut history = History::default();
     let mut upload = [[0.; 4]; 12];
@@ -154,6 +162,61 @@ fn world_from_clip(eye: Vec3, slope: f32) -> Mat4 {
     .get_clip_from_view();
 
     Mat4::from_translation(eye) * Mat4::from_rotation_x(slope.atan()) * clip.inverse()
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn swamp_mist() {
+    let (device, queue) = ray_device();
+    let scene = scene(&device, &queue, false);
+    let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
+    let view = volume.create_view(&default());
+    let eye = Vec3::new(32., 1., -32.);
+    let sample = |profile: Profile, map: &FogMap| {
+        let mut fog = Fog::new(&device, map, &scene.tree);
+        fog.profile = profile;
+        fog.draw(
+            high(),
+            &wake::Wake::default(),
+            &mut History::default(),
+            0,
+            &device,
+            &queue,
+            &view,
+            world_from_clip(eye, 0.),
+            eye,
+            0.,
+            [[0.; 4]; 2],
+            &[],
+        );
+        read_rays(&device, &queue, &volume)
+    };
+
+    let compare = |name: &str, water: f32, hollow: f32| {
+        let map = terrain(water, hollow, -1., 0.);
+        let daventry = sample(Profile::Daventry, &map);
+        let swamp = sample(Profile::Swamp, &map);
+        let row = swamp.last_chunk::<32>().unwrap();
+        let baseline = mean_visibility(&daventry, RANGE);
+        let visibility = mean_visibility(&swamp, RANGE);
+        println!(
+            "{name} visibility Daventry={baseline:.4} Swamp={visibility:.4} Swamp centre RGBA (half bits)={:?}",
+            row[16]
+        );
+        assert!(visibility < baseline, "{name}");
+        assert!(
+            row.iter().all(|&[r, g, b, _]| 0 < b && b < r && r < g),
+            "{name}"
+        );
+        visibility
+    };
+    let dry = compare("dry", 0., 0.);
+    assert!(compare("water", 1., 0.) < dry);
+    assert!(compare("hollow", 0., 1.) < dry);
+
+    let covered = terrain(1., 1., 4., 0.);
+    let roof = sample(Profile::Swamp, &covered);
+    assert!(roof.iter().all(|p| *p == CLEAR));
 }
 
 #[test]

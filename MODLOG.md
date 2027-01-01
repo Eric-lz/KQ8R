@@ -3,6 +3,32 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Swamp live tracing and volumetric fog profiles (step 7a)
+
+- **Changed** — Select the live profile on world load. Share the shader and controls. Retain Daventry values. Add slower olive Swamp mist, stronger pooling and a wet mask shared by swamp and clean water. Other worlds, the old bake and Original keep their prior paths.
+- **Why** — Stock Swamp uses (40,48,24) haze, one sun and 829 wet squares. Before this change the viewer skipped display rays there. See [the survey and launch commands](docs/VOLUMETRIC-FOG.md).
+- **Tested how** — PowerShell from this worktree. The temporary working directory keeps test saves and preferences separate.
+
+```powershell
+cargo build --release --offline --locked -p kq8-viewer --bin kq8r
+$env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog fog_water_survives --include-ignored --nocapture
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- water_material --ignored --nocapture
+$exe = (Resolve-Path target/release/kq8r.exe).Path
+$view = @('--game',$env:KQ8_GAME_DIR,'--world','Swamp','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--dynamic','on','--pt-fog-quality','high','--god')
+Push-Location (New-Item -ItemType Directory -Force target/step7-review).FullName
+try {
+    & $exe @view --frames 105 --pt-fog-profile
+    $trip = @('--frames','6200','--command','setHaze 5000,20','--console','save test,50','--console','goworld Daventry,85','--console','goworld CastleD,120','--console','load test,150')
+    & $exe @view @trip
+    & $exe @view @trip --original
+} finally { Pop-Location }
+```
+
+- **Result** — 16 targeted tests plus two stock water tests passed. Swamp tagged 1,658 triangles and Daventry 394. At 18,000 game units, 32 horizontal GPU samples averaged 59.97% transmission over Swamp water, 61.09% in a hollow and 64.87% on dry ground. Daventry water gave 63.61%. Daventry chase wake changes matched step 6. High fog at Swamp spawn took 0.309 ms median and 0.518 ms at the 95th percentile over 32 passes with one nearby light. The first 2,400-frame runs ended during loading. At 6,200 frames both modes restored haze 5,000 and visibility 7,500. Enhanced switched Swamp to Daventry, skipped CastleD and reloaded Swamp with wind at 3.47 s. Original logged only the bypass. Direct Sun, Ground Mist off, F2, fog Off and a live change to Ultra 125% with Interactive Mist on and both lighting switches off passed. The settings survived restart. Forced Original hotkeys and flags stayed off.
+- **Still broken** — Full kettle playthrough and DX12 **not tested**. The longest wet strip found by the stock test starts at zero elevation, so use the playable test location in the guide for review.
+- **Next** — Player approved the Swamp appearance. Proceed to CastleD.
+
 ## 2027-01-01 - Soften the banks of displaced mist
 
 - **Changed and why** - The player found the wake visible but a little strong. Reduced the extra mist in the two banks by 25%. Kept the clearing, spread, 1.2-second fade and ambient fog unchanged.
