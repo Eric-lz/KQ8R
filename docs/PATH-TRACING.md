@@ -234,11 +234,11 @@ or restores the label. The filter switch also works as
 `--key pt-filter,N` at update N. It stays selected across world loads
 during the session. Restarting restores the filtered default.
 
-The filter averages indirect light and shadow fill on nearby matching
-surfaces within the current frame. Direct lamp and sun shadows retain
-their per-pixel values. Models still use eight paths per lighting point.
-Original and direct sunlight bypass filtering. Profiling modes retain
-the unfiltered baseline for repeatable comparisons.
+The four-ray setting averages indirect light and shadow fill on nearby
+matching surfaces in the current frame. Both settings smooth direct
+sun and lamp shadows on dry terrain and buildings. Models still use
+eight paths per lighting point. Original, direct-only sunlight and the
+offline profilers bypass the live filter.
 
 For a timed comparison append
 `--sound off --key pt-filter,85 --key pt-filter,160 --frames 690`.
@@ -249,6 +249,26 @@ again, including the filter. Stable two-second intervals counted
 Exclude the short measurement pause after each switch. This run
 tested the scripted switch. The physical shortcut and visual appearance
 are **not tested**.
+
+### Soft shadow smoothing
+
+From this worktree, check the hill shadow near Connor with
+
+```powershell
+.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on
+```
+
+For the cemetery append `--at 204100,176500,0`. Press **Ctrl+]** to compare with the lamps off. The dark centre
+between the lanterns can remain because the structure blocks both lights.
+
+Each pixel rotates the existing sample pattern and shifts the centre
+sample by 18% of the source radius. The pattern repeats exactly at rest.
+The five-ray shortcut stays in place. The maximum stays at 17 sun rays
+and nine rays per ground lamp. Partial shadows average direct light in a
+5 by 5 area before texturing. The filter rejects water, different surface
+directions and mismatched signed depths. It retains the centre depth.
+The eight-path mode skips the neighbourhood outside partial shadows.
+No previous frame is needed.
 
 ### Indirect lighting study
 

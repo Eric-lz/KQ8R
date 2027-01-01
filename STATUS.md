@@ -6,6 +6,8 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2027-01-01)
 
+- Enhanced bounce lighting now [smooths sun and lamp shadows](docs/PATH-TRACING.md#soft-shadow-smoothing) on dry terrain and buildings. Check moving views at Daventry spawn and the cemetery. The dark spot between the lamps also involves static geometry.
+
 - [Volumetric fog step 7a](docs/VOLUMETRIC-FOG.md) adds Swamp live tracing and olive mist. Vulkan GPU checks, settings persistence, transitions through Daventry and CastleD, save/load and Original bypass passed. Player approved Swamp. Step 7b adds CastleD live tracing with cool shafts under two vaulted ceilings. Vulkan readback, live settings and both transition and reload runs passed. Player reviewed CastleD and chose to keep the shafts for now. Step 7c adds pale drifting mist to IceWorld alongside the original snow. Snowexit stays clear. Vulkan, live settings, travel, save/load and Original checks passed. The player approved the stronger nearby mist and cooler tint.
 
 - Enhanced pine lighting verified on Vulkan at pine.26 and pine.27. Original bypass passed. The player confirmed the fix.

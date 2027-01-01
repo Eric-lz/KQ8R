@@ -54,6 +54,13 @@ reads the stock Daventry resource archive at runtime. Material indices
 0, 1, 2 and 3 correspond to WOOD2, LIGHTS, chains and TORCHY in the
 viewer log. Geometry counts and GPU timings are our experiments.
 
+## Live soft shadow smoothing (2027-01-01, path-tracing branch)
+
+Enhanced-only rendering experiment based on our disk sampler, the existing
+indirect filter and the interleaved gradient noise pattern by Jorge Jimenez.
+The straight-edge test compares against the area of a circular segment.
+No original game behaviour or new assets are involved.
+
 ## Direct lamp shadow sampling (2026-12-29, path-tracing branch)
 
 Our reduced disk pattern uses the same source radius as the original

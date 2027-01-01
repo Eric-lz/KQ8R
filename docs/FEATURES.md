@@ -12,6 +12,8 @@ Third-person Daventry bounce mode adds [metal highlights](PATH-TRACING.md#connor
 
 Daventry bounce mode defaults to matte water with optional [water reflections](PATH-TRACING.md#water-reflections), toggled with **Ctrl+Shift+Backslash**.
 
+Enhanced bounce lighting smooths partial sun and lamp shadows on dry ground and buildings with [the existing ray budget](PATH-TRACING.md#soft-shadow-smoothing).
+
 Daventry bounce mode uses [filtered indirect light](PATH-TRACING.md#live-indirect-filter) on terrain and buildings, with **Ctrl+Backslash** for comparison.
 
 The [indirect lighting study](PATH-TRACING.md#indirect-lighting-study) compares GPU time and lighting error on a fixed scene.

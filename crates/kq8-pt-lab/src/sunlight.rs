@@ -291,6 +291,43 @@ fn prop_shadows_without_window() -> Result<()> {
             gpu::read(&device,buffer)
         };
         let direct = read(&params)?;
+        // Correct for incidence on the floor before counting lamp levels.
+        let centre = ((HEIGHT/2)*WIDTH + WIDTH/2) as usize;
+        let lamp_levels = (0..180).map(|i| {
+            let x = (i as f32 - 89.5) / (WIDTH as f32 * 0.5);
+            let gain = (1. + (x/3.995).powi(2)).sqrt();
+            (positive_half(direct[centre-90+i][1])*gain*100.).round() as i32
+        }).collect::<std::collections::BTreeSet<_>>();
+        println!("lamp levels at 1% precision={}",lamp_levels.len());
+        assert!(lamp_levels.len() > 35);
+        // A distant edge spans 120 pixels on this receiver. The visible
+        // area of a unit disk cut by a straight line has a closed form.
+        let distant = [[0.,-5.,5.5],[0.,5.,5.5],[-5.,0.,5.5]];
+        pass.casters.lock().unwrap().update(&device,&queue,[&[],&[],&[],&distant,&[]]);
+        let wide = read(&params)?;
+        let mid = ((HEIGHT/2)*WIDTH + WIDTH/2) as usize;
+        let mut reference = params;
+        reference[5][3] = 0.; // direct-only comparison uses the fixed disk
+        let fixed = read(&reference)?;
+        let mut fixed_error = 0.;
+        let mut levels = std::collections::BTreeSet::new();
+        let mut error = 0.;
+        for i in 0..120 {
+            let x = (i as f32 + 0.5)/60. - 1.;
+            let expected = 0.5 + (x.asin() + x*(1.-x*x).sqrt())/std::f32::consts::PI;
+            let sample = wide[mid-60+i][0];
+            fixed_error += (positive_half(fixed[mid-60+i][0])-expected).abs();
+            levels.insert(sample);
+            error += (positive_half(sample)-expected).abs();
+        }
+        println!("wide sun levels={} mean error fixed={:.4} smooth={:.4}",
+                 levels.len(),fixed_error/120.,error/120.);
+        assert!(error < fixed_error);
+        assert!(levels.len() > 55 && error/120. < 0.04);
+        assert_eq!(wide[mid-90][0],0);
+        assert_eq!(positive_half(wide[mid+90][0]),1.);
+        let edge = [[0.,-2.,1.5],[0.,2.,1.5],[-2.,0.,1.5]];
+        pass.casters.lock().unwrap().update(&device,&queue,[&[],&[],&[],&edge,&[]]);
         params[5][3] = 2.;
         assert_eq!(read(&params)?,direct, "direct lights and signed depth must be unchanged");
         params[6] = [0.15,0.2,0.3,1.];
@@ -459,6 +496,7 @@ pub struct Sunlight {
 
 struct LiveFilter {
     raw: TextureView,
+    shadows: ComputePipeline,
     pipeline: ComputePipeline,
 }
 
@@ -492,6 +530,7 @@ impl Sunlight {
         let filter = if live {
             let source = concat!("const RADIUS: i32 = 2;\n", include_str!("indirect_study.wesl"));
             Some(LiveFilter {
+                shadows: gpu::compile_entry(device, source, "shadows")?,
                 raw: intermediate("unfiltered lighting"),
                 pipeline: gpu::compile_entry(device, source, "live")?,
             })
@@ -518,7 +557,8 @@ impl Sunlight {
                 entry_point: Some(if indirect.is_some() { "split_surface" } else { "illuminate" }),
                 compilation_options: PipelineCompilationOptions {
                     constants: if study { &[("INDIRECT_STUDY", 1.)] }
-                        else if profile { &[("PROFILE", 1.)] } else { &[] },
+                        else if profile { &[("PROFILE", 1.)] }
+                        else if live { &[("SMOOTH_SHADOWS", 1.)] } else { &[] },
                     ..Default::default()
                 },
                 targets: &targets,
@@ -1116,7 +1156,7 @@ impl Sunlight {
         model: Option<(&Texture, &[ModelRow])>,
     ) -> (Option<Buffer>, Option<Buffer>, Option<Buffer>) {
         // The pub diagnostic uses the colour channels for statistics.
-        let filter = self.filter.as_ref().filter(|_| params[5][3] == 2. && params[4][3] != 0.);
+        let filter = self.filter.as_ref().filter(|_| params[5][3] > 0. && params[4][3] != 0.);
         let timestamp_writes = self
             .timestamps
             .as_ref()
@@ -1192,10 +1232,11 @@ impl Sunlight {
             pass.draw(0..self.count, 0..1);
         }
         if let Some(filter) = filter {
+            let pipeline = if params[5][3] == 2. { &filter.pipeline } else { &filter.shadows };
             let output = target.create_view(&Default::default());
             let bindings = device.create_bind_group(&BindGroupDescriptor {
                 label: Some("live indirect lighting"),
-                layout: &filter.pipeline.get_bind_group_layout(0),
+                layout: &pipeline.get_bind_group_layout(0),
                 entries: &[
                     BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&filter.raw) },
                     BindGroupEntry { binding: 1, resource: BindingResource::TextureView(geometry) },
@@ -1204,9 +1245,9 @@ impl Sunlight {
                 ],
             });
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("filter indirect light"), timestamp_writes: filter_timestamps,
+                label: Some("filter surface light"), timestamp_writes: filter_timestamps,
             });
-            pass.set_pipeline(&filter.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(WIDTH.div_ceil(8), HEIGHT.div_ceil(8), 1);
         }

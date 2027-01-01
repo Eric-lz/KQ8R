@@ -5528,3 +5528,17 @@ The profile uses the existing fog pass and timeline without new shader branches 
 The player can see mist over water but misses it while walking across snow. The first GPU check looked horizontally through 18,000 units of air. Check the shorter, downward path from chase camera to boots and a head-height control over six wind times. Keep water as the original IceWorld reference. Use stock water flags separately from reflection eligibility and blend the extra ground density across banks. Limit the change to nearby low wisps on dry IceWorld terrain, preserving drift, roof clearance, distance haze and other profiles. Check both launch modes.
 
 Implemented for IceWorld only. The terrain map blends the stock WATER flag across banks even where hazards prevent reflections. The shader increases ground density by up to 3.5 times over exposed dry ground. The extra term fades between 5,500 and 8,500 game units from the camera. Upper air and the independent distance haze retain their original settings. Mean simulated chase-view opacity at the boots rose from 2.02% to 5.78% while the head stayed at 0.20%.
+
+### Daventry soft shadow investigation
+
+Check the fixed sun and lamp samples against a dense reference on stock Daventry ground near spawn and the cemetery lanterns. Separate blocked sunlight from blocked lamp light and identify which geometry contributes. Use temporary numerical instrumentation, leave rendering unchanged and check the Original bypass.
+
+Investigation complete. The direct sun samples a fixed disk of slope 0.025 with 17 rays. Ground lamps use nine rays with a radius of 0.65 metres. Both can stop after five matching results. A 512-ray comparison found that the hill bands follow the sun sample count. The cemetery path is already in full sun shadow. Static structures block both lamps near the midpoint and the small sample count exaggerates jumps at the edges. Future smoothing should measure each light separately and preserve genuine occlusion. No renderer change.
+
+### Enhanced soft shadow smoothing plan
+
+1. Keep the 5-ray early exit and the 17 sun and 9 lamp ray limits. Rotate the disk per screen pixel with a repeatable pattern, including a small displacement of the centre ray so it cannot draw a hard stripe. Leave model vertices, reflected rays, profiler baselines and water alone.
+2. Reuse the live light textures and 5 by 5 neighbourhood for both bounce settings. Smooth direct light at partial shadows before textures are applied. Reject different depths, surface directions and water. Preserve signed depth and keep the separate indirect filter optional.
+3. Measure straight shadow edges against a uniformly lit disk and check GPU timings at spawn and the cemetery. Verify Original bypasses tracing. This affects rendering alone and adds no saved state.
+
+Implemented and measured on Vulkan. A negative dry-surface tag in the existing indirect texture marks partial shadows. Both bounce settings average direct light separately from the optional indirect blur and preserve signed depth. The straight-edge test measured 99 sun levels in 120 pixels. Original bypassed tracing.

@@ -2,6 +2,7 @@ enable wgpu_ray_query;
 
 // Only the opt-in profiler uses negative local.y for replay switches.
 // Normal pipelines specialize these branches away.
+override SMOOTH_SHADOWS: bool = false;
 override PROFILE: bool = false;
 override INDIRECT_STUDY: bool = false;
 struct Vertex { p: vec4f, paint: vec4f }
@@ -62,20 +63,24 @@ fn trace(start: vec3f, dir: vec3f) -> Hit {
 }
 
 // Integrate visibility over a disk perpendicular to the source direction.
-// A fixed pattern avoids crawling grain. The first four offsets probe
-// opposite sides of the rim. Refine only where they disagree with each
+// Probe opposite sides of the rim first. Refine only where they disagree with each
 // other or the centre. Slope is radius / distance for a local emitter.
 fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32,
-                   lamp: bool, surface: bool) -> f32 {
+                   lamp: bool, surface: bool, spin: vec3f) -> f32 {
     // Lamp visibility is binary per ray. TerminateOnFirstHit (0x4)
     // is safe for the opaque scene. Bounce rays still need the closest hit.
     let fast = lamp && !(PROFILE && frame.local.y == -8.);
     let flags = select(0u,4u,fast);
     let compact = fast && surface;
-    let centre = select(1.0, 0.0, trace_segment(start,dir,limit,flags).valid);
     let axis = select(vec3f(0,1,0),vec3f(1,0,0),abs(dir.y)>0.9);
-    let x = normalize(cross(axis,dir));
+    let tangent = normalize(cross(axis,dir));
+    let x = spin.x*tangent + spin.y*cross(dir,tangent);
     let y = cross(dir,x);
+    // Scatter the central vote inside its own small disk. An exact centre
+    // shared by all pixels would still leave a 1/17 or 1/9 step.
+    let middle = dir + spin.z*slope*x;
+    let scale = select(1.,length(middle),spin.z != 0.);
+    let centre = select(1.0, 0.0, trace_segment(start,middle/scale,limit*scale,flags).valid);
     var count = centre;
     let offsets = array<vec2f,16>(
         vec2f(0.91,0.13), vec2f(-0.91,-0.13), vec2f(-0.13,0.91), vec2f(0.13,-0.91),
@@ -105,7 +110,7 @@ fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32,
 // Test the cheap bounds before tracing. Only geometry between the
 // receiver and this light can block it. A scale of one keeps the
 // cottage prototype's linear fade. Longer tails fade smoothly to zero.
-struct DirectLight { diffuse: vec3f, highlight: vec3f }
+struct DirectLight { diffuse: vec3f, highlight: vec3f, partial: bool }
 
 // A broad Blinn-Phong lobe tolerates the sparse normals on the original
 // models. The light already includes incidence, attenuation and visibility.
@@ -121,7 +126,7 @@ fn sheen(n: vec3f, eye: vec3f, source: vec3f) -> f32 {
     return 0.58*c2 + 1.02*c8*c8;
 }
 
-fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool, eye: vec3f) -> DirectLight {
+fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool, eye: vec3f, spin: vec3f) -> DirectLight {
     var sum = DirectLight();
     if PROFILE && ((primary && frame.local.y == -4.) || (!primary && frame.local.y == -3.)) {
         return sum;
@@ -148,7 +153,8 @@ fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool, eye
         var visibility = 0.0;
         if primary && !(PROFILE && frame.local.y == -1.) {
             // The attenuation radius is much larger than the flame.
-            visibility = disk_visibility(start,normal,delta/distance,distance-0.005,min(0.25,0.65/distance),true,surface);
+            visibility = disk_visibility(start,normal,delta/distance,distance-0.005,min(0.25,0.65/distance),true,surface,spin);
+            sum.partial = sum.partial || (visibility > 0. && visibility < 1.);
         } else {
             visibility = select(1.0,0.0,trace_to(start,delta/distance,distance-0.005).valid);
         }
@@ -229,7 +235,7 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
         let face = select(-n,n,dot(n,dir)<0.0);
         start = start + hit.distance*dir + 0.005*face;
         weight *= reflectance(vertices[i].paint.rgb);
-        var direct = local_lighting(start,face,false,false,vec3f(0.)).diffuse;
+        var direct = local_lighting(start,face,false,false,vec3f(0.),vec3f(1.,0.,0.)).diffuse;
         let c = dot(face,frame.sun.xyz);
         if c > 0.0 && !trace(start,frame.sun.xyz).valid {
             direct += frame.direct.rgb*c;
@@ -268,9 +274,10 @@ struct TraceSample {
     @location(1) geometry: vec4f,
 }
 
-struct Lighting { rgb: vec3f, before: f32, sign_z: f32, indirect: vec3f, highlight: vec3f, sun_visibility: f32 }
+struct Lighting { rgb: vec3f, before: f32, sign_z: f32, indirect: vec3f, highlight: vec3f, sun_visibility: f32, partial: bool }
 
-fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f) -> Lighting {
+fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f, spin: vec3f) -> Lighting {
+    var partial = false;
     var highlight = vec3f(0.);
     var sun_visibility = 0.0;
     let cosine = dot(n, frame.sun.xyz);
@@ -283,7 +290,8 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f)
         if !(PROFILE && frame.local.y == -5.) { paths = bounce(start,n,sample_id,surface); }
         floor_light = frame.local.z * (1.0 - frame.local.w * paths.w);
         indirect = paths.rgb;
-        let lamps = local_lighting(start,n,true,surface,eye);
+        let lamps = local_lighting(start,n,true,surface,eye,spin);
+        partial = lamps.partial;
         light = paths.rgb + lamps.diffuse;
         highlight = lamps.highlight;
     } else {
@@ -294,7 +302,8 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f)
         if PROFILE && frame.local.y == -7. {
             visibility = select(1.,0.,trace(start,frame.sun.xyz).valid);
         } else {
-            visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025,false,false);
+            visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025,false,false,spin);
+            partial = partial || (visibility > 0. && visibility < 1.);
         }
         sun_visibility = visibility;
         if visibility == 0.0 { depth = -depth; }
@@ -312,7 +321,7 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f)
         light += fill;
         indirect += fill;
     }
-    return Lighting(light, before, depth, indirect, highlight, sun_visibility);
+    return Lighting(light, before, depth, indirect, highlight, sun_visibility, partial);
 }
 
 // Each point covers one texel. The alpha channel stores the packed
@@ -351,7 +360,7 @@ fn model_light(s: ModelPoint) -> @location(0) vec4f {
     let seed = select(s.normal_seed.w, floor(-1.0 - s.normal_seed.w), gear);
     var eye = vec3f(0.);
     if gear { eye = normalize(frame.eye.xyz - s.position_key.xyz); }
-    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(seed, 0.0),false,eye);
+    let result = lighting(s.position_key.xyz + 0.015*n, n, vec2f(seed, 0.0),false,eye,vec3f(1.,0.,0.));
     if gear && frame.eye.w != 2.0 && (plate || any(result.highlight > vec3f(0.0005))) {
         // Rgba32Float: keep the exact key, pack diffuse and highlight as
         // half floats per channel. Bias the upper half to avoid subnormal
@@ -400,7 +409,14 @@ fn water_enabled(s: Surface) -> bool {
 
 fn surface_lighting(s: Surface) -> Lighting {
     let start = s.p + 0.005*s.normal;
-    var result = lighting(start, s.normal, s.clip.xy, true, vec3f(0.));
+    var spin = vec3f(1.,0.,0.);
+    if SMOOTH_SHADOWS && frame.sun.w > 0.5 && frame.eye.w != 0. && !water_enabled(s) {
+        // Interleaved gradient noise distributes angles locally. No frame
+        // index, history or new random rays are needed while standing still.
+        let angle = 6.2831853*fract(52.9829189*fract(dot(floor(s.clip.xy),vec2f(0.06711056,0.00583715))));
+        spin = vec3f(cos(angle),sin(angle),0.18);
+    }
+    var result = lighting(start, s.normal, s.clip.xy, true, vec3f(0.), spin);
     if water_enabled(s) {
         let incident = normalize(s.p - frame.eye.xyz);
         // Schlick approximation with water's normal-incidence reflectance.
@@ -433,7 +449,9 @@ struct StudySample {
 fn split_surface(s: Surface) -> StudySample {
     let result = surface_lighting(s);
     let surface = surface_output(s,result);
-    return StudySample(surface.light, surface.geometry, vec4f(result.indirect,select(1.,2.,water_enabled(s))));
+    // Only the live pipeline marks partially occluded dry surfaces.
+    let dry = select(1.,-1.,SMOOTH_SHADOWS && result.partial);
+    return StudySample(surface.light, surface.geometry, vec4f(result.indirect,select(dry,2.,water_enabled(s))));
 }
 
 fn surface_output(s: Surface, result: Lighting) -> TraceSample {

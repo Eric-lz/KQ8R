@@ -3,6 +3,22 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Smooth direct sun and lamp shadows in Enhanced bounce lighting
+
+- **Changed and why** ? Rotate existing rays per pixel and smooth direct light at partial shadows with the 5 by 5 surface filter. This breaks up wide bands without raising ray limits. Both indirect settings use it. No changes to save data, model sampling or the direct-only comparison.
+- **Tested how** ? Run `cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture` normally and with KQ8_PT_PROFILE set to indirect. Clear that variable. Run `cargo build --release --offline --locked -p kq8-viewer --bin kq8r` and use [the Daventry commands](docs/PATH-TRACING.md#soft-shadow-smoothing) with `--turbo --frames 105 --sound off --no-ai`. Repeat spawn with `--key pt-filter,15` and again with that switch and `--original`.
+- **Result** ? Both Vulkan runs passed. A 120-pixel test strip gave 99 sun levels with mean absolute error falling from 0.0212 to 0.0142 against a uniform disk. The lamp strip gave 83 levels rounded to 1%. Both indirect settings ran and Original logged the bypass. Logs are in kq8-artifacts/logs/sampling-*. At 960 by 720 with eight indirect paths, 32-frame lighting medians at spawn went from 12.105 ms to 12.327 and 12.275 ms. Cemetery medians went from 6.355 to 6.773 and 6.740 ms. Four indirect paths at spawn took 8.344 ms.
+- **Still broken** ? Spawn 95th percentile increased from 13.178 to 16.258 and 16.730 ms in these short runs. Cemetery rose from 7.451 to 7.547 and 8.185 ms. Visual motion stability and DX12 **not tested**. The blocked lanterns still need separate investigation.
+- **Next** ? Check the hill while moving and compare the lantern edges on foot.
+
+## 2027-01-01 - Daventry hill bands and cemetery lantern shadows
+
+- **Changed and why** — Investigated two reported shadow artifacts with temporary CPU measurements on live scene triangles. Removed the probe and rebuilt. No rendering or save changes.
+- **Tested how** — From the path-tracing worktree run `.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on` for spawn. Add `--at 204100,176500,0` for the cemetery and press Ctrl+] to toggle local lights. Repeat with `--original` for the bypass. Logs under `kq8-artifacts/logs/` include `soft-spawn.log` and `soft-gate.log`. Columns after lamp headers are ground X, Y, source (0 sun, 1 lamp .05, 2 lamp .06), live visible count, count without early exit, visible out of 512, blocker group (1 terrain, 2 building, 3 prop, 4 other), sampled hit distance and ground sample height in metres.
+- **Result** — Across 1,637 samples with distant terrain hits near spawn, all 16 intermediate sun levels appeared versus 484 distinct reference values. All 9,409 cemetery points were in full sun shadow. At (200897,176168) the two lamps had 7 and 0 clear rays out of 512 versus zero each out of nine. At X 200777 from Y 176448 to 176468 lamp .05 jumped from 1 to 3 clear rays versus 127 to 134 out of 512. Enhanced logged sunlight and lights off. Original logged the bypass. Both exited successfully.
+- **Still broken** — Increasing sample density alone leaves the dark centre. Exact blocking face, final pixel appearance and DX12 **not tested**. The reference used rounded lamp positions and measured direct visibility only.
+- **Next** — Compare smoothing costs on the hill and check where the lamp rays strike the static structure before changing the cemetery lighting.
+
 ## 2027-01-01 - Bluer IceWorld ground mist
 
 - **Changed and why** — The player could see wisps only at certain angles. Shifted the low mist from linear RGB (0.165, 0.225, 0.260) to (0.140, 0.225, 0.335) over snow and water. Calculated brightness changed by less than 0.05%. Upper air and density stayed unchanged.
