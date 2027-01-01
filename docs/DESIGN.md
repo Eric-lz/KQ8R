@@ -5514,3 +5514,17 @@ The original camera fade hid nearly all the sideways displacement when looking d
 3. Test GPU visibility and occlusion, room positions, settings, world changes, save/load and forced Original. Stop for visual review.
 
 The measured castle shell blocked every sampled path to the sun under the ceilings. The profile places five soft sources at 4,000 game units inside the high halls. The shader projects each sample to their height along the sun direction and traces only within a source footprint, stopping at that height. Thin air can fill covered rooms. Ground mist still fades beneath roofs. Traced CastleD walls retain 75% of their authored light map because no point lights are active at startup. The per-world light resource resets the weight on travel. See [the CastleD review guide](VOLUMETRIC-FOG.md). Both launch modes passed the transfer and save checks. The player noted the lack of visible openings and chose to keep the effect for now.
+
+### Volumetric fog step 7c (implemented, IceWorld)
+
+1. Use the stock IceWorld haze (72,128,160), sky (72,136,160), ambient 0.40 and sun intensity 0.20 as references. The existing snow emitter follows Connor and ten building volumes catch snow. Keep that weather, the palette and distance haze unchanged.
+2. Enable only IceWorld in the shared live profile list. Use blue-white mist at 38% of Daventry ground density and 42% of its air density with at most 15% extra ground mist in hollows. Keep roof suppression. All 272 water squares carry extra hazard flags. Give them no reflective water tag or extra mist. Snowexit retains its own rendering despite the shared distance haze preset.
+3. Compare visibility, drift and shelter on the GPU. Check live controls, snow, camera changes, performance, travel through Snowexit, save/load and forced Original. The player approved the final blue tint.
+
+The profile uses the existing fog pass and timeline without new shader branches or save fields. GPU tests and both launch modes passed, including a return from Daventry via a saved IceWorld game after visiting Snowexit. See the [IceWorld review commands](VOLUMETRIC-FOG.md).
+
+### IceWorld ground mist review
+
+The player can see mist over water but misses it while walking across snow. The first GPU check looked horizontally through 18,000 units of air. Check the shorter, downward path from chase camera to boots and a head-height control over six wind times. Keep water as the original IceWorld reference. Use stock water flags separately from reflection eligibility and blend the extra ground density across banks. Limit the change to nearby low wisps on dry IceWorld terrain, preserving drift, roof clearance, distance haze and other profiles. Check both launch modes.
+
+Implemented for IceWorld only. The terrain map blends the stock WATER flag across banks even where hazards prevent reflections. The shader increases ground density by up to 3.5 times over exposed dry ground. The extra term fades between 5,500 and 8,500 game units from the camera. Upper air and the independent distance haze retain their original settings. Mean simulated chase-view opacity at the boots rose from 2.02% to 5.78% while the head stayed at 0.20%.

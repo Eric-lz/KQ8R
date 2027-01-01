@@ -14,6 +14,7 @@ pub(super) enum Profile {
     Daventry,
     Swamp,
     CastleD,
+    IceWorld,
 }
 
 // Virtual sources inside the two vaulted halls, in renderer coordinates.
@@ -34,6 +35,8 @@ impl Profile {
             Some(Self::Swamp)
         } else if name.eq_ignore_ascii_case("CastleD") {
             Some(Self::CastleD)
+        } else if name.eq_ignore_ascii_case("IceWorld") {
+            Some(Self::IceWorld)
         } else {
             None
         }
@@ -55,6 +58,14 @@ impl Profile {
                 [0.072, 0.095, 0.042, 1.25],
                 [0.95, 0.60, 1.34 * 0.65, -0.55 * 0.65],
                 [0.024, 0.029, 0.035, 0.0],
+            ],
+            // The stock snow emitter already fills the air. Keep pale wisps
+            // sparse even in hollows, with no water boost on hazardous ice.
+            Self::IceWorld => [
+                [0.102, 0.151, 0.185, 0.42],
+                [0.140, 0.225, 0.335, 0.38],
+                [0.0, 0.15, 2.20, -0.90],
+                [0.028, 0.035, 0.042, 0.0],
             ],
             Self::CastleD => [
                 [0.018, 0.023, 0.034, 0.75],
@@ -157,7 +168,10 @@ pub(super) fn sync(
         // Keep the static cover map across quality changes. Release the source
         // triangles after the first upload and the 3D grid when switched off.
         let pass = fog_pass.get_or_insert_with(|| {
-            let map = FogMap::build(&terrain.0, fog_buildings);
+            let map = match profile {
+                Profile::IceWorld => FogMap::ice_world(&terrain.0, fog_buildings),
+                _ => FogMap::build(&terrain.0, fog_buildings),
+            };
             *fog_buildings = Vec::new();
             let mut pass = frame
                 .pass
@@ -215,9 +229,10 @@ impl History {
 
 const RANGE: f32 = 18_000.0 / crate::UNITS_PER_METRE; // game units to Bevy units
 
-// Eight camera and sun rows, one control row, four profile rows, vaults, the wake
+// Eight camera and sun rows, one control row, four profile rows, nearby mist, vaults, the wake
 // and three rows per active emitter. Keep in sync with Camera in fog.wesl.
-const VAULT_START: usize = 13;
+const NEAR_MIST: usize = 13;
+const VAULT_START: usize = NEAR_MIST + 1;
 const WAKE_START: usize = VAULT_START + VAULTS.len();
 const LIGHT_START: usize = WAKE_START + wake::ROWS;
 const ROWS: usize = LIGHT_START + 3 * MAX_LIGHTS;
@@ -339,7 +354,11 @@ impl Fog {
             settings.ground as u8 as f32,
             segments as f32,
         ];
-        camera[9..VAULT_START].copy_from_slice(&self.profile.rows());
+        camera[9..NEAR_MIST].copy_from_slice(&self.profile.rows());
+        if self.profile == Profile::IceWorld {
+            // Extra low mist over snow, fading out beyond the chase camera.
+            camera[NEAR_MIST] = [2.5, 55., 85., 0.];
+        }
         if self.profile == Profile::CastleD {
             camera[VAULT_START..WAKE_START].copy_from_slice(&VAULTS);
         }

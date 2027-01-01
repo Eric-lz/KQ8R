@@ -1,5 +1,20 @@
 # Volumetric fog for the path-tracing branch
 
+## Try step 7c in IceWorld
+
+From the path-tracing worktree, enable Enhanced Atmospheric Fog and Height Fog. Start at 100% density. The command places Connor beyond the elevator.
+
+```powershell
+cargo build --release --offline --locked -p kq8-viewer --bin kq8r
+.\target\release\kq8r.exe --game ..\..\MASK --world IceWorld --renderer vulkan --pt-bounces 1 --dynamic on --pt-fog-quality high --at 308500,310700,1.5708 --camera modern --god
+```
+
+Walk across snow and look for pale blue patches drifting past Connor's boots. The cooler tint applies to the low mist over both snow and water. Use F2 to compare the view near Connor's feet with the view at eye level. Switch Ground Mist off and on in Options > Graphics > Volumetric Fog. Falling snow should continue independently. To start at the elevator, omit `--at 308500,310700,1.5708`. For the existing haze with tracing, use `--pt-fog-quality off`. Append `--original` to bypass tracing and volumetric fog.
+
+IceWorld starts at 38% of Daventry's base ground density and 42% of its thin air density. Nearby dry ground gets 3.5 times the initial IceWorld mist density. This extra density fades between 5,500 and 8,500 game units from the eye and blends away across shorelines. The broad patches drift about 238 game units per second. Hollows add at most 15%. Roof cover still clears mist. These values leave room for the stock snow that follows Connor. The original sky, distance haze and snow particles are unchanged. The 272 hazardous water squares get no extra pooling or traced reflections. Snowexit remains outside the live profile list.
+
+The High chase-camera test averaged 5.78% opacity toward the boots across six wind times on flat snow, up from 2.02% in the original IceWorld profile. Open water kept the 2.02% result. Head opacity stayed at 0.20%. A separate horizontal test measured 78.54% transmission over snow and 82.64% over water at 18,000 game units, compared with 67.46% in Daventry. These horizontal rays start 100 game units above the ground and measure only the volume. At the review position 32 High fog passes took 0.408 ms median and 0.448 ms at the 95th percentile on Vulkan. Append `--turbo --sound off --no-ai --pt-fog-profile --frames 105` to log timings.
+
 ## Try step 7b in CastleD
 
 From the path-tracing worktree, enable Enhanced Atmospheric Fog, Height Fog and Fog Sunlight. Try High at 100% density.
@@ -46,7 +61,7 @@ Stock startup logs report one sun in each world. Colours below are the actual pa
 | CastleD | black by default | .50,.50,.50 | Keep the existing shafts for now despite the sealed ceiling |
 | DeadCity | 0,0,0 | .37,.35,.355 | Keep the dry atmosphere and existing haze starting at 9,000. No volumetric fog planned |
 | Barren | 30,0,0 | .50,.50,.50 | All 603 liquid squares are fast poison or lava. Consider heat shimmer or airborne ash. Avoid cold ground mist |
-| IceWorld | 72,128,160 | .40,.40,.40 | Consider light, restrained mist. Hazard flags overlap water |
+| IceWorld | 72,128,160 | .40,.40,.40 | Light, drifting mist approved. Hazard flags overlap water |
 | Snowexit | 32,88,112 | .30,.30,.30 | Leave the green meadow and flowers clear for now. Decide separately from IceWorld |
 | Gnome | 0,0,0 | .24,.20,.14 | Keep the underground cave free of mist |
 | temple1–4 | 16,16,16 | .28,.27,.29 in 1–3 and .30,.30,.30 in 4 | Keep all four indoor maps free of mist |
@@ -129,7 +144,7 @@ $env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
 cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog castle_probe --include-ignored --nocapture
 ```
 
-The seven GPU tests require Vulkan ray queries. The interactive test holds wind still and checks the path, the denser edge and recovery after stopping. The chase test looks down from 2,000 game units above the ground, 5,000 behind Connor, ending on the ground 500 units behind him. It averages six wind times at High and 100% density. Compared with still mist, the path centre transmitted 0.63 percentage points more light when walking and 1.94 more when running. At the displaced bank, 650 units to the side, transmission fell by 1.53 and 5.78 points respectively. With wind fixed, the samples matched the initial state again after stopping. The local-light test checks an amber light, its shadows, movement, range, colour and removal. The sunlight test places a canopy over half the rays and compares the results with open sky and ambient mist. The three map tests cover the ground mesh, water boundaries, hills and roofs. The GPU test in `crates/kq8-viewer/src/path_tracing/fog/tests.rs` samples 32 rays through synthetic maps. It reports transmission at 50 and 180 renderer units (5,000 and 18,000 game units). Water should obscure more than dry land, a ridge less than a hollow, and a roof should keep the air below clear. Repeating a timestamp should give the same result. Advancing the clock should change the mist.
+The nine GPU tests require Vulkan ray queries. The interactive test holds wind still and checks the path, the denser edge and recovery after stopping. The chase test looks down from 2,000 game units above the ground, 5,000 behind Connor, ending on the ground 500 units behind him. It averages six wind times at High and 100% density. Compared with still mist, the path centre transmitted 0.63 percentage points more light when walking and 1.94 more when running. At the displaced bank, 650 units to the side, transmission fell by 1.53 and 5.78 points respectively. With wind fixed, the samples matched the initial state again after stopping. The local-light test checks an amber light, its shadows, movement, range, colour and removal. The sunlight test places a canopy over half the rays and compares the results with open sky and ambient mist. The four map tests cover the ground mesh, water boundaries, hills and roofs. The GPU test in `crates/kq8-viewer/src/path_tracing/fog/tests.rs` samples 32 rays through synthetic maps. It reports transmission at 50 and 180 renderer units (5,000 and 18,000 game units). Water should obscure more than dry land, a ridge less than a hollow, and a roof should keep the air below clear. Repeating a timestamp should give the same result. Advancing the clock should change the mist.
 
 The chase camera test looks down from 2,700 game units above flat ground toward feet and head 5,000 units ahead. It samples every ten seconds over 50 seconds. Mean foot opacity should exceed 3% and head opacity should stay below 3%. These measurements cover the volume alone, before distance haze.
 
@@ -147,7 +162,7 @@ Use a froxel grid, a set of small cells spanning the camera view in width, heigh
 4. **Local lights (implemented).** Add warm lantern and fire scattering, shadows through moving doors and brief spell lighting where supported. Test the village, forest, graveyard and Pub entrance.
 5. **Quality and performance (implemented).** Compare Medium 160 × 90 × 64, High 240 × 135 × 96, Ultra 320 × 180 × 128 and experimental 480 × 270 × 160 at 1080p. Measure GPU cost and slower frames. Try reusing past samples, rejecting them on cuts, loads and rapid light changes to avoid trails. Consider Off/Medium/High/Ultra, density 25–200% (100% baseline), ground mist, volumetric sunlight and local lights. Start with High for development.
 6. **Interaction (implemented for Connor).** Optional, initially off. Displace mist near moving legs and let wakes dissipate. Enemy interaction remains an option for later.
-7. **World profiles.** Swamp and CastleD implemented. See the world survey above for the current direction on remaining maps.
+7. **World profiles.** Swamp, CastleD and IceWorld implemented. See the world survey above for the current direction on remaining maps.
 
 ## Checks and tuning targets
 

@@ -6,7 +6,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2027-01-01)
 
-- [Volumetric fog step 7a](docs/VOLUMETRIC-FOG.md) adds Swamp live tracing and olive mist. Vulkan GPU checks, settings persistence, transitions through Daventry and CastleD, save/load and Original bypass passed. Player approved Swamp. Step 7b adds CastleD live tracing with cool shafts under two vaulted ceilings. Vulkan readback, live settings and both transition and reload runs passed. Player reviewed CastleD and chose to keep the shafts for now. IceWorld is a candidate for subtle mist.
+- [Volumetric fog step 7a](docs/VOLUMETRIC-FOG.md) adds Swamp live tracing and olive mist. Vulkan GPU checks, settings persistence, transitions through Daventry and CastleD, save/load and Original bypass passed. Player approved Swamp. Step 7b adds CastleD live tracing with cool shafts under two vaulted ceilings. Vulkan readback, live settings and both transition and reload runs passed. Player reviewed CastleD and chose to keep the shafts for now. Step 7c adds pale drifting mist to IceWorld alongside the original snow. Snowexit stays clear. Vulkan, live settings, travel, save/load and Original checks passed. The player approved the stronger nearby mist and cooler tint.
 
 - Enhanced pine lighting verified on Vulkan at pine.26 and pine.27. Original bypass passed. The player confirmed the fix.
 
@@ -140,6 +140,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## What doesn't work yet / Untested / Known issues
 
+- IceWorld on DX12 is **not tested**.
 - CastleD shafts have no visible opening above them. The full kettle sequence with tracing and DX12 are **not tested**. The stock survey and later dependencies are in the fog guide.
 
 - Daventry mist uses static roof coverage. Porches may be clear and narrow roof edges may leak mist. Local glow is subtle in some areas. Step 6 adds optional Interactive Mist for Connor under Graphics > Volumetric Fog. It starts off and needs Ground Mist. Visual tuning across qualities is not tested. The player approved the softened wake. After softening just the banks, the running chase-camera test showed a 5.78 percentage point drop in transmission at the edge, down from 7.41. Step 7 covers world profiles.

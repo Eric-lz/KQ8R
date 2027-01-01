@@ -1902,6 +1902,24 @@ mod tests {
         check_water_material("Swamp", 676 + 153);
     }
 
+    #[test]
+    #[ignore = "requires stock IceWorld data in KQ8_GAME_DIR"]
+    fn ice_world_water_material() {
+        use kq8_data::envinfo::{FAST_POISON, POISON, WATER};
+        let game = kq8_data::GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
+        let world = load::World::open(&game, "IceWorld").unwrap();
+        let mut log = Log::create("water-material-IceWorld").unwrap();
+        log.quiet = true;
+        let ground = load::load_ground(&game, &world, &mut log).unwrap();
+        let water = ground.terrain.square_flags.iter().copied().filter(|f| f & WATER != 0);
+        assert_eq!(water.clone().count(), 272);
+        for flags in water {
+            assert_ne!(flags & (POISON | FAST_POISON), 0);
+            assert!(!reflective_water(flags));
+        }
+        assert!(terrain_vertices(&ground, true).iter().all(|v| v[1][3] >= 0.));
+    }
+
     fn check_water_material(name: &str, squares: usize) {
         let game = kq8_data::GameDir::open(std::env::var_os("KQ8_GAME_DIR").unwrap()).unwrap();
         let world = load::World::open(&game, name).unwrap();

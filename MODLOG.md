@@ -3,6 +3,47 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Bluer IceWorld ground mist
+
+- **Changed and why** — The player could see wisps only at certain angles. Shifted the low mist from linear RGB (0.165, 0.225, 0.260) to (0.140, 0.225, 0.335) over snow and water. Calculated brightness changed by less than 0.05%. Upper air and density stayed unchanged.
+- **Tested how** — Run `cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog::tests::ice_world --ignored --nocapture`. Build and launch with the [IceWorld guide](docs/VOLUMETRIC-FOG.md). Add `--frames 105 --turbo --sound off --no-ai --hold 1,0,0,15,45 --key f2,65` and repeat with `--original`.
+- **Result** — Both GPU tests passed. The centre sample gained blue and lost red. Mean boot opacity stayed at 5.78% on snow and 2.02% over water. Head opacity stayed at 0.20%. Enhanced enabled the High IceWorld grid and Original logged only the bypass.
+- **Still broken** — The player approved the cooler tint. DX12 **not tested**.
+- **Next** — Keep this tuning as the IceWorld baseline.
+
+## 2027-01-01 - Make low IceWorld mist easier to see over snow
+
+- **Changed and why** — The player saw mist mainly over water. The first horizontal check missed the short view down to the snow. Use the water flag even on hazardous ice to separate shorelines from the reflection mask. Increase low mist on nearby dry terrain by up to 3.5 times, fading the increase between 5,500 and 8,500 game units.
+- **Tested how** — Rebuild and launch with the [IceWorld guide](docs/VOLUMETRIC-FOG.md). Run the targeted tests in the entry below. For both runs of its trip use `$trip = @('--at','308500,310700,1.5708','--camera','modern','--frames','3400','--command','setHaze 5000,15','--console','save test,35','--console','goworld Snowexit,60','--console','load test,90')`.
+- **Result** — All 23 tests passed. Over six wind times the GPU measured 5.78% opacity toward the boots on flat snow versus 2.02% over unchanged water. Both head readings were 0.20%. High fog cost 0.408 ms median and 0.448 ms at the 95th percentile. Movement logged wake start and recovery, F2 and falling snow. Both modes restored haze 5,000 and visibility 7,500 from Snowexit. Enhanced skipped tracing in Snowexit and Original logged only the bypass.
+- **Still broken** — Visual contrast against lit snow and DX12 are **not tested**.
+- **Next** — Check the revised ground mist on foot at 100% density.
+
+## 2027-01-01 - Light drifting mist in IceWorld (step 7c)
+
+- **Changed** — Enabled IceWorld live tracing and a pale profile at 38% of Daventry ground density and 42% of its air density. Left the existing snow, roof suppression, distance haze and Snowexit unchanged. No new shader or save data.
+- **Why** — The stock snow already follows Connor. All 272 water squares have hazard flags and receive no additional mist or traced reflections. See [the launch and review guide](docs/VOLUMETRIC-FOG.md).
+- **Tested how** — From the path-tracing worktree in PowerShell, after building the release viewer as in the guide.
+
+```powershell
+$env:KQ8_GAME_DIR = (Resolve-Path ..\..\MASK).Path
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::fog fog_water_survives water_material --include-ignored --nocapture
+cargo check --release --offline --locked -p kq8-viewer --no-default-features
+$exe = (Resolve-Path target/release/kq8r.exe).Path
+$view = @('--game',$env:KQ8_GAME_DIR,'--world','IceWorld','--renderer','vulkan','--turbo','--sound','off','--no-ai','--pt-bounces','1','--dynamic','on','--pt-fog-quality','high','--god')
+$trip = @('--frames','6500','--command','setHaze 5000,20','--console','save test,45','--console','goworld Snowexit,65','--console','goworld Daventry,85','--console','load test,110')
+Push-Location (New-Item -ItemType Directory -Force target/ice-review).FullName
+try {
+    & $exe @view --at 308500,310700,1.5708 --camera modern --pt-fog-profile --frames 105
+    & $exe @view @trip
+    & $exe @view @trip --original
+} finally { Pop-Location }
+```
+
+- **Result** — 21 targeted tests passed. Release build and no-default-feature check passed with the existing unused method warning. The High flat-ground test transmitted 82.64% at 18,000 units against Daventry 67.46%. The first location at Y 315000 was steep. The flat review spot at Y 310700 measured 0.365 ms median and 0.440 ms at the 95th percentile for 32 High fog passes. The first menu run used an invalid movement end update. The corrected run saved Ultra 125%, Interactive Mist on and both lighting switches off across restart. A separate walk logged wake start and recovery, F2 and drawn snow. Fog Off dispatched no volume. Both modes restored haze 5,000 and visibility 7,500 after travel. Enhanced skipped Snowexit and reloaded IceWorld with wind at 3.13 seconds. Original bypassed tracing on the trip and with saved settings, flags and hotkeys.
+- **Still broken** — Appearance and DX12 **not tested**.
+- **Next** — Player review of IceWorld. Keep other worlds unchanged.
+
 ## 2027-01-01 - Cool shafts inside CastleD (step 7b)
 
 - **Changed** — Enabled live CastleD tracing, with thin indoor air and five cool virtual sources in the high halls. Ground mist still respects roofs. Traced walls retain 75% of their stock lighting. See [review commands](docs/VOLUMETRIC-FOG.md).

@@ -26,6 +26,7 @@ struct Camera {
     mist: vec4f, // linear RGB, density multiplier
     landscape: vec4f, // water and hollow weights, wind along X and Z
     shafts: vec4f, // linear shaft tint and indoor air weight
+    near_mist: vec4f, // dry ground boost, fade start and end, spare
     vaults: array<vec4f, 5>,
     wake_min: vec4f,
     wake_max: vec4f,
@@ -122,6 +123,10 @@ fn density_at(p: vec3f, distance: f32) -> vec2f {
         let low = 1.0 - smoothstep(3.0 + 4.0 * crest, 7.5 + 4.3 * crest, h);
         let pooling = 1.0 + camera.landscape.x * land.y + camera.landscape.y * land.z;
         mist = (0.00105 + 0.00525 * cloud) * low * pooling * camera.mist.w;
+        if camera.near_mist.x > 0.0 {
+            let fade = 1.0 - smoothstep(camera.near_mist.y, camera.near_mist.z, distance);
+            mist *= 1.0 + camera.near_mist.x * (1.0 - land.y) * fade;
+        }
         if camera.local.w > 0.0 {
             let wake = wake_weights(p, (fine + middle - 1.0) * 1.4);
             // The usual fade near the camera hides most of a short wake.

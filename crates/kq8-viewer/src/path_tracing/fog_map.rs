@@ -17,6 +17,16 @@ pub(super) struct FogMap {
 
 impl FogMap {
     pub(super) fn build(terrain: &Terrain, buildings: &[Vertex]) -> Self {
+        Self::with_water(terrain, buildings, super::reflective_water)
+    }
+
+    // IceWorld water is hazardous and excluded from reflections, but the
+    // mist still needs the shoreline to separate snow from open water.
+    pub(super) fn ice_world(terrain: &Terrain, buildings: &[Vertex]) -> Self {
+        Self::with_water(terrain, buildings, |flags| flags & kq8_data::envinfo::WATER != 0)
+    }
+
+    fn with_water(terrain: &Terrain, buildings: &[Vertex], wet: fn(u32) -> bool) -> Self {
         let (nx, ny) = terrain.squares();
         let width = nx * STEPS + 1;
         let height = ny * STEPS + 1;
@@ -33,7 +43,7 @@ impl FogMap {
         let mut weights = Vec::with_capacity((nx + 1) * (ny + 1));
         for y in 0..=ny {
             for x in 0..=nx {
-                weights.push(terrain_weights(terrain, x, y));
+                weights.push(terrain_weights(terrain, x, y, wet));
             }
         }
         for y in 0..height {
@@ -93,7 +103,7 @@ impl FogMap {
     }
 }
 
-fn terrain_weights(terrain: &Terrain, x: usize, y: usize) -> Vec2 {
+fn terrain_weights(terrain: &Terrain, x: usize, y: usize, wet: fn(u32) -> bool) -> Vec2 {
     let (nx, ny) = terrain.squares();
     // Average the squares touching this corner, including at the map boundary.
     let mut water = 0.;
@@ -103,7 +113,7 @@ fn terrain_weights(terrain: &Terrain, x: usize, y: usize) -> Vec2 {
             if terrain
                 .square_flags
                 .get(j * nx + i)
-                .is_some_and(|&flags| super::reflective_water(flags))
+                .is_some_and(|&flags| wet(flags))
             {
                 water += 1.;
             }
@@ -154,6 +164,17 @@ mod tests {
         assert_eq!(map.cells[8][1], 0.5);
         assert_eq!(map.cells[16][1], 0.);
         assert_eq!(map.cells[288][0], 0.);
+    }
+
+    #[test]
+    fn ice_world_blends_hazardous_water_into_snow_without_reflections() {
+        use kq8_data::envinfo::{FAST_POISON, ICE, POISON};
+        let mut ground = terrain([0; 9]);
+        ground.square_flags = vec![WATER | ICE | POISON, 0, WATER | FAST_POISON, 0];
+        let map = FogMap::ice_world(&ground, &[]);
+        assert_eq!([map.cells[0][1], map.cells[8][1], map.cells[16][1]], [1., 0.5, 0.]);
+        assert_eq!(map.cells[16 * 17][1], 1.);
+        assert!(FogMap::build(&ground, &[]).cells.iter().all(|c| c[1] == 0.));
     }
 
     #[test]

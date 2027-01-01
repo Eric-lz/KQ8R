@@ -12,6 +12,8 @@ fn profile_for_world() {
     assert_eq!(Profile::for_world("DAVENTRY"), Some(Profile::Daventry));
     assert_eq!(Profile::for_world("sWaMp"), Some(Profile::Swamp));
     assert_eq!(Profile::for_world("CaStLeD"), Some(Profile::CastleD));
+    assert_eq!(Profile::for_world("IcEwOrLd"), Some(Profile::IceWorld));
+    assert_eq!(Profile::for_world("Snowexit"), None);
     assert_eq!(Profile::for_world("DeadCity"), None);
     assert_eq!(Profile::for_world("Swamp2"), None);
     assert_eq!(Profile::for_world(""), None);
@@ -166,15 +168,13 @@ fn world_from_clip(eye: Vec3, slope: f32) -> Mat4 {
     Mat4::from_translation(eye) * Mat4::from_rotation_x(slope.atan()) * clip.inverse()
 }
 
-#[test]
-#[ignore = "requires Vulkan ray queries"]
-fn swamp_mist() {
+fn mist_sampler(height: f32) -> impl Fn(Profile, &FogMap, f32, f32) -> Vec<Pixel> {
     let (device, queue) = ray_device();
     let scene = scene(&device, &queue, false);
     let volume = device.create_texture(&Fog::image(FogQuality::High).texture_descriptor);
     let view = volume.create_view(&default());
-    let eye = Vec3::new(32., 1., -32.);
-    let sample = |profile: Profile, map: &FogMap| {
+    let eye = Vec3::new(32., height, -32.);
+    move |profile, map: &FogMap, seconds, slope| {
         let mut fog = Fog::new(&device, map, &scene.tree);
         fog.profile = profile;
         fog.draw(
@@ -185,19 +185,24 @@ fn swamp_mist() {
             &device,
             &queue,
             &view,
-            world_from_clip(eye, 0.),
+            world_from_clip(eye, slope),
             eye,
-            0.,
+            seconds,
             [[0.; 4]; 2],
             &[],
         );
         read_rays(&device, &queue, &volume)
-    };
+    }
+}
 
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn swamp_mist() {
+    let sample = mist_sampler(1.);
     let compare = |name: &str, water: f32, hollow: f32| {
         let map = terrain(water, hollow, -1., 0.);
-        let daventry = sample(Profile::Daventry, &map);
-        let swamp = sample(Profile::Swamp, &map);
+        let daventry = sample(Profile::Daventry, &map, 0., 0.);
+        let swamp = sample(Profile::Swamp, &map, 0., 0.);
         let row = swamp.last_chunk::<32>().unwrap();
         let baseline = mean_visibility(&daventry, RANGE);
         let visibility = mean_visibility(&swamp, RANGE);
@@ -217,8 +222,65 @@ fn swamp_mist() {
     assert!(compare("hollow", 0., 1.) < dry);
 
     let covered = terrain(1., 1., 4., 0.);
-    let roof = sample(Profile::Swamp, &covered);
+    let roof = sample(Profile::Swamp, &covered, 0., 0.);
     assert!(roof.iter().all(|p| *p == CLEAR));
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn ice_world_mist() {
+    let sample = mist_sampler(1.);
+    let flat = terrain(0., 0., -1., 0.);
+    let daventry = sample(Profile::Daventry, &flat, 0., 0.);
+    let ice = sample(Profile::IceWorld, &flat, 0., 0.);
+    let row = ice.last_chunk::<32>().unwrap();
+    let water = sample(Profile::IceWorld, &terrain(1., 0., -1., 0.), 0., 0.);
+    let baseline = mean_visibility(&daventry, RANGE);
+    let reference = mean_visibility(&water, RANGE);
+    let visibility = mean_visibility(&ice, RANGE);
+    println!(
+        "High visibility Daventry={baseline:.4} IceWorld dry={visibility:.4} water={reference:.4} centre RGBA (half bits)={:?}",
+        row[16]
+    );
+    assert!((reference - 0.8264).abs() < 0.002);
+    assert!(baseline < reference && visibility < reference);
+    assert!(row.iter().all(|&[r, g, b, _]| 0 < r && r < g && g < b));
+
+    let drift = sample(Profile::IceWorld, &flat, 30., 0.);
+    assert!(ice.iter().zip(&drift).any(|(a, b)| a[3] != b[3]));
+    let roof = sample(Profile::IceWorld, &terrain(0., 0., 4., 0.), 0., 0.);
+    assert!(roof.iter().all(|p| *p == CLEAR));
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn ice_world_chase() {
+    let sample = mist_sampler(27.);
+    let dry = terrain(0., 0., -1., 0.);
+    let water = terrain(1., 0., -1., 0.);
+    let opacity = |target: f32| {
+        let rise = target - 27.;
+        let distance = rise.hypot(50.);
+        let mean = |map: &FogMap| {
+            let times = [0., 10., 20., 30., 40., 50.];
+            let mut total = 0.;
+            for seconds in times {
+                let pixels = sample(Profile::IceWorld, map, seconds, rise / 50.);
+                total += 1. - mean_visibility(&pixels, distance);
+            }
+            total / times.len() as f32
+        };
+        let snow = mean(&dry);
+        let reference = mean(&water);
+        println!(
+            "High IceWorld chase target={target} mean opacity dry={snow:.5} water={reference:.5}"
+        );
+        (snow, reference)
+    };
+    let (feet, water_feet) = opacity(0.);
+    let (head, water_head) = opacity(13.);
+    assert!(water_feet > 0. && feet > 2. * water_feet);
+    assert_eq!(head, water_head);
 }
 
 #[test]
