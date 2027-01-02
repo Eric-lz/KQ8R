@@ -232,17 +232,17 @@ under the tables. Turn slowly to check for shimmer. Watch the GPU
 time and FPS label after the measurement settles. **Ctrl+[** hides
 or restores the label. The filter switch also works as
 `--key pt-filter,N` at update N. It stays selected across world loads
-during the session. Restarting restores the filtered default.
+during the session. Startup follows the saved indirect filter setting.
 
-The four-ray setting averages indirect light and shadow fill on nearby
-matching surfaces in the current frame. Both settings smooth direct
+For indirect light and shadow fill, four rays use a 5 by 5 area and
+eight rays use a 3 by 3 area on dry surfaces. Both settings smooth direct
 sun and lamp shadows on dry terrain and buildings. Models still use
 eight paths per lighting point. Original, direct-only sunlight and the
 offline profilers bypass the live filter.
 
 For a timed comparison append
 `--sound off --key pt-filter,85 --key pt-filter,160 --frames 690`.
-The RTX 4060 Ti Vulkan run at 960 by 720 measured median GPU times
+Before the short history change, the RTX 4060 Ti Vulkan run at 960 by 720 measured median GPU times
 of 16.195 ms filtered, 23.461 ms unfiltered and 16.784 ms filtered
 again, including the filter. Stable two-second intervals counted
 107, 80 and 109 frames respectively. These are fixed-camera results.
@@ -267,8 +267,65 @@ The five-ray shortcut stays in place. The maximum stays at 17 sun rays
 and nine rays per ground lamp. Partial shadows average direct light in a
 5 by 5 area before texturing. The filter rejects water, different surface
 directions and mismatched signed depths. It retains the centre depth.
-The eight-path mode skips the neighbourhood outside partial shadows.
-No previous frame is needed.
+This direct shadow filter uses only the current frame.
+
+### Short history for indirect light
+
+Use the Daventry command above. Pause in a dark area, turn past a doorway
+and switch cameras with F2. Check the floor behind moving objects for
+trails. Add `--pt-fog-quality off` to isolate the surface lighting or
+`--original` to bypass tracing altogether.
+
+The renderer cycles through four ray patterns on static ground and
+buildings. Each frame stores only its own spatially filtered indirect
+light and shadow fill. The history uses about 42 MiB at 960 by 720.
+Direct sunlight, lamp shadows, reflected water and model lighting stay
+out of this average. Textures and fog are applied separately.
+
+At rest the filter can average up to four frames. It compares each
+pattern with its last appearance to distinguish repeatable sampling
+differences from changes in lighting. The older value used for that
+check contributes no colour. A change in signed depth, surface direction
+or direct brightness rejects old samples. Large changes in indirect
+light also reject them unless the patterns repeat exactly at stored
+precision.
+
+While moving, the filter projects each surface into the preceding
+camera view. It allows at most 20% from that one frame. It discards
+samples beyond the screen or more than eight tracing pixels away.
+A camera jump over two metres resets reuse. World, viewport, lighting
+mode and light count changes also start fresh. Short-lived grain during
+motion is preferable to dragging an outdated shadow across the view.
+
+For numerical checks run
+
+```powershell
+cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture
+cargo test --release --offline --locked -p kq8-viewer --bin kq8r -- path_tracing::tests::bounce_
+```
+
+The Vulkan test measures a flat wall under sky and lamp lighting and checks a
+one-pixel pan, depth mismatch, fast pan and lighting changes. The viewer
+tests check camera transforms, resets and the direct-only comparison.
+
+### Dim surfaces with dynamic lights
+
+From the path-tracing worktree start inside the first Daventry house with
+
+```powershell
+.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on --at 285400,197000,0 --key f2,2
+```
+
+Check dark walls and the floor as the flames change brightness. Walk past
+a corner to check for smearing. Ctrl+] toggles local lighting.
+
+When a local light is active, dry terrain and buildings with weak direct
+lighting use up to 37 nearby pixels for indirect light. This round area
+extends three tracing pixels each way. The extra smoothing is strongest
+below 0.04 linear direct brightness and fades away by 0.16. It keeps the
+existing surface and signed depth checks. Brighter surfaces keep the
+usual 3 by 3 or 5 by 5 area. The direct shadow filter, number of rays and
+amount borrowed from previous frames stay unchanged.
 
 ### Indirect lighting study
 

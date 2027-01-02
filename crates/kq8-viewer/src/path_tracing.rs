@@ -259,7 +259,7 @@ use bevy::render::{
     view::ExtractedView,
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
 };
-use kq8_pt_lab::sunlight::{ModelRow, SunParams, Sunlight, HEIGHT, MAX_LIGHTS, WIDTH};
+use kq8_pt_lab::sunlight::{ModelRow, SunParams, Sunlight, HEIGHT, HISTORY, MAX_LIGHTS, WIDTH};
 use std::sync::Arc;
 
 #[derive(Resource, Clone)]
@@ -1285,6 +1285,35 @@ fn extract_sun(
     commands.remove_resource::<SunFrame>();
 }
 
+#[derive(Default)]
+struct BounceHistory {
+    clip: Mat4,
+    eye: Vec3,
+    mode: f32,
+    lights: [f32; 4],
+    // Four means the same phase is available for change detection.
+    available: u8,
+}
+
+impl BounceHistory {
+    fn prepare(&mut self, params: &mut SunParams, clip: Mat4, n: u64) {
+        let eye = Vec4::from(params[4]).truncate();
+        let mode = params[4][3];
+        let moved = self.clip != clip;
+        let reset = n == 1 || self.mode != mode || self.lights != params[8]
+            || self.eye.distance_squared(eye) > 4.;
+        let available = if reset { 0 } else if moved { 1 } else { self.available };
+        if moved && !reset {
+            // Double precision avoids cancellation far from the world origin.
+            let transform = self.clip.as_dmat4() * clip.as_dmat4().inverse();
+            params[HISTORY..HISTORY+4].copy_from_slice(&transform.as_mat4().to_cols_array_2d());
+        }
+        params[HISTORY+4] = [((n-1)%4) as f32, available as f32, moved as u8 as f32, 1.];
+        *self = Self { clip, eye, mode, lights: params[8],
+            available: if moved || reset { 1 } else { (available + 1).min(4) } };
+    }
+}
+
 fn draw_sun(
     frame: Option<Res<SunFrame>>,
     views: Query<&ExtractedView, With<Camera3d>>,
@@ -1294,6 +1323,7 @@ fn draw_sun(
     mut previous_model: Local<Option<AssetId<Image>>>,
     mut last_volume: Local<Option<AssetId<Image>>>,
     mut history: Local<fog::History>,
+    mut bounce_history: Local<BounceHistory>,
     mut progress: Local<(
         Option<AssetId<Image>>,
         Option<(u32, BounceMaterial, bool, [f32; 2], bool)>,
@@ -1320,7 +1350,7 @@ fn draw_sun(
     let clip = view
         .clip_from_world
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
-    let mut params: SunParams = [[0.; 4]; 9 + 3 * MAX_LIGHTS];
+    let mut params: SunParams = [[0.; 4]; HISTORY + 5];
     params[..4].copy_from_slice(&clip.to_cols_array_2d());
     // eye.w selects the measurement, reconstruction or material comparison draw.
     let mode = if frame.diagnostic { 2. } else if !frame.water { 3. } else { 1. };
@@ -1332,7 +1362,7 @@ fn draw_sun(
         frame.fill[0],
         frame.fill[1],
     ];
-    for (slot, point) in params[9..].chunks_exact_mut(3).zip(&frame.points) {
+    for (slot, point) in params[9..HISTORY].chunks_exact_mut(3).zip(&frame.points) {
         slot[0] = point.position;
         slot[1] = point.colour;
         slot[2] = point.falloff;
@@ -1373,6 +1403,14 @@ fn draw_sun(
                 .map(|p| (&p.owner, p.position, p.colour))
                 .collect::<Vec<_>>()
         ));
+    }
+    if bounce && frame.pass.supports_filter() {
+        bounce_history.prepare(&mut params, clip, n);
+        if matches!(n, 1 | 4 | 62) {
+            frame.shared.log.lock().unwrap().summary(format!(
+                "PT: indirect history frame={n} prior={} moving={}",params[HISTORY+4][1].min(3.),params[HISTORY+4][2]
+            ));
+        }
     }
     match frame.pass.draw(
         device.wgpu_device(),
@@ -2155,6 +2193,32 @@ mod tests {
             screen_difference(&[30, 60, 90], &[54, 36, 90]),
             (1, 1, 16. / 3.)
         );
+    }
+
+    #[test]
+    fn bounce_history_resets_and_drops_older_views_after_motion() {
+        let mut state = BounceHistory::default();
+        let mut params: SunParams = [[0.; 4]; HISTORY + 5];
+        let clip = Mat4::from_cols(Vec4::X, Vec4::Y, -Vec4::W, Vec4::Z * 0.1);
+        for n in 1..=5 {
+            state.prepare(&mut params, clip, n);
+            assert_eq!(params[HISTORY+4][1], (n-1).min(4) as f32);
+        }
+        let pan = clip * Mat4::from_translation(Vec3::X * 0.05);
+        state.prepare(&mut params, pan, 6);
+        assert_eq!(params[HISTORY+4], [1., 1., 1., 1.]);
+        let transform = Mat4::from_cols_array_2d(params[HISTORY..HISTORY+4].try_into().unwrap());
+        assert!((transform * pan).abs_diff_eq(clip, 1e-5));
+        state.prepare(&mut params, pan, 7);
+        assert_eq!(params[HISTORY+4][1], 1.);
+        params[4][0] = 10.;
+        state.prepare(&mut params, pan, 8);
+        assert_eq!(params[HISTORY+4][1], 0.);
+        params[8][0] = 1.;
+        state.prepare(&mut params, pan, 9);
+        assert_eq!(params[HISTORY+4][1], 0.);
+        state.prepare(&mut params, pan, 1);
+        assert_eq!(params[HISTORY+4][1], 0.);
     }
 
     #[test]

@@ -54,6 +54,15 @@ reads the stock Daventry resource archive at runtime. Material indices
 0, 1, 2 and 3 correspond to WOOD2, LIGHTS, chains and TORCHY in the
 viewer log. Geometry counts and GPU timings are our experiments.
 
+## Short indirect light history (2027-01-01, path-tracing branch)
+
+This Enhanced option uses the existing surface samples, viewer camera matrices
+and measurements from generated triangles and Daventry. The history
+length and rejection thresholds are project choices. The dim-light filter
+uses a comparison of fixed and varying lamp brightness in the Daventry
+cottage using our own rendering code. No original game
+behaviour is inferred.
+
 ## Live soft shadow smoothing (2027-01-01, path-tracing branch)
 
 Enhanced-only rendering experiment based on our disk sampler, the existing

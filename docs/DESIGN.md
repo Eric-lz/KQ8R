@@ -5542,3 +5542,17 @@ Investigation complete. The direct sun samples a fixed disk of slope 0.025 with 
 3. Measure straight shadow edges against a uniformly lit disk and check GPU timings at spawn and the cemetery. Verify Original bypasses tracing. This affects rendering alone and adds no saved state.
 
 Implemented and measured on Vulkan. A negative dry-surface tag in the existing indirect texture marks partial shadows. Both bounce settings average direct light separately from the optional indirect blur and preserve signed depth. The straight-edge test measured 99 sun levels in 120 pixels. Original bypassed tracing.
+
+### Short history for indirect light
+
+1. Measure the existing fixed screen pattern against the independent 128-path study. Indirect light and nearby obstruction share directions. Direct shadows use their own disk and fog uses drifting world coordinates.
+2. Cycle four indirect ray patterns on dry static surfaces only. Keep up to three independent prior samples at rest, never a previously blended result. During camera motion look up the surface in the last view, permit at most one old sample at low weight and discard large moves. Reject mismatched depth, direction, direct lighting or large bounce changes. Clear on mode, world, viewport and camera cuts. Keep water, characters, direct shadows and diagnostics independent.
+3. Check noise, stationary stability, motion, abrupt lighting changes, runtime cost and Original bypass with targeted Vulkan tests and logs. No game or save data changes.
+
+Implemented in the live surface pass. A four-slot buffer keeps independent indirect estimates, depth, face direction and direct brightness. At rest only matching samples contribute. The first replay showed some false rejections from different ray patterns. Comparing each pattern with its previous occurrence lets a repeating pattern settle without extending the colour history. Motion limits the previous view to 20% and rejects shifts over eight tracing pixels. See [short history](PATH-TRACING.md#short-history-for-indirect-light) for the tests.
+
+### Dark rooms with animated lights
+
+Measure the Daventry cottage interior with lights off, frozen and varying. Compare the same scene at matched brightness to isolate grain from intentional flame animation. Prefer smoothing indirect samples in the current frame and preserving the existing motion, depth and history limits. Check both sampling modes, light changes, cost and Original bypass.
+
+Implemented a round 37-pixel neighbourhood for indirect light on dim, dry surfaces while local lights are active. The existing depth and surface checks still apply. Direct brightness controls the blend, so a noisy indirect sample cannot choose its own filter strength. The 7 by 7 square was smoother but cost more. The round version keeps the same motion limits and uses no extra rays. See [the cottage test](PATH-TRACING.md#dim-surfaces-with-dynamic-lights).

@@ -6,7 +6,9 @@ use wgpu::*;
 // Matches Frame in sunlight.wesl. Eight camera/sun vectors, one
 // light header and three vectors for each surface point light.
 pub const MAX_LIGHTS: usize = 128;
-pub type SunParams = [[f32; 4]; 9 + 3 * MAX_LIGHTS];
+// The last five vectors carry the previous clip transform and history controls.
+pub const HISTORY: usize = 9 + 3 * MAX_LIGHTS;
+pub type SunParams = [[f32; 4]; HISTORY + 5];
 // Sorted rows for Connor, animated scenery and characters, then doors
 // and chests. Static meshes use contiguous texels in the remaining rows.
 // These dimensions also determine the pixel centres in model_point.
@@ -168,6 +170,103 @@ fn comparison_removes_only_the_selected_moving_group() {
 }
 
 // Exercise the actual display shader without a window or game assets.
+#[cfg(test)]
+fn check_bounce_history(
+    mut frame: SunParams,
+    read: &impl Fn(&SunParams) -> Result<Vec<[u16; 4]>>,
+) -> Result<()> {
+    // A vertical receiver sees a constant half sky. Measure grain on an
+    // interior patch, away from silhouettes, textures and direct lights.
+    frame[6] = [0.04, 0.04, 0.04, 0.];
+    frame[7] = [0.; 4];
+    frame[8] = [0.; 4];
+    let patch = |p: &SunParams| -> Result<Vec<f32>> {
+        let pixels = read(p)?;
+        Ok((300..420).flat_map(|y| (420..540).map(move |x| y*WIDTH as usize+x))
+            .map(|i| positive_half(pixels[i][0])).collect())
+    };
+    let rms = |a: &[f32], b: &[f32]| (a.iter().zip(b)
+        .map(|(a,b)| (a-b).powi(2)).sum::<f32>() / a.len() as f32).sqrt();
+    let noise = |a: &[f32]| rms(a, &vec![a.iter().sum::<f32>() / a.len() as f32; a.len()]);
+    for mode in [1., 2.] {
+        frame[5][3] = mode;
+        frame[HISTORY+4] = [0.; 4];
+        let raw = patch(&frame)?;
+        let mut samples = Vec::new();
+        for i in 0..5 {
+            frame[HISTORY+4] = [(i%4) as f32, i.min(3) as f32, 0., 1.];
+            samples.push(patch(&frame)?);
+        }
+        let settled = &samples[3];
+        let drift = rms(settled, &samples[4]);
+        println!("bounce mode={mode} noise raw={:.6} spatial={:.6} settled={:.6} drift={drift:.6}",
+            noise(&raw), noise(&samples[0]), noise(settled));
+        assert!(noise(settled) < 0.8*noise(&samples[0]));
+        assert!(drift < 0.00025);
+
+        // A green lamp changes the direct illumination without contributing
+        // to the red noise measurement. Test a fresh frame with no history.
+        let mut lamp = frame;
+        lamp[8][0] = 1.;
+        lamp[9] = [0.,0.,4.5,5.];
+        lamp[10] = [0.,0.04,0.,5.];
+        lamp[11] = [10.,1.,0.,0.];
+        lamp[HISTORY+4] = [0.,0.,0.,1.];
+        let dim = patch(&lamp)?;
+        lamp[10][1] = 1.;
+        assert_eq!(patch(&lamp)?, samples[0], "bright lamp changes bounce filter");
+        println!("dim lamp mode={mode} spatial noise={:.6}", noise(&dim));
+        assert!(noise(&dim) < 0.8*noise(&samples[0]));
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!((mean(&dim)-mean(&samples[0])).abs() < 0.0001);
+    }
+    // Force a large, repeatable difference between phases. It should
+    // settle after a second cycle yet drop immediately on a real change.
+    let mut last = Vec::new();
+    for i in 0..9 {
+        let sky = if i%2 == 0 { 0.12 } else { 0.04 };
+        frame[6] = [sky,sky,sky,0.];
+        frame[HISTORY+4] = [(i%4) as f32,i.min(4) as f32,0.,1.];
+        let now = patch(&frame)?;
+        if i == 8 { assert!(rms(&now, &last) < 0.0001); }
+        last = now;
+    }
+    frame[6] = [0.; 4];
+    frame[HISTORY+4] = [1.,4.,0.,1.];
+    assert!(patch(&frame)?.iter().all(|&v| v == 0.), "stale repeated phase");
+    frame[6] = [0.04,0.04,0.04,0.];
+    // Simulate a one-pixel pan. Compare the actual blend with the
+    // corresponding previous pixel, then force a depth mismatch and a cut.
+    frame[HISTORY..HISTORY+4].copy_from_slice(&[
+        [1.,0.,0.,0.], [0.,1.,0.,0.], [0.,0.,1.,0.], [2./WIDTH as f32,0.,0.,1.],
+    ]);
+    frame[HISTORY+4] = [0.,0.,0.,1.];
+    let first = patch(&frame)?;
+    frame[HISTORY+4] = [1.,0.,0.,1.];
+    let fresh = patch(&frame)?;
+    frame[HISTORY+4] = [1.,1.,1.,1.];
+    let pan = patch(&frame)?;
+    let mut reused = 0;
+    for i in 0..pan.len()-1 {
+        if i%120 == 119 || pan[i] == fresh[i] { continue; }
+        assert!((pan[i]-0.8*fresh[i]-0.2*first[i+1]).abs() < 0.00005);
+        reused += 1;
+    }
+    println!("pan reused={reused}/14280");
+    assert!(reused > 10000);
+    frame[HISTORY+3][2] = 0.05;
+    assert_eq!(patch(&frame)?, fresh, "different depth");
+    frame[HISTORY+3] = [0.25,0.,0.,1.];
+    assert_eq!(patch(&frame)?, fresh, "fast pan");
+    frame[HISTORY+4] = [1.,1.,0.,1.];
+    frame[6] = [0.; 4];
+    frame[7] = [1.,0.,0.,0.];
+    assert!(patch(&frame)?.iter().all(|&v| v == 1.), "light switch");
+    frame[7] = [0.; 4];
+    assert!(patch(&frame)?.iter().all(|&v| v == 0.), "indirect blackout");
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires Vulkan ray queries"]
 fn prop_shadows_without_window() -> Result<()> {
@@ -200,7 +299,7 @@ fn prop_shadows_without_window() -> Result<()> {
     });
     let target = texture(TextureFormat::Rgba16Float);
     let geometry = texture(TextureFormat::Rgba32Float).create_view(&Default::default());
-    let mut params = [[0.;4]; 9 + 3 * MAX_LIGHTS];
+    let mut params = [[0.;4]; HISTORY + 5];
     for i in 0..4 { params[i][i] = 1.; }
     params[4] = [0.,0.,2.,1.];
     params[5] = [0.,0.,1.,0.];
@@ -337,6 +436,8 @@ fn prop_shadows_without_window() -> Result<()> {
         assert!(filtered.iter().zip(&raw).all(|(a,b)| a[3] == b[3]));
         assert!(filtered.iter().zip(&raw).any(|(a,b)| a[..3] != b[..3]));
         assert_eq!(read(&params)?,raw, "switching back restores the reference");
+        pass.casters.lock().unwrap().update(&device,&queue,[&[],&[],&[],&[],&[]]);
+        check_bounce_history(params, &read)?;
         // Same triangle with a water tag. Aim the reflection up into a
         // blue sky, then put a moving blocker directly in the reflected ray.
         let water = floor.map(|[p, _]| [p, [0.5, 0.5, 0.5, -1.]]);
@@ -495,6 +596,7 @@ pub struct Sunlight {
 }
 
 struct LiveFilter {
+    history: Buffer,
     raw: TextureView,
     shadows: ComputePipeline,
     pipeline: ComputePipeline,
@@ -530,6 +632,8 @@ impl Sunlight {
         let filter = if live {
             let source = concat!("const RADIUS: i32 = 2;\n", include_str!("indirect_study.wesl"));
             Some(LiveFilter {
+                // Four independent 16-byte samples per pixel. No recursive feedback.
+                history: gpu::buffer(device, u64::from(WIDTH * HEIGHT) * 4 * 16, BufferUsages::STORAGE),
                 shadows: gpu::compile_entry(device, source, "shadows")?,
                 raw: intermediate("unfiltered lighting"),
                 pipeline: gpu::compile_entry(device, source, "live")?,
@@ -704,19 +808,23 @@ impl Sunlight {
         let measure = frame_number == 62;
         // On the measurement frame only, render the identical view without
         // local lights first. Submit the real view last for display.
+        // Measurement replays may read older slots but must never overwrite
+        // the current phase before the displayed draw checks for repeats.
+        let mut comparison = *params;
+        if comparison[HISTORY+4][3] == 1. { comparison[HISTORY+4][3] = 2.; }
         let mut comparisons = poses.map(|_| None);
         for (i, points) in poses.iter().enumerate() {
             if !measure || points.is_empty() {
                 continue;
             }
-            let mut off = *params;
+            let mut off = comparison;
             off[4][3] = -f32::from(comparison_mask(i));
             comparisons[i] = self
                 .submit(device, queue, target, geometry, &off, 0, None)
                 .0;
         }
         let (reference, model_reference) = if measure && params[8][0] > 0. {
-            let mut off = *params;
+            let mut off = comparison;
             off[8][0] = 0.;
             let (surface, _, rows) = self.submit(
                 device,
@@ -1242,6 +1350,8 @@ impl Sunlight {
                     BindGroupEntry { binding: 1, resource: BindingResource::TextureView(geometry) },
                     BindGroupEntry { binding: 2, resource: BindingResource::TextureView(self.indirect.as_ref().unwrap()) },
                     BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&output) },
+                    BindGroupEntry { binding: 5, resource: self.frame.as_entire_binding() },
+                    BindGroupEntry { binding: 6, resource: filter.history.as_entire_binding() },
                 ],
             });
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {

@@ -19,6 +19,8 @@ struct Frame {
     direct: vec4f, // RGB sun intensity, w selects bounce material
     local: vec4f, // count, reach multiplier, shadow floor, occlusion strength
     lights: array<LocalLight, 128>,
+    previous_from_clip: mat4x4f,
+    history: vec4f, // phase, available frames, moving, enabled
 }
 @group(0) @binding(0) var world: acceleration_structure;
 @group(0) @binding(1) var<storage, read> vertices: array<Vertex>;
@@ -248,13 +250,14 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
     return vec4f(light,blocked);
 }
 
-// Stratify the radius and rotate the spiral per pixel. Keep the pattern
-// fixed at rest until temporal filtering is available.
-fn bounce(start: vec3f, n: vec3f, pixel: vec2f, surface: bool) -> vec4f {
+// Cycle four independent patterns on eligible surfaces. Models and
+// profiler draws keep their original sample sequences.
+fn bounce(start: vec3f, n: vec3f, pixel: vec2f, surface: bool, temporal: bool) -> vec4f {
     let xy = vec2u(pixel);
     // Negative local.y encodes path count only in the indirect study.
     let reference = INDIRECT_STUDY && frame.local.y == -128.;
-    let seed = hash_bits((xy.x + xy.y*960u) ^ select(0u,0xa78d659bu,reference));
+    let phase = select(0u,u32(frame.history.x),temporal);
+    let seed = hash_bits((xy.x + xy.y*960u + phase*691200u) ^ select(0u,0xa78d659bu,reference));
     let rotation = f32(seed & 65535u) * (6.2831853/65536.0);
     let jitter = (f32(seed >> 16u)+0.5)/65536.0;
     var sum = vec4f(0);
@@ -287,7 +290,7 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f,
     var floor_light = 0.0;
     if frame.sun.w > 0.5 {
         var paths = vec4f(0.);
-        if !(PROFILE && frame.local.y == -5.) { paths = bounce(start,n,sample_id,surface); }
+        if !(PROFILE && frame.local.y == -5.) { paths = bounce(start,n,sample_id,surface,spin.z > 0. && frame.history.w > 0.); }
         floor_light = frame.local.z * (1.0 - frame.local.w * paths.w);
         indirect = paths.rgb;
         let lamps = local_lighting(start,n,true,surface,eye,spin);
