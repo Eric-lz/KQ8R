@@ -308,6 +308,27 @@ The Vulkan test measures a flat wall under sky and lamp lighting and checks a
 one-pixel pan, depth mismatch, fast pan and lighting changes. The viewer
 tests check camera transforms, resets and the direct-only comparison.
 
+### Frame 62 lighting diagnostics
+
+After loading or changing the camera viewport or lighting settings, the renderer warms up for 30 frames and times the next 32 lighting passes. During ordinary play it requests just 512 bytes of GPU timestamps on frame 62 if supported. The overlay gets the median lighting time once the GPU has finished. A new sampling cycle discards a pending result from an earlier view. This avoids drawing the same view repeatedly with different lights and shadow casters disabled.
+
+A run with `--frames` still includes full comparisons for the counters in this guide. Use `KQ8_PT_PROFILE=compare` to request them during interactive play or `KQ8_PT_PROFILE=timing` to measure the interactive path in a bounded run. The existing `1`, `indirect` and `chandelier` profiles retain their comparison draws.
+
+Run this pair from the path-tracing worktree with the release viewer built and the profile variable initially unset.
+
+```powershell
+$pub = '--game ../../MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on --frames 245 --turbo --sound off --no-ai --pt-fog-quality off --at 196155,263105,3.14 --god --key f2,2 --key pt-lights,85 --key pt-lights,165'.Split(' ')
+.\target\release\kq8r.exe @pub | Select-String 'draw_wall_ms='
+$env:KQ8_PT_PROFILE = 'timing'
+try {
+    .\target\release\kq8r.exe @pub | Select-String 'draw_wall_ms='
+} finally {
+    Remove-Item Env:KQ8_PT_PROFILE
+}
+```
+
+Check for five, zero and five lights. The second run should report `comparisons=off` and lower `draw_wall_ms` with no image counts. Look for `GPU_ms pending` on frame 62 and `GPU_ms n=32` on a later frame. The `draw_wall_ms` field measures time spent in the lighting draw call, including any wait for GPU results and report generation. It is separate from the 32-sample `GPU_ms` and whole-frame FPS. Append `--original` to either launch for the bypass check.
+
 ### Timing overlapping lamps
 
 In Enhanced live tracing, a cheap first draw finds the nearest ground or building surface at each pixel. Only surfaces at that depth run the lighting shader. Where two triangles share the same depth, drawing them in reverse order keeps the first material on top. Hidden walls still block light and contribute reflections. The GPU timer includes the first draw and the final filter. The separate replay profilers retain their single draw.

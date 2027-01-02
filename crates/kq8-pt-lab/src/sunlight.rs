@@ -290,7 +290,7 @@ fn prop_shadows_without_window() -> Result<()> {
         ..Default::default()
     }))?;
     let floor = [[-1.,-1.], [1.,-1.], [0.,1.]].map(|[x,y]| [[x,y,0.5,1.], [0.5;4]]);
-    let pass = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &floor), 3, true)?;
+    let mut pass = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &floor), 3, true, false)?;
     let texture = |format| device.create_texture(&TextureDescriptor {
         label: None, size: SIZE, mip_level_count: 1, sample_count: 1,
         dimension: TextureDimension::D2, format, view_formats: &[],
@@ -385,6 +385,28 @@ fn prop_shadows_without_window() -> Result<()> {
     println!("partial shadow pixels [sun, lamp] near={near:?} far={far:?}");
     for i in 0..2 { assert!(far[i] > near[i] + 5); }
     if pass.supports_filter() {
+        // Compare what the player receives with and without frame 62
+        // diagnostics. This adapter request deliberately omits timestamps.
+        let draw = |pass: &Sunlight| -> Result<Vec<[u16;4]>> {
+            let (report, median) = pass.draw(&device, &queue, &target, &geometry, &params,
+                62, false, [&[], &[], &[], &blocker, &[]], &model, &[], None)?.unwrap();
+            assert_eq!(median, None);
+            assert_eq!(report.contains("lamp_pixels="), pass.compare_lighting);
+            assert_eq!(report.contains("comparisons=off"), !pass.compare_lighting);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let copy = copy_surface(&device, &mut encoder, &target);
+            queue.submit([encoder.finish()]);
+            gpu::read(&device, copy)
+        };
+        let saved = pass.compare_lighting;
+        pass.compare_lighting = false;
+        let interactive = draw(&pass)?;
+        pass.compare_lighting = true;
+        let measured = draw(&pass)?;
+        assert!(interactive == measured, "comparison renders changed displayed lighting");
+        pass.compare_lighting = saved;
+        let edge = [[0.,-2.,1.5],[0.,2.,1.5],[-2.,0.,1.5]];
+        pass.casters.lock().unwrap().update(&device,&queue,[&[],&[],&[],&edge,&[]]);
         let read = |p: &SunParams| -> Result<Vec<[u16;4]>> {
             let buffer = pass.submit(&device,&queue,&target,&geometry,p,0,None).0.unwrap();
             gpu::read(&device,buffer)
@@ -443,7 +465,7 @@ fn prop_shadows_without_window() -> Result<()> {
         let water = floor.map(|[p, _]| [p, [0.5, 0.5, 0.5, -1.]]);
         // An equal-depth dry triangle must not replace the first material.
         let overlap = [water, floor].concat();
-        let wet = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &overlap), 6, true)?;
+        let wet = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &overlap), 6, true, true)?;
         params[8][0] = 0.;
         params[7] = [0.; 4];
         params[6] = [0., 0., 0.25, 0.];
@@ -595,7 +617,14 @@ pub struct Sunlight {
     depth: TextureView,
     count: u32,
     timestamps: Option<QuerySet>,
+    compare_lighting: bool,
+    pending_time: std::sync::Mutex<Option<PendingTime>>,
     profile_pending: std::sync::atomic::AtomicBool,
+}
+
+struct PendingTime {
+    buffer: Buffer,
+    ready: std::sync::mpsc::Receiver<std::result::Result<(), BufferAsyncError>>,
 }
 
 struct LiveFilter {
@@ -619,8 +648,15 @@ impl Sunlight {
         self.filter.is_some()
     }
 
-    pub fn new(device: &Device, scene: Scene, count: u32, bounce: bool) -> Result<Self> {
+    pub fn new(device: &Device, scene: Scene, count: u32, bounce: bool, bounded: bool) -> Result<Self> {
         let mode = std::env::var_os("KQ8_PT_PROFILE");
+        // Interactive play only needs the timestamp pairs for the HUD.
+        // Keep image comparisons for bounded tests and explicit studies.
+        let compare_lighting = match mode.as_deref().and_then(|v| v.to_str()) {
+            Some("timing") => false,
+            Some("1" | "indirect" | "chandelier" | "compare") => true,
+            _ => bounded,
+        };
         let profile = mode.as_deref() == Some("1".as_ref());
         let study = mode.as_deref() == Some("indirect".as_ref());
         let live = bounce && !study && !profile && mode.as_deref() != Some("chandelier".as_ref());
@@ -804,6 +840,8 @@ impl Sunlight {
             frame,
             depth,
             count,
+            compare_lighting,
+            pending_time: Default::default(),
             profile_pending: std::sync::atomic::AtomicBool::new(profile || study),
             indirect,
             filter,
@@ -836,7 +874,13 @@ impl Sunlight {
     ) -> Result<Option<(String, Option<f64>)>> {
         self.casters.lock().unwrap().update(device, queue, poses);
         // Warm up for 30 frames and sample 32 consecutive passes per mode.
-        let measure = frame_number == 62;
+        let measure = frame_number == 62 && self.compare_lighting;
+        if !measure {
+            let (_, timing, _) = self.submit(device, queue, target, geometry, params,
+                frame_number, Some((model_target, model)));
+            if self.compare_lighting { return Ok(None); }
+            return self.interactive_timing(queue, frame_number, timing);
+        }
         // On the measurement frame only, render the identical view without
         // local lights first. Submit the real view last for display.
         // Measurement replays may read older slots but must never overwrite
@@ -845,7 +889,7 @@ impl Sunlight {
         if comparison[HISTORY+4][3] == 1. { comparison[HISTORY+4][3] = 2.; }
         let mut comparisons = poses.map(|_| None);
         for (i, points) in poses.iter().enumerate() {
-            if !measure || points.is_empty() {
+            if points.is_empty() {
                 continue;
             }
             let mut off = comparison;
@@ -854,7 +898,7 @@ impl Sunlight {
                 .submit(device, queue, target, geometry, &off, 0, None)
                 .0;
         }
-        let (reference, model_reference) = if measure && params[8][0] > 0. {
+        let (reference, model_reference) = if params[8][0] > 0. {
             let mut off = comparison;
             off[8][0] = 0.;
             let (surface, _, rows) = self.submit(
@@ -870,7 +914,7 @@ impl Sunlight {
         } else {
             (None, None)
         };
-        let pub_sample = if measure && near_pub {
+        let pub_sample = if near_pub {
             let mut probe = *params;
             probe[4][3] = 0.;
             self.submit(device, queue, target, geometry, &probe, 0, None)
@@ -967,30 +1011,9 @@ impl Sunlight {
         if let Some(buffer) = pub_sample {
             report.push_str(&pub_report(&gpu::read::<[u16; 4]>(device, buffer)?));
         }
-        let mut median = None;
-        if let Some(staging) = timing {
-            let times = gpu::read::<[u64; 2]>(device, staging)?;
-            let mut ms: Vec<_> = times
-                .iter()
-                .map(|[a, b]| {
-                    b.saturating_sub(*a) as f64 * queue.get_timestamp_period() as f64 / 1e6
-                })
-                .collect();
-            ms.sort_by(f64::total_cmp);
-            if ms[0] > 0. {
-                median = Some((ms[15] + ms[16]) * 0.5);
-                report.push_str(&format!(
-                    " GPU_ms n=32 median={:.3} p95={:.3}",
-                    (ms[15] + ms[16]) * 0.5,
-                    ms[30]
-                ));
-            } else {
-                report.push_str(" GPU timestamps invalid");
-            }
-        } else {
-            report.push_str(" GPU timestamps unavailable");
-        }
-        if let Some(parts) = fixture.filter(|_| measure && near_pub && self.timestamps.is_some()) {
+        let times = timing.map(|buf| gpu::read::<[u64; 2]>(device, buf)).transpose()?;
+        let median = Self::report_timing(queue, times.as_deref(), &mut report);
+        if let Some(parts) = fixture.filter(|_| near_pub && self.timestamps.is_some()) {
             let result = self.profile_fixture(device, queue, target, geometry, params, poses, parts);
             // Restore all shadow geometry and the displayed lighting even on readback failure.
             self.casters.lock().unwrap().update(device, queue, poses);
@@ -1012,6 +1035,62 @@ impl Sunlight {
             }
         }
         Ok(Some((report, median)))
+    }
+
+    // Queue submissions drive mapping callbacks. Never wait for a GPU
+    // fence in play. A new sampling cycle invalidates the old result.
+    fn interactive_timing(
+        &self, queue: &Queue, frame: u64, timing: Option<Buffer>,
+    ) -> Result<Option<(String, Option<f64>)>> {
+        use std::sync::mpsc::{sync_channel, TryRecvError};
+        let mut pending = self.pending_time.lock().unwrap();
+        if frame == 1 { *pending = None; }
+        if frame == 62 {
+            let Some(buffer) = timing else {
+                return Ok(Some(("comparisons=off GPU timestamps unavailable".into(), None)));
+            };
+            let (tx, ready) = sync_channel(1);
+            buffer.slice(..).map_async(MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+            *pending = Some(PendingTime { buffer, ready });
+            return Ok(None);
+        }
+        let Some(request) = pending.as_ref() else { return Ok(None) };
+        let result = request.ready.try_recv();
+        if matches!(result, Err(TryRecvError::Empty)) { return Ok(None); }
+        let request = pending.take().unwrap();
+        result??;
+        let view = request.buffer.slice(..).get_mapped_range()?;
+        let mut report = String::from("comparisons=off");
+        let median = Self::report_timing(queue, Some(bytemuck::cast_slice(&view)), &mut report);
+        Ok(Some((report, median)))
+    }
+
+    fn report_timing(queue: &Queue, times: Option<&[[u64; 2]]>, report: &mut String) -> Option<f64> {
+        let mut median = None;
+        if let Some(times) = times {
+            let mut ms: Vec<_> = times
+                .iter()
+                .map(|[a, b]| {
+                    b.saturating_sub(*a) as f64 * queue.get_timestamp_period() as f64 / 1e6
+                })
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            if ms[0] > 0. {
+                median = Some((ms[15] + ms[16]) * 0.5);
+                report.push_str(&format!(
+                    " GPU_ms n=32 median={:.3} p95={:.3}",
+                    (ms[15] + ms[16]) * 0.5,
+                    ms[30]
+                ));
+            } else {
+                report.push_str(" GPU timestamps invalid");
+            }
+        } else {
+            report.push_str(" GPU timestamps unavailable");
+        }
+        median
     }
 
     // Change only the shadow triangles of the named pub fixture. For
@@ -1315,6 +1394,8 @@ impl Sunlight {
         });
         queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(params));
         let mut encoder = device.create_command_encoder(&Default::default());
+        // Frame zero is an explicit diagnostic draw, including lab tests.
+        let capture = frame_number == 0 || (frame_number == 62 && self.compare_lighting);
         let model_sample = model.and_then(|(texture, points)| {
             self.draw_model(
                 device,
@@ -1322,7 +1403,7 @@ impl Sunlight {
                 texture,
                 &mut encoder,
                 points,
-                matches!(frame_number, 0 | 62),
+                capture,
                 None,
             )
         });
@@ -1439,29 +1520,31 @@ impl Sunlight {
                 encoder.copy_buffer_to_buffer(&resolve, 0, &staging, 0, 512);
                 staging
             });
-        let sample = matches!(frame_number, 0 | 62).then(|| {
-            let buf = gpu::buffer(
-                device,
-                u64::from(WIDTH * HEIGHT * 8),
-                BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            );
-            encoder.copy_texture_to_buffer(
-                target.as_image_copy(),
-                TexelCopyBufferInfo {
-                    buffer: &buf,
-                    layout: TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(WIDTH * 8),
-                        rows_per_image: None,
-                    },
-                },
-                SIZE,
-            );
-            buf
-        });
+        let sample = capture.then(|| copy_surface(device, &mut encoder, target));
         queue.submit([encoder.finish()]);
         (sample, timing, model_sample)
     }
+}
+
+fn copy_surface(device: &Device, encoder: &mut CommandEncoder, target: &Texture) -> Buffer {
+    let buf = gpu::buffer(
+        device,
+        u64::from(WIDTH * HEIGHT * 8),
+        BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+    );
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(WIDTH * 8),
+                rows_per_image: None,
+            },
+        },
+        SIZE,
+    );
+    buf
 }
 
 // Probe channels are final luminance, reflectance, pre-fill luminance

@@ -151,7 +151,8 @@ pub fn check_display(
     match kq8_pt_lab::probe::build(device, queue, &vertices, ground_count) {
         Ok((scene, [g, b])) => {
             let sunlight = if direct_sun {
-                match kq8_pt_lab::sunlight::Sunlight::new(device, scene, vertices.len() as u32, bounce) {
+                let bounded = world.get_resource::<crate::Settings>().is_some_and(|s| s.frame_limit.is_some());
+                match Sunlight::new(device, scene, vertices.len() as u32, bounce, bounded) {
                     Ok(pass) => setup_sun(world, pass, bounce, objects),
                     Err(e) => {
                         report(format!("sunlight unavailable: {e}, keeping original maps"));
@@ -1412,6 +1413,7 @@ fn draw_sun(
             ));
         }
     }
+    let started = Instant::now();
     match frame.pass.draw(
         device.wgpu_device(),
         &queue,
@@ -1426,15 +1428,20 @@ fn draw_sun(
         frame.fixture.as_deref(),
     ) {
         Ok(Some((report, median))) => {
+            let draw_ms = started.elapsed().as_secs_f64() * 1000.;
             *frame.timing.lock().unwrap() =
                 median.map_or(PassTime::Unavailable, PassTime::Measured);
             frame.shared.log.lock().unwrap().summary(format!(
-                "PT: sun frame={n} bounce={bounce} depth={} material={:?} points={} fill={:?} {report}",
+                "PT: sun frame={n} bounce={bounce} depth={} material={:?} points={} fill={:?} {report} draw_wall_ms={draw_ms:.3}",
                 params[6][3],
                 frame.material,
                 frame.points.len(), frame.fill
             ));
         }
+        Ok(None) if n == 62 => frame.shared.log.lock().unwrap().summary(format!(
+            "PT: sun frame=62 points={} comparisons=off GPU_ms pending draw_wall_ms={:.3}",
+            frame.points.len(), started.elapsed().as_secs_f64() * 1000.
+        )),
         Ok(None) if n == 1 || n % 300 == 0 => frame.shared.log.lock().unwrap().summary(format!(
             "PT: sun frame={n} bounce={bounce} eye={:?}",
             params[4]

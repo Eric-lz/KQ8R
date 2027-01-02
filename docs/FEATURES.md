@@ -2,6 +2,8 @@
 
 Enhanced live ray tracing supports Daventry, the Swamp, CastleD and IceWorld. [Volumetric Fog](VOLUMETRIC-FOG.md) uses shared settings with blue-gray mist in Daventry, slower olive mist over Swamp water and low ground, cool shafts in the castle halls, and light, drifting mist beneath IceWorld snowfall.
 
+During play, the ray-tracing overlay [collects GPU timings](PATH-TRACING.md#frame-62-lighting-diagnostics) without pausing for diagnostic renders.
+
 Enhanced live tracing [checks which surfaces are visible](PATH-TRACING.md#timing-overlapping-lamps) before calculating their lighting, saving work in rooms with overlapping lamps.
 
 Enhanced path tracing samples sunlight across the branches of large static pines in Daventry, including the exposed areas between shaded edges.

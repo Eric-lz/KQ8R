@@ -5564,3 +5564,20 @@ Implemented a round 37-pixel neighbourhood for indirect light on dim, dry surfac
 3. Compare timings and lighting measurements, retain only useful changes, check both path counts and Original bypass. Rendering only, no saved state.
 
 **All three steps complete.** The live lighting draw now uses the nearest depth from a first draw. Reversing triangle order preserves the first surface when depths tie. Sun and secondary lamp visibility rays can stop at any blocker. The existing geometry remains available for shadows and reflections. See [overlapping lamp timings](PATH-TRACING.md#timing-overlapping-lamps) and MODLOG for the separate measurements.
+
+### Ray traversal with overlapping lamps (2027-01-01)
+
+1. Compare the current build with a version that asks the GPU to optimize the large prop groups for the millions of rays crossing them instead of the occasional rebuild. Keep all triangles, masks and updates. Measure the extra build cost in whole frames, including movement.
+2. Check the remaining visibility work at the end of a bounce. Test an early stop only where neither distance nor material is used. Keep short-range contact shadows and all light samples.
+3. Compare logged results in the cottage, pub and outdoors. Keep measured improvements only. Verify moving shadows, both sample counts and the Original bypass. No persistent state changes.
+
+**Traversal results.** Neither change gave a reliable whole-frame improvement. Faster prop lookups did not translate into faster frames in two stationary tests. The sky shortcut slowed the pub test. Removed both. See MODLOG for the controls.
+
+### Pause after lighting switches (2027-01-01)
+
+1. Separate the small GPU timing report used by the on-screen label from the expensive frame 62 lighting comparisons. Keep the displayed draw and 32 timing samples. Skip extra renders and image transfers in interactive play. Keep full diagnostic reports in bounded runs and existing replay studies.
+2. Measure elapsed time in the frame 62 draw for both paths, including after a light switch. Check the displayed output, timing label data, existing diagnostic counters, Vulkan and DX12, and Original bypass. No change to the saved world or lighting quality.
+
+3. The first timing-only check still waited roughly 20 ms in the five-light pub. Request the timestamps without waiting in interactive play. Collect them on a later draw and discard any pending result if the sampling cycle restarts.
+
+**Complete.** The live pass does one displayed draw. An asynchronous request returns the median on a subsequent frame. Tests with a frame limit keep all diagnostic draws by default. The two paths produced identical pixels in the synthetic shadow test. See [frame 62 lighting diagnostics](PATH-TRACING.md#frame-62-lighting-diagnostics).
