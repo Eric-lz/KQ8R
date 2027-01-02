@@ -308,6 +308,19 @@ The Vulkan test measures a flat wall under sky and lamp lighting and checks a
 one-pixel pan, depth mismatch, fast pan and lighting changes. The viewer
 tests check camera transforms, resets and the direct-only comparison.
 
+### Timing overlapping lamps
+
+In Enhanced live tracing, a cheap first draw finds the nearest ground or building surface at each pixel. Only surfaces at that depth run the lighting shader. Where two triangles share the same depth, drawing them in reverse order keeps the first material on top. Hidden walls still block light and contribute reflections. The GPU timer includes the first draw and the final filter. The separate replay profilers retain their single draw.
+
+From the path-tracing worktree, use this fixed camera to time the cottage with high fog. For the pub, replace the position with `--at 196155,263105,3.14 --god`. The log reports `GPU_ms` for lighting and `wall clock after warm-up` for 180 whole frame intervals in microseconds. The latter includes the rest of the renderer.
+
+```powershell
+cargo build --release --offline --locked -p kq8-viewer --bin kq8r
+.\target\release\kq8r.exe --game ..\..\MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on --frames 301 --sound off --no-ai --pt-fog-quality high --at 285400,197000,0 --key f2,2
+```
+
+For the short lighting comparison replace `--frames 301` with `--frames 145 --turbo` and set `--pt-fog-quality off`. Use `--key pt-filter,9` to switch between four and eight paths. Check the active setting in the log. Append `--original` to check tracing stays disabled.
+
 ### Dim surfaces with dynamic lights
 
 From the path-tracing worktree start inside the first Daventry house with

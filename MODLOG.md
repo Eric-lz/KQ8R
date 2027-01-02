@@ -3,6 +3,15 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-01 - Skip hidden surfaces under overlapping lamps
+
+- **Changed and why** — Enhanced live tracing used to shade walls and ground that nearer triangles covered later. Draw depth first and light only matching surfaces. Reverse triangle order for equal-depth ties. Sun and secondary lamp shadow rays stop on any opaque blocker. Keep closest hits where distance or material matters. Light count, sampling, filters, gameplay and saves are unchanged.
+- **Tested how** — Use [the cottage and pub commands](docs/PATH-TRACING.md#timing-overlapping-lamps) before and after on the RTX 4060 Ti. Short runs also covered spawn (omit position and F2), eight cottage paths, DX12 cottage, movement with `--hold 1,0,0,15,90`, Original with `--key pt-filter,9` and pub lamps off with `--key pt-lights,9`. Run `cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture` normally and with KQ8_PT_PROFILE set to indirect.
+- **Result** — Both Vulkan tests passed, including equal-depth water in the live test. Normal Vulkan 1280 by 960, one bounce, four paths, high fog, five lights, fixed cameras, 180 warm frame intervals per run. Cottage median fell from 16.675 to 10.644 ms and p95 from 19.274 to 16.830 ms. Pub median fell from 20.241 to 10.415 ms and p95 from 23.821 to 15.788 ms. Logs in kq8-artifacts/logs/lamps-*.log.
+- **Lighting alone** — Short Vulkan runs without fog, 32 GPU samples each. Baseline, depth-only optimization, then final medians in ms were 14.825 / 9.419 / 8.433 in the cottage, 17.106 / 9.737 / 8.551 in the pub, 8.106 / 4.110 / 3.821 at spawn and 20.583 / 14.180 / 12.358 in the eight-path cottage. Pub lamps off measured 6.964 before and 2.799 after. DX12 cottage measured 7.484 after. Movement kept one prior frame. Original bypassed tracing.
+- **Still broken** — An initial benchmark launch lost the path separators in the install argument. Corrected and reran. The fixed turbo comparisons retained identical blocked counts, but lamp pixel totals differed by up to one and above-ambient totals by up to seven out of 691,200. These totals cannot show individual pixel changes. Visual appearance, long play and other worlds **not tested**.
+- **Next** — Check water edges, overlapping floors and shadows while moving. Five pub lamps still add about 5.75 ms to lighting, down from 10.14 ms.
+
 ## 2027-01-01 - Reduce grain in dim rooms under animated lights
 
 - **Changed and why** ? Dynamic lamp brightness can invalidate previous samples. On dim dry surfaces with local lights active, use up to 37 matching pixels from this frame for indirect light. Blend back to normal between 0.04 and 0.16 linear direct brightness. Direct shadows, ray counts and motion limits stay unchanged.

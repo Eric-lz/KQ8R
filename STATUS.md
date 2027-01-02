@@ -6,6 +6,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## Where we are (2027-01-01)
 
+- Enhanced live tracing now checks visibility before lighting terrain and buildings. [Overlapping lamp benchmarks](docs/PATH-TRACING.md#timing-overlapping-lamps) measured median whole frames of 10.64 ms in the cottage and 10.42 ms in the pub with high fog on Vulkan. DX12 cottage and Original bypass checks passed.
 - Enhanced bounce lighting uses [short indirect history](docs/PATH-TRACING.md#short-history-for-indirect-light). Vulkan checks cover a camera pan, depth changes, lights and stationary grain. A wider filter in dim areas reduces grain under animated lamps. Review moving shadows and dark doorways in the [Daventry cottage](docs/PATH-TRACING.md#dim-surfaces-with-dynamic-lights).
 
 - Enhanced bounce lighting now [smooths sun and lamp shadows](docs/PATH-TRACING.md#soft-shadow-smoothing) on dry terrain and buildings. Check moving views at Daventry spawn and the cemetery. The dark spot between the lamps also involves static geometry.
@@ -144,6 +145,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## What doesn't work yet / Untested / Known issues
 
+- Check overlapping surfaces and lamp shadows in motion by eye. Five lights still add about 5.75 ms to the pub lighting pass on Vulkan. See the overlapping lamps entry in MODLOG before changing sample counts.
 - IceWorld on DX12 is **not tested**.
 - CastleD shafts have no visible opening above them. The full kettle sequence with tracing and DX12 are **not tested**. The stock survey and later dependencies are in the fog guide.
 

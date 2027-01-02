@@ -5556,3 +5556,11 @@ Implemented in the live surface pass. A four-slot buffer keeps independent indir
 Measure the Daventry cottage interior with lights off, frozen and varying. Compare the same scene at matched brightness to isolate grain from intentional flame animation. Prefer smoothing indirect samples in the current frame and preserving the existing motion, depth and history limits. Check both sampling modes, light changes, cost and Original bypass.
 
 Implemented a round 37-pixel neighbourhood for indirect light on dim, dry surfaces while local lights are active. The existing depth and surface checks still apply. Direct brightness controls the blend, so a noisy indirect sample cannot choose its own filter strength. The 7 by 7 square was smoother but cost more. The round version keeps the same motion limits and uses no extra rays. See [the cottage test](PATH-TRACING.md#dim-surfaces-with-dynamic-lights).
+
+### Overlapping dynamic lights (2027-01-01)
+
+1. Measure the five-light Daventry cottage, pub and outdoor spawn. Test drawing depth first so surfaces behind the nearest wall do not trace expensive lamp and bounce rays. Include the extra draw in GPU timing and check for changes at overlapping surfaces.
+2. Test stopping at the first opaque blocker for visibility queries. Keep nearest hits for distance, material and reflection queries. Preserve all lights, shadow samples, filters and bounce settings.
+3. Compare timings and lighting measurements, retain only useful changes, check both path counts and Original bypass. Rendering only, no saved state.
+
+**All three steps complete.** The live lighting draw now uses the nearest depth from a first draw. Reversing triangle order preserves the first surface when depths tie. Sun and secondary lamp visibility rays can stop at any blocker. The existing geometry remains available for shadows and reflections. See [overlapping lamp timings](PATH-TRACING.md#timing-overlapping-lamps) and MODLOG for the separate measurements.

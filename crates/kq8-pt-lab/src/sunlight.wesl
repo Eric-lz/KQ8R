@@ -3,6 +3,7 @@ enable wgpu_ray_query;
 // Only the opt-in profiler uses negative local.y for replay switches.
 // Normal pipelines specialize these branches away.
 override SMOOTH_SHADOWS: bool = false;
+override REVERSE_VERTEX_COUNT: u32 = 0u;
 override PROFILE: bool = false;
 override INDIRECT_STUDY: bool = false;
 struct Vertex { p: vec4f, paint: vec4f }
@@ -27,14 +28,18 @@ struct Frame {
 @group(0) @binding(2) var<uniform> frame: Frame;
 
 struct Surface {
-    @builtin(position) clip: vec4f,
+    @invariant @builtin(position) clip: vec4f,
     @location(0) p: vec3f,
     @location(1) @interpolate(flat) normal: vec3f,
     @location(2) @interpolate(flat) paint: vec4f,
 }
 
 @vertex
-fn project(@builtin(vertex_index) index: u32) -> Surface {
+fn project(@builtin(vertex_index) vertex: u32) -> Surface {
+    var index = vertex;
+    if REVERSE_VERTEX_COUNT != 0u {
+        index = REVERSE_VERTEX_COUNT - 3u - (vertex / 3u) * 3u + vertex % 3u;
+    }
     let i = (index / 3u) * 3u;
     let a = vertices[i].p.xyz;
     let n = normalize(cross(vertices[i+1u].p.xyz-a, vertices[i+2u].p.xyz-a));
@@ -56,6 +61,12 @@ fn trace_segment(start: vec3f, dir: vec3f, limit: f32, flags: u32) -> Hit {
     return Hit(true, 3u*hit.primitive_index, hit.t, hit.instance_custom_data != 0u);
 }
 
+// Opaque visibility queries need any blocker (TerminateOnFirstHit).
+// Keep closest hits for surface material, distance and reflection queries.
+fn occluded(start: vec3f, dir: vec3f, limit: f32) -> bool {
+    return trace_segment(start,dir,limit,4u).valid;
+}
+
 fn trace_to(start: vec3f, dir: vec3f, limit: f32) -> Hit {
     return trace_segment(start,dir,limit,0u);
 }
@@ -69,11 +80,9 @@ fn trace(start: vec3f, dir: vec3f) -> Hit {
 // other or the centre. Slope is radius / distance for a local emitter.
 fn disk_visibility(start: vec3f, n: vec3f, dir: vec3f, limit: f32, slope: f32,
                    lamp: bool, surface: bool, spin: vec3f) -> f32 {
-    // Lamp visibility is binary per ray. TerminateOnFirstHit (0x4)
-    // is safe for the opaque scene. Bounce rays still need the closest hit.
-    let fast = lamp && !(PROFILE && frame.local.y == -8.);
-    let flags = select(0u,4u,fast);
-    let compact = fast && surface;
+    let reference = lamp && PROFILE && frame.local.y == -8.;
+    let flags = select(4u,0u,reference);
+    let compact = lamp && surface && !reference;
     let axis = select(vec3f(0,1,0),vec3f(1,0,0),abs(dir.y)>0.9);
     let tangent = normalize(cross(axis,dir));
     let x = spin.x*tangent + spin.y*cross(dir,tangent);
@@ -158,7 +167,7 @@ fn local_lighting(start: vec3f, normal: vec3f, primary: bool, surface: bool, eye
             visibility = disk_visibility(start,normal,delta/distance,distance-0.005,min(0.25,0.65/distance),true,surface,spin);
             sum.partial = sum.partial || (visibility > 0. && visibility < 1.);
         } else {
-            visibility = select(1.0,0.0,trace_to(start,delta/distance,distance-0.005).valid);
+            visibility = select(1.0,0.0,occluded(start,delta/distance,distance-0.005));
         }
         let incident = source.colour.rgb * (facing / distance * scale * visibility);
         sum.diffuse += incident;
@@ -239,7 +248,7 @@ fn incoming(origin: vec3f, initial: vec3f, seed: u32) -> vec4f {
         weight *= reflectance(vertices[i].paint.rgb);
         var direct = local_lighting(start,face,false,false,vec3f(0.),vec3f(1.,0.,0.)).diffuse;
         let c = dot(face,frame.sun.xyz);
-        if c > 0.0 && !trace(start,frame.sun.xyz).valid {
+        if c > 0.0 && !occluded(start,frame.sun.xyz,10000.0) {
             direct += frame.direct.rgb*c;
         }
         light += weight * direct;
@@ -303,7 +312,7 @@ fn lighting(start: vec3f, n: vec3f, sample_id: vec2f, surface: bool, eye: vec3f,
     if cosine > 0.0 {
         var visibility = 0.0;
         if PROFILE && frame.local.y == -7. {
-            visibility = select(1.,0.,trace(start,frame.sun.xyz).valid);
+            visibility = select(1.,0.,occluded(start,frame.sun.xyz,10000.0));
         } else {
             visibility = disk_visibility(start,n,frame.sun.xyz,10000.0,0.025,false,false,spin);
             partial = partial || (visibility > 0. && visibility < 1.);
@@ -399,7 +408,7 @@ fn reflected_light(start: vec3f, dir: vec3f) -> vec3f {
     let point = start + hit.distance * dir + 0.005 * face;
     var light = frame.ambient.rgb * (0.5 + 0.5 * face.y);
     let c = dot(face, frame.sun.xyz);
-    if c > 0.0 && !trace(point, frame.sun.xyz).valid {
+    if c > 0.0 && !occluded(point,frame.sun.xyz,10000.0) {
         light += frame.direct.rgb * c;
     }
     return reflectance(vertices[i].paint.rgb) * light;

@@ -441,7 +441,9 @@ fn prop_shadows_without_window() -> Result<()> {
         // Same triangle with a water tag. Aim the reflection up into a
         // blue sky, then put a moving blocker directly in the reflected ray.
         let water = floor.map(|[p, _]| [p, [0.5, 0.5, 0.5, -1.]]);
-        let wet = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &water), 3, true)?;
+        // An equal-depth dry triangle must not replace the first material.
+        let overlap = [water, floor].concat();
+        let wet = Sunlight::new(&device, Scene::from_triangles(&device, &queue, &overlap), 6, true)?;
         params[8][0] = 0.;
         params[7] = [0.; 4];
         params[6] = [0., 0., 0.25, 0.];
@@ -586,6 +588,7 @@ pub struct Sunlight {
     model_pipeline: RenderPipeline,
     model_bindings: BindGroup,
     model_points: Buffer,
+    prepass: Option<(RenderPipeline, BindGroup)>,
     pipeline: RenderPipeline,
     bindings: BindGroup,
     frame: Buffer,
@@ -647,7 +650,7 @@ impl Sunlight {
         });
         let mut targets = vec![Some(TextureFormat::Rgba16Float.into()), Some(TextureFormat::Rgba32Float.into())];
         if indirect.is_some() { targets.push(Some(TextureFormat::Rgba16Float.into())); }
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        let descriptor = RenderPipelineDescriptor {
             label: Some("Daventry sunlight"),
             layout: None,
             vertex: VertexState {
@@ -678,7 +681,23 @@ impl Sunlight {
             multisample: Default::default(),
             multiview_mask: None,
             cache: None,
-        });
+        };
+        let prepass = live.then(|| device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("visible receiver depth"),
+            fragment: None,
+            ..descriptor.clone()
+        }));
+        let mut lighting = descriptor;
+        let reverse = [("REVERSE_VERTEX_COUNT", f64::from(count))];
+        if live {
+            // Equal depth accepts ties. Draw in reverse triangle order so
+            // the first triangle still wins, as with the old strict Greater.
+            lighting.vertex.compilation_options.constants = &reverse;
+            let depth = lighting.depth_stencil.as_mut().unwrap();
+            depth.depth_compare = Some(CompareFunction::Equal);
+            depth.depth_write_enabled = Some(false);
+        }
+        let pipeline = device.create_render_pipeline(&lighting);
         let model_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Animated model vertex lighting"),
             layout: None,
@@ -753,6 +772,17 @@ impl Sunlight {
                 ],
             })
         };
+        let prepass = prepass.map(|pipeline| {
+            let bindings = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("receiver depth"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry { binding: 1, resource: scene.vertices.as_entire_binding() },
+                    BindGroupEntry { binding: 2, resource: frame.as_entire_binding() },
+                ],
+            });
+            (pipeline, bindings)
+        });
         let bindings = bind(&pipeline);
         let model_bindings = bind(&model_pipeline);
         if let Some(e) = block_on(scope.pop()) {
@@ -768,6 +798,7 @@ impl Sunlight {
                 updates: 0,
                 submit_time: Default::default(),
             }),
+            prepass,
             pipeline,
             bindings,
             frame,
@@ -1265,7 +1296,7 @@ impl Sunlight {
     ) -> (Option<Buffer>, Option<Buffer>, Option<Buffer>) {
         // The pub diagnostic uses the colour channels for statistics.
         let filter = self.filter.as_ref().filter(|_| params[5][3] > 0. && params[4][3] != 0.);
-        let timestamp_writes = self
+        let mut timestamp_writes = self
             .timestamps
             .as_ref()
             .filter(|_| (31..=62).contains(&frame_number))
@@ -1296,6 +1327,34 @@ impl Sunlight {
             )
         });
         {
+            // Resolve visibility before tracing any shadows or indirect rays.
+            // Start the GPU timer here so it includes both draws.
+            let load = if let Some((pipeline, bindings)) = &self.prepass {
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("visible receiver depth"),
+                    timestamp_writes: timestamp_writes.as_mut().map(|t| RenderPassTimestampWrites {
+                        query_set: t.query_set,
+                        beginning_of_pass_write_index: t.beginning_of_pass_write_index.take(),
+                        end_of_pass_write_index: None,
+                    }),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &self.depth,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(0.),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bindings, &[]);
+                pass.draw(0..self.count, 0..1);
+                LoadOp::Load
+            } else {
+                LoadOp::Clear(0.)
+            };
             let view = target.create_view(&Default::default());
             let attachments = [
                     Some(RenderPassColorAttachment {
@@ -1323,12 +1382,14 @@ impl Sunlight {
                 ];
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("trace sunlight"),
-                timestamp_writes,
+                timestamp_writes: timestamp_writes.filter(|t| {
+                    t.beginning_of_pass_write_index.is_some() || t.end_of_pass_write_index.is_some()
+                }),
                 color_attachments: &attachments[..if self.indirect.is_some() { 3 } else { 2 }],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.depth,
                     depth_ops: Some(Operations {
-                        load: LoadOp::Clear(0.),
+                        load,
                         store: StoreOp::Discard,
                     }),
                     stencil_ops: None,
