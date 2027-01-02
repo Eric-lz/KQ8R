@@ -308,6 +308,47 @@ The Vulkan test measures a flat wall under sky and lamp lighting and checks a
 one-pixel pan, depth mismatch, fast pan and lighting changes. The viewer
 tests check camera transforms, resets and the direct-only comparison.
 
+### Cost of overlapping soft lamp shadows
+
+**2027-01-02 decision.** Keep the current five initial rays and four extra rays at partial shadows. The best tested speed tradeoff for a possible performance setting was three outer rays plus three inner rays on disagreement. It lost accuracy, especially near narrow shadows. No quality setting or renderer change was made.
+
+A temporary study replayed trace frame 62 on an RTX 4060 Ti with Vulkan. Each replay fixed the camera, geometry, lamps, flame brightness and indirect pattern. It used the live depth pass, surface lighting and filter at 960 by 720. The older offline profiler skips the depth pass. Only direct lamp shadows on terrain and buildings varied. The hard control used one ray per eligible lamp. Timing includes changes to the amount of filtering at shadow edges. All timings below are GPU milliseconds for this pass, excluding presentation, models and fog.
+
+| Daventry camera | Current soft | Hard control | Three or six rays | Soft minus hard |
+|---|---:|---:|---:|---:|
+| Pub | 8.262 | 5.224 | 6.890 | 3.038 |
+| Cottage | 8.021 | 4.912 | 6.615 | 3.109 |
+| Spawn | 3.637 | 3.148 | 3.260 | 0.489 |
+| Cemetery | 3.369 | 2.472 | 2.869 | 0.897 |
+| Cottage with eight indirect paths | 12.250 | 9.084 | 10.916 | 3.166 |
+
+Each column uses the median of 16 interleaved draws per variant. The four-path pub and cottage rows use the median of three such runs. All used turbo with fog off. A normal-speed pub replay with high fog also saved 1.34 ms in the three-or-six variant. This does not predict a whole-frame FPS gain.
+
+**Accuracy.** A separate 128-ray disk covered equal areas with a spiral pattern. The comparison kept current-frame smoothing and disabled contributions from earlier frames. For each pixel, take the largest absolute difference among the three linear colour channels, then average over all 691,200 pixels. In the pub the current error was 0.001888 and the cheaper pattern gave 0.003341. In the cottage it rose from 0.001309 to 0.002455. The cemetery gave 0.003595 and 0.006592. Hard shadows gave 0.029144 in the pub. The reference is an estimate. Motion and subjective appearance **not tested**.
+
+**Same rays.** Generating opposite offsets in pairs matched every pixel in all five tests. Early timings suggested a gain, but a 48-draw repeat measured 8.115 versus 8.019 ms in the pub and 8.379 versus 8.016 ms in the cottage. Expanding the entire loop took 9.234 and 9.911 ms. Neither justified a replacement.
+
+**Doorway.** With the door closed, the three chandelier lights alone accounted for 661,007 pixels gaining more than 0.001 in any channel, compared with 661,138 with all five sources. Counts overlap across lamps. The entrance lamp alone reached 370 pixels with the door shut and 140,980 after opening it. This includes reflected light. At this camera its hard and soft direct controls matched. Skipping the light based on its closed-door contribution would lose real illumination.
+
+**Recheck the game build.** Run this from the path-tracing worktree. Compare `lamp_pixels` and `peak_channel_gain` between the two runs. To isolate the chandelier use `--pt-light-only chandlir`. Remove the light filter for all sources.
+
+```powershell
+$pub = '--game ../../MASK --world Daventry --renderer vulkan --pt-bounces 1 --dynamic on --frames 85 --turbo --sound off --no-ai --pt-fog-quality off --at 196155,263105,3.14 --god --key f2,2'.Split(' ')
+.\target\release\kq8r.exe @pub --pt-light-only lamp01.03 | Select-String 'PT: sun frame=62'
+.\target\release\kq8r.exe @pub --pt-light-only lamp01.03 --command "sendEvent 0 Pubdoor KQDoorEvent 1,4" | Select-String 'PT: sun frame=62'
+```
+
+The study ran only in a separate local build. Logs are under `kq8-artifacts/logs/disk-*.log` and `patterns-*.log`. On the test machine, while the ignored study binary remains available, run this after defining `$pub` above. It pauses briefly for the comparisons and prints `Disk live`, `Disk hard`, `Disk tri6` and their timings. The normal build does not include these variants.
+
+```powershell
+$env:KQ8_PT_PROFILE = 'lamps'
+try {
+    .\target\release\disk-study.exe @pub | Select-String '^Disk '
+} finally {
+    Remove-Item Env:KQ8_PT_PROFILE
+}
+```
+
 ### Frame 62 lighting diagnostics
 
 After loading or changing the camera viewport or lighting settings, the renderer warms up for 30 frames and times the next 32 lighting passes. During ordinary play it requests just 512 bytes of GPU timestamps on frame 62 if supported. The overlay gets the median lighting time once the GPU has finished. A new sampling cycle discards a pending result from an earlier view. This avoids drawing the same view repeatedly with different lights and shadow casters disabled.

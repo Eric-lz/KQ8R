@@ -3,6 +3,14 @@
 What changed and what was tested. Newest entries at the top.
 Format: date and title, then Changed / Why / Tested how / Result / Still broken / Next.
 
+## 2027-01-02 - Investigate overlapping soft lamp shadows
+
+- **Changed and why** — Measured direct lamp shadows using the live depth pass and filter on frozen views. Documented the investigation and restored the pre-study renderer sources byte for byte. The previous timing work remains in place.
+- **Tested how** — See [commands, measurements and limitations](docs/PATH-TRACING.md#cost-of-overlapping-soft-lamp-shadows). Also ran `cargo test --release --offline --locked -p kq8-pt-lab --lib prop_shadows_without_window -- --ignored --nocapture` and rebuilt the viewer. Repeated the all-source pub test with `--original` and the cottage with `--renderer dx12`. For normal speed remove `--turbo`, use `--frames 301` and high fog.
+- **Result** — The current disk added 3.038 ms in the pub and 3.109 ms in the cottage versus one direct ray per lamp. The three-or-six pattern saved 1.372 and 1.406 ms but increased mean error by 77% and 88% against 128 rays. In the rebuilt game the Vulkan pub and DX12 cottage passed. Original bypassed tracing. Normal-speed high-fog whole-frame medians were 11.658 ms in the pub and 11.394 ms in the cottage.
+- **Failures and limits** — The temporary study first indexed the 99.9th percentile with a divisor of 100. Corrected to 1000 and repeated before collecting results. Equivalent paired offsets lost the apparent speedup on longer replays. Experimental variants on DX12 and visual quality **not tested**.
+- **Next** — Keep current quality. Consider a separate optional lower sample count only if the user wants to trade accuracy for speed. Local logs use disk-* and patterns-*.
+
 ## 2027-01-01 - Avoid the frame 62 lighting pause during play
 
 - **Changed and why** — Interactive Enhanced tracing skips diagnostic renders of the same view with lamps and groups of shadow casters removed. It requests 512 bytes of timing data after 32 samples and collects the result on a later frame. A new sampling cycle drops any stale request. The displayed lighting, ray count and save data are unchanged. Bounded runs and explicit studies keep the full checks.

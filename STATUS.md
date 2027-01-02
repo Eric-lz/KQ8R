@@ -4,7 +4,9 @@ Hand-over in case the chat is lost. Updated **2026-12-30** (M0–M6 **done**, M7
 
 Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest entries at the top), `README.md`, and `docs/FEATURES.md`.
 
-## Where we are (2027-01-01)
+## Where we are (2027-01-02)
+
+- [Soft lamp study](docs/PATH-TRACING.md#cost-of-overlapping-soft-lamp-shadows) completed with the live depth pass. Preserved all existing shadow samples. The entrance lamp changes substantially when the pub door opens.
 
 - [Lighting diagnostics](docs/PATH-TRACING.md#frame-62-lighting-diagnostics) now collect timestamps without extra comparison draws in play. Normal-speed pub frame 62 lighting call measured 0.917 ms with asynchronous timing and 97.340 ms with full diagnostics. Bounded runs keep image counters.
 
@@ -147,7 +149,7 @@ Read with `AGENTS.md`, `docs/DESIGN.md`, `docs/SESSIONS.md`, `MODLOG.md` (newest
 
 ## What doesn't work yet / Untested / Known issues
 
-- Steady FPS near multiple lights remains open. Prop build flags and earlier termination of sky rays failed to give reliable gains. See the frame 62 MODLOG entry.
+- Steady FPS near multiple lights remains open. Prop build flags and earlier termination of sky rays failed to give reliable gains. See the frame 62 MODLOG entry. The frozen live study found no reliable equal-quality speedup from rearranging shadow rays.
 
 - Check overlapping surfaces and lamp shadows in motion by eye. Five lights still add about 5.75 ms to the pub lighting pass on Vulkan. See the overlapping lamps entry in MODLOG before changing sample counts.
 - IceWorld on DX12 is **not tested**.

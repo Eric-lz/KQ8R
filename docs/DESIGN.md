@@ -5581,3 +5581,11 @@ Implemented a round 37-pixel neighbourhood for indirect light on dim, dry surfac
 3. The first timing-only check still waited roughly 20 ms in the five-light pub. Request the timestamps without waiting in interactive play. Collect them on a later draw and discard any pending result if the sampling cycle restarts.
 
 **Complete.** The live pass does one displayed draw. An asynchronous request returns the median on a subsequent frame. Tests with a frame limit keep all diagnostic draws by default. The two paths produced identical pixels in the synthetic shadow test. See [frame 62 lighting diagnostics](PATH-TRACING.md#frame-62-lighting-diagnostics).
+
+### Soft shadows from overlapping lamps (2027-01-01)
+
+1. Replay the same live surface draw at a fixed camera and flame brightness, with the depth pass and spatial filter enabled. Time hard shadows, the current disk and alternative distributions on the same frame. Do not time the offline profiler as a substitute for the live renderer.
+2. Compare pixel error against a dense uniformly sampled lamp disk and check contact shadows, including the pub, cottage and outdoors. Keep models, sunlight, indirect paths and light selection fixed. Use measurements to decide whether a change is worthwhile.
+3. Check any retained change with the targeted Vulkan lab, ordinary gameplay timing, DX12 and Original bypass. Log results, tradeoffs and rejected ideas. This is rendering only.
+
+**Study complete, 2027-01-02.** [Soft lamp results](PATH-TRACING.md#cost-of-overlapping-soft-lamp-shadows) show that fewer rays reduce cost and increase error. Reordering the same rays failed to give a reliable gain. The live renderer keeps the existing pattern and the earlier timing change. The comparison shaders were removed after testing.
